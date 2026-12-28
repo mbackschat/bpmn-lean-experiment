@@ -82,7 +82,7 @@ test("a release names its hold whole, and only a release can find its hold over"
   assert.throws(() => decodeIncidentActionRequest({ ...release, incidentId: retry.incidentId }), /public fields/u);
   const over = { state: "rejected", actionId: "action", interaction: release, engineResult: { kind: "heldStepOver" } } as const;
   assert.deepEqual(decodeIncidentActionResult(over), over);
-  assert.throws(() => decodeIncidentActionResult({ ...over, interaction: retry }), /held step the action does not name/u);
+  assert.throws(() => decodeIncidentActionResult({ ...over, interaction: retry }), /the action does not name/u);
 });
 
 test("a release's audit event names the hold, in the hosting instance or in one it called, and no incident", () => {

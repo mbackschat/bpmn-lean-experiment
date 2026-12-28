@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type {
   BoundHeldStepRelease,
   BoundIncidentAction,
+  BoundInstanceCancellation,
   IncidentActionBinding,
   IncidentActionRepository,
   IncidentActionResult,
@@ -60,6 +61,11 @@ export function heldStepBinding(actionId: string, number = 1, life = "life-1"): 
   return { actionId, actorId: "operator-a", hostingInstance: instance, locator, interaction: { kind: "releaseHeldStep", heldStepId: { life, number, occurrence } } };
 }
 
+export function cancellationBinding(actionId: string): BoundInstanceCancellation {
+  const { instance, locator } = processPublication("incident-instance", "Incident_Process");
+  return { actionId, actorId: "operator-a", hostingInstance: instance, locator, interaction: { kind: "cancelInstance", processInstanceId: "incident-instance" } };
+}
+
 export function incidentAudit(
   binding: IncidentActionBinding,
   outcome: IncidentAuditEvent["outcome"],
@@ -80,9 +86,16 @@ export function incidentAudit(
     actionId: binding.actionId,
     outcome,
   };
-  return "incident" in binding
-    ? { ...common, incidentId: binding.incident.id, actionKind: binding.interaction.kind }
-    : { ...common, heldStepId: binding.interaction.heldStepId, actionKind: binding.interaction.kind };
+  const { interaction } = binding;
+  switch (interaction.kind) {
+    case "retryIncident":
+    case "cancelIncidentProcess":
+      return { ...common, incidentId: interaction.incidentId, actionKind: interaction.kind };
+    case "releaseHeldStep":
+      return { ...common, heldStepId: interaction.heldStepId, actionKind: interaction.kind };
+    case "cancelInstance":
+      return { ...common, actionKind: interaction.kind };
+  }
 }
 
 function outcome(binding: IncidentActionBinding, state: IncidentActionResult["state"]): IncidentActionResult {
@@ -277,6 +290,35 @@ export function registerIncidentActionRepositoryContract(
         assert.deepEqual(
           (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => event).filter((event) => event.actionId === actionId),
           (["reserved", "indeterminate", last.state] as const).map((state) => incidentAudit(binding, state)),
+        );
+      }
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test(`${label} binds the cancellation of an instance, which names no step, and stores each end it has`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      for (const [number, end] of [
+        { state: "committed" },
+        { state: "rejected", engineResult: { kind: "tooManyOpenSteps" } },
+        { state: "outcomeUnknown" },
+      ].entries()) {
+        const binding = cancellationBinding(`cancellation-${number}`);
+        const { actionId, interaction } = binding;
+        const last = { ...end, actionId, interaction } as IncidentActionResult;
+        assert.equal((await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"))).kind, "reserved");
+        for (const other of [heldStepBinding(actionId), incidentBinding(actionId)]) {
+          assert.deepEqual(await fixture.incidents.reserve(other, incidentAudit(other, "reserved")), { kind: "conflict" });
+        }
+        await fixture.incidents.beginSubmission(actionId, binding);
+        await fixture.incidents.recordOutcome(binding, last, incidentAudit(binding, last.state));
+        assert.deepEqual(await fixture.incidents.get(actionId), { binding, state: last.state, result: last });
+        assert.deepEqual(
+          (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => event).filter((event) => event.actionId === actionId),
+          (["reserved", last.state] as const).map((state) => incidentAudit(binding, state)),
         );
       }
     } finally {

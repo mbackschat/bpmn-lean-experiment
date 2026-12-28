@@ -48,6 +48,7 @@ const release = {
   kind: "releaseHeldStep",
   heldStepId: { life: "life-1", number: 1, occurrence },
 } as const;
+const cancelInstance = { kind: "cancelInstance", processInstanceId: "process-1" } as const;
 const incident = {
   hostingInstance: {
     processInstanceId: "process-1",
@@ -150,6 +151,20 @@ test("serves the held steps beside the incidents and takes the release of one", 
   assert.equal(response?.status, 202);
   assert.deepEqual(await response?.json(), result);
   assert.deepEqual(calls.mutations, [{ actor: { actorId: "operator-1" }, actionId: "release-1", interaction: release }]);
+});
+
+test("takes the cancellation of an instance from the operations group and from nobody else", async () => {
+  const calls = counters();
+  const result = {
+    state: "rejected", actionId: "cancel-1", interaction: cancelInstance, engineResult: { kind: "tooManyOpenSteps" },
+  } as const;
+  const response = await createRoutes({ calls, mutationResult: { kind: "result", result } }).handle(actionRequest("cancel-1", cancelInstance));
+  assert.equal(response?.status, 200);
+  assert.deepEqual(await response?.json(), result);
+  assert.deepEqual(calls.mutations, [{ actor: { actorId: "operator-1" }, actionId: "cancel-1", interaction: cancelInstance }]);
+  const refused = await createRoutes({ calls, permitted: false }).handle(actionRequest("cancel-2", cancelInstance));
+  assert.equal(refused?.status, 403);
+  assert.equal(calls.mutations.length, 1);
 });
 
 test("maps committed, rejected, and indeterminate action results without changing content", async () => {

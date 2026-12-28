@@ -48,10 +48,17 @@ export type PublicCancelIncidentProcessInteraction = DeepReadonly<{
   incidentId: PublicEffectIncidentId;
 }>;
 
-/** The actions of the operations group on what has gone wrong. A held step is no incident, and shares their route and audit. */
+/**
+ * Ends a running root instance with everything in it and in the instances it called, whatever it waits for. Unlike the
+ * Cancel of an incident it names no step and no generation, so it ends an instance that somebody has repaired meanwhile too.
+ */
+export type PublicCancelInstanceInteraction = DeepReadonly<{ kind: "cancelInstance"; processInstanceId: string }>;
+
+/** The actions of the operations group. A held step and a healthy instance are no incidents, and share their route and audit. */
 export type IncidentActionRequest =
   | PublicRetryIncidentInteraction
   | PublicCancelIncidentProcessInteraction
+  | PublicCancelInstanceInteraction
   | PublicReleaseHeldStepInteraction;
 
 /** One exact current incident and only its engine-published interactions. */
@@ -79,6 +86,8 @@ export type PublicIncidentSnapshot = DeepReadonly<{
  * `indeterminate` is open: the action is submitted again until the engine answers. `outcomeUnknown` is final for the
  * action, not for the step: an earlier submission's answer was lost, the engine no longer holds it and refuses the
  * command by now, so the action may have taken effect or not. `heldStepOver` refuses only a release: its hold stands no more.
+ * `tooManyOpenSteps` refuses only the cancellation of an instance, which goes on unchanged and can be cancelled once some of
+ * its steps are completed.
  */
 export type IncidentActionResult =
   | DeepReadonly<{
@@ -99,7 +108,7 @@ export type IncidentActionResult =
             kind: "processClosed";
             status: "completed" | "cancelled" | "failed" | "terminated";
           }
-        | { kind: "heldStepOver" };
+        | { kind: "heldStepOver" | "tooManyOpenSteps" };
     }>
   | DeepReadonly<{
       state: "indeterminate" | "outcomeUnknown";

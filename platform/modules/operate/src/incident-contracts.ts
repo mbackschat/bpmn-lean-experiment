@@ -6,6 +6,7 @@ import type {
   IncidentAuditEventSeed,
   IncidentAuditOutcome,
   PublicCancelIncidentProcessInteraction,
+  PublicCancelInstanceInteraction,
   PublicEffectIncident,
   PublicEffectIncidentId,
   PublicEffectOccurrenceId,
@@ -44,6 +45,7 @@ export type IncidentId = PublicEffectIncidentId;
 export type EffectIncident = PublicEffectIncident;
 export type RetryIncidentInteraction = PublicRetryIncidentInteraction;
 export type CancelIncidentProcessInteraction = PublicCancelIncidentProcessInteraction;
+export type CancelInstanceInteraction = PublicCancelInstanceInteraction;
 export type ReleaseHeldStepInteraction = PublicReleaseHeldStepInteraction;
 
 export type IncidentPublishedOperations = Readonly<{
@@ -75,7 +77,11 @@ export interface IncidentOperationsGateway {
   submitIncidentOperation(request: IncidentOperationSubmission, sendBeforeEpochMs: number): Promise<unknown>;
   /** Allows a held step one more attempt, under the same limit. */
   releaseHeldStep(request: HeldStepRelease, sendBeforeEpochMs: number): Promise<unknown>;
+  /** Ends the hosting instance with everything in it, under the same limit. */
+  cancelInstance(request: InstanceCancellation, sendBeforeEpochMs: number): Promise<unknown>;
 }
+
+export type InstanceCancellation = Readonly<{ locator: string; hostingProcessInstanceId: string; commandId: string }>;
 
 export type HeldStepRelease = Readonly<{
   locator: string;
@@ -123,7 +129,9 @@ export type BoundIncidentAction = ActionBindingOf<{
   interaction: RetryIncidentInteraction | CancelIncidentProcessInteraction;
 }>;
 export type BoundHeldStepRelease = ActionBindingOf<{ interaction: ReleaseHeldStepInteraction }>;
-export type IncidentActionBinding = BoundIncidentAction | BoundHeldStepRelease;
+/** Its interaction names the hosting instance, never one that it called: the engine ends no called instance alone. */
+export type BoundInstanceCancellation = ActionBindingOf<{ interaction: CancelInstanceInteraction }>;
+export type IncidentActionBinding = BoundIncidentAction | BoundHeldStepRelease | BoundInstanceCancellation;
 
 export type StoredIncidentAction = Readonly<{
   binding: IncidentActionBinding;

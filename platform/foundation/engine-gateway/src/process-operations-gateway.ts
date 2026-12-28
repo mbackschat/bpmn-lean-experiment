@@ -2,6 +2,7 @@
 import {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
+  cancelEngineProcess,
   observeEngineProcessIncidents,
   parseEngineProcessLocator,
   releaseEngineHold,
@@ -73,6 +74,8 @@ export type ProcessHeldStepReleaseRequest = ProcessIncidentObservationRequest & 
   commandId: string;
   heldStepId: PublicHeldStepId;
 }>;
+
+export type ProcessCancellationRequest = ProcessIncidentObservationRequest & Readonly<{ commandId: string }>;
 
 /** The step of one hold as the engine tells it, which is all of it: no value and no text of its handler reaches Product 2. */
 export function processHeldStep({ id: { life, number, occurrence }, atMs, reason, received }: EngineHeldStep): HeldStep {
@@ -152,6 +155,16 @@ export class BpmnProcessOperationsGateway {
       commandId: request.commandId,
       hold: request.heldStepId,
     }, sendBeforeEpochMs);
+  }
+
+  /** Ends the hosting instance with everything in it, sent before `sendBeforeEpochMs` or not at all. A lost answer is thrown. */
+  async cancelInstance(request: ProcessCancellationRequest, sendBeforeEpochMs: number): Promise<ProcessIncidentOperationResult> {
+    return processCommandResult(await cancelEngineProcess({
+      host: this.#host,
+      locator: parseEngineProcessLocator(request.locator),
+      hostingProcessInstanceId: request.hostingProcessInstanceId,
+      commandId: request.commandId,
+    }, sendBeforeEpochMs));
   }
 }
 

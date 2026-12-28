@@ -11,7 +11,7 @@ import {
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 
-import { heldStepBinding, incidentAudit, incidentBinding } from "./support/incident-action-repository-contract.ts";
+import { cancellationBinding, heldStepBinding, incidentAudit, incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
 
 test("sets an independent epoch on a fresh Process-instance database", async () => {
@@ -21,7 +21,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 7);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 8);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -111,32 +111,37 @@ test("refuses a store of each earlier epoch as it is, although its tables look a
   }
 });
 
-test("opens a store whose actions all name an incident, keeps each of them, and takes a release", async () => {
-  await withDatabaseFile(async (databaseFile) => {
+test("opens a store of each epoch with narrower actions, keeps each of them, and takes the actions it did not know", async () => {
+  for (const epoch of [6, 7] as const) await withDatabaseFile(async (databaseFile) => {
     const processes = new SqliteProcessInstanceRepository(databaseFile);
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
-    const earlier = [incidentBinding("first"), incidentBinding("second", "operator-b", 2)];
+    const release = heldStepBinding("release");
+    const earlier = [incidentBinding("first"), incidentBinding("second", "operator-b", 2), ...epoch === 7 ? [release] : []];
     const writer = new SqliteIncidentActionRepository(databaseFile);
     for (const binding of earlier) await writer.reserve(binding, incidentAudit(binding, "reserved"));
     await writer.beginSubmission("second", earlier[1]!);
     writer.close();
     processes.close();
-    narrowActions(databaseFile);
+    narrowActions(databaseFile, epoch);
 
     const repository = new SqliteIncidentActionRepository(databaseFile);
     try {
-      assert.deepEqual(await repository.get("first"), { binding: earlier[0], state: "reserved", result: null });
-      assert.deepEqual(await repository.get("second"), { binding: earlier[1], state: "submitting", result: null });
-      assert.deepEqual((await repository.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.actionId]), [[1, "first"], [2, "second"]]);
-      const release = heldStepBinding("release");
-      assert.equal((await repository.reserve(release, incidentAudit(release, "reserved"))).kind, "reserved");
+      for (const binding of earlier) {
+        assert.deepEqual(await repository.get(binding.actionId), { binding, state: binding.actionId === "second" ? "submitting" : "reserved", result: null });
+      }
+      assert.deepEqual((await repository.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.actionId]),
+        earlier.map(({ actionId }, index) => [index + 1, actionId]));
+      for (const binding of [...epoch === 6 ? [release] : [], cancellationBinding("cancel")]) {
+        assert.equal((await repository.reserve(binding, incidentAudit(binding, "reserved"))).kind, "reserved");
+        assert.deepEqual((await repository.get(binding.actionId))?.binding, binding);
+      }
     } finally {
       repository.close();
     }
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 7);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 8);
     } finally {
       database.close();
     }
@@ -144,10 +149,10 @@ test("opens a store whose actions all name an incident, keeps each of them, and 
 });
 
 test("leaves a store of the earlier epoch with another shape as it is", async () => {
-  await withDatabaseFile(async (databaseFile) => {
+  for (const epoch of [6, 7]) await withDatabaseFile(async (databaseFile) => {
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile);
-    database.exec("PRAGMA user_version = 6");
+    database.exec(`PRAGMA user_version = ${epoch}`);
     database.close();
     const before = await readFile(databaseFile);
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError);
@@ -155,32 +160,61 @@ test("leaves a store of the earlier epoch with another shape as it is", async ()
   });
 });
 
-/** Gives the store the action table of epoch 6, with the actions it holds. */
-function narrowActions(databaseFile: string): void {
+/** The action tables that the releases of epochs 6 and 7 wrote. */
+const earlierActionTables = {
+  6: `CREATE TABLE incident_actions (
+    action_id TEXT PRIMARY KEY NOT NULL,
+    actor_id TEXT NOT NULL,
+    hosting_process_instance_id TEXT NOT NULL,
+    incident_process_instance_id TEXT NOT NULL,
+    incident_element_id TEXT NOT NULL,
+    incident_activation INTEGER NOT NULL CHECK (incident_activation > 0),
+    incident_generation INTEGER NOT NULL CHECK (
+      incident_generation > 0 AND incident_generation <= 9007199254740991
+    ),
+    action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess')),
+    binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
+    result_json TEXT
+  ) STRICT`,
+  7: `CREATE TABLE incident_actions (
+    action_id TEXT PRIMARY KEY NOT NULL,
+    actor_id TEXT NOT NULL,
+    hosting_process_instance_id TEXT NOT NULL,
+    incident_process_instance_id TEXT NOT NULL,
+    incident_element_id TEXT NOT NULL,
+    incident_activation INTEGER NOT NULL CHECK (incident_activation > 0),
+    incident_generation INTEGER CHECK (
+      incident_generation > 0 AND incident_generation <= 9007199254740991
+    ),
+    held_step_life TEXT,
+    held_step_number INTEGER CHECK (
+      held_step_number > 0 AND held_step_number <= 9007199254740991
+    ),
+    action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess','releaseHeldStep')),
+    binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
+    result_json TEXT,
+    CHECK (
+      (incident_generation IS NULL) = (action_kind = 'releaseHeldStep')
+      AND (held_step_life IS NULL) = (action_kind <> 'releaseHeldStep')
+      AND (held_step_number IS NULL) = (action_kind <> 'releaseHeldStep')
+    )
+  ) STRICT`,
+} as const;
+
+/** Gives the store the action table of an earlier epoch, with the actions it holds. */
+function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTables): void {
   const columns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
-    incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
+    incident_activation, incident_generation, action_kind, binding_json, state, result_json${epoch === 7 ? ", held_step_life, held_step_number" : ""}`;
   const database = new DatabaseSync(databaseFile);
   try {
     database.exec(`
       ALTER TABLE incident_actions RENAME TO later_incident_actions;
-      CREATE TABLE incident_actions (
-        action_id TEXT PRIMARY KEY NOT NULL,
-        actor_id TEXT NOT NULL,
-        hosting_process_instance_id TEXT NOT NULL,
-        incident_process_instance_id TEXT NOT NULL,
-        incident_element_id TEXT NOT NULL,
-        incident_activation INTEGER NOT NULL CHECK (incident_activation > 0),
-        incident_generation INTEGER NOT NULL CHECK (
-          incident_generation > 0 AND incident_generation <= 9007199254740991
-        ),
-        action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess')),
-        binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
-        state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
-        result_json TEXT
-      ) STRICT;
+      ${earlierActionTables[epoch]};
       INSERT INTO incident_actions (${columns}) SELECT ${columns} FROM later_incident_actions;
       DROP TABLE later_incident_actions;
-      PRAGMA user_version = 6;
+      PRAGMA user_version = ${epoch};
     `);
   } finally {
     database.close();

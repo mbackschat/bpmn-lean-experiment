@@ -458,6 +458,7 @@ function gatewayFor(
       return submit(request);
     },
     releaseHeldStep: async () => assert.fail("an incident is no held step"),
+    cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
   };
 }
 

@@ -3,7 +3,9 @@ import {
   decodePublicHeldStepId,
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
-  incidentAuditSubjectParts,
+  incidentAuditSubjectColumns,
+  incidentAuditSubjectKeys,
+  isEngineResultOf,
 } from "@bpmn-lean/platform-contracts";
 import type { IncidentAuditSubject } from "@bpmn-lean/platform-contracts";
 
@@ -107,6 +109,11 @@ export function snapshotIncidentActionRequest(value: unknown): IncidentActionReq
         processInstanceId: requireNonemptyString(value.processInstanceId, "processInstanceId"),
         incidentId: snapshotIncidentId(value.incidentId),
       };
+    case "cancelInstance":
+      if (!hasOnlyKeys(value, ["kind", "processInstanceId"])) {
+        throw new TypeError("cancellation of an instance is malformed");
+      }
+      return { kind: "cancelInstance", processInstanceId: requireNonemptyString(value.processInstanceId, "processInstanceId") };
     case "releaseHeldStep":
       if (!hasOnlyKeys(value, ["kind", "heldStepId"])) {
         throw new TypeError("release of a held step is malformed");
@@ -121,7 +128,7 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
   if (!isRecord(value)) throw new TypeError("incident action binding must be exact");
   const { incident: incidentValue }: Readonly<Record<string, unknown>> = value;
   const interaction = snapshotIncidentActionRequest(value.interaction);
-  const incidentKey = interaction.kind === "releaseHeldStep" ? [] : ["incident"];
+  const incidentKey = interaction.kind === "releaseHeldStep" || interaction.kind === "cancelInstance" ? [] : ["incident"];
   if (!hasOnlyKeys(value, ["actionId", "actorId", "hostingInstance", "locator", ...incidentKey, "interaction"])) {
     throw new TypeError("incident action binding must be exact");
   }
@@ -136,6 +143,12 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
     locator: publication.locator,
   };
   if (interaction.kind === "releaseHeldStep") return { ...bound, interaction };
+  if (interaction.kind === "cancelInstance") {
+    if (interaction.processInstanceId !== bound.hostingInstance.processInstanceId) {
+      throw new TypeError("the cancellation of an instance names another instance than its hosting one");
+    }
+    return { ...bound, interaction };
+  }
   const incident = snapshotEffectIncident(incidentValue, publication.instance.processInstanceId);
   requireInteractionMatches(interaction, incident.id, publication.instance.processInstanceId);
   return { ...bound, incident, interaction };
@@ -143,9 +156,15 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
 
 /** What an action is about, as its audit names it. */
 export function auditSubject({ interaction }: IncidentActionBinding): IncidentAuditSubject {
-  return interaction.kind === "releaseHeldStep"
-    ? { heldStepId: interaction.heldStepId, actionKind: interaction.kind }
-    : { incidentId: interaction.incidentId, actionKind: interaction.kind };
+  switch (interaction.kind) {
+    case "retryIncident":
+    case "cancelIncidentProcess":
+      return { incidentId: interaction.incidentId, actionKind: interaction.kind };
+    case "releaseHeldStep":
+      return { heldStepId: interaction.heldStepId, actionKind: interaction.kind };
+    case "cancelInstance":
+      return { actionKind: interaction.kind };
+  }
 }
 
 export function requireAuditMatches(
@@ -189,8 +208,8 @@ export function snapshotActionResult(value: IncidentActionResult): IncidentActio
         throw new TypeError("incident action rejection is malformed");
       }
       const engineResult = snapshotRejectedEngineResult(value.engineResult);
-      if (engineResult.kind === "heldStepOver" && common.interaction.kind !== "releaseHeldStep") {
-        throw new TypeError("incident action rejection tells of a held step the action does not name");
+      if (!isEngineResultOf(engineResult.kind, common.interaction.kind)) {
+        throw new TypeError("incident action rejection tells of something the action does not name");
       }
       return { state: "rejected", ...common, engineResult };
     }
@@ -205,7 +224,7 @@ export function snapshotAuditEvent(value: IncidentAuditEvent): IncidentAuditEven
     "actorId",
     "recordedAt",
     "hostingProcessInstanceId",
-    value.actionKind === "releaseHeldStep" ? "heldStepId" : "incidentId",
+    ...incidentAuditSubjectKeys(requireActionKind(value.actionKind)),
     "actionId",
     "actionKind",
     "outcome",
@@ -225,6 +244,7 @@ export function snapshotAuditEvent(value: IncidentAuditEvent): IncidentAuditEven
   const actionId = requireNonemptyString(value.actionId, "actionId");
   const actionKind = requireActionKind(value.actionKind);
   const outcome = requireAuditOutcome(value.outcome);
+  if (actionKind === "cancelInstance") return { ...recorded, actionId, actionKind, outcome };
   // A held step may stand in an instance the hosting one called, so its occurrence names that instance.
   if (actionKind === "releaseHeldStep") {
     return { ...recorded, heldStepId: decodePublicHeldStepId(named.heldStepId), actionId, actionKind, outcome };
@@ -268,17 +288,9 @@ export function decodeStoredAction(
   return { binding, state: exactState, result };
 }
 
-/** The columns that name what an action is about: a held step's occurrence stands in those of an incident's. */
+/** The columns that name what an action is about, which are those of its audit. */
 export function subjectColumns(binding: IncidentActionBinding) {
-  const { occurrence, generation, life, number } = incidentAuditSubjectParts(auditSubject(binding));
-  return {
-    incident_process_instance_id: occurrence.processInstanceId,
-    incident_element_id: occurrence.elementId,
-    incident_activation: occurrence.activation,
-    incident_generation: generation,
-    held_step_life: life,
-    held_step_number: number,
-  };
+  return incidentAuditSubjectColumns(auditSubject(binding));
 }
 
 /**
@@ -478,8 +490,9 @@ function snapshotRejectedEngineResult(
       }
       return { kind: "processClosed" as const, status: value.status };
     case "heldStepOver":
-      if (!hasOnlyKeys(value, ["kind"])) throw new TypeError("rejection of an ended hold is malformed");
-      return { kind: "heldStepOver" as const };
+    case "tooManyOpenSteps":
+      if (!hasOnlyKeys(value, ["kind"])) throw new TypeError("rejected engine result is malformed");
+      return { kind: value.kind };
     default:
       throw new TypeError("rejected engine result is malformed");
   }
@@ -492,7 +505,7 @@ function requireActionState(value: unknown): StoredIncidentAction["state"] {
 }
 
 function requireActionKind(value: unknown): IncidentActionRequest["kind"] {
-  if (value === "retryIncident" || value === "cancelIncidentProcess" || value === "releaseHeldStep") return value;
+  if (value === "retryIncident" || value === "cancelIncidentProcess" || value === "cancelInstance" || value === "releaseHeldStep") return value;
   throw new TypeError("incident action kind is invalid");
 }
 

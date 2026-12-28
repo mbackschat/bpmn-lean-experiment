@@ -4,6 +4,7 @@ import {
   currentProcessInstanceDatabaseSchemaEpoch,
   incidentOnlyDatabaseSchemaEpoch,
   OperateSchemaResetRequiredError,
+  stepOnlyDatabaseSchemaEpoch,
 } from "./database-schema-epoch.js";
 
 export const processInstanceTableSql = `
@@ -42,7 +43,7 @@ const incidentOnlyActionsSql = `
   ) STRICT
 `;
 
-const actionsSql = `
+const stepOnlyActionsSql = `
   CREATE TABLE incident_actions (
     action_id TEXT PRIMARY KEY NOT NULL,
     actor_id TEXT NOT NULL,
@@ -63,6 +64,36 @@ const actionsSql = `
     result_json TEXT,
     CHECK (
       (incident_generation IS NULL) = (action_kind = 'releaseHeldStep')
+      AND (held_step_life IS NULL) = (action_kind <> 'releaseHeldStep')
+      AND (held_step_number IS NULL) = (action_kind <> 'releaseHeldStep')
+    )
+  ) STRICT
+`;
+
+const actionsSql = `
+  CREATE TABLE incident_actions (
+    action_id TEXT PRIMARY KEY NOT NULL,
+    actor_id TEXT NOT NULL,
+    hosting_process_instance_id TEXT NOT NULL,
+    incident_process_instance_id TEXT,
+    incident_element_id TEXT,
+    incident_activation INTEGER CHECK (incident_activation > 0),
+    incident_generation INTEGER CHECK (
+      incident_generation > 0 AND incident_generation <= 9007199254740991
+    ),
+    held_step_life TEXT,
+    held_step_number INTEGER CHECK (
+      held_step_number > 0 AND held_step_number <= 9007199254740991
+    ),
+    action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess','cancelInstance','releaseHeldStep')),
+    binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
+    result_json TEXT,
+    CHECK (
+      (incident_process_instance_id IS NULL) = (action_kind = 'cancelInstance')
+      AND (incident_element_id IS NULL) = (action_kind = 'cancelInstance')
+      AND (incident_activation IS NULL) = (action_kind = 'cancelInstance')
+      AND (incident_generation IS NULL) = (action_kind IN ('cancelInstance','releaseHeldStep'))
       AND (held_step_life IS NULL) = (action_kind <> 'releaseHeldStep')
       AND (held_step_number IS NULL) = (action_kind <> 'releaseHeldStep')
     )
@@ -204,7 +235,14 @@ const schemaObjects = new Map<string, string>([
   `],
 ]);
 
-const incidentOnlySchemaObjects = new Map(schemaObjects).set("incident_actions", incidentOnlyActionsSql);
+const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+  incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
+
+/** The epochs of which this release takes the actions over: their table, and the columns whose values are taken as they are. */
+const earlierActions: ReadonlyMap<number, Readonly<{ sql: string; columns: string }>> = new Map([
+  [incidentOnlyDatabaseSchemaEpoch, { sql: incidentOnlyActionsSql, columns: incidentOnlyActionColumns }],
+  [stepOnlyDatabaseSchemaEpoch, { sql: stepOnlyActionsSql, columns: `${incidentOnlyActionColumns}, held_step_life, held_step_number` }],
+]);
 
 /** Creates, widens or verifies the one exact pre-release Operate schema. */
 export function initializeOperateSchema(database: DatabaseSync): void {
@@ -214,12 +252,13 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       database.prepare("PRAGMA user_version").get()?.user_version,
     );
     const objects = readSchemaObjects(database);
+    const earlier = earlierActions.get(version);
     if (version === 0 && objects.size === 0) {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
-    } else if (version === incidentOnlyDatabaseSchemaEpoch) {
-      requireExactSchema(objects, incidentOnlySchemaObjects, database);
-      widenActions(database);
+    } else if (earlier !== undefined) {
+      requireExactSchema(objects, new Map(schemaObjects).set("incident_actions", earlier.sql), database);
+      widenActions(database, earlier.columns);
       requireExactSchema(readSchemaObjects(database), schemaObjects, database);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else {
@@ -233,10 +272,8 @@ export function initializeOperateSchema(database: DatabaseSync): void {
   }
 }
 
-/** Takes every action of the earlier epoch over as it is, into the table whose actions may also name a held step. */
-function widenActions(database: DatabaseSync): void {
-  const taken = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
-    incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
+/** Takes every action of an earlier epoch over as it is, into the table whose actions may also name a held step or no step. */
+function widenActions(database: DatabaseSync, taken: string): void {
   database.exec("ALTER TABLE incident_actions RENAME TO earlier_incident_actions");
   database.exec(actionsSql);
   database.exec(`INSERT INTO incident_actions (${taken}) SELECT ${taken} FROM earlier_incident_actions`);

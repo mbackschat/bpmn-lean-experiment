@@ -62,14 +62,17 @@ export function selectsByFiltersSql(filters: readonly AuditFilter[], parameter: 
   return joined(filters.map((filter) => matchesColumnsSql(filter, parameter)), "AND") || "true";
 }
 
-/** Holds for a row whose typed columns and stored event disagree about one of `filters`; `position` is the database's search in a text. */
+/**
+ * Holds for a row whose typed columns and stored event disagree about one of `filters`; `position` is the database's search
+ * in a text. An absent column matches no filter, so it contradicts an event that has what the filter asks for.
+ */
 export function contradictsFiltersSql(
   filters: readonly AuditFilter[],
   parameter: AuditFilterParameter,
   position: "instr" | "strpos",
 ): string {
   const contradictions = filters.map((filter) =>
-    `(${matchesColumnsSql(filter, parameter)}) <> (${position}(event_json, ${parameter(filter.eventText, null)}) > 0)`);
+    `COALESCE(${matchesColumnsSql(filter, parameter)}, false) <> (${position}(event_json, ${parameter(filter.eventText, null)}) > 0)`);
   return joined(contradictions, "OR") || "false";
 }
 

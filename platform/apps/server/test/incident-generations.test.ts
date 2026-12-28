@@ -246,6 +246,7 @@ async function startPlatform(directory: string) {
   const gateway = {
     observeIncidents: (request: Parameters<typeof engine.observeIncidents>[0]) => engine.observeIncidents(request),
     releaseHeldStep: async () => assert.fail("an incident is no held step"),
+    cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
     submitIncidentOperation: (request: IncidentOperationSubmission) => {
       submitted.push(request.stimulus.commandId);
       return intercepted(request, submit);

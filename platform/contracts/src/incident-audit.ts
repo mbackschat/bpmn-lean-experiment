@@ -12,24 +12,64 @@ export type IncidentAuditOutcome =
   | "indeterminate"
   | "outcomeUnknown";
 
-/** What an audited action was about: the incident it named, or the hold it released. */
+/** What an audited action was about: the incident it named, the hold it released, or the hosting instance itself, which it ended. */
 export type IncidentAuditSubject = DeepReadonly<
-  | { incidentId: PublicEffectIncidentId; actionKind: Exclude<IncidentAuditActionKind, "releaseHeldStep"> }
+  | { incidentId: PublicEffectIncidentId; actionKind: Exclude<IncidentAuditActionKind, "cancelInstance" | "releaseHeldStep"> }
   | { heldStepId: PublicHeldStepId; actionKind: "releaseHeldStep" }
+  | { actionKind: "cancelInstance" }
 >;
 
-/** The parts of a subject by which the stores find it: its occurrence, and either the incident's generation or the hold's life and number. */
-export function incidentAuditSubjectParts(subject: IncidentAuditSubject): Readonly<{
-  occurrence: PublicEffectOccurrenceId;
-  generation: number | null;
-  life: string | null;
-  number: number | null;
-}> {
-  if (subject.actionKind === "releaseHeldStep") {
-    const { life, number, occurrence } = subject.heldStepId;
-    return { occurrence, generation: null, life, number };
+/** A subject by its kind. The cancellation of an instance is about no step, so whoever shows or stores a step has to ask first. */
+export type IncidentAuditSubjectParts =
+  | Readonly<{ kind: "incident"; occurrence: PublicEffectOccurrenceId; generation: number }>
+  | Readonly<{ kind: "heldStep"; occurrence: PublicEffectOccurrenceId; life: string; number: number }>
+  | Readonly<{ kind: "instance" }>;
+
+export function incidentAuditSubjectParts(subject: IncidentAuditSubject): IncidentAuditSubjectParts {
+  switch (subject.actionKind) {
+    case "retryIncident":
+    case "cancelIncidentProcess":
+      return { kind: "incident", occurrence: subject.incidentId.effectId, generation: subject.incidentId.generation };
+    case "releaseHeldStep": {
+      const { life, number, occurrence } = subject.heldStepId;
+      return { kind: "heldStep", occurrence, life, number };
+    }
+    case "cancelInstance":
+      return { kind: "instance" };
   }
-  return { occurrence: subject.incidentId.effectId, generation: subject.incidentId.generation, life: null, number: null };
+}
+
+const noSubjectColumns = {
+  incident_process_instance_id: null,
+  incident_element_id: null,
+  incident_activation: null,
+  incident_generation: null,
+  held_step_life: null,
+  held_step_number: null,
+};
+
+/** The columns in which every store of actions and of their audit keeps a subject; a held step's occurrence stands in those of an incident's. */
+export function incidentAuditSubjectColumns(subject: IncidentAuditSubject): Readonly<{
+  incident_process_instance_id: string | null;
+  incident_element_id: string | null;
+  incident_activation: number | null;
+  incident_generation: number | null;
+  held_step_life: string | null;
+  held_step_number: number | null;
+}> {
+  const parts = incidentAuditSubjectParts(subject);
+  switch (parts.kind) {
+    case "incident":
+      return { ...noSubjectColumns, ...occurrenceColumns(parts.occurrence), incident_generation: parts.generation };
+    case "heldStep":
+      return { ...noSubjectColumns, ...occurrenceColumns(parts.occurrence), held_step_life: parts.life, held_step_number: parts.number };
+    case "instance":
+      return noSubjectColumns;
+  }
+}
+
+function occurrenceColumns({ processInstanceId, elementId, activation }: PublicEffectOccurrenceId) {
+  return { incident_process_instance_id: processInstanceId, incident_element_id: elementId, incident_activation: activation };
 }
 
 /** An audited action before its event has an identity and a time. */

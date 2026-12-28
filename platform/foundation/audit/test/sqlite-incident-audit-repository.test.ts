@@ -232,38 +232,47 @@ test("rejects malformed or equivalent noncanonical cursors before search", async
   });
 });
 
-test("opens a store whose events all name an incident, keeps each of them, and takes a release", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
-  const databaseFile = join(directory, "incident-audit.sqlite");
-  const earlier = [event(), event({ eventId: "event-2", actionId: "action-2", outcome: "outcomeUnknown" })];
+test("opens a store of each epoch with narrower events, keeps each of them, and takes the events it did not know", async () => {
   const { incidentId: _, ...common } = event({ eventId: "event-3", actionId: "action-3" });
   const release = {
     ...common, actionKind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: incidentId.effectId },
   } as const;
-  try {
-    const writer = new SqliteIncidentAuditRepository(databaseFile);
-    for (const [index, item] of earlier.entries()) await writer.record({ ordinal: index + 1, event: item });
-    writer.close();
-    narrowEvents(databaseFile);
-    for (let opened = 0; opened < 2; opened += 1) {
-      const repository = new SqliteIncidentAuditRepository(databaseFile);
-      await repository.record({ ordinal: 3, event: release });
-      assert.deepEqual((await repository.search({ limit: 50 })).map(({ event: stored }) => stored), [...earlier, release]);
-      repository.close();
+  const cancellation = { ...common, eventId: "event-4", actionId: "action-4", actionKind: "cancelInstance" } as const;
+  for (const epoch of [4, 5] as const) {
+    const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+    const databaseFile = join(directory, "incident-audit.sqlite");
+    const incidents = [event(), event({ eventId: "event-2", actionId: "action-2", outcome: "outcomeUnknown" })];
+    const earlier = epoch === 4 ? incidents : [...incidents, release];
+    const all = [...incidents, release, cancellation];
+    try {
+      const writer = new SqliteIncidentAuditRepository(databaseFile);
+      for (const [index, item] of earlier.entries()) await writer.record({ ordinal: index + 1, event: item });
+      writer.close();
+      narrowEvents(databaseFile, epoch);
+      for (let opened = 0; opened < 2; opened += 1) {
+        const repository = new SqliteIncidentAuditRepository(databaseFile);
+        if (opened === 0) assert.deepEqual((await repository.search({ limit: 50 })).map(({ event: stored }) => stored), earlier);
+        for (const [index, item] of all.entries()) await repository.record({ ordinal: index + 1, event: item });
+        assert.deepEqual((await repository.search({ limit: 50 })).map(({ event: stored }) => stored), all);
+        repository.close();
+      }
+      const { DatabaseSync } = requireSqlite();
+      const database = new DatabaseSync(databaseFile);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 6);
+      database.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
-    const { DatabaseSync } = requireSqlite();
-    const database = new DatabaseSync(databaseFile);
-    assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 5);
-    database.close();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 
-/** Gives the store the event table of epoch 4, with the events it holds. */
-function narrowEvents(databaseFile: string): void {
+/** Gives the store the event table of epoch 4 or 5, with the events it holds. */
+function narrowEvents(databaseFile: string, epoch: 4 | 5): void {
+  const [kinds, generation, heldStep] = epoch === 4
+    ? ["'retryIncident', 'cancelIncidentProcess'", "INTEGER NOT NULL", ""]
+    : ["'retryIncident', 'cancelIncidentProcess', 'releaseHeldStep'", "INTEGER", "held_step_life TEXT, held_step_number INTEGER,"];
   const columns = `ordinal, event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
-    incident_activation, incident_generation, action_kind, action_id, outcome, event_json`;
+    incident_activation, incident_generation, action_kind, ${epoch === 4 ? "" : "held_step_life, held_step_number, "}action_id, outcome, event_json`;
   const { DatabaseSync } = requireSqlite();
   const database = new DatabaseSync(databaseFile);
   database.exec(`
@@ -276,8 +285,9 @@ function narrowEvents(databaseFile: string): void {
       incident_process_instance_id TEXT NOT NULL,
       incident_element_id TEXT NOT NULL,
       incident_activation INTEGER NOT NULL,
-      incident_generation INTEGER NOT NULL,
-      action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident', 'cancelIncidentProcess')),
+      incident_generation ${generation},
+      action_kind TEXT NOT NULL CHECK (action_kind IN (${kinds})),
+      ${heldStep}
       action_id TEXT NOT NULL,
       outcome TEXT NOT NULL,
       event_json TEXT NOT NULL,
@@ -286,7 +296,7 @@ function narrowEvents(databaseFile: string): void {
     INSERT INTO incident_audit_events (${columns}) SELECT ${columns} FROM later_incident_audit_events;
     DROP TABLE later_incident_audit_events;
     CREATE INDEX incident_audit_host_ordinal ON incident_audit_events (hosting_process_instance_id, ordinal);
-    PRAGMA user_version = 4;
+    PRAGMA user_version = ${epoch};
   `);
   database.close();
 }
