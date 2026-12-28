@@ -180,7 +180,7 @@ test("opens an epoch-8 store, whose versions list no DMN files, and keeps those 
   const file = { name: "rate.dmn", sha256: "b".repeat(64), byteLength: 2, decisions: ["rate"] };
   try {
     const earlier = new SqliteDefinitionRepository(databaseFile);
-    const first = await earlier.allocateNext(metadata);
+    const first = await earlier.allocateNext(metadata, null, []);
     earlier.close();
     const prior = new DatabaseSync(databaseFile);
     prior.exec("DROP TABLE definition_decision_files; PRAGMA user_version = 8");

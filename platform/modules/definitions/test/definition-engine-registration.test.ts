@@ -159,7 +159,7 @@ async function withService(
 /** Deploys the source `<processId>:<label>`. */
 async function deploy(service: DefinitionDeploymentService, processId: string, label: string) {
   const text = `${processId}:${label}`;
-  return await service.deploy({ bytes: encoder.encode(text), sourceId: text, semanticProfile: "test-profile", expectedSha256: undefined });
+  return await service.deploy({ bytes: encoder.encode(text), decisionFiles: [], sourceId: text, semanticProfile: "test-profile", expectedSha256: undefined });
 }
 
 async function listedVersions(service: DefinitionDeploymentService, processId: string): Promise<number[]> {
@@ -561,7 +561,7 @@ test("a version the engine took is announced before it is recorded, on a deploym
     const recordedBefore: boolean[] = [];
     const service = new DefinitionDeploymentService(
       announcingRegistrations(engine, async () => { recordedBefore.push(await repository.hasRegisteredVersion()); }), new MemoryArtifacts(), repository);
-    const deploy = (sourceId: string) => service.deploy({ bytes: encoder.encode(sourceId), sourceId, semanticProfile: "profile", expectedSha256: undefined });
+    const deploy = (sourceId: string) => service.deploy({ bytes: encoder.encode(sourceId), decisionFiles: [], sourceId, semanticProfile: "profile", expectedSha256: undefined });
     engine.answer("A/1", "refuse");
     await assert.rejects(deploy("A:1"), DefinitionEngineRegistrationError);
     assert.deepEqual(recordedBefore, []);

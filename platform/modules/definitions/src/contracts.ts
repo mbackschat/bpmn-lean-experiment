@@ -29,7 +29,7 @@ export type DefinitionDeploymentRequest = Readonly<{
   expectedSha256: string | undefined;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
   /** The DMN files deployed with the source, whose digests `deploy` computes. */
-  decisionFiles?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
+  decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
 }>;
 
 export type DefinitionReference = Readonly<{
@@ -211,8 +211,8 @@ export interface ExactArtifactStore {
 export interface DefinitionRepository {
   allocateNext(
     metadata: NewDefinitionMetadata,
-    humanTaskCatalog?: HumanTaskCatalogV1 | null,
-    decisionFiles?: ReadonlyArray<StoredDecisionFile>,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;

@@ -60,7 +60,7 @@ async function fixture() {
 }
 
 function request() {
-  return { bytes: Uint8Array.from(bytes), sourceId: source.id, semanticProfile: "profile", expectedSha256: source.sha256, sourceOverlay: { ...identity, bytes: Uint8Array.from(overlayBytes) } };
+  return { bytes: Uint8Array.from(bytes), decisionFiles: [], sourceId: source.id, semanticProfile: "profile", expectedSha256: source.sha256, sourceOverlay: { ...identity, bytes: Uint8Array.from(overlayBytes) } };
 }
 
 test("captures selected overlay before compiler yield and publishes exact detached identity and bytes", async () => {

@@ -55,7 +55,7 @@ export class PostgresqlDefinitionRepository implements
   async allocateNext(
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
-    decisionFiles: ReadonlyArray<StoredDecisionFile> = [],
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const exact = snapshotNewDefinitionMetadata(metadata);

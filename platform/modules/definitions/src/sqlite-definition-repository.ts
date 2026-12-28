@@ -90,8 +90,8 @@ export class SqliteDefinitionRepository implements
   /** Atomically allocates and inserts the next positive version within one process ID. */
   async allocateNext(
     metadata: NewDefinitionMetadata,
-    humanTaskCatalog: HumanTaskCatalogV1 | null = null,
-    decisionFiles: ReadonlyArray<StoredDecisionFile> = [],
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const humanTaskCatalogJson = humanTaskCatalog === null

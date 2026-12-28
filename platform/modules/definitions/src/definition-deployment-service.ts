@@ -97,7 +97,7 @@ export class DefinitionDeploymentService {
     const sourceOverlay = request.sourceOverlay === undefined || request.sourceOverlay === null
       ? null
       : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256, bytes: Uint8Array.from(request.sourceOverlay.bytes) };
-    const resources = (request.decisionFiles ?? []).map(({ name, bytes }): DefinitionResourceSelection => {
+    const resources = request.decisionFiles.map(({ name, bytes }): DefinitionResourceSelection => {
       const captured = Uint8Array.from(bytes);
       return { name, sha256: createHash("sha256").update(captured).digest("hex"), bytes: captured };
     });

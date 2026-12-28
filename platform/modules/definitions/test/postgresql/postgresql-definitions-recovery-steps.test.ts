@@ -333,7 +333,7 @@ if (baseUrl === undefined) {
     await resetDatabase(runtime);
     await artifacts.put({ sha256: metadata.source.sha256, bytes });
     const definitions = new PostgresqlDefinitionRepository(runtime);
-    const definition = await definitions.allocateNext(metadata);
+    const definition = await definitions.allocateNext(metadata, null, []);
     const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
     return {
       definition, definitions, artifacts, schedules,
@@ -354,7 +354,7 @@ if (baseUrl === undefined) {
     await artifacts.put({ sha256, bytes });
     const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(judgedRowMetadata({
       kind: "bpmnSource", id: "source", sha256, byteLength: bytes.byteLength, declaredEncoding: null, decodedAs: "UTF-8",
-    }));
+    }), null, []);
     return {
       definition,
       publications: new PostgresqlMessageStartPublicationRepository(runtime),

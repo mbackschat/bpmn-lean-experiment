@@ -22,7 +22,7 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
   const workFile = join(root, "work.sqlite");
   try {
     let definitions = new SqliteDefinitionRepository(definitionsFile);
-    const definition = await definitions.allocateNext(metadata);
+    const definition = await definitions.allocateNext(metadata, null, []);
     definitions.close();
     let confirmed = new SqliteConfirmedProcessInstanceRepository(definitionsFile);
     for (const processInstanceId of ["reserved-🚀\u0000", "uncertain-🚀\u0000"]) {
