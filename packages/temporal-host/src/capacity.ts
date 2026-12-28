@@ -18,11 +18,11 @@ export const chainCapacity = {
   historyEvents: 8_000,
   historyBytes: 8 * MiB,
   /**
-   * The Event History at which a Run takes no new input of a caller, below the 50 MiB and 51,200 Events at which Temporal
-   * ends it (`limit.historySize.error`, `limit.historyCount.error`). Twice the triggers above, so that the main loop
-   * usually meets a trigger first, on an input still taken: a refused Update wakes no condition (SDK 1.27.0,
-   * `worker-interface.ts`). No bound of what a Run writes between two looks of the loop shows that it always does, so
-   * this is no reserve and no promise of a next Run (`historyFence`).
+   * The Event History at which a Run takes no new input of a caller but one that ends its instance (`fullRun`), below
+   * the 50 MiB and 51,200 Events at which Temporal ends it (`limit.historySize.error`, `limit.historyCount.error`).
+   * Twice the triggers above, so that the main loop usually meets a trigger first, on an input still taken: a refused
+   * Update wakes no condition (SDK 1.27.0, `worker-interface.ts`). No bound of what a Run writes between two looks of
+   * the loop shows that it always does, so this is no reserve and no promise of a next Run (`historyFence`).
    */
   callerHistoryEvents: 16_000,
   callerHistoryBytes: 16 * MiB,
