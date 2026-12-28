@@ -320,14 +320,16 @@ export function programSha256(compiled: CompiledDefinition): string {
 
 /**
  * Why a start of `compiled` may not run under a deployment: it registered another program, because other DMN files were sent
- * than the version has, or because the engine compiles the same ones otherwise since.
+ * than the version has, or because the engine compiles the same ones otherwise since. The two digests decide; the registration
+ * is read only to tell which it was, so a server that does not answer that read leaves the refusal as definite as it is.
  */
 export async function programChanged(host: EngineHost, registered: Readonly<{ deploymentId: number; programSha256: string }>,
   compiled: CompiledDefinition, compiledSha256 = programSha256(compiled)): Promise<EngineFailure | null> {
   if (registered.programSha256 === compiledSha256) return null;
+  const otherFiles = await otherDecisionFiles(host, registered.deploymentId, compiled.compilation.resources).catch(() => false);
   return {
     code: engineProgramChangedCode,
-    evidence: await otherDecisionFiles(host, registered.deploymentId, compiled.compilation.resources) ? otherFilesEvidence : "The engine now compiles the definition version to another program than the registered one, so it refused " +
+    evidence: otherFiles ? otherFilesEvidence : "The engine now compiles the definition version to another program than the registered one, so it refused " +
       "this request. Deploy the document again and start the new version. What the version started or scheduled before " +
       "keeps running the registered program.",
   };

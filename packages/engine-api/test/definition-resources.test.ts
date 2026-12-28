@@ -114,6 +114,21 @@ test("a version registered with one table is refused with another, and starts wi
   assert.equal((await start(first, "right", "gold")).status, EngineDefinitionStartStatus.Started);
 });
 
+test("a start with other files is refused although the server does not say which, and a repeated registration is not answered", async () => {
+  const host = testHost();
+  const first = await stored(host, await scenarioBytes(`${directory}/bonus-later.bpmn`), "Process_BonusLater", [await scenarioFile("first-table.dmn")]);
+  assert.equal((await registerEngineDeployment(first)).status, EngineDeploymentStatus.Registered);
+  const silent = new Proxy(host.population, { get: (population, name) => {
+    if (name === "registered") return async () => { throw new Error("server unreachable"); };
+    const member: unknown = Reflect.get(population, name);
+    return typeof member === "function" ? member.bind(population) as unknown : member;
+  } });
+  const changed = { ...first, host: { ...host, population: silent }, resources: [await scenarioFile("second-table.dmn")] };
+  const refused = await start(changed, "changed", "gold");
+  assert.equal(refused.status === EngineDefinitionStartStatus.Rejected && refused.failure.code, "host.deployment.programChanged");
+  await assert.rejects(registerEngineDeployment(changed), /server unreachable/u);
+});
+
 test("a registered version answers a sending without its files, or with broken or other ones, as an integrity failure", async () => {
   const host = testHost();
   const bytes = ruleProcess(["d"]);

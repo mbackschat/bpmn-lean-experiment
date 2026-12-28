@@ -87,7 +87,8 @@ export type EngineRejectedDefinitionCompilation = Readonly<{
   source: EngineSourceIdentity;
   /**
    * Every refusal admission reports, one per check and element, in admission's order; the first is the deciding one. A refusal
-   * of the DMN files is there once for each refused part, up to `engineRefusedPlaceLimit`.
+   * of the DMN files is there once for each refused part, up to `engineRefusedPlaceLimit`, in the order of the files' names, so
+   * its first part need not be the one that decided.
    */
   diagnostics: readonly [EngineDiagnostic, ...EngineDiagnostic[]];
   /**
