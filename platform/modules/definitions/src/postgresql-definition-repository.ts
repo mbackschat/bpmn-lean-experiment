@@ -16,6 +16,7 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
   StoredDecisionFile,
+  UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
@@ -194,9 +195,16 @@ export class PostgresqlDefinitionRepository implements
     await recordPostgresqlEngineRegistration(this.#runtime, reference, registration);
   }
 
-  async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionReference | null> {
-    const { rows: [row] } = await this.#runtime.query({ text: "SELECT process_id, version FROM bpmn_platform.definition_engine_deployments WHERE first_run_id = $1 AND deployment_id = $2", values: [engineRunId, deploymentId] });
-    return row === undefined ? null : { processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version") };
+  async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
+    const { rows: [row] } = await this.#runtime.query({
+      text: `
+        SELECT definition.* FROM bpmn_platform.definition_versions AS definition
+        JOIN bpmn_platform.definition_engine_deployments AS deployment USING (process_id, version)
+        WHERE deployment.first_run_id = $1 AND deployment.deployment_id = $2
+      `,
+      values: [engineRunId, deploymentId],
+    });
+    return row === undefined ? null : decodeDefinitionMetadata(row);
   }
 
   async listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>> {
@@ -216,10 +224,37 @@ export class PostgresqlDefinitionRepository implements
   }
 
   async recordDeployment(engineRunId: string, { processId, version }: DefinitionReference, deploymentId: number): Promise<void> {
-    await this.#runtime.query({
-      text: "INSERT INTO bpmn_platform.definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
-      values: [engineRunId, encodePostgresqlText(processId), version, deploymentId],
+    const values = [engineRunId, encodePostgresqlText(processId), version, deploymentId];
+    await this.#runtime.transaction(async (session) => {
+      await session.query({
+        text: "DELETE FROM bpmn_platform.definition_engine_deployments WHERE first_run_id = $1 AND ((process_id = $2 AND version = $3) OR deployment_id = $4)",
+        values,
+      });
+      await session.query({
+        text: "INSERT INTO bpmn_platform.definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES ($1, $2, $3, $4)",
+        values,
+      });
     });
+  }
+
+  async forgetDeployment(engineRunId: string, { processId, version }: DefinitionReference): Promise<void> {
+    await this.#runtime.query({
+      text: "DELETE FROM bpmn_platform.definition_engine_deployments WHERE first_run_id = $1 AND process_id = $2 AND version = $3",
+      values: [engineRunId, encodePostgresqlText(processId), version],
+    });
+  }
+
+  async unregisteredVersion(processId: string, sourceSha256: string): Promise<UnregisteredVersion | null> {
+    const { rows: [row] } = await this.#runtime.query({
+      text: `
+        SELECT definition.version, registration.state FROM bpmn_platform.definition_versions AS definition
+        LEFT JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
+        WHERE process_id = $1 AND definition.source_sha256 = $2 AND (registration.state IS NULL OR registration.state = 'refused')
+        ORDER BY registration.state IS NOT NULL, definition.version DESC LIMIT 1
+      `,
+      values: [encodePostgresqlText(processId), sourceSha256],
+    });
+    return row === undefined ? null : { processId, version: requirePositiveSafeInteger(row, "version"), registration: row.state === null ? "pending" : "refused" };
   }
 
   async get(reference: DefinitionReference): Promise<DefinitionMetadata | null> {

@@ -102,7 +102,7 @@ function Version({ version: { processId, version, sourceSha256, state, instances
 /** What the engine began by itself tells its version by the engine's number alone, and only the engine knows the file behind it. */
 function Deployment({ deployment: { number, processId, sourceSha256, instances: count } }: Readonly<{ deployment: UnrecordedDeployment }>) {
   if (processId === null) return <>{instances(count)} {count === 1 ? "runs" : "run"} a version that the platform does not have, and nobody told yet which file it is. The engine has it under the number {number}.</>;
-  return <>{instances(count)} {count === 1 ? "runs" : "run"} a version of {processId} that the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any; it must become the version that it was. The engine has it under the number {number}.</>;
+  return <>{instances(count)} {count === 1 ? "runs" : "run"} a version of {processId} that the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any, unless somebody else deployed it to the same engine. The engine has it under the number {number}.</>;
 }
 
 /** The count at the beginning of a sentence. */

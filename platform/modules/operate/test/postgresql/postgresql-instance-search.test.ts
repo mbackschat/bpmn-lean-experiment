@@ -52,7 +52,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("a step is due as well where the short round is, unless no round came through yet", async () => {
+  test("a step is due as well where the short round is, also after a round that failed, unless none came through yet", async () => {
     await resetOperateDatabase(runtime);
     const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
     const due = async () => (await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.InstanceSearch, 10)).length;
@@ -60,8 +60,10 @@ if (baseUrl === undefined) {
     const rests = state(nowEpochMs + 540_000);
     assert.equal(await repository.write(0, { state: { ...rests, searchedToEpochMs: null, away: true } }), true);
     assert.equal(await due(), 0);
-    assert.equal(await repository.write(1, { state: rests }), true);
-    assert.equal(await due(), 1, "no short round was made yet");
+    for (const [index, away] of [true, false].entries()) {
+      assert.equal(await repository.write(1 + index, { state: { ...rests, away } }), true);
+      assert.equal(await due(), 1, "no short round was made yet");
+    }
     for (const [restMs, expected] of [[25_000, 0], [0, 1], [60_000, 1]] as const) {
       await repository.endShortRound((await repository.read()).nowEpochMs + restMs, []);
       assert.equal(await due(), expected, String(restMs));

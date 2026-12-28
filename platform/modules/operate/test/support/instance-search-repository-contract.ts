@@ -78,25 +78,27 @@ export async function exerciseInstanceSearchRepository(repository: InstanceSearc
     assert.deepEqual((await repository.due(10, 10)).map(({ processInstanceId, begun }) => [processInstanceId, begun]), [["held", true], ["s", false], ["t", false]]);
     const deployed = [{ deploymentId: 8, processId: "Order_Process", sourceSha256: "5f".repeat(32) }];
     assert.equal(await repository.write(8, { state: searched, answered: ["held", "s", "t"].map(committed), deployed }), true);
-    assert.equal(await repository.write(9, { state: searched, deployed }), true, "told again");
+    for (const [index, sourceSha256] of ["00".repeat(32), "5f".repeat(32)].entries()) {
+      assert.equal(await repository.write(9 + index, { state: searched, deployed: [{ ...deployed[0]!, sourceSha256 }] }), true, "told again, as after the engine gave the number to another file");
+    }
     const told = async () => (await repository.tell(0, 10)).deployments;
     assert.deepEqual(await told(), [{ deploymentId: 3, source: null, instances: 1 }, { deploymentId: 8, source: { processId: "Order_Process", sourceSha256: "5f".repeat(32) }, instances: 2 }],
       "one whose record began is still to be taken up");
     assert.equal((await repository.tell(0, 1)).deployments.length, 1);
     assert.deepEqual((await repository.waiting(0)).deploymentIds.toSorted(), [3, 8]);
-    assert.equal(await repository.write(10, { state: searched, arrived: { definitions: [], deploymentIds: [8], asksAtEpochMs: 20 } }), true);
+    assert.equal(await repository.write(11, { state: searched, arrived: { definitions: [], deploymentIds: [8], asksAtEpochMs: 20 } }), true);
     assert.deepEqual(await due(20), [["s", true], ["t", true]]);
     assert.equal((await repository.read()).shortRestsUntilEpochMs, 0);
     for (const restsUntilEpochMs of [500, 400]) {
       await repository.endShortRound(restsUntilEpochMs, ["s", "never there"]);
       const { revision, shortRestsUntilEpochMs } = await repository.read();
-      assert.deepEqual([revision, shortRestsUntilEpochMs, await due(20)], [11, restsUntilEpochMs, [["t", true]]]);
+      assert.deepEqual([revision, shortRestsUntilEpochMs, await due(20)], [12, restsUntilEpochMs, [["t", true]]]);
     }
-    assert.equal(await repository.write(11, { state: searched, settled: ["held", "t"] }), true);
+    assert.equal(await repository.write(12, { state: searched, settled: ["held", "t"] }), true);
     assert.deepEqual([await told(), (await repository.tell(0, 10)).takenUp], [[], 1], "none of them was lost");
   }
   await exerciseEngineStarts();
   const other = { ...state, firstRunId: "run-2", round: { ...state.round!, fromEpochMs: 0, page: null } };
-  assert.equal(await repository.write(12, { state: other, anew: true, found: found.slice(1, 2) }), true);
-  assert.deepEqual([await read(), await due(99_000), await repository.tell(1_001, 10)], [[13, other], [["b", false]], { ...nobody, firstUnaskedAtEpochMs: 1_001, unasked: 1, takenUp: 1 }]);
+  assert.equal(await repository.write(13, { state: other, anew: true, found: found.slice(1, 2) }), true);
+  assert.deepEqual([await read(), await due(99_000), await repository.tell(1_001, 10)], [[14, other], [["b", false]], { ...nobody, firstUnaskedAtEpochMs: 1_001, unasked: 1, takenUp: 1 }]);
 }

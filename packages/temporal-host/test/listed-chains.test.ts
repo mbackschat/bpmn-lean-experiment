@@ -39,11 +39,13 @@ test("the chains of a queue are listed page by page with their memos, one whose 
     { id: "a", seconds: 10, taskQueue, memo: { of: '"a"', nested: '{"n":1}' } }, { id: "b", seconds: 11, taskQueue },
     { id: "of a queue that begins alike", seconds: 12, taskQueue: "bpmn-other" }, { id: "c", seconds: 12, taskQueue: "bpmn", memo: { of: "no JSON" } },
   ]);
-  const first = await listChains(client, taskQueue, 1_000, null);
+  const first = await listChains(client, taskQueue, 1_000, null, false);
   assert.deepEqual(first.chains, [{ workflowId: "a", startedMs: 10_007, memo: { of: "a", nested: { n: 1 } } }, { workflowId: "b", startedMs: 11_007, memo: null }]);
-  assert.deepEqual(await listChains(client, "bpmn", null, first.next), { chains: [{ workflowId: "c", startedMs: 12_007, memo: null }], next: null });
+  assert.deepEqual(await listChains(client, "bpmn", null, first.next, false), { chains: [{ workflowId: "c", startedMs: 12_007, memo: null }], next: null });
+  await listChains(client, "bpmn", null, null, true);
   assert.deepEqual(asked, [
     { query: 'TaskQueue STARTS_WITH "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew" AND StartTime >= "1970-01-01T00:00:01.000Z"', pageSize: 500, token: null },
     { query: 'TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew"', pageSize: 500, token: [2] },
+    { query: 'TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus = "Running"', pageSize: 500, token: null },
   ]);
 });

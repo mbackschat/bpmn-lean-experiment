@@ -1,7 +1,6 @@
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
-import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
@@ -24,6 +23,7 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
   StoredDecisionFile,
+  UnregisteredVersion,
 } from "./contracts.js";
 import {
   decodeDefinitionStartCapabilities,
@@ -252,9 +252,12 @@ export class SqliteDefinitionRepository implements
     );
   }
 
-  async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionReference | null> {
-    const row = this.#database.prepare("SELECT CAST(process_id AS BLOB) AS process_id, version FROM definition_engine_deployments WHERE first_run_id = ? AND deployment_id = ?").get(engineRunId, deploymentId);
-    return row === undefined ? null : { processId: decodeExactText(row.process_id as Uint8Array), version: requirePositiveSafeIntegerField(row, "version") };
+  async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
+    const row = this.#database.prepare(`
+      SELECT ${metadataColumns} FROM definition_versions AS definition JOIN definition_engine_deployments AS deployment USING (process_id, version)
+      WHERE deployment.first_run_id = ? AND deployment.deployment_id = ?
+    `).get(engineRunId, deploymentId);
+    return row === undefined ? null : decodeMetadata(row);
   }
 
   async listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>> {
@@ -272,8 +275,22 @@ export class SqliteDefinitionRepository implements
   }
 
   async recordDeployment(engineRunId: string, { processId, version }: DefinitionReference, deploymentId: number): Promise<void> {
-    this.#database.prepare("INSERT INTO definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
+    this.#database.prepare("INSERT OR REPLACE INTO definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES (?, ?, ?, ?)")
       .run(engineRunId, processId, version, deploymentId);
+  }
+
+  async forgetDeployment(engineRunId: string, { processId, version }: DefinitionReference): Promise<void> {
+    this.#database.prepare("DELETE FROM definition_engine_deployments WHERE first_run_id = ? AND process_id = ? AND version = ?").run(engineRunId, processId, version);
+  }
+
+  async unregisteredVersion(processId: string, sourceSha256: string): Promise<UnregisteredVersion | null> {
+    const row = this.#database.prepare(`
+      SELECT definition.version, registration.state FROM definition_versions AS definition
+      LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
+      WHERE definition.process_id = ? AND definition.source_sha256 = ? AND (registration.state IS NULL OR registration.state = 'refused')
+      ORDER BY registration.state IS NOT NULL, definition.version DESC LIMIT 1
+    `).get(processId, sourceSha256);
+    return row === undefined ? null : { processId, version: requirePositiveSafeIntegerField(row, "version"), registration: row.state === null ? "pending" : "refused" };
   }
 
   async get(reference: DefinitionReference): Promise<DefinitionMetadata | null> {

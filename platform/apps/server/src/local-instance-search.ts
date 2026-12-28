@@ -6,7 +6,7 @@ import type { CloseableResource } from "./runtime.js";
 /** How long one step may take; the engine is asked for half of it at most. */
 const stepMs = 10_000;
 
-/** The pause after a step without an answer, as where Temporal starts after the server. */
+/** The pause after steps of which one failed, as where Temporal starts after the server. */
 const retryMs = 60_000;
 
 /**
@@ -19,12 +19,16 @@ export function startInstanceSearch(search: Pick<InstanceSearchService, "step">,
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Makes the steps that are due, and returns when to look again; a step that is not due then only reads that. */
   const stepsThatAreDue = async (): Promise<number> => {
+    let pauseMs = shortInstanceSearchEveryMs;
     for (let again = true; again && !closed;) {
       const step = await search.step(Date.now() + stepMs);
-      if (step.failure !== null) throw step.failure.error;
+      if (step.failure !== null) {
+        reportFailure(step.failure.error);
+        pauseMs = retryMs;
+      }
       again = step.again;
     }
-    return shortInstanceSearchEveryMs;
+    return pauseMs;
   };
   const begin = async (): Promise<void> => {
     const pauseMs = await stepsThatAreDue().catch((error: unknown) => {

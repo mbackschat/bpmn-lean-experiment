@@ -65,7 +65,7 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
         const answer = this.#database.prepare("UPDATE unrecorded_instances SET start_state = coalesce(?, start_state), asks_at_epoch_ms = ? WHERE process_instance_id = ?");
         for (const { processInstanceId, committed, asksAtEpochMs } of answered) answer.run(committed === null ? null : committed ? "committed" : "undecided", asksAtEpochMs, processInstanceId);
         this.#remove(settled);
-        const tell = this.#database.prepare("INSERT INTO unrecorded_deployments (deployment_id, process_id, source_sha256) VALUES (?, ?, ?) ON CONFLICT (deployment_id) DO NOTHING");
+        const tell = this.#database.prepare("INSERT INTO unrecorded_deployments (deployment_id, process_id, source_sha256) VALUES (?, ?, ?) ON CONFLICT (deployment_id) DO UPDATE SET process_id = excluded.process_id, source_sha256 = excluded.source_sha256");
         for (const { deploymentId, processId, sourceSha256 } of deployed) tell.run(deploymentId, processId, sourceSha256);
         const wake = (column: string) => this.#database.prepare(`UPDATE unrecorded_instances SET asks_at_epoch_ms = ?1 WHERE start_state = 'committed' AND asks_at_epoch_ms > ?1 AND ${column} = ?2`);
         if (arrived !== undefined) {

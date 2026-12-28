@@ -206,7 +206,7 @@ export function registerDefinitionsRepositoryContract(
     });
   });
 
-  test(`${label}: a version keeps the number each engine registered it under, and only registered ones without one are listed`, async () => {
+  test(`${label}: a version keeps the number each engine registered it under, the newest one it told, and only registered ones without one are listed`, async () => {
     await usingFixture(createFixture, async ({ definitions }) => {
       for (const processId of ["B", "A", "A", "A"]) await definitions.allocateNext(metadata(processId), null, []);
       const lacking = async (engine = "run-1") => (await definitions.listWithoutDeployment(engine)).map(({ processId, version }) => `${processId}/${version}`);
@@ -215,13 +215,39 @@ export function registerDefinitionsRepositoryContract(
       await definitions.recordEngineRegistration({ processId: "A", version: 3 }, { state: "refused", code: "x" });
       assert.deepEqual(await lacking(), ["A/2", "A/1", "B/1"]);
       assert.equal(await definitions.versionOfDeployment("run-1", 0), null);
-      for (const deploymentId of [0, 9]) await definitions.recordDeployment("run-1", { processId: "A", version: 1 }, deploymentId);
+      const versionOf = async (engine: string, number: number) => {
+        const version = await definitions.versionOfDeployment(engine, number);
+        return version === null ? null : `${version.processId}/${version.version}`;
+      };
+      for (const deploymentId of [9, 0]) await definitions.recordDeployment("run-1", { processId: "A", version: 1 }, deploymentId);
+      assert.deepEqual([await versionOf("run-1", 0), await versionOf("run-1", 9)], ["A/1", null]);
       await definitions.recordDeployment("run-1", { processId: "B", version: 1 }, 0);
-      assert.deepEqual([await definitions.versionOfDeployment("run-1", 0), await definitions.versionOfDeployment("run-1", 9)], [{ processId: "A", version: 1 }, null], "the first one stays");
+      assert.deepEqual([await versionOf("run-1", 0), await lacking()], ["B/1", ["A/2", "A/1"]], "given out again");
+      await definitions.forgetDeployment("run-1", { processId: "B", version: 1 });
+      assert.deepEqual(await lacking(), ["A/2", "A/1", "B/1"]);
+      await definitions.recordDeployment("run-1", { processId: "A", version: 1 }, 0);
       assert.deepEqual(await lacking(), ["A/2", "B/1"]);
-      assert.deepEqual([await lacking("run-2"), await definitions.versionOfDeployment("run-2", 0)], [["A/2", "A/1", "B/1"], null], "another engine counts anew");
+      assert.deepEqual([await lacking("run-2"), await versionOf("run-2", 0)], [["A/2", "A/1", "B/1"], null], "another engine counts anew");
       await definitions.recordDeployment("run-2", { processId: "B", version: 1 }, 0);
-      assert.deepEqual([await definitions.versionOfDeployment("run-1", 0), await definitions.versionOfDeployment("run-2", 0)], [{ processId: "A", version: 1 }, { processId: "B", version: 1 }]);
+      assert.deepEqual([await versionOf("run-1", 0), await versionOf("run-2", 0)], ["A/1", "B/1"]);
+    });
+  });
+
+  test(`${label}: a stored version that the engine did not register is found by its file, one it may still answer for first`, async () => {
+    await usingFixture(createFixture, async ({ definitions }) => {
+      const stored = metadata("A");
+      const found = async () => {
+        const version = await definitions.unregisteredVersion("A", stored.source.sha256);
+        return version === null ? null : [version.processId, version.version, version.registration];
+      };
+      assert.equal(await found(), null);
+      for (const _ of [1, 2, 3]) await definitions.allocateNext(stored, null, []);
+      await definitions.recordEngineRegistration({ processId: "A", version: 1 }, { state: "registered" });
+      await definitions.recordEngineRegistration({ processId: "A", version: 3 }, { state: "refused", code: "x" });
+      assert.deepEqual(await found(), ["A", 2, "pending"]);
+      await definitions.recordEngineRegistration({ processId: "A", version: 2 }, { state: "registered" });
+      assert.deepEqual(await found(), ["A", 3, "refused"]);
+      assert.deepEqual([await definitions.unregisteredVersion("B", stored.source.sha256), await definitions.unregisteredVersion("A", "0".repeat(64))], [null, null]);
     });
   });
 
