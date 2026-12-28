@@ -217,7 +217,9 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
     if (deploymentId === 0) return { ordinal: null, refusal: "host-definition-not-deployed", value: null };
     const stimulus = { ...stimulusOf(step), at: step["at"] } as JsonValue;
     const workflowId = processInstanceWorkflowId(population, step["instanceId"] as string);
-    const kind = stimulusOf(step)["kind"] as "start" | "command" | "deliver" | "timerFire" | "effectResult";
+    const input = stimulusOf(step)["kind"] as "start" | "command" | "deliver" | "timerFire" | "effectResult" | "cancelInstance";
+    // A cancellation of the instance travels as a command (`kernel-port.ts`, `route`).
+    const kind = input === "cancelInstance" ? "command" : input;
     const answer = kind === "start"
       ? await started({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
         population: { population, deploymentId }, start: stimulus })

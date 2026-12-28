@@ -20,7 +20,7 @@ The five models in this directory are project-authored MIT source; the other sch
 
 ## Schedules and expectations
 
-The expectations were written on 2026-12-28 from CIB's pinned source, before any of these schedules ran. They are predictions, not evidence, and no runner reads them. The retained CIB evidence is the answer, and a difference from this table is a finding to explain.
+The expectations were written on 2026-12-28 from CIB's pinned source, before any of these schedules ran. They are predictions, not evidence, and no runner reads them. CIB Seven's answers (Verify run 52201207240) match every row; the evidence is the answer, and a difference from this table would be a finding to explain.
 
 | Schedule | Question | Expected of CIB |
 |---|---|---|
@@ -37,6 +37,6 @@ The expectations were written on 2026-12-28 from CIB's pinned source, before any
 
 A listener that raises during the deletion is not covered: the profile admits no execution listener.
 
-## Standing until CIB has answered
+## Where the kernel differs
 
-Both kernels run the command ([CIB-EXT-0077](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0077--an-operator-ends-one-running-root-process-instance)). A schedule without retained evidence is compared between the kernels only, so it claims no agreement with CIB. Three differences are expected once the evidence is retained, and a relation owns each: a called instance as the target is refused as `unsupported cancel-instance-called` (CIB-EXT-0077, the five `called-target` schedules), the output mappings of removed Activities write nothing (CIB-LIM-0057, `open-output-mappings`), and the profile refuses the sender of `signal-scheduled-before` at deployment (`throw.signal.asynchronous`, CIB-EXT-0073).
+Both kernels run the command ([CIB-EXT-0077](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0077--an-operator-ends-one-running-root-process-instance)) and agree with CIB on `open-transaction`, `compensation-under-way` and `signal-thrown-before`. A relation owns each of the seven other answers: a called instance as the target is refused as `unsupported cancel-instance-called` (CIB-EXT-0077, the five `called-target` schedules), the output mappings of removed Activities write nothing (CIB-LIM-0057, `open-output-mappings`), and the profile refuses the sender of `signal-scheduled-before` at deployment (`throw.signal.asynchronous`, CIB-EXT-0073).
