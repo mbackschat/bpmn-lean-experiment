@@ -421,7 +421,7 @@ type PublicInstanceSearch = DeepReadonly<{
   startedByEngine: number;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
-  /** Instances that were taken up, of all rounds until now. */
+  /** Instances that were taken up whole, of all rounds until now. */
   takenUp: number;
   /** What else stands at the engine's address and is no instance of it, of the last two days that were searched. */
   foreign: number;
@@ -442,14 +442,16 @@ Instances that the engine began by itself have no record here either, whether or
 
 An instance is taken up when the engine says that its start went through, Product 2 has its version with the same file, profile and overlay, and a second look at the engine still finds [the known one](#the-engine-of-this-environment). From then on it is an instance like any other: it stands in the lists, its tasks and incidents are shown, and its history is read from the engine, with a [marked gap](#incomplete-histories) where Temporal has removed steps.
 
-- **It stays recognizable.** The page of the instance says that Product 2 found it in the engine and has no record of who started it, when, and with which start data. `takenUp` of the [instance search](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#public-contract) names it. The mark is never removed.
+- **It stays recognizable.** The page of the instance says that Product 2 found it in the engine and does not know who started it and when. `takenUp` of the [instance search](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#public-contract) names it. The mark is never removed.
 - **Its start is confirmed without its command.** The engine retained the digest of a direct start and not its values. A [repeat](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) is compared by that digest and brings the values.
 - **One that has ended is recorded as closed** in the lists of tasks and incidents at once, so that neither list waits for an answer about it.
-- **The start's record is written last.** It alone tells the search that the instance is recorded, so after a crash the next round does everything again, and nothing is stored twice.
+- **The start's record is written last.** It alone tells the search that the instance is recorded, so after a crash the next round does everything again, and nothing is stored twice. Until then the instance counts as one still to be taken up. If Temporal has removed it by the next round, it is recorded as ended, without the digest of its start.
 - **The start of a caller goes first.** While a start for the same address is open here, the instance is left alone until its outcome is known.
-- An instance that cannot be recorded is reported in the log and tried again in the next round, and holds back no other.
+- An instance that cannot be recorded is reported in the log and tried again in the next round. The others go on, but after each step with a failure the search pauses, up to five minutes in shared mode and one in local mode.
 
-**While instances are taken up, the shared lists of tasks and incidents can be unavailable.** Each never leaves out an instance that is registered, so it is built again after every portion of new ones. After a restore with thousands of lost instances this can last minutes. The task list then answers with 503 `workSnapshotUnavailable` and says how many instances are still to be taken up; the section on the Incidents page tells the same beside the incidents. Local mode reads its lists on demand and has no such time.
+**While instances are taken up, the shared lists of tasks and incidents can be unavailable.** Each never leaves out an instance that is registered, so it is built again after every portion of new ones. The task list then answers with 503 `workSnapshotUnavailable` and says how many of the instances found were not asked for or not recorded yet; the section on the Incidents page tells the same beside the incidents. Where more instances run than a list can hold, it stays unavailable until fewer do, and says so itself. Local mode reads its lists on demand and has no such time.
+
+**The step statistics of a version come back later than the lists.** They count no instance whose history was not read, and the histories are read one after another once the instances are recorded. Until each is, and at once where more than 1,000 instances of the version (100 in local mode) are not counted yet, the statistics of that version are unavailable.
 
 #### How the search goes on
 

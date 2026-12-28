@@ -192,11 +192,11 @@ test("answers a list above its ceiling with a code and words of its own", async 
 });
 
 test("an unavailable list says how many instances are still taken up, where that is what it waits for", async () => {
-  const message = "The task list cannot be shown at the moment. The platform is taking up ";
+  const message = "The task list cannot be shown at the moment. The platform found ";
   const failure = new Error("private store failure");
   for (const [left, told, reported] of [
-    [async () => 40, `${message}40 instances that it found in the engine, as after its database was restored from a backup, and the list is back when it has them all.`, []],
-    [async () => 1, `${message}one instance that it found in the engine, as after its database was restored from a backup, and the list is back when it has it.`, []],
+    [async () => 40, `${message}40 instances in the engine that it has not taken up yet, as after its database was restored from a backup. The list is built again once it has looked at them.`, []],
+    [async () => 1, `${message}one instance in the engine that it has not taken up yet, as after its database was restored from a backup. The list is built again once it has looked at it.`, []],
     [async () => 0, "The current Work snapshot is unavailable.", []],
     [async () => { throw failure; }, "The current Work snapshot is unavailable.", [failure]],
   ] as const) {

@@ -254,8 +254,8 @@ function ProcessInstanceExecutionDetail({
 export function TakenUpNote() {
   return (
     <p data-ui="taken-up">
-      The platform found this instance in the engine and took it up, probably after its own database was restored from a backup. It has no record of who
-      started the instance, when, and with which start data. Where steps are missing, the History tab names them.
+      The platform found this instance in the engine and took it up, probably after its own database was restored from a backup. Who started
+      it and when is not known here. Where steps are missing, the History tab names them.
     </p>
   );
 }
