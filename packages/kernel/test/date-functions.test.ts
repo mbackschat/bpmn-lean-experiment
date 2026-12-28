@@ -204,7 +204,7 @@ const comparisons = ["eq", "ne", "lt", "le", "gt", "ge"];
 
 test("a Date read as text or asked for a property wherever the formula runs is refused at deployment", () => {
   for (const moment of [[clock("now")], inAWeek]) {
-    const uses: Readonly<Record<string, Json[]>> = {
+    const uses: Record<string, Json[]> = {
       composite: then(moment, (last) => [{ text: { value: "Created " } }, composite(last + 1, last)]),
       "composite in a comparison": then(moment, (last) => [{ text: { value: " " } }, composite(last + 1, last), read("x"), binary("eq", last + 2, last + 3)]),
       property: then(moment, (last) => [dot(last, "time")]), "unknown property": then(moment, (last) => [dot(last, "before")]),
