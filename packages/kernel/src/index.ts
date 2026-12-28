@@ -41,7 +41,7 @@ export {
   type TimerFiring,
 } from "./il/codec/stimulus.js";
 export {
-  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, publishedNames, publishedReferences, standingPlaces, startLanding,
+  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, publishedNames, publishedReferences, standingPlaces, standingTogether, startLanding,
   type AdmissionRefusal,
   type AdmissionReport,
 } from "./admission-registry.js";

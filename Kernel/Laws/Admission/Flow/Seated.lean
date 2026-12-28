@@ -84,24 +84,33 @@ theorem beyondAlong_seated {program : Program} {chain tag : List ElementId} {ele
     | trigger _ inThrowers => exact inThrowers
     | signalled caught => exact let ⟨_, _, _, ⟨_, catching⟩⟩ := caught; programCatching_seated catching
 
+theorem levelBegins_seated {program : Program} {element child : Element} (begins : Laws.Flow.LevelBegins program element child) :
+    child ∈ program.elements := by
+  cases begins with
+  | child _ entered => exact mem_children entered.1
+  | called level inside =>
+    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
+    exact Laws.IL.mem_processChildren inside
+
+theorem levelFires_seated {program : Program} {element start : Element} (fires : Laws.Flow.LevelFires program element start) :
+    start ∈ program.elements := by
+  obtain ⟨_, _, opens, ⟨inside, _⟩⟩ := fires
+  rcases opens with ⟨_, _, _, rfl⟩ | ⟨_, _, _, ⟨_, _, _, ⟨_, rfl⟩⟩⟩
+  · exact mem_children inside
+  · exact Laws.IL.mem_processChildren inside
+
+theorem levelEntry_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
+    (entered : Laws.Flow.LevelEntry program element visit) : Seated program visit := by
+  obtain ⟨_, begins, rfl⟩ := entered
+  exact begins.elim levelBegins_seated levelFires_seated
+
 theorem entering_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
     (member : element ∈ program.elements) (entered : Laws.Flow.Entering program element visit) : Seated program visit := by
   cases entered with
   | condition has inside => exact ⟨element, member, _, has, inside⟩
   | arm _ _ targets => exact targets_seated targets
-  | child _ entered => exact mem_children entered.1
-  | start _ child => exact mem_children child
+  | level _ entered => exact levelEntry_seated entered
   | empty => exact member
-
-theorem calledEntry_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
-    (entered : Laws.Flow.CalledEntry program element visit) : Seated program visit := by
-  cases entered with
-  | start level child =>
-    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
-    exact Laws.IL.mem_processChildren child
-  | conditional level start =>
-    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
-    exact Laws.IL.mem_processChildren start
 
 /-- Every visit the law's walk reaches from seated starts is seated, in whatever called instance. -/
 theorem walked_seated {program : Program} {unit : Laws.Flow.WorkUnit}
@@ -117,7 +126,7 @@ theorem walked_seated {program : Program} {unit : Laws.Flow.WorkUnit}
   | enters _ step earlier =>
     rcases step with ⟨entered, _⟩ | ⟨called, _⟩ | ⟨_, onward | beyond⟩
     · exact entering_seated earlier entered
-    · exact calledEntry_seated called
+    · exact levelEntry_seated called.2
     · exact onwardAlong_seated onward
     · exact beyondAlong_seated earlier beyond
   | fires _ _ targets => exact targets_seated targets

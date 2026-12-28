@@ -613,22 +613,6 @@ def BeyondAlong (program : Program) (chain : List ElementId) (element : Element)
     (tag : List ElementId) : Prop :=
   (Raises element ∧ CatcherAlong program chain element visit tag) ∨ (tag = [] ∧ Besides program element visit)
 
-/-- The visits beginning `element` makes: a Conditional boundary, an Event-Based Gateway's Conditional arm and a
-Conditional Event Sub-Process start may fire on entry, a Scope begins its entered children, and a loop that may run no
-instance completes. -/
-inductive Entering (program : Program) (element : Element) : Visit → Prop where
-  | condition {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
-      boundary ∈ envelope.boundaries → Conditional boundary.subscription → Entering program element (.fires boundary)
-  | arm {flow : FlowId} {arm : Element} {header : Header} {payload : EventPayload} {subscription : Subscription} :
-      WaitsGateway element → flow ∈ element.outgoing → Targets program flow arm → arm.event? = some (header, payload) →
-      payload.catch? = some subscription → Conditional subscription → Entering program element (.completes arm)
-  | child {header : Header} {payload : ScopePayload} {child : Element} : element.scope? = some (header, payload) →
-      EnteredChildren program header.id child → Entering program element (.enters child)
-  | start {header : Header} {payload : ScopePayload} {start : Element} {subscription : Subscription} :
-      element.scope? = some (header, payload) → start ∈ program.children (some header.id) →
-      EventSubProcessStart start subscription → Conditional subscription → Entering program element (.enters start)
-  | empty : MayRunNone element → Entering program element (.completes element)
-
 /-- A called process's level the entry of the Call `element` opens: the children of a process its selector binds at its
 caller's deployment. -/
 def CalledLevel (program : Program) (element : Element) (level : List Element) : Prop :=
@@ -636,15 +620,48 @@ def CalledLevel (program : Program) (element : Element) (level : List Element) :
     ∃ process ∈ program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
       work, level = program.processChildren process
 
-/-- The visits a Call's entry makes in the called instance it starts (BPMN 2.0.2 §10.3.6,
-`Kernel.Feature.Work.Call.invoke`): its none start begins, and a Conditional Event Sub-Process start it arms may fire. -/
-inductive CalledEntry (program : Program) (element : Element) : Visit → Prop where
-  | start {level : List Element} {child : Element} {header : Header} {payload : StartPayload} :
+/-- The level the entry of `element` opens: a Scope's children, or a called process's for a Call. -/
+def OpensLevel (program : Program) (element : Element) (level : List Element) : Prop :=
+  (∃ header payload, element.scope? = some (header, payload) ∧ level = program.children (some header.id)) ∨
+    ∃ header payload work process, element.activity? = some (header, payload) ∧ payload.work.call? = some work ∧
+      process ∈ program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
+        work ∧ level = program.processChildren process
+
+/-- What begins with the level the entry of `element` opens: a Scope's entered children, a Call's called none starts. -/
+inductive LevelBegins (program : Program) (element : Element) : Element → Prop where
+  | child {header : Header} {payload : ScopePayload} {child : Element} : element.scope? = some (header, payload) →
+      EnteredChildren program header.id child → LevelBegins program element child
+  | called {level : List Element} {child : Element} {header : Header} {payload : StartPayload} :
       CalledLevel program element level → child ∈ level → child.start? = some (header, payload) →
-      payload.subscription = none → CalledEntry program element (.enters child)
-  | conditional {level : List Element} {start : Element} {subscription : Subscription} : CalledLevel program element level →
-      start ∈ level → EventSubProcessStart start subscription → Conditional subscription →
-      CalledEntry program element (.enters start)
+      payload.subscription = none → LevelBegins program element child
+
+/-- An Event Sub-Process of the level the entry of `element` opens whose Conditional start may hold already, so that the
+entry fires it. -/
+def LevelFires (program : Program) (element start : Element) : Prop :=
+  ∃ level subscription, OpensLevel program element level ∧ start ∈ level ∧ EventSubProcessStart start subscription ∧
+    Conditional subscription
+
+/-- What the entry of `element` begins in the level it opens (BPMN 2.0.2 §10.3.6, §13.3.4; `Kernel.Step.afterEntry`): what
+begins with the level, and the Event Sub-Processes that fire as it opens. Every law that walks from an entry reads this one,
+but `enteredFrom`, which says why, and `enteredChild`, the path of one child alone. -/
+def LevelEntry (program : Program) (element : Element) (visit : Visit) : Prop :=
+  ∃ child, (LevelBegins program element child ∨ LevelFires program element child) ∧ visit = .enters child
+
+/-- The visits beginning `element` makes in its own process: a Conditional boundary and an Event-Based Gateway's
+Conditional arm may fire on entry, a Scope begins what its entry begins (`LevelEntry`), and a loop that may run no
+instance completes. -/
+inductive Entering (program : Program) (element : Element) : Visit → Prop where
+  | condition {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
+      boundary ∈ envelope.boundaries → Conditional boundary.subscription → Entering program element (.fires boundary)
+  | arm {flow : FlowId} {arm : Element} {header : Header} {payload : EventPayload} {subscription : Subscription} :
+      WaitsGateway element → flow ∈ element.outgoing → Targets program flow arm → arm.event? = some (header, payload) →
+      payload.catch? = some subscription → Conditional subscription → Entering program element (.completes arm)
+  | level {visit : Visit} : element.scope?.isSome = true → LevelEntry program element visit → Entering program element visit
+  | empty : MayRunNone element → Entering program element (.completes element)
+
+/-- The visits a Call's entry makes in the called instance it starts (`LevelEntry`). -/
+def CalledEntry (program : Program) (element : Element) (visit : Visit) : Prop :=
+  element.scope? = none ∧ LevelEntry program element visit
 
 /-- The resumptions of the Signal subscriptions beginning `element` opens and leaves waiting: its catch and boundaries
 when it `stops` there, an Event-Based Gateway's Signal arms, the Signal Event Sub-Process starts of a Scope's interior
@@ -678,13 +695,6 @@ def VisitWithdraws (program : Program) (walk : Walk) (chain : List ElementId) : 
   | .released _, _ => False
   | .completes element, region => UnhandledAlong program chain element region ∨ EarlyEnd program element region
   | .enters element, region => Removal element region ∨ (¬ Stops walk element ∧ UnhandledAlong program chain element region)
-
-/-- The level the entry of `element` opens: a Scope's children, or a called process's for a Call. -/
-def OpensLevel (program : Program) (element : Element) (level : List Element) : Prop :=
-  (∃ header payload, element.scope? = some (header, payload) ∧ level = program.children (some header.id)) ∨
-    ∃ header payload work process, element.activity? = some (header, payload) ∧ payload.work.call? = some work ∧
-      process ∈ program.calledProcessFor program.options.calledElementResolution (program.caller element.header)
-        work ∧ level = program.processChildren process
 
 /-- A start Event of the root process, whose start arms the root's Event Sub-Process starts. -/
 def RootStart (program : Program) (element : Element) : Prop :=

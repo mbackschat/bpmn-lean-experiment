@@ -378,7 +378,7 @@ export const allowlist: readonly AllowlistEntry[] = [
 
 export type Classified = Readonly<{ action: Action; allowlisted: readonly string[] }>;
 
-/** What a verdict the lane fails on shows, the breach of a place (`misplacedIn`) beside the race or the own order's result. */
+/** What a verdict the lane fails on shows, the breach of a rule of where work stands (`firstMisplaced`) beside the race or the own order's result. */
 export function failureOf({ apart, misplaced, racing, tier }: ModelVerdict): string {
   const differs = apart !== null ? `the own order commits what no other does on ${apart}` : tier === RaceTier.None ? null : `${tier} race on ${racing ?? ""}`;
   return [misplaced === null ? null : `misplaced on ${misplaced}`, differs].filter((told) => told !== null).join("; ");

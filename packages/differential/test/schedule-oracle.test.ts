@@ -39,6 +39,7 @@ import { seededPick } from "./schedule-agreement.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { exitPlaces, exitShapes } from "./schedule-oracle-exits.ts";
+import { instancePlaces, instanceShapes } from "./schedule-oracle-instances.ts";
 import { outlivingPlaces, outlivingShapes } from "./schedule-oracle-outliving.ts";
 import { coverageOf, emptyFamilies, hunt, type Family } from "./schedule-oracle-families.ts";
 import { mergeKinds, meets, mergeShapes, type MergeShape } from "./schedule-oracle-merges.ts";
@@ -643,6 +644,25 @@ const outlivingCount = 40;
 test(`schedule oracle: ${String(outlivingCount)} shapes of seed ${String(outlivingSeed)} whose handler outlives its Sub-Process hold no admitted race`, (t) => {
   const all = holdNoAdmittedRace(t, outlivingShapes(outlivingSeed, outlivingCount), outlivingCount / 2, checkedCodes, fastOccurrenceBounds);
   holdEachPlace(all, "outliving", outlivingPlaces);
+});
+
+/**
+ * The fast lane's shapes in which the instances of one loop begin different work, by an Event Sub-Process whose condition reads the item:
+ * a fixed seed, so a failure replays (2026-12-28). The check of the instances against each other refuses with a code of its own, so the
+ * refused model that races is looked for among those. Admission let such a model through while that check left out what an entry fires.
+ */
+const instanceSeed = 4;
+const instanceCount = 60;
+
+test(`schedule oracle: ${String(instanceCount)} shapes of seed ${String(instanceSeed)} whose instances differ hold no admitted race`, (t) => {
+  const drawn = instanceShapes(instanceSeed, instanceCount);
+  const all = holdNoAdmittedRace(t, drawn, instanceCount / 2, checkedCodes, fastOccurrenceBounds);
+  for (const place of instancePlaces) {
+    const from = (shape: Shape): boolean => shape.tag.startsWith(`instances ${place}: parallel`);
+    assert.ok(counted(all, true, (one) => from(one.shape) && one.verdict.chosen.size > 0) >= 1, `no admitted parallel loop with a choice, ${place}`);
+    assert.ok(drawn.some((shape) => from(shape) && admissionOf(programOf(shape.json)).code === "multiInstance.concurrentInstances" &&
+      [RaceTier.Data, RaceTier.Journal].some((tier) => tier === checkModel(shape.json, fastOccurrenceBounds, shape.scripted).tier)), `no refused loop races, ${place}`);
+  }
 });
 
 /** The draws only the hosted hunt makes (`Drawing.seldom`), a few of each generator that has them. */

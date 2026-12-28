@@ -151,11 +151,20 @@ their two paths stop. -/
 def joinBetween (reading : Reading) (program : Program) (left right : Visit) : Option ElementId :=
   crossJoin program (placeOf reading program left) (placeOf reading program right)
 
+/-- Whether every throw of `path` that compensates lies in `holder`, by what the path exposes and uses, as `interferes` reads
+it. Completing the holder hands its records up (BPMN 2.0.2 §13.5.5), so a throw behind it, where the path goes on, finds
+those of every occurrence. -/
+def compensatesWithin (reading : Reading) (program : Program) (holder : ElementId) (path : Closure) : Bool :=
+  (path.exposed ++ path.uses.map (·.id)).all fun id => (program.element? id).all fun thrower =>
+    !reading.compensates thrower || encompasses program holder id
+
 /-- Whether one occurrence of a path meets another in occurrences of `holder` of their own: it may remove the holder, or
-act on a standing thing as the other does (`contends`), but for the records in the holder, each occurrence's own. -/
+act on a standing thing as the other does (`contends`), but for the records in the holder, each occurrence's own while
+every throw of the path lies in the holder (`compensatesWithin`). -/
 def meetsSibling (reading : Reading) (program : Program) (holder : ElementId) (path : Closure) : Bool :=
   path.withdraws.any (fun withdrawal => mayRemove reading program withdrawal holder) ||
-    path.uses.any fun use => !(use.tag == .compensates && encompasses program holder use.id) && contends program use path
+    path.uses.any fun use => !(use.tag == .compensates && compensatesWithin reading program holder path &&
+      encompasses program holder use.id) && contends program use path
 
 /-- A path against a second occurrence of itself that the elements `held` tell apart: one occurrence's path may not
 write a name, nor remove an element holding the other occurrence, nor meet it at a standing thing where a holder is
@@ -303,20 +312,16 @@ def escalationFanOut (reading : Reading) (program : Program) (element : Element)
       beside.findSome? fun visit => conflict reading program own (pathOf reading program visit (some element))
 
 /-- What the arming on entering `element` evaluates, and what that entry begins beside it. The arming's Conditional
-resumptions: the element's Conditional boundaries and the Conditional Event Sub-Process starts of the level its entry
-opens, a Scope's children or a Call's called processes' (`Kernel.Feature.Subscriptions.evaluateBegun`, which evaluates both as
-one), or for a start Event of the root process the root's own starts (`Kernel.Step.startEntry`). What the entry
-begins: a Scope's entered children, a Call's called none starts, the start Event itself. -/
+resumptions: the element's Conditional boundaries, which lie outside the level its entry opens, and what that level fires
+(`levelEntry`; `Kernel.Feature.Subscriptions.evaluateBegun` evaluates both as one). What the entry begins: what it begins in
+the level. A start Event of the root process opens no level: it stands for the instance's start, whose level holds it, so
+its arming evaluates that level's Conditional starts (`Kernel.Step.startEntry`) beside the start Event itself. -/
 def armedOn (program : Program) (element : Element) : List Visit × List Element :=
-  let boundaries := (((element.envelope?.map (·.boundaries)).getD []).filter (conditional ·.subscription)).map Visit.fires
-  let starts (level : List Element) : List Visit := (startingSubProcesses level conditional).map Visit.enters
-  match element.scope? with
-  | some (header, _) => (boundaries ++ starts (program.children (some header.id)), program.enteredChildren header.id)
-  | none =>
-    if element.start?.isSome && element.header.parent.isNone && !program.inCalledProcess element.header.id then
-      (starts (program.siblings element.header), [element])
-    else
-      (boundaries ++ starts (calledLevel program element), calledStarts program element)
+  if element.start?.isSome && element.header.parent.isNone && !program.inCalledProcess element.header.id then
+    ((startingSubProcesses (program.siblings element.header) conditional).map Visit.enters, [element])
+  else
+    let boundaries := (((element.envelope?.map (·.boundaries)).getD []).filter (conditional ·.subscription)).map Visit.fires
+    (boundaries ++ (levelEntry program element).fired.map Visit.enters, (levelEntry program element).begun)
 
 /-- What an input's begin of the start Event `start` enters: the start and the Conditional resumptions its entry arms
 (`armedOn`), at a start of the root process the root level's Conditional Event Sub-Process starts, which the instance's
@@ -335,8 +340,9 @@ order; issue #81; P1 census, G2). A boundary lies outside the element, so its fi
 run, its completion and what follows it in its Scope included, which ends only after both; a start in the level the entry
 opens against what begins there. A firing whose first visit removes every element the entry begins
 (`firstWithdrawals`), an interrupting boundary of the Scope or an interrupting Event Sub-Process start in it, is not held
-against the entry: that removal is a queued signal, which runs before any token the entry emits, as is an interrupting
-boundary of an element whose entry begins nothing. Of two firings that are one contest (`contested`) one path alone goes on. Two firings anchored in distinct regions of a block stop
+against that entry (`clears`): the removal is a queued signal, which runs before any token the entry emits, as is an
+interrupting boundary of an element whose entry begins nothing. That speaks of the one entry that armed it. The same
+children of a parallel loop's other instances stand on, which `instanceClosure` holds against the firing. Of two firings that are one contest (`contested`) one path alone goes on. Two firings anchored in distinct regions of a block stop
 at the join closing it (`joinBetween`, #163).
 
 A root start whose `asyncBefore` stands its job (`Program.standingStart?`, R-37) arms its level's Conditional starts when
@@ -372,9 +378,10 @@ structure InstanceClosure where
   /-- An instance may complete in that closure, or in the one where a broadcast resumes the instances together. -/
   completes : Bool
 
-/-- A Sub-Process instance runs from its `enteredChildren` through every join, as every unit's walk does; a task
-instance is its work, a Call's with what its entry begins in its called instance (`calledEntry`), which completes at
-once unless it awaits a stimulus. `completes` over-approximates: a token reaching an element that neither waits nor continues, ignoring that a sibling branch of a
+/-- An instance runs from what its entry begins in the level it opens (`levelEntry`), the Event Sub-Processes that fire as it
+is entered among it, through every join, as every unit's walk does; the body's boundaries are no instance's. A task
+instance is its work, a Call's beside its called instance, and completes at once unless it awaits a stimulus. `completes`
+over-approximates: a token reaching an element that neither waits nor continues, ignoring that a sibling branch of a
 Parallel split may wait, which flows a condition selects and whether a nested Call waits. -/
 def instanceClosure (reading : Reading) (program : Program) (element : Element) : InstanceClosure :=
   let id := element.header.id
@@ -382,8 +389,8 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
   let conflicts (closure : Closure) : Bool :=
     !closure.checked || closure.footprint.races closure.footprint || meetsSibling reading program id closure
   match element.scope? with
-  | some (header, _) =>
-    let closure := heldWalk reading program unit ((program.enteredChildren header.id).map Visit.enters)
+  | some _ =>
+    let closure := heldWalk reading program unit (enteredVisits program element)
     -- A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     -- order (`Step.settle`), so an instance completing there meets the completion condition in an order no input states.
     let woken := (broadcasts program closure.wakes).map fun (signal, batch) =>
@@ -395,9 +402,9 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
     if awaitsStimulus element then { races := false, completes := false }
     else
       -- The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included; a
-      -- Call instance's entry begins its called instance beside it (`calledEntry`).
+      -- Call instance's entry begins its called instance beside it.
       let run := contribution reading program element
-      let beside := heldWalk reading program unit (calledEntry program element ++ beyond reading program element true)
+      let beside := heldWalk reading program unit (enteredVisits program element ++ beyond reading program element true)
       { races := !beside.checked || run.footprint.races run.footprint ||
           meetsSibling reading program id { beside with withdraws := run.withdraws ++ beside.withdraws }
         completes := true }
@@ -583,7 +590,8 @@ input states (issue #81, review change 2). A writer is an element whose run writ
 what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`), one whose
 first visit removes it (`preempts`) against what it queues by signal alone; a loop's own boundary its write may fire
 without interrupting it is refused, since the loop's finish disarms it (`disarmedByFinish`); an Event Sub-Process writes its start's
-outputs as it begins, so its entered children are held against them too. The Conditional resumptions `element` holds
+outputs as it begins, so what its entry begins (`levelEntry`) is held against them too, but for the Conditional starts it
+fires, which are held against every resumption a write may cause with the element that holds them. The Conditional resumptions `element` holds
 are held against every other one, whatever their reads: one write signal may write several names, a variable command's
 or a completion's outputs, and fire every Conditional reading any of them in one batch (#211); unless they are one
 contest (`contested`), of which one path alone goes on, two anchored in distinct regions of a block stopping at
@@ -604,7 +612,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
       fun visit => (visit, pathBeside reading program visit (some element))
   let written := (contribution reading program element).footprint.writes
   let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
-      (begunInside program element).map Visit.enters
+      (levelEntry program element).begun.map Visit.enters
     else []
   let own := if written.names.isEmpty && !written.all then none
     else
@@ -669,7 +677,8 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
 as a split's branches (`branchesAgainst`): without a start Event every child that begins implicitly begins, one `begin`
 signal each (`Kernel.Feature.Scopes.implicitStart`), and BPMN 2.0.2 §13.3.4 gives them no order, while each child's
 tokens join the closure's queue in an order no input states (issue #81; P1 census, G1). Children that are the regions of a
-block stop at the Parallel join closing it (`entryBlock`, #163). -/
+block stop at the Parallel join closing it (`entryBlock`, #163). The Event Sub-Processes the entry fires beside them are
+`armingFanOut`'s. -/
 def implicitFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   (element.scope?).bind fun (header, _) =>
     let unit := holding reading program (some element) (header.id :: sharedBy reading program (some element) (some element))
@@ -677,7 +686,7 @@ def implicitFanOut (reading : Reading) (program : Program) (element : Element) :
     let rec pairs : List Closure → Option String
       | [] => none
       | own :: rest => branchesAgainst reading program unit own rest <|> pairs rest
-    pairs ((program.enteredChildren header.id).map fun child => heldWalk reading program unit [.enters child])
+    pairs ((levelEntry program element).begun.map fun child => heldWalk reading program unit [.enters child])
 
 /-- The elements telling apart two parked occurrences of the join `element` that one closure may offer again: the Scope
 it lies in, or at a called process's level a Call of it, when that holder may run twice at once, since it loops or is

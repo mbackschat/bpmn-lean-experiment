@@ -577,6 +577,20 @@ def standingPlaces (program : Program) : List (ElementId × Bool × Option (List
   program.elements.map fun element => (element.header.id, Admission.Flow.handler reading element,
     (Admission.Flow.standsIn reading program element).map (·.map (·.header.id)))
 
+/-- What the order check takes of the element `id` beside other work: that it never stands twice
+(`Admission.Flow.Occurrences.runsTwice`), that nothing else stands in its level (`Admission.Flow.Occurrences.solitary`), what
+its entry begins (`Admission.Flow.levelEntry`), and the elements that may stand beside it
+(`Admission.Flow.Occurrences.heldBeside`). The schedule oracle holds each state it reaches to these
+(`packages/differential/test/schedule-oracle-together.ts`). -/
+def standingTogether (program : Program) (id : ElementId) : Option (Bool × Bool × List ElementId × List ElementId) :=
+  let reading := reading program
+  (program.element? id).map fun element =>
+    let entry := Admission.Flow.levelEntry program element
+    (!Admission.Flow.Occurrences.runsTwice reading program (program.elements.length + 1) element,
+      Admission.Flow.Occurrences.solitary reading program element,
+      (entry.begun ++ entry.fired).map (·.header.id),
+      (program.elements.filter (Admission.Flow.Occurrences.heldBeside reading program id)).map (·.header.id))
+
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
 def loopInstances (reading : Admission.Flow.Reading) (program : Program) (element : Element) : Option String :=

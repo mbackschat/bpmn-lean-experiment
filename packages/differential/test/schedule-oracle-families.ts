@@ -7,6 +7,7 @@
 import { undoing, chainShapes } from "./schedule-oracle-chains.ts";
 import { exitShapes } from "./schedule-oracle-exits.ts";
 import { Action, admissionOf, checkedCodes, classify, failureOf } from "./schedule-oracle-gate.ts";
+import { instanceShapes } from "./schedule-oracle-instances.ts";
 import { mergeShapes } from "./schedule-oracle-merges.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
@@ -69,6 +70,7 @@ export const families: readonly Family[] = [
   { name: "rests", share: 1, perSeed: 20, draw: restShapes, bounds: occurrenceBounds },
   { name: "exits", share: 1, perSeed: 40, draw: exitShapes, bounds: occurrenceBounds },
   { name: "outliving", share: 1, perSeed: 40, draw: outlivingShapes, bounds: occurrenceBounds },
+  { name: "instances", share: 1, perSeed: 40, draw: instanceShapes, bounds: occurrenceBounds },
 ];
 
 /**

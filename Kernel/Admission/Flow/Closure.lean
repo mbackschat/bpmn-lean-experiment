@@ -409,25 +409,51 @@ def calledLevel (program : Program) (element : Element) : List Element :=
 def calledStarts (program : Program) (element : Element) : List Element :=
   (calledLevel program element).filter fun child => child.start?.any fun (_, payload) => payload.subscription.isNone
 
-/-- What a Call's entry begins in the called instance it starts, in the same closure, as a Scope's entry begins its
-interior (`entering`): the none starts of the level it opens and the Conditional Event Sub-Process starts that may fire
-as it arms them (issue #219). -/
-def calledEntry (program : Program) (element : Element) : List Visit :=
-  (calledStarts program element).map Visit.enters ++
-    (startingSubProcesses (calledLevel program element) conditional).map Visit.enters
+/-- What the entry of an element begins in the level it opens (`levelEntry`). -/
+structure LevelEntry where
+  /-- What begins with the level. -/
+  begun : List Element
+  /-- The Event Sub-Processes whose Conditional start may hold as the level opens. -/
+  fired : List Element
 
-/-- The visits beginning `element` makes in its own process: a Scope's entered children and, as before it completes,
-its flows; a loop that may run no instance completes at once; a Conditional boundary, an Event Sub-Process Conditional
-start and an Event-Based Gateway's Conditional arm may fire on entry. A Call's entry into its called instance is
-`calledEntry`. -/
+/-- What the entry of `element` begins in the level it opens, a Scope's children or the instance a Call starts: `begun`, its
+start Events or, without one, the children no flow leads to (`Kernel.Feature.Scopes.behaveSubProcess`), at a Call the
+called none starts (`Kernel.Feature.Work.Call.invoke`); and `fired`, the Event Sub-Processes whose Conditional start may hold
+already, which the entry evaluates as it opens the level (`Kernel.Step.afterEntry`, `Kernel.Step.openInstance`), before
+anything begun there runs. Nothing for any other element. The one list of what an entry begins: every check that walks from an
+entry or holds its firings against other work reads it. What only counts the tokens of a level reads that level's elements
+instead (`Level.begunOnEntry` and `Occurrences.arrivesTwice` along its flows, which join no Event Sub-Process to them;
+`Occurrences.concurrentLevel`, which counts one that does not interrupt by itself), and whether a walk goes on inside a Scope is
+`begunInside`. What hangs on the element itself, a boundary or an Event-Based Gateway's arm, lies outside the level, so an
+instance of a loop begins it no more than a token there does. -/
+def levelEntry (program : Program) (element : Element) : LevelEntry :=
+  match element.scope? with
+  | some (header, _) =>
+    { begun := program.enteredChildren header.id
+      fired := startingSubProcesses (program.children (some header.id)) conditional }
+  | none =>
+    { begun := calledStarts program element
+      fired := startingSubProcesses (calledLevel program element) conditional }
+
+/-- The visits of `levelEntry`. -/
+def enteredVisits (program : Program) (element : Element) : List Visit :=
+  ((levelEntry program element).begun ++ (levelEntry program element).fired).map Visit.enters
+
+/-- What a Call's entry begins in the called instance it starts, in the same closure (`levelEntry`, issue #219). Apart from
+`entering`, since these visits lie in that instance and carry the Call. -/
+def calledEntry (program : Program) (element : Element) : List Visit :=
+  if element.scope?.isSome then [] else enteredVisits program element
+
+/-- The visits beginning `element` makes in its own process: what a Scope's entry begins in it (`levelEntry`) and, as before
+it completes, its flows; a loop that may run no instance completes at once; a Conditional boundary and an Event-Based
+Gateway's Conditional arm may fire on entry. A Call's entry into its called instance is `calledEntry`. -/
 def entering (reading : Reading) (program : Program) (element : Element) : List Visit :=
   let conditions := ((element.envelope?.map (·.boundaries)).getD []).filter (conditional ·.subscription) |>.map Visit.fires
   let arms := if (element.gateway?.any fun (_, payload) => (routing payload).waits) then
       (flowTargets program element.outgoing).flatMap fun arm =>
         if (arm.event?.bind (·.2.catch?)).any conditional then [Visit.completes arm] else []
     else []
-  let nested := (begunInside program element).map Visit.enters ++ ((element.scope?).map fun (header, _) =>
-    (startingSubProcesses (program.children (some header.id)) conditional).map Visit.enters).getD []
+  let nested := if element.scope?.isSome then enteredVisits program element else []
   conditions ++ arms ++ nested ++ (if reading.mayRunNone element then [Visit.completes element] else [])
 
 /-- Whether a stop runs through anyway: a loop that may run no instance, or a Conditional catch whose condition may hold

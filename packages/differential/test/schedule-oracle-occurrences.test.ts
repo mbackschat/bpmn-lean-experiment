@@ -16,7 +16,8 @@ for (const { name, program, stimuli, refused } of occurrenceWitnesses) {
   test(`${refused === null ? "one result" : "two results"}: ${name}`, () => {
     // Two throws of one closure list their broadcasts in run order, which the kernel's own order may change (#216).
     const oneResult: readonly RaceTier[] = [RaceTier.None, RaceTier.ListOrder];
-    const { tier } = everyOrder(programOf(program), stimuli, orders);
+    const { tier, misplaced } = everyOrder(programOf(program), stimuli, orders);
+    assert.equal(misplaced, null);
     assert.ok(refused === null ? oneResult.includes(tier) : tier === RaceTier.Data, tier);
   });
 }

@@ -22,7 +22,8 @@
  * - `listOrder`: only the order of the broadcast intents.
  *
  * Each different state an order commits is held to the rule the order check's excuses rest on, that a run of an element stands where
- * `standingPlaces` says (`misplacedIn`): a breach is a finding of its own, also where no two orders differ.
+ * `standingPlaces` says (`misplacedIn`), and to what the check takes to stand together and to begin on an entry (`apartIn`,
+ * `begunUnnamed`): a breach is a finding of its own, also where no two orders differ.
  *
  * The kernel's own order (`ScheduleTag.Default`, the one a host runs) runs each sequence too, whole and never mixed with a
  * choice, since the relation does not list all it does (K5b's B8: a compensation run's readiness begins before the batch
@@ -50,6 +51,7 @@ import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } 
 import { decodeProgram, DeliveryTriggerTag, HaltTag, InputTag, SignalReach } from "../../kernel/test/lean-paired.ts";
 import { splitFacts } from "./schedule-agreement.ts";
 import { misplacedIn, placesOf, type Places } from "./schedule-oracle-places.ts";
+import { apartIn, begunUnnamed, claimsOf, type Claims } from "./schedule-oracle-together.ts";
 import { type Choice, type Observer, type Reach, ReachTally } from "./schedule-oracle-reach.ts";
 
 type Json = Record<string, unknown>;
@@ -167,7 +169,7 @@ export type OrderVerdict = Readonly<{
   /** The explored orders of the last input that stop at the closure's bound, and whether the kernel's own does. */
   stopped: number;
   ownStopped: boolean;
-  /** The first thing found in a committed state where the rule does not put it (`misplacedIn`), with the picks that led there, or `null`. */
+  /** The first thing found in a committed state against the rules (`firstMisplaced`), with the picks that led there, or `null`. */
   misplaced: string | null;
 }>;
 
@@ -272,20 +274,20 @@ export function waitsAfter(json: Json, stimuli: readonly Stimulus[]): readonly W
 /** What a host may bring by itself after `stimuli` (`hostInputs`), none where the kernel's own order does not commit those. */
 export function hostInputsAfter(json: Json, stimuli: readonly Stimulus[]): Stimulus[] {
   const program = programOf(json);
-  const state = ownState(program, stimuli);
+  const state = stateAfter(program, stimuli);
   return state === null ? [] : hostInputs((hostViewJson(hostView(program, state)) as unknown as { openWaits: OpenWait[] }).openWaits, vocabularyOf(json), state.logicalTimeMs);
 }
 
 /** What stands where `places` does not put it in the states the kernel's own order commits along `stimuli`: one order, so it needs no race. */
 export function misplacedAlong(program: Program, stimuli: readonly Stimulus[], places: Places): string[] {
   return stimuli.flatMap((_, index) => {
-    const state = ownState(program, stimuli.slice(0, index + 1));
+    const state = stateAfter(program, stimuli.slice(0, index + 1));
     return state === null ? [] : misplacedIn(program, places, state);
   });
 }
 
 /** The state the kernel's own order commits after `stimuli`, or `null`. */
-function ownState(program: Program, stimuli: readonly Stimulus[]): State | null {
+export function stateAfter(program: Program, stimuli: readonly Stimulus[]): State | null {
   let state: State | null = null;
   for (const [index, stimulus] of stimuli.entries()) {
     state = defaultStep(program, state, stimulus, index);
@@ -296,7 +298,7 @@ function ownState(program: Program, stimuli: readonly Stimulus[]): State | null 
 
 /** What the last closure of `stimuli` began and ended in the kernel's own order, each with its element, and the journal causes of its units; `null` where that order does not commit them. */
 export function lastClosure(json: Json, stimuli: readonly Stimulus[]): Readonly<{ started: readonly string[]; cancelled: readonly string[]; causes: readonly string[] }> | null {
-  const state = ownState(programOf(json), stimuli);
+  const state = stateAfter(programOf(json), stimuli);
   if (state === null) return null;
   const { journal } = state;
   return {
@@ -315,13 +317,13 @@ export function textAfter(json: Json, stimuli: readonly Stimulus[], name: string
   return value?.tag === "string" ? value.value : null;
 }
 
-const placesKnown = new WeakMap<Program, Places>();
+const rulesKnown = new WeakMap<Program, Readonly<{ places: Places; claims: Claims }>>();
 
-/** What stands in `state` where the rule does not put it, or `null`. */
+/** What stands in `state` where or beside what the rules do not put it, or began there against them, or `null`. */
 function firstMisplaced(program: Program, state: State): string | null {
-  const places = placesKnown.get(program) ?? placesOf(program);
-  placesKnown.set(program, places);
-  return misplacedIn(program, places, state)[0] ?? null;
+  const rules = rulesKnown.get(program) ?? { places: placesOf(program), claims: claimsOf(program) };
+  rulesKnown.set(program, rules);
+  return misplacedIn(program, rules.places, state)[0] ?? apartIn(program, rules.claims, state)[0] ?? begunUnnamed(program, rules.claims, state)[0] ?? null;
 }
 
 /** Every order of one input after `before`: from each of its results, up to `cap` runs in all, and the kernel's own order after its own. */
@@ -477,7 +479,7 @@ export function atBounds(program: Program, stimuli: readonly Stimulus[], cap: nu
   const inputs = stimuli.map(inputOf);
   const { bounds } = program.options;
   const bounded = (over: Partial<typeof bounds>): Program => ({ ...program, options: { ...program.options, bounds: { ...bounds, ...over } } });
-  const before = ownState(program, stimuli.slice(0, -1));
+  const before = stateAfter(program, stimuli.slice(0, -1));
   if (before === null) return null;
   const own = (last: Program): Outcome => runStepScheduled(last, before, ...inputs.at(-1)!, { tag: ScheduleTag.Default });
   const settled = own(program);
@@ -724,7 +726,7 @@ export type ModelVerdict = Readonly<{
   racing: string | null;
   /** The first sequence for which no order commits what the kernel's own order does, all of them explored, or `null`. */
   apart: string | null;
-  /** The first sequence that commits a state in which something stands where the rule does not put it, with that breach, or `null`. */
+  /** The first sequence that commits a state against the rules of where work stands (`firstMisplaced`), with that breach, or `null`. */
   misplaced: string | null;
   /** The sequences whose units no explored order runs in the kernel's own order, all of them explored. */
   unlisted: number;
