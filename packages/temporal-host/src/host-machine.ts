@@ -21,16 +21,12 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
+import type { HandlerRequest } from "./handler-contract.js";
 import { Scheduling, type HeldStep } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
-export interface EffectRequest {
+export interface EffectRequest extends HandlerRequest {
   readonly key: string;
-  readonly occurrence: OccurrenceId;
-  readonly protocol: string;
-  readonly operation: string;
-  readonly arguments: readonly Binding[];
-  readonly failures: number;
 }
 
 /** One Script evaluation: the Script Task's source over the effect's arguments, read-only. */

@@ -16,8 +16,13 @@ test("keeps the Temporal host's execution environments and Product 2 inside thei
 test("reports an absent host package and absent environment entries", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "temporal-package-boundary-"));
   assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/effect-handlers/package.json: required package manifest is missing",
+    "packages/effect-handlers/src/index.ts: handler package entry is missing",
+    "packages/effect-handlers/src/temporal.ts: handler package entry is missing",
     "packages/temporal-host/package.json: required package manifest is missing",
     "packages/temporal-host/src/client.ts: client entry or module is missing",
+    "packages/temporal-host/src/handler-contract.ts: handler-contract entry or module is missing",
+    "packages/temporal-host/src/handler-worker.ts: handler-worker entry or module is missing",
     "packages/temporal-host/src/host.ts: host entry or module is missing",
     "packages/temporal-host/src/worker.ts: worker entry or module is missing",
     "packages/temporal-host/src/workflows.ts: workflow entry or module is missing",
@@ -119,6 +124,80 @@ test("keeps Product 2 off the Temporal SDK and the host package", async () => {
   ]);
 });
 
+test("keeps the handler contract off Temporal, Node and the engine, and a handlers' Worker off the engine's Workflows and client", async () => {
+  const root = await createValidHostFixture();
+  await writeSource(root, "src/handler-contract.ts", 'export type { EffectResult } from "./port.js";\n');
+  await writeSource(root, "src/port.ts", [
+    'import type { Context } from "@temporalio/activity";',
+    'import { createHash } from "node:crypto";',
+    'import type { State } from "@bpmn-lean/kernel";',
+  ].join("\n"));
+  await writeSource(root, "src/handler-worker.ts", 'import { serve } from "./serve.js";\n');
+  await writeSource(root, "src/serve.ts", [
+    'import { Context } from "@temporalio/activity";',
+    'import { decode } from "@bpmn-lean/kernel";',
+    'import { Client } from "@temporalio/client";',
+    'import { sleep } from "@temporalio/workflow";',
+  ].join("\n"));
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/temporal-host/src/port.ts: handler-contract-reachable Node built-in node:crypto",
+    "packages/temporal-host/src/port.ts: handler-contract-reachable Temporal SDK @temporalio/activity",
+    "packages/temporal-host/src/port.ts: handler-contract-reachable workspace package @bpmn-lean/kernel",
+    "packages/temporal-host/src/serve.ts: handler-worker-reachable Temporal SDK @temporalio/client",
+    "packages/temporal-host/src/serve.ts: handler-worker-reachable Temporal SDK @temporalio/workflow",
+  ]);
+});
+
+test("keeps the handler package unpublished, at its two entries and with the host as its one dependency", async () => {
+  const root = await createValidHostFixture();
+  await writeManifest(path.join(root, "packages/effect-handlers/package.json"), {
+    name: "@bpmn-lean/effect-handlers",
+    exports: { ".": "./dist/index.js", "./internal": "./dist/internal.js", "./temporal": "./dist/temporal.js" },
+    dependencies: { "@bpmn-lean/kernel": "workspace:*", "@bpmn-lean/temporal-host": "^0.1.0" },
+    peerDependencies: { "@temporalio/activity": fixtureSdkVersion },
+  });
+  await writeIn(root, "packages/effect-handlers/src/index.ts", 'export { createHandlerWorker } from "@bpmn-lean/temporal-host/handler-worker";\n');
+  await writeIn(root, "packages/effect-handlers/src/temporal.ts", 'export * from "./internal.js";\n');
+  await writeIn(root, "packages/effect-handlers/src/internal.ts", "export const internal = 1;\n");
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/effect-handlers/package.json: must depend on @bpmn-lean/temporal-host as workspace:* and on nothing else",
+    "packages/effect-handlers/package.json: must export . and ./temporal and nothing else",
+    "packages/effect-handlers/package.json: package must remain private while the form of a handler's request is open",
+    "packages/effect-handlers/src/index.ts: may re-export from @bpmn-lean/temporal-host/handlers alone, not @bpmn-lean/temporal-host/handler-worker",
+    "packages/effect-handlers/src/internal.ts: the package has code of its own beside its two entries",
+    "packages/effect-handlers/src/temporal.ts: may re-export from @bpmn-lean/temporal-host/handler-worker alone, not ./internal.js",
+  ]);
+});
+
+test("keeps handler code to the handler package: nothing else of the engine and no file outside its own package", async () => {
+  const root = await createValidHostFixture();
+  await writeManifest(path.join(root, "examples/effect-worker/package.json"), {
+    name: "@example/effect-worker",
+    dependencies: { "@bpmn-lean/effect-handlers": "workspace:*", "@bpmn-lean/temporal-host": "workspace:*" },
+    devDependencies: { "@bpmn-lean/kernel": "workspace:*" },
+  });
+  await writeIn(root, "examples/effect-worker/src/main.ts", [
+    'import type { EffectHandler } from "@bpmn-lean/effect-handlers";',
+    'import { createHandlerWorker } from "@bpmn-lean/effect-handlers/temporal";',
+    'import { handlers } from "./handlers/all.ts";',
+    'const { Context } = await import("@bpmn-lean/temporal-host/worker");',
+  ].join("\n"));
+  await writeIn(root, "examples/effect-worker/src/handlers/all.ts", [
+    'import { shared } from "../shared.ts";',
+    'import { canonicalJson } from "../../../../packages/temporal-host/src/canonical-json.ts";',
+    'import { Context } from "@temporalio/activity";',
+  ].join("\n"));
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "examples/effect-worker/package.json: handler code may depend on @bpmn-lean/effect-handlers alone, not @bpmn-lean/kernel",
+    "examples/effect-worker/package.json: handler code may depend on @bpmn-lean/effect-handlers alone, not @bpmn-lean/temporal-host",
+    "examples/effect-worker/src/handlers/all.ts: handler code reaches outside its package: ../../../../packages/temporal-host/src/canonical-json.ts",
+    "examples/effect-worker/src/main.ts: handler code may import @bpmn-lean/effect-handlers alone, not @bpmn-lean/temporal-host/worker",
+  ]);
+});
+
 async function createValidHostFixture(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "temporal-package-boundary-"));
   await writeManifest(path.join(root, "packages/temporal-host/package.json"), {
@@ -136,11 +215,25 @@ async function createValidHostFixture(): Promise<string> {
   await writeSource(root, "src/client.ts", 'import { Client } from "@temporalio/client";\n');
   await writeSource(root, "src/host.ts", 'import { createClient } from "./client.js";\n');
   await writeSource(root, "src/worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { fileURLToPath } from "node:url";\n');
+  await writeSource(root, "src/handler-contract.ts", "export const handlerErrorBudget = 5;\n");
+  await writeSource(root, "src/handler-worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { decode } from "@bpmn-lean/kernel";\n');
+  await writeManifest(path.join(root, "packages/effect-handlers/package.json"), {
+    name: "@bpmn-lean/effect-handlers",
+    private: true,
+    exports: { ".": "./dist/index.js", "./temporal": "./dist/temporal.js" },
+    dependencies: { "@bpmn-lean/temporal-host": "workspace:*" },
+  });
+  await writeIn(root, "packages/effect-handlers/src/index.ts", 'export { handlerErrorBudget } from "@bpmn-lean/temporal-host/handlers";\n');
+  await writeIn(root, "packages/effect-handlers/src/temporal.ts", 'export { createHandlerWorker } from "@bpmn-lean/temporal-host/handler-worker";\n');
   return root;
 }
 
 async function writeSource(root: string, relativePath: string, source: string): Promise<void> {
-  const filePath = path.join(root, "packages/temporal-host", relativePath);
+  await writeIn(root, path.join("packages/temporal-host", relativePath), source);
+}
+
+async function writeIn(root: string, relativePath: string, source: string): Promise<void> {
+  const filePath = path.join(root, relativePath);
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, source);
 }

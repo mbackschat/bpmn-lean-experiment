@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { EffectHandler } from "../src/activities.ts";
+import type { EffectHandler } from "../src/handler-contract.ts";
 import { serverPlaces } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);

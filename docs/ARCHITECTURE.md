@@ -22,6 +22,7 @@ The modular monolith keeps atomic engine-to-platform contract changes possible, 
 Kernel/                           product 1 Lean kernel
 packages/                         product 1 TypeScript engine packages (see Engine packages)
   contract-types/                neutral type-only contract utilities shared by products 1 and 2
+examples/                         an example Worker with effect handlers, and neutral runnable configurations
 profiles/ scenarios/ contracts/   product 1 semantic artifacts
 runners/                          product 1 adapters to external executable oracles
 
@@ -52,12 +53,13 @@ packages/
   kernel/                   TypeScript kernel, one file per Lean executable module
   bpmn-source/              exact source preservation, parsing and the kernel reader
   temporal-host/            the generic Temporal host: Workflow, Worker, client, in-memory host and test support
+  effect-handlers/          what a handler's author imports: two entries of the host, private
   engine-api/               Product 1's narrow entry point for Product 2
   differential/             Lean, TypeScript and CIB evidence comparison
   contract-types/           neutral type-only contract utilities shared by products 1 and 2
 ```
 
-The Temporal host sees the kernel only through its host interface, and one generic scheduler drives every input kind from the kernel's host view ([Temporal hosting](kernel/ARCHITECTURE-SPEC.md#temporal-hosting-and-refinement-preflight)). Temporal remains explicit Product 1 infrastructure: the host package owns the `@temporalio/*` dependencies, and there is no generic portability interface. Publication is derived from the kernel's committed steps; no layer reconstructs it from Event History.
+The Temporal host sees the kernel only through its host interface, and one generic scheduler drives every input kind from the kernel's host view ([Temporal hosting](kernel/ARCHITECTURE-SPEC.md#temporal-hosting-and-refinement-preflight)). Temporal remains explicit Product 1 infrastructure: the host package owns the `@temporalio/*` dependencies, and there is no generic portability interface. Whoever writes a handler for an effect imports [`@bpmn-lean/effect-handlers`](../packages/effect-handlers/README.md) and nothing else of the engine (ARC-017). Publication is derived from the kernel's committed steps; no layer reconstructs it from Event History.
 
 Product 2 reaches the engine only through `platform/foundation/engine-gateway`, which depends on `@bpmn-lean/engine-api` alone. No kernel program, kernel state or Temporal identity crosses that entry point; Product 2 holds opaque locators and intents. No other Product 2 package reaches the host package, Workflow code, Worker hosting, ephemeral servers, replay harnesses or `@temporalio/testing`.
 
@@ -217,6 +219,7 @@ Explain which existing decision the recommendation preserves or reopens and why 
 | ARC-014 | Keep headless Playwright in a path-filtered Product 2 UI-quality and showcase lane, outside `verify.sh` and all Product 1 semantic loops | Preserves fast, independent semantic work while making responsive and visual evidence mandatory for UI-facing changes and M3 release | Product boundaries or CI ownership change materially |
 | ARC-015 | Preserve workspace, Work-detail, structured-form and Diagram lazy boundaries through the 2026-09-27 routing reopening | Optional clients, validation and bpmn-js dominated the original 809.89 kB entry; typed hash routing must preserve deferred loading and the existing initial-graph guard | A measured startup trace, new default workspace, or prefetch requirement shows that another boundary materially improves the complete initial route |
 | ARC-016 | Keep one local single-node mode and one PostgreSQL 18 shared mode, with a separate migration command and sixteen-family recovery-worker application | Removes node-local Product 2 persistence and request-time fleet fan-out while retaining the modular monolith, domain repository ownership, and the ordinary database-free inner loop | Reopen before a second database, hybrid storage, changed freshness contract, unbounded artifact class, read-replica authority, or service extraction |
+| ARC-017 | Give handler authors one package, `@bpmn-lean/effect-handlers`: a root without Temporal, Node or the kernel, and `./temporal` with the factory of a process that serves handlers. It depends on `@bpmn-lean/temporal-host`, never the reverse, holds no code of its own, and stays private and unpublished | One package keeps every `@temporalio/*` dependency, and what stands behind the two entries can move without its users. The price: whoever installs the package installs the whole engine with it | Before it is published, four parts of the contract must be settled ([list](../packages/effect-handlers/README.md#what-is-still-open)): the variables a handler is given and when they are read, the number of a run, the recipe of the idempotency key, and what an answer may write. And the handler's part of the host must become installable without the engine |
 
 ## Verification
 

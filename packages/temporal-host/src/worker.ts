@@ -14,12 +14,15 @@ import {
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
 
-import { createEffectActivities, createEngineActivities, createWaitingActivities, type EffectRegistration } from "./activities.js";
-import { engineQueueRefusal, handlerKeysRefusal, handlerQueue, waitingQueue } from "./handler-queue.js";
+import { createEngineActivities, createWaitingActivities } from "./activities.js";
+import type { EffectRegistration } from "./handler-contract.js";
+import { waitingQueue } from "./handler-queue.js";
+import { handlerParts, type WorkerPart } from "./handler-worker.js";
 import { openWorker } from "./sdk-worker.js";
 import { openWorkers, type GroupedWorker } from "./worker-group.js";
 
-export { createHostActivities, type EffectContext, type EffectHandler, type EffectRegistration, type HandlerRequest, type HostActivityOptions } from "./activities.js";
+export { createHostActivities, type HostActivityOptions } from "./activities.js";
+export type { EffectContext, EffectHandler, EffectRegistration, HandlerRequest } from "./handler-contract.js";
 export type { ScriptRequest } from "./host-machine.js";
 export { EffectResultKind, type Binding, type EffectResult } from "./port.js";
 export {
@@ -96,7 +99,7 @@ export interface HostWorkerOptions {
    */
   readonly effects: readonly EffectRegistration[];
   /**
-   * The Activity places of one handler in this process, `defaultCallsPerHandler` without it. Each handler has its own, so
+   * The Activity places of one handler in this process, 100 without it (`handler-worker.ts`). Each handler has its own, so
    * one that hangs takes none of another's, nor of the population's Activities. An abandoned attempt frees its place
    * while its code may still run (`EffectHandler`), so this does not bound the calls under way.
    */
@@ -108,11 +111,6 @@ export interface HostWorkerOptions {
   readonly scriptTimeoutMs: number;
   readonly identity?: string;
 }
-
-/** The SDK's own default for all Activities of a Worker (1.27.0). */
-const defaultCallsPerHandler = 100;
-/** What a handler's Worker keeps open to ask for work, instead of the SDK's 10, since a process has one such Worker per handler. */
-const pollersPerHandler = 2;
 
 /**
  * The places of the Activities that wait for the population ingress, few so that a crowd of them queues at Temporal instead
@@ -128,15 +126,8 @@ const pollersPerHandler = 2;
  */
 export const waitingPlaces = 6;
 
-/** What one of the process's Workers serves; the engine's own also runs the Workflows. */
-export interface WorkerPart {
-  readonly taskQueue: string;
-  readonly activities: object;
-  readonly maxConcurrentActivityTaskExecutions?: number;
-  readonly maxConcurrentActivityTaskPolls?: number;
-}
-
 export interface WorkerParts {
+  /** The engine's own Worker, which also runs the Workflows. */
   readonly engine: WorkerPart;
   /** The Activities that wait for the population ingress (`WaitingActivity`). */
   readonly waiting: WorkerPart;
@@ -145,10 +136,7 @@ export interface WorkerParts {
 
 /** The engine's own Worker, that of its waiting Activities and one per handler, as `options` ask for them; throws when no process can serve them together. */
 export function workerParts(options: Omit<HostWorkerOptions, "connection">): WorkerParts {
-  const calls = options.callsPerHandler ?? defaultCallsPerHandler;
-  const refusal = engineQueueRefusal(options.taskQueue) ?? handlerKeysRefusal(options.effects) ??
-    (Number.isSafeInteger(calls) && calls > 0 ? null : "callsPerHandler must be a positive integer");
-  if (refusal !== null) throw new TypeError(refusal);
+  const handlers = handlerParts(options.taskQueue, options.effects, options.callsPerHandler);
   return {
     engine: { taskQueue: options.taskQueue, activities: createEngineActivities({ scriptTimeoutMs: options.scriptTimeoutMs }) },
     waiting: {
@@ -157,12 +145,7 @@ export function workerParts(options: Omit<HostWorkerOptions, "connection">): Wor
       maxConcurrentActivityTaskExecutions: waitingPlaces,
       maxConcurrentActivityTaskPolls: waitingPlaces,
     },
-    handlers: options.effects.map((effect) => ({
-      taskQueue: handlerQueue(options.taskQueue, effect),
-      activities: createEffectActivities(effect.handler),
-      maxConcurrentActivityTaskExecutions: calls,
-      maxConcurrentActivityTaskPolls: Math.min(pollersPerHandler, calls),
-    })),
+    handlers,
   };
 }
 

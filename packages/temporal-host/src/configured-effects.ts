@@ -9,7 +9,7 @@
  */
 import { bindingsFromJson } from "@bpmn-lean/kernel";
 
-import type { EffectRegistration } from "./activities.js";
+import type { EffectRegistration } from "./handler-contract.js";
 import { EffectResultKind, type Binding, type EffectResult } from "./port.js";
 
 export const ConfiguredResultKind = {

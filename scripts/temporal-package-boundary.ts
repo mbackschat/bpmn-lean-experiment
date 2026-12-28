@@ -6,6 +6,10 @@
  * The environments are module closures, not packages: `@bpmn-lean/temporal-host` is one package with one entry per
  * environment, so a closure that crosses environments (a Workflow module importing a Node built-in, the production
  * client reaching the test server) is visible only by following the relative imports from each entry.
+ *
+ * Whoever writes an effect's handler sees one package, `@bpmn-lean/effect-handlers`, whose two entries only pass on two of the
+ * host's. It stays private while the form of a handler's request is open, and a package that depends on it reaches nothing
+ * else of the engine.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
@@ -15,6 +19,14 @@ import { typeScriptModuleSpecifiersFromSource } from "./platform-product-boundar
 
 const hostPackageName = "@bpmn-lean/temporal-host";
 const hostRoot = "packages/temporal-host";
+
+const handlerPackageName = "@bpmn-lean/effect-handlers";
+const handlerPackageRoot = "packages/effect-handlers";
+/** Each entry of the handler package, its module, and the one entry of the host it passes on. */
+const handlerPackageEntries = [
+  { entry: ".", module: "src/index.ts", passesOn: `${hostPackageName}/handlers` },
+  { entry: "./temporal", module: "src/temporal.ts", passesOn: `${hostPackageName}/handler-worker` },
+] as const;
 
 /** The workspace packages the host may depend on; the kernel is the only lower layer it executes. */
 const hostWorkspaceDependencies: ReadonlySet<string> = new Set(["@bpmn-lean/kernel"]);
@@ -33,6 +45,8 @@ const Environment = {
   Client: "client",
   Host: "host",
   Worker: "worker",
+  HandlerContract: "handler-contract",
+  HandlerWorker: "handler-worker",
 } as const;
 
 type Environment = typeof Environment[keyof typeof Environment];
@@ -41,6 +55,8 @@ type EnvironmentPolicy = Readonly<{
   entry: string;
   /** Workflow code runs in the SDK's deterministic sandbox, which has no Node built-ins. */
   nodeBuiltins: boolean;
+  /** Whether it may reach another package of the engine, of which the host has one, the kernel. */
+  workspacePackages: boolean;
   allowedSdk: ReadonlySet<string>;
 }>;
 
@@ -48,23 +64,41 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
   [Environment.Workflow]: {
     entry: "src/workflows.ts",
     nodeBuiltins: false,
+    workspacePackages: true,
     allowedSdk: new Set(["@temporalio/workflow"]),
   },
   // The production client and the engine host it serves never reach the Worker, Activity or test-server SDKs.
   [Environment.Client]: {
     entry: "src/client.ts",
     nodeBuiltins: true,
+    workspacePackages: true,
     allowedSdk: new Set(["@temporalio/client", "@temporalio/workflow"]),
   },
   [Environment.Host]: {
     entry: "src/host.ts",
     nodeBuiltins: true,
+    workspacePackages: true,
     allowedSdk: new Set(["@temporalio/client", "@temporalio/workflow"]),
   },
   [Environment.Worker]: {
     entry: "src/worker.ts",
     nodeBuiltins: true,
+    workspacePackages: true,
     allowedSdk: new Set(["@temporalio/activity", "@temporalio/client", "@temporalio/worker", "@temporalio/workflow"]),
+  },
+  // What a handler's author reads and tests against, on whatever runs JavaScript.
+  [Environment.HandlerContract]: {
+    entry: "src/handler-contract.ts",
+    nodeBuiltins: false,
+    workspacePackages: false,
+    allowedSdk: new Set(),
+  },
+  // A process of handlers runs no Workflow and calls no ingress, so it reaches neither SDK for that.
+  [Environment.HandlerWorker]: {
+    entry: "src/handler-worker.ts",
+    nodeBuiltins: true,
+    workspacePackages: true,
+    allowedSdk: new Set(["@temporalio/activity", "@temporalio/worker"]),
   },
 };
 
@@ -76,6 +110,8 @@ export async function assessTemporalPackageBoundary(
   for (const environment of Object.values(Environment)) {
     await assessEnvironment(repositoryRoot, environment, findings);
   }
+  await assessHandlerPackage(repositoryRoot, findings);
+  await assessHandlerCode(repositoryRoot, findings);
   await assessProduct2TemporalReach(repositoryRoot, findings);
   await assessHostQueryReaders(repositoryRoot, findings);
   return findings.sort(compareCodeUnits);
@@ -167,8 +203,76 @@ async function assessEnvironment(
       if (specifier.startsWith("@temporalio/") && !policy.allowedSdk.has(sdkPackage(specifier))) {
         findings.push(`${label}: ${environment}-reachable Temporal SDK ${specifier}`);
       }
+      if (specifier.startsWith("@bpmn-lean/") && !policy.workspacePackages) {
+        findings.push(`${label}: ${environment}-reachable workspace package ${specifier}`);
+      }
     }
   }
+}
+
+/** The handler package is two doors into the host and nothing more, so that what stands behind them can move without its users. */
+async function assessHandlerPackage(repositoryRoot: string, findings: string[]): Promise<void> {
+  const manifestPath = path.join(repositoryRoot, handlerPackageRoot, "package.json");
+  const manifest = await readManifest(repositoryRoot, manifestPath, findings);
+  if (manifest !== undefined) {
+    const label = relative(repositoryRoot, manifestPath);
+    if (manifest.name !== handlerPackageName) findings.push(`${label}: expected package name ${handlerPackageName}`);
+    if (manifest.private !== true) findings.push(`${label}: package must remain private while the form of a handler's request is open`);
+    const exported = isRecord(manifest.exports) ? Object.keys(manifest.exports).sort(compareCodeUnits) : [];
+    if (JSON.stringify(exported) !== JSON.stringify(handlerPackageEntries.map(({ entry }) => entry))) {
+      findings.push(`${label}: must export . and ./temporal and nothing else`);
+    }
+    if (JSON.stringify(declaredDependencies(manifest)) !== JSON.stringify([[hostPackageName, "workspace:*"]])) {
+      findings.push(`${label}: must depend on ${hostPackageName} as workspace:* and on nothing else`);
+    }
+  }
+  const sourceRoot = path.join(repositoryRoot, handlerPackageRoot, "src");
+  const entries = new Map(handlerPackageEntries.map(({ module, passesOn }) => [path.join(repositoryRoot, handlerPackageRoot, module), passesOn]));
+  const sources = await filesNamed(sourceRoot, isSource);
+  for (const entry of entries.keys()) if (!sources.includes(entry)) findings.push(`${relative(repositoryRoot, entry)}: handler package entry is missing`);
+  for (const sourcePath of sources) {
+    const label = relative(repositoryRoot, sourcePath);
+    const passesOn = entries.get(sourcePath);
+    if (passesOn === undefined) {
+      findings.push(`${label}: the package has code of its own beside its two entries`);
+      continue;
+    }
+    for (const specifier of typeScriptModuleSpecifiersFromSource(await readFile(sourcePath, "utf8"))) {
+      if (specifier !== passesOn) findings.push(`${label}: may re-export from ${passesOn} alone, not ${specifier}`);
+    }
+  }
+}
+
+/** A package that depends on the handler package holds handler code, which an outsider must be able to copy as it stands. */
+async function assessHandlerCode(repositoryRoot: string, findings: string[]): Promise<void> {
+  for (const directory of ["examples", "packages", "platform", "showcase"]) {
+    for (const manifestPath of await filesNamed(path.join(repositoryRoot, directory), (name) => name === "package.json")) {
+      const manifest = await readManifest(repositoryRoot, manifestPath, findings);
+      const engine = manifest === undefined ? [] : declaredDependencies(manifest).map(([name]) => name).filter((name) => name.startsWith("@bpmn-lean/"));
+      if (!engine.includes(handlerPackageName)) continue;
+      for (const name of engine) {
+        if (name !== handlerPackageName) findings.push(`${relative(repositoryRoot, manifestPath)}: handler code may depend on ${handlerPackageName} alone, not ${name}`);
+      }
+      const packageRoot = path.dirname(manifestPath);
+      for (const sourcePath of await filesNamed(packageRoot, isSource)) {
+        const label = relative(repositoryRoot, sourcePath);
+        for (const specifier of typeScriptModuleSpecifiersFromSource(await readFile(sourcePath, "utf8"))) {
+          if (specifier.startsWith("@bpmn-lean/") && specifier !== handlerPackageName && specifier !== `${handlerPackageName}/temporal`) {
+            findings.push(`${label}: handler code may import ${handlerPackageName} alone, not ${specifier}`);
+          }
+          if (specifier.startsWith(".") && !path.resolve(path.dirname(sourcePath), specifier).startsWith(packageRoot + path.sep)) {
+            findings.push(`${label}: handler code reaches outside its package: ${specifier}`);
+          }
+        }
+      }
+    }
+  }
+}
+
+/** Every dependency `manifest` declares, of whatever sort, with its range. */
+function declaredDependencies(manifest: Record<string, unknown>): ReadonlyArray<readonly [name: string, range: unknown]> {
+  return ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((field) =>
+    Object.entries(isRecord(manifest[field]) ? manifest[field] : {}));
 }
 
 /** Product 2 consumes the engine's published contract only, so no platform package names Temporal at all. */
@@ -193,6 +297,10 @@ async function assessProduct2TemporalReach(repositoryRoot: string, findings: str
       }
     }
   }
+}
+
+function isSource(name: string): boolean {
+  return /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(name);
 }
 
 function isTemporalSpecifier(specifier: string): boolean {

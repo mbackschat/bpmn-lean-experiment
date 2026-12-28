@@ -11,7 +11,7 @@ import { CancelledFailure } from "@temporalio/activity";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 
-import type { EffectHandler } from "../src/activities.ts";
+import type { EffectHandler } from "../src/handler-contract.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 

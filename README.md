@@ -171,6 +171,7 @@ Use [`./scripts/lake.sh`](scripts/lake.sh) for every Lean build. It is the singl
 Kernel/              Lean kernel: IL, state, step, features, admission, population, runner
 contracts/           Language-neutral JSON Schemas
 docs/                Kernel architecture and semantics, specifications, research, and the plan
+examples/            Example Worker with effect handlers, and neutral runnable configurations
 model-corpus/        Retained and classified executable whole-model corpus
 packages/            Source reader, TypeScript kernel, Temporal host, engine API, and differential comparison
 platform/            BPM platform applications, modules, foundations, and UI
@@ -187,7 +188,7 @@ showcase/            BPM platform acceptance harnesses
 | Understand the kernel design | [Kernel architecture](docs/kernel/ARCHITECTURE-SPEC.md) |
 | Check which coverage rows the kernel implements | [Kernel status map](docs/kernel/KERNEL-STATUS-MAP.md) |
 | Understand the approach and component responsibilities | [Project design](docs/PROJECT-DESIGN.md) |
-| Write a handler for a Service Task | [Effects and incidents](docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#effects-and-incidents) |
+| Write a handler for a Service Task | [Effect handlers](packages/effect-handlers/README.md) and the [example Worker](examples/effect-worker/README.md) |
 | Understand packages and deployment | [Architecture](docs/ARCHITECTURE.md) |
 | Inspect the executable model collection | [Model corpus](model-corpus/README.md) |
 | Prepare a clean machine | [Contributor setup guide](docs/CONTRIBUTOR-SETUP-GUIDE.md) |
