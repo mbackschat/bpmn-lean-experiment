@@ -35,6 +35,7 @@ import {
   registrationUpdateId,
   registryShardOf,
   registryShardWorkflowId,
+  settledRecordWorkflowId,
   settledUpdateId,
   startUpdateId,
   verdictUpdateId,
@@ -45,10 +46,12 @@ import {
   deploymentWorkflowType,
   keyShardWorkflowType,
   registryShardWorkflowType,
+  settledRecordWorkflowType,
   type CommandRecordArgs,
   type DeploymentArgs,
   type EmitRequest,
   type HeldIntents,
+  type IntentsRequest,
   type KeyShardArgs,
   type PopulationActivities,
   type PopulationIngressArgs,
@@ -58,6 +61,7 @@ import {
   type IdentifiedRegistration,
   type RegistrationRequest,
   type ScanRequest,
+  type SettledRecordArgs,
   type Told,
   type SnapshotRequest,
   type TimerFiringRequest,
@@ -484,6 +488,23 @@ function heartbeats(): ReadPlaces {
   } };
 }
 
+/** The first Run of the chain `workflowId` once it closed for good, else `null`; throws when Temporal holds none. */
+async function closedLife(client: Client, workflowId: string): Promise<string | null> {
+  const { runId, status, raw } = await client.workflow.getHandle(workflowId).describe();
+  return closedForGood[status.code] ? raw.workflowExecutionInfo?.firstRunId || runId : null;
+}
+
+/**
+ * Whether the Signals of a commit are settled though their chain does not say so, since it had closed by then: only the
+ * record of the settlement tells. Asked after the chain itself, so nothing is missed between the two: a chain still open
+ * now was open for every settlement made before it was asked.
+ */
+async function settledSinceClosed(client: Client, { workflowId, revision }: IntentsRequest): Promise<boolean> {
+  const firstRunId = await closedLife(client, workflowId);
+  if (firstRunId === null) return false;
+  return await unlessGone(() => client.workflow.getHandle(settledRecordWorkflowId(workflowId, firstRunId, revision)).describe()) !== null;
+}
+
 /** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
 function closedStart(client: Client, workflowId: string): Promise<ReachOutcome | null> {
   const handle = client.workflow.getHandle(workflowId);
@@ -623,14 +644,35 @@ export function createPopulationActivities(clock: () => number = () => performan
     readPopulationIntents: async (request) => {
       const { client } = Context.current();
       const handle = client.workflow.getHandle(request.workflowId);
-      return unlessGone(() => committedBy(client, request.workflowId,
-        async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
-        (run) => intentsRecorded(run, request.revision), queryReplaced(request.workflowId)));
+      return unlessGone(async () => {
+        const held = await committedBy(client, request.workflowId,
+          async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
+          (run) => intentsRecorded(run, request.revision), queryReplaced(request.workflowId));
+        return held === null || await settledSinceClosed(client, request) ? null : held;
+      });
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();
-      await unlessGone(() => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(emitSettledUpdate, { args: [request.revision], updateId: settledUpdateId(request.revision) }));
+      const { workflowId, revision } = request;
+      try {
+        await client.workflow.getHandle(workflowId).executeUpdate(emitSettledUpdate, { args: [revision], updateId: settledUpdateId(revision) });
+        return;
+      } catch (error) {
+        if (!(error instanceof WorkflowNotFoundError)) throw error;
+        // One Temporal holds no more owes nothing, since nobody can read its Signals again.
+        const closed = await unlessGone(async () => ({ firstRunId: await closedLife(client, workflowId) }));
+        if (closed === null) return;
+        // It got another Run meanwhile, by a Reset, which the repeat of this attempt tells.
+        if (closed.firstRunId === null) throw error;
+        try {
+          await client.workflow.start<(args: SettledRecordArgs) => Promise<void>>(settledRecordWorkflowType, {
+            workflowId: settledRecordWorkflowId(workflowId, closed.firstRunId, revision), taskQueue: engineQueue(),
+            workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ workflowId, revision, firstRunId: closed.firstRunId }],
+          });
+        } catch (standing) {
+          if (!(standing instanceof WorkflowExecutionAlreadyStartedError)) throw standing;
+        }
+      }
     },
     registerPopulation: async (request) => {
       const { client } = Context.current();

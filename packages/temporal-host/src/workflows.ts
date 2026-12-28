@@ -3,11 +3,12 @@
  * exactly the process Workflow, under `protocol.workflowType`, the population ingress, under
  * `populationIngressWorkflowType`, the deployment Workflow, under `deploymentWorkflowType`, a registry shard, under
  * `registryShardWorkflowType`, a key shard, under `keyShardWorkflowType`, a command's record, under
- * `commandRecordWorkflowType`, and a Timer start's firing Workflow, under `timerFiringWorkflowType`.
+ * `commandRecordWorkflowType`, the record of a settled hand-off, under `settledRecordWorkflowType`, and a Timer start's firing Workflow, under `timerFiringWorkflowType`.
  */
 import { kernelPort } from "./kernel-port.js";
 import type {
-  CommandAnswer, CommandRecordArgs, DeploymentArgs, KeyShardArgs, PopulationIngressArgs, RegistryShardArgs, TimerFiringArgs,
+  CommandAnswer, CommandRecordArgs, DeploymentArgs, KeyShardArgs, PopulationIngressArgs, RegistryShardArgs, SettledRecordArgs,
+  TimerFiringArgs,
 } from "./population-contract.js";
 import { createRunDeployment, createRunKeyShard, createRunPopulationIngress, createRunRegistryShard } from "./population-ingress.js";
 import { populationPort } from "./population-port.js";
@@ -39,6 +40,9 @@ export async function runKeyShard(args: KeyShardArgs): Promise<void> {
 
 /** It does nothing and ends in its first Workflow Task: what it keeps is its input, and it keeps it closed as well. */
 export async function runCommandRecord(_args: CommandRecordArgs): Promise<void> {}
+
+/** Holds its argument for as long as Temporal retains it (`settledRecordWorkflowType`). */
+export async function runSettledRecord(_args: SettledRecordArgs): Promise<void> {}
 
 export async function runTimerStartFiring(args: TimerFiringArgs): Promise<CommandAnswer> {
   return fireTimerStart(args);

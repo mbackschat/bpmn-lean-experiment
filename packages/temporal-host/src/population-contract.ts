@@ -30,6 +30,7 @@ export const registryShardWorkflowType = "runRegistryShard";
 export const keyShardWorkflowType = "runKeyShard";
 /** The Workflow type that keeps one command's first answer as its input (`population-record.ts`). */
 export const commandRecordWorkflowType = "runCommandRecord";
+export const settledRecordWorkflowType = "runSettledRecord";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
 
@@ -67,6 +68,14 @@ export interface DeploymentArgs {
 export interface CommandRecordArgs {
   readonly population: string;
   readonly record: CommandRecord;
+}
+
+/**
+ * The argument of the record that the ingress settled the Signals of a commit whose chain had closed, for an operator who
+ * looks at it: that the Workflow exists is all a reader asks.
+ */
+export interface SettledRecordArgs extends IntentsRequest {
+  readonly firstRunId: string;
 }
 
 /** One registry shard's argument; `carried` its state across Continue-As-New. */
@@ -399,7 +408,9 @@ export interface PopulationActivities {
   readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
   /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
   readonly refuseRegistration: (request: RegistrationRefusal) => Promise<void>;
+  /** The Signals a chain still owes for its commit at a revision, `null` once they are settled. */
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;
+  /** Tells a chain that the ingress performed its Signals of a revision; for a closed one, which takes no word, a record keeps it. */
   readonly settlePopulationEmit: (request: IntentsRequest) => Promise<void>;
   readonly registerPopulation: (request: RegistrationRequest) => Promise<RegistrationVerdict>;
   readonly emitPopulation: (request: EmitRequest) => Promise<EmitVerdict>;

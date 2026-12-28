@@ -60,6 +60,14 @@ export function commandRecordWorkflowId(population: string, commandId: string): 
   return `bpmn-command-sha256:${sha256(canonicalJson(["populationCommand", population, commandId]))}`;
 }
 
+/**
+ * The Workflow ID of the record that the Signals the chain `workflowId` committed at `revision` are settled. The chain's
+ * first Run tells one life of an instance identity from the next, whose revisions start anew.
+ */
+export function settledRecordWorkflowId(workflowId: string, firstRunId: string, revision: number): string {
+  return `bpmn-settled-sha256:${sha256(canonicalJson(["settledHandOff", workflowId, firstRunId, revision]))}`;
+}
+
 /** The digest of a population command's content, which a repeat must equal (population contract §7). */
 export function populationCommandDigest(kind: string, command: JsonValue): string {
   return sha256(canonicalJson([kind, command]));

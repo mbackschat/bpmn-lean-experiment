@@ -159,6 +159,11 @@ type Status = keyof typeof statusCodes;
  * as not found, and Queries from the last Run's state, whose delivery ledger crossed every Continue-As-New. `null` is a
  * chain whose history Temporal no longer retains. Its last Run is its first, and completed a Workflow Task.
  */
+/** What Temporal tells of the chain's last Run; the record of a settled hand-off (`settled-record.test.ts`) does not exist. */
+const describing = (workflowId: string, status: Status) => workflowId.startsWith("bpmn-settled-")
+  ? Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined))
+  : Promise.resolve({ runId: "last", status: { name: status, code: statusCodes[status] }, raw: { workflowExecutionInfo: { firstRunId: "first" } } });
+
 function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; readonly ledger: ReadonlyMap<string, unknown> } | null,
   status: Status = "TERMINATED"): Client {
   const notFound = () => Promise.reject(new WorkflowNotFoundError("workflow execution already completed", "chain", undefined));
@@ -167,17 +172,17 @@ function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; re
     if (answered instanceof Error) return Promise.reject(answered);
     return answered === undefined ? notFound() : Promise.resolve(answered);
   };
-  const handle = {
+  const handle = (workflowId: string) => ({
     executeUpdate: (_update: unknown, options: { readonly updateId: string }) => taken(options.updateId),
     getUpdateHandle: (updateId: string) => ({ result: () => taken(updateId) }),
-    describe: () => chain === null ? notFound() : Promise.resolve({ runId: "last", status: { name: status, code: statusCodes[status] } }),
+    describe: () => chain === null ? notFound() : describing(workflowId, status),
     query: (_query: unknown, deliveryId: string, from: number) =>
       chain === null ? notFound() : Promise.resolve(textPage(chain.ledger.get(deliveryId) ?? null, from)),
-  };
+  });
   return { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
     workflowService: { getWorkflowExecutionHistory: async () => ({ history: { events: [startedWith({ kind: "start" }), completed] }, nextPageToken: null }) },
-    workflow: { getHandle: () => handle } } as unknown as Client;
+    workflow: { getHandle: handle } } as unknown as Client;
 }
 
 const startedWith = (args: unknown) => ({ workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(args)] } } });
@@ -290,11 +295,11 @@ test("a chain that answers no Query is read from what the server recorded of its
       withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
       options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
       workflow: {
-        getHandle: (_workflowId: string, runId?: string) => ({
+        getHandle: (workflowId: string, runId?: string) => ({
           query: async ({ name }: { readonly name: string }) => name === "program" ? {} : Promise.reject(failure),
           executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
           getUpdateHandle: () => ({ result: () => { read.push(runId); return last(); } }),
-          describe: async () => ({ runId: "last", status: { name: status, code: statusCodes[status] } }),
+          describe: () => describing(workflowId, status),
         }),
         executeUpdateWithStart: () => Promise.reject(new WorkflowExecutionAlreadyStartedError("started", "chain", "")),
       },
@@ -422,7 +427,8 @@ function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (qu
   };
   const others = new Set(["program", "registryLookup", "registryIdentityLookup"]);
   const workflow = overQueryService({
-    getHandle: () => ({
+    getHandle: (workflowId: string) => ({
+      describe: () => describing(workflowId, "COMPLETED"),
       query: async ({ name }: { readonly name: string }) => others.has(name) ? answered(name) : read(name),
       executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
     }),
