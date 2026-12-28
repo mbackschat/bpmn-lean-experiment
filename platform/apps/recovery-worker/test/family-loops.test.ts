@@ -1,27 +1,31 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
+  RecoveryItemGivenUpError,
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
-import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
+import { FlowNodeOccurrenceStoredValueError } from "@bpmn-lean/platform-operate";
 
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
+  handleStepStatistics,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
+import { createRecoveryFailureReporter } from "../dist/recovery-failure-reporter.js";
 
 type IncidentStep = Awaited<ReturnType<Parameters<typeof handleIncidentActionRecovery>[0]["reconcileAction"]>>;
 
@@ -40,6 +44,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateFlowNodeOccurrence,
     RecoveryWorkerFamily.OperateIncidentSnapshot,
     RecoveryWorkerFamily.OperateReplacedSnapshots,
+    RecoveryWorkerFamily.OperateStepStatistics,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
@@ -50,14 +55,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 15);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 16);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 15 family bindings/u,
+    /exactly 16 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 15 family bindings/u,
+    /exactly 16 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -179,6 +184,17 @@ test("replaced snapshots are deleted within the attempt, where a failure is only
   await assert.rejects(handleReplacedSnapshots(tables, handlerContext(async () => { throw timeout; })), (error) => error === timeout);
 });
 
+test("one instance is counted within the attempt, and only damage in what is stored of it fails it for good", async () => {
+  const damage = new FlowNodeOccurrenceStoredValueError(new TypeError("unreadable"));
+  const failed = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw damage; }));
+  assert.ok(failed.kind === RecoveryHandlerOutcomeKind.Fail);
+  assert.deepEqual([failed.failureCode, failed.cause], ["storedCorruption", { error: damage }]);
+  const lost = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
+  assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
+  const timeout = new Error("canceling statement due to lock timeout");
+  await assert.rejects(handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw timeout; })), (error) => error === timeout);
+});
+
 test("every outcome of a family's step reaches the loop as the same outcome with its apply and its cause", async () => {
   const applied: string[] = [];
   const session = { query: async () => ({ rows: [], rowCount: 0 }) };
@@ -232,7 +248,7 @@ test("a step whose engine call throws is retried, and one line in five minutes n
       retry: async () => { retries += 1; return LeaseMutationResult.Applied; },
     },
     pollingDelayMs: 1,
-    reportFailure: createFailureReporter("recoveryFailure", { writeLine: (line) => lines.push(line), now: () => nowMs }),
+    reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line), now: () => nowMs }),
     bindings: recoveryWorkerFamilies.map((family) => family === failing ? { ...binding(family), handle: askEngine } : binding(family)),
   });
   const run = async (times: number) => {
@@ -255,6 +271,81 @@ test("a step whose engine call throws is retried, and one line in five minutes n
   nowMs = 5 * 60_000;
   await run(1);
   assert.deepEqual(lines.slice(1).map((line) => JSON.parse(line).repeated), [2]);
+});
+
+test("every family tells each item it gives up for good in one line, with the reason and with nothing a user chose but the instance's id", async () => {
+  const lines: string[] = [];
+  const instances = ["instance\u0000 1", "instance 2"];
+  const ofDefinitions = (...value: unknown[]) => encoder.encode(JSON.stringify(value));
+  const plain = (id: string) => encoder.encode(id);
+  const instanceKeys: Partial<Record<RecoveryWorkerFamily, (id: string) => Uint8Array>> = {
+    [RecoveryWorkerFamily.DefinitionsConfirmedRegistration]: ofDefinitions,
+    [RecoveryWorkerFamily.DefinitionsDirectStart]: ofDefinitions,
+    [RecoveryWorkerFamily.OperateCommittedExecution]: plain,
+    [RecoveryWorkerFamily.OperateFlowNodeOccurrence]: plain,
+    [RecoveryWorkerFamily.OperateIncidentSnapshot]: plain,
+    [RecoveryWorkerFamily.OperateStepStatistics]: plain,
+    [RecoveryWorkerFamily.WorkSnapshot]: plain,
+  };
+  const options = loopOptions();
+  for (const family of recoveryWorkerFamilies) {
+    const keyOf = instanceKeys[family];
+    const items = instances.map((id) => keyOf === undefined ? ofDefinitions("customer 4711", id) : keyOf(id));
+    const damaged = Buffer.concat([Buffer.of(0xff), encoder.encode('{"sha256":[]}')]);
+    const waiting = [...items, damaged];
+    const controller = new AbortController();
+    const loop = createRecoveryLoops({
+      ...options, pollingDelayMs: 1, batchSize: 3,
+      store: {
+        ...options.store,
+        claimCandidates: async (input) => input.family !== family ? [] : waiting.splice(0, 1).map((itemKey) => ({
+          family, itemKey, leaseToken: "00000000-0000-4000-8000-000000000001", workerId: encoder.encode("worker"), leaseExpiresAtEpochMs: 1, attempt: 1,
+        })),
+        fail: async () => LeaseMutationResult.Applied,
+      },
+      reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line), now: () => 0 }),
+      bindings: recoveryWorkerFamilies.map((each) => ({ ...binding(each), handle: async () => mapOperateRecoveryStep({
+        kind: "fail", code: "producerGap", evidence: "producerResult", cause: null }) })),
+    }).find((each) => each.family === family)!;
+    let rounds = 0;
+    await loop.runUntilAborted(controller.signal, async () => { if ((rounds += 1) === 2) controller.abort(); });
+    const told = lines.splice(0).map((line) => JSON.parse(line));
+    const digest = (key: Uint8Array) => ({ itemKeySha256: createHash("sha256").update(key).digest("hex") });
+    assert.deepEqual(told.map(({ error: _error, ...facts }) => facts), [
+      ...items.map((key, index) => ({ event: "recoveryFailure", family, reason: "producerGap", ...(keyOf === undefined ? digest(key) : { processInstanceId: instances[index] }) })),
+      { event: "recoveryFailure", family, reason: "unrecoverableKey", ...digest(damaged) },
+    ]);
+    assert.ok(told.every(({ error }) => error.name === "RecoveryItemGivenUpError" && error.message === undefined));
+  }
+});
+
+test("a family's items never read reach the claims of its loop", async () => {
+  const claims: unknown[] = [];
+  const family = RecoveryWorkerFamily.OperateCommittedExecution;
+  const options = loopOptions();
+  const key = encoder.encode("new");
+  const loop = createRecoveryLoops({
+    ...options,
+    store: { ...options.store, claimCandidates: async (input) => { claims.push([input.family, input.neverRead]); return []; } },
+    bindings: recoveryWorkerFamilies.map((each) => ({
+      ...binding(each), listCandidateKeys: async () => [key],
+      ...(each === family ? { listNeverRead: async () => [key] } : {}),
+    })),
+  }).find((each) => each.family === family)!;
+  const controller = new AbortController();
+  await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
+  assert.deepEqual(claims, [[family, { keys: [key], turn: true }]]);
+});
+
+test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
+  const lines: string[] = [];
+  const text = "customer 4711 owes 12.50";
+  createRecoveryFailureReporter({ writeLine: (line) => lines.push(line) })(
+    RecoveryWorkerFamily.WorkSnapshot, new RecoveryItemGivenUpError(encoder.encode("instance"), text, { error: new TypeError(text) }));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.includes("4711"), false);
+  const { reason, processInstanceId, error } = JSON.parse(lines[0]!);
+  assert.deepEqual([reason, processInstanceId, error.cause.name], ["unlisted", "instance", "TypeError"]);
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {

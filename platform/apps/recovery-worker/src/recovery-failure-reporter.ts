@@ -1,0 +1,82 @@
+import { createHash } from "node:crypto";
+
+import { decodeDefinitionsRecoveryCandidateKey, DefinitionsRecoveryFamily, PostgresqlDefinitionsRecoveryFailureCode, startGivenUp } from "@bpmn-lean/platform-definitions";
+import { createFailureReporter, writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
+import type { FailureReporter, FailureReporterOptions } from "@bpmn-lean/platform-failure-log";
+import { decodeOperateRecoveryCandidateKey, PostgresqlOperateRecoveryFailureCode } from "@bpmn-lean/platform-operate";
+import { isUnrecoverableKey, RecoveryItemGivenUpError, unrecoverableKeyReason } from "@bpmn-lean/platform-recovery-runtime";
+import { decodeWorkSnapshotCandidateKey, PostgresqlWorkSnapshotFailureCode, workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
+
+import { RecoveryWorkerFamily } from "./family-loops.js";
+
+/** What the worker's log tells failures of: each recovery family, and the engine's reads, which serve every family. */
+export type RecoveryFailureFamily = RecoveryWorkerFamily | "engine";
+
+const event = "recoveryFailure";
+
+/**
+ * Tells failures as `createFailureReporter` does, but every item that is given up for good in a line of its own. No Worker
+ * meets such an item again, so a line held back would never be told, and there are no more lines than such items.
+ */
+export function createRecoveryFailureReporter(options: FailureReporterOptions = {}): FailureReporter<RecoveryFailureFamily> {
+  const report = createFailureReporter<RecoveryFailureFamily>(event, options);
+  return (family, error) => {
+    if (family === "engine" || !(error instanceof RecoveryItemGivenUpError)) {
+      report(family, error);
+      return;
+    }
+    writeFailureLine({ event, family, reason: listedReason(error.reason), ...identityOf(family, error.itemKey) }, error, options.writeLine ?? writeToStderr);
+  };
+}
+
+const reasons: ReadonlySet<string> = new Set([
+  ...Object.values(PostgresqlDefinitionsRecoveryFailureCode), startGivenUp.reason, ...Object.values(PostgresqlOperateRecoveryFailureCode),
+  ...Object.values(PostgresqlWorkSnapshotFailureCode), workCompletionIntegrityReason, unrecoverableKeyReason,
+]);
+
+/** Checked against the list, as the log's error codes are, so that a reason made from a stored value could not get into the log. */
+function listedReason(reason: string): string {
+  return reasons.has(reason) ? reason : "unlisted";
+}
+
+/** The Process instance where the item is one. Any other key may hold what a user chose, so its digest stands for it. */
+function identityOf(family: RecoveryWorkerFamily, itemKey: Uint8Array): Readonly<{ processInstanceId: string } | { itemKeySha256: string }> {
+  try {
+    const processInstanceId = isUnrecoverableKey(itemKey) ? null : processInstanceIdOf(family, itemKey);
+    if (processInstanceId !== null) return { processInstanceId };
+  } catch {
+    // The digest finds the item's row all the same.
+  }
+  return { itemKeySha256: createHash("sha256").update(itemKey).digest("hex") };
+}
+
+function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array): string | null {
+  switch (family) {
+    case RecoveryWorkerFamily.DefinitionsConfirmedRegistration:
+      return definitionsInstance(DefinitionsRecoveryFamily.ConfirmedRegistration, itemKey);
+    case RecoveryWorkerFamily.DefinitionsDirectStart:
+      return definitionsInstance(DefinitionsRecoveryFamily.DirectStart, itemKey);
+    case RecoveryWorkerFamily.OperateCommittedExecution:
+    case RecoveryWorkerFamily.OperateFlowNodeOccurrence:
+    case RecoveryWorkerFamily.OperateIncidentSnapshot:
+    case RecoveryWorkerFamily.OperateStepStatistics:
+      return decodeOperateRecoveryCandidateKey(itemKey);
+    case RecoveryWorkerFamily.WorkSnapshot:
+      return decodeWorkSnapshotCandidateKey(itemKey);
+    case RecoveryWorkerFamily.DefinitionsEngineRegistration:
+    case RecoveryWorkerFamily.DefinitionsSchedule:
+    case RecoveryWorkerFamily.DefinitionsMessageStart:
+    case RecoveryWorkerFamily.OperateIncidentAction:
+    case RecoveryWorkerFamily.OperateIncidentAudit:
+    case RecoveryWorkerFamily.OperateReplacedSnapshots:
+    case RecoveryWorkerFamily.WorkAudit:
+    case RecoveryWorkerFamily.WorkCompletion:
+    case RecoveryWorkerFamily.WorkReplacedSnapshots:
+      return null;
+  }
+}
+
+function definitionsInstance(family: DefinitionsRecoveryFamily, itemKey: Uint8Array): string | null {
+  const candidate = decodeDefinitionsRecoveryCandidateKey(family, itemKey);
+  return "processInstanceId" in candidate ? candidate.processInstanceId : null;
+}

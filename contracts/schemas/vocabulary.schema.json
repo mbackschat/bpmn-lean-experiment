@@ -643,6 +643,7 @@
         "decision.namespace",
         "decision.number",
         "decision.outputName",
+        "decision.outputText",
         "decision.requirements",
         "decision.schema",
         "decision.testKind",

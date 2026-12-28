@@ -32,8 +32,10 @@ import {
   PostgresqlProjectionReadKind,
 } from "@bpmn-lean/platform-operate";
 import {
+  completedPage,
   firstPage,
   failedPage,
+  pageOf,
   registration,
   secondPage,
 } from "../execution-publication-fixture.ts";
@@ -142,7 +144,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("one metrics statement includes a registration committed after cut H and fails closed", async () => {
+  test("one metrics statement includes a registration committed after cut H and says that its steps are not counted yet", async () => {
     await resetOperateDatabase(runtime);
     const first = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, first);
@@ -157,10 +159,18 @@ if (baseUrl === undefined) {
 
     await register(runtime, "Instance_H_plus_1");
     const afterRegistration = await reader.read(registration.instance.definition);
-    assert.equal(afterRegistration.kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.deepEqual(notYetCounted(afterRegistration), [2, 1, 2], "the steps of the first one stay");
+
+    for (const [registeredAt, why] of [["0", "it is not new any more"], ["NULL", "it is from before the time was stored"]] as const) {
+      await runtime.query({
+        text: `UPDATE bpmn_platform.operate_process_instances SET registered_at_epoch_ms = ${registeredAt} WHERE process_instance_id = $1`,
+        values: [new TextEncoder().encode("Instance_H_plus_1")],
+      });
+      assert.equal((await reader.read(registration.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable, why);
+    }
   });
 
-  test("metrics uses one query and refuses missing publications or expired active evidence", async () => {
+  test("metrics uses one query, leaves out a closed instance that nobody read, and refuses expired active evidence", async () => {
     await resetOperateDatabase(runtime);
     const definition = {
       ...structuredClone(registration.instance.definition),
@@ -178,7 +188,7 @@ if (baseUrl === undefined) {
       maxAgeMs: 60_000,
     });
     const allTerminal = await reader.read(definition);
-    assert.equal(allTerminal.kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.deepEqual(notYetCounted(allTerminal), [1, 1, 0]);
     assert.equal(queryCount, 1);
     assert.equal((await runtime.query({ text: "SELECT 1 AS value" })).rows[0]?.value, 1);
 
@@ -370,7 +380,7 @@ if (baseUrl === undefined) {
     const exact = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, exact);
     await new PostgresqlProcessInstanceRepository(runtime).recordObservation(exact.instance.processInstanceId, "closed");
-    await observeExecution(runtime, exact, terminalExecutionPage());
+    await observeExecution(runtime, exact, completedPage());
     await clearStamps(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
     assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, "its occurrences lag");
@@ -382,6 +392,43 @@ if (baseUrl === undefined) {
     assert.equal((await reader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
     assert.equal((await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 }).read(exact.instance.definition)).kind,
       PostgresqlProjectionReadKind.Available);
+  });
+
+  test("while an instance goes on, the metrics count it as its steps were last seen, until they follow", async () => {
+    await resetOperateDatabase(runtime);
+    const exact = await register(runtime, registration.instance.processInstanceId);
+    const metrics = async () => {
+      const read = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(exact.instance.definition);
+      if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) return read.kind;
+      const { population: { notYetCounted: unread }, flowNodes } = read.read.value.snapshot;
+      return [...(unread === 0 ? [] : [unread]), ...flowNodes.map(({ elementId, running, completed }) => [elementId, running, completed])];
+    };
+    await observeExecution(runtime, exact, firstPage());
+    assert.deepEqual(await metrics(), [1], "nothing is known of its steps");
+    await observeOccurrence(runtime, exact, occurrenceFirstPage());
+    const before = [["StartEvent_1", 0, 1], ["Task_1", 1, 0]];
+    assert.deepEqual(await metrics(), before);
+    await observeExecution(runtime, exact, completedPage());
+    assert.deepEqual(await metrics(), before, "it is over, and its last step is not stored");
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET last_complete_observed_at_epoch_ms = 0" });
+    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "seen too long ago");
+    await observeOccurrence(runtime, exact, occurrenceSecondPage());
+    assert.deepEqual(await metrics(), [["StartEvent_1", 0, 1], ["Task_1", 0, 1]]);
+  });
+
+  test("an instance whose id has characters that jsonb refuses or that look like an open step is read and searched like any other", async () => {
+    await resetOperateDatabase(runtime);
+    const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
+    for (const id of ["\u0000", '"terminal":null', "\\u0000"]) {
+      const exact = await register(runtime, id);
+      await observeExecution(runtime, exact, pageOf(firstPage(), id));
+      await observeOccurrence(runtime, exact, pageOf(occurrenceFirstPage(), id));
+      await observeExecution(runtime, exact, pageOf(completedPage(), id));
+      assert.deepEqual(await candidates(runtime), [[], [candidateKey(exact)]], "its last step is missing");
+      await observeOccurrence(runtime, exact, pageOf(occurrenceSecondPage(), id));
+      assert.deepEqual(await candidates(runtime), [[], []]);
+      assert.equal((await reader.export(id)).kind, PostgresqlProjectionReadKind.Available);
+    }
   });
 
   test("exact no-suffix observations advance both database-clock completion watermarks", async () => {
@@ -479,7 +526,7 @@ if (baseUrl === undefined) {
         exact.instance.processInstanceId,
         "closed",
       );
-      await observeExecution(runtime, exact, terminal === "failed" ? failedPage() : terminalExecutionPage());
+      await observeExecution(runtime, exact, terminal === "failed" ? failedPage() : completedPage());
       const occurrence = occurrenceSecondPage();
       const batch = occurrence.batches[0]!;
       await observeOccurrence(runtime, exact, terminal === "failed" ? {
@@ -552,7 +599,7 @@ if (baseUrl === undefined) {
       ]) {
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${damage} WHERE process_instance_id = $1`, values: [candidateKey(exact)] });
         assert.equal((await executionReader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Unavailable, damage);
-        assert.equal((await metricsReader.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable, damage);
+        assert.deepEqual(countedOf(await metricsReader.read(exact.instance.definition)), countedOf(metrics), "the instance is counted already");
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${repair} WHERE process_instance_id = $1`, values: [candidateKey(exact)] });
       }
     });
@@ -576,6 +623,18 @@ async function registerDefinition(
   const ordinal = await new PostgresqlProcessInstanceRepository(runtime)
     .recordConfirmed({ instance, locator });
   return { ordinal, instance, locator, observation: "active" };
+}
+
+/** The population, how many of it are not counted yet, and the number of steps, or why there is no answer. */
+function notYetCounted(read: Awaited<ReturnType<PostgresqlFlowNodeMetricsReader["read"]>>) {
+  if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) return read.kind;
+  const { population, flowNodes } = read.read.value.snapshot;
+  return [population.processInstances, population.notYetCounted, flowNodes.length];
+}
+
+/** The statistics without the time they were read at. */
+function countedOf(read: Awaited<ReturnType<PostgresqlFlowNodeMetricsReader["read"]>>) {
+  return read.kind === PostgresqlProjectionReadKind.Available ? read.read.value : read.kind;
 }
 
 /** Leaves every projection as migration 0009 found it. */
@@ -633,20 +692,6 @@ function longerPages(count: number): Readonly<{ execution: ExecutionPublicationP
     execution: { ...last, ...range, current: { ...last.current!, revision: head },
       batches: suffix.map((batch) => ({ ...batch, transitions: [{ ...last.batches[0]!.transitions[0]!, revision: batch.throughRevision }] })) },
     occurrence: { ...occurrenceSecondPage(), ...range, batches: suffix.map((batch) => ({ ...batch, transitions: [] })) },
-  };
-}
-
-function terminalExecutionPage(): ExecutionPublicationPage {
-  const page = secondPage();
-  if (page.current === null || page.current.state.status !== "running") {
-    throw new TypeError("terminal fixture requires current running execution");
-  }
-  return {
-    ...page,
-    current: {
-      ...page.current,
-      state: { ...page.current.state, status: "completed", openWaits: [] },
-    },
   };
 }
 

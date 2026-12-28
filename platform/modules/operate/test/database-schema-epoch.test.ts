@@ -21,7 +21,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 8);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 9);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -38,6 +38,9 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
           { name: "incident_action_audit_outbox" },
           { name: "incident_actions" },
           { name: "process_instances" },
+          { name: "step_contributions" },
+          { name: "step_population_totals" },
+          { name: "step_totals" },
         ],
       );
     } finally {
@@ -141,7 +144,7 @@ test("opens a store of each epoch with narrower actions, keeps each of them, and
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 8);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 9);
     } finally {
       database.close();
     }
@@ -157,6 +160,26 @@ test("leaves a store of the earlier epoch with another shape as it is", async ()
     const before = await readFile(databaseFile);
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError);
     assert.ok(before.equals(await readFile(databaseFile)));
+  });
+});
+
+test("adds empty statistics to a store of the epoch before them, and leaves one that has a table more", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const before = new SqliteProcessInstanceRepository(databaseFile);
+    await before.recordConfirmed(processPublication("kept"));
+    before.close();
+    const change = (sql: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.exec(sql);
+      database.close();
+    };
+    change(`${withoutStatistics}; PRAGMA user_version = 8`);
+    const opened = new SqliteProcessInstanceRepository(databaseFile);
+    assert.equal((await opened.getRegistration("kept"))?.locator, "locator:kept");
+    opened.close();
+    new SqliteProcessInstanceRepository(databaseFile).close();
+    change("PRAGMA user_version = 8");
+    assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError);
   });
 });
 
@@ -216,10 +239,13 @@ function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTa
       DROP TABLE later_incident_actions;
       PRAGMA user_version = ${epoch};
     `);
+    database.exec(withoutStatistics);
   } finally {
     database.close();
   }
 }
+
+const withoutStatistics = "DROP TABLE step_contributions; DROP TABLE step_population_totals; DROP TABLE step_totals";
 
 async function withDatabaseFile(
   run: (databaseFile: string) => Promise<void>,

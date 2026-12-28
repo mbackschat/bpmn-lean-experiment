@@ -24,6 +24,12 @@ After migration 0030 the incident list says for every open instance that it is n
 
 Migration 0031 takes longer the more instances an installation has ever started, because it builds an index over them. Across it all servers must stop too: an earlier one takes the new, shorter generations for incomplete, so both lists stay unavailable there. The replaced generations of the time before are not deleted by the migration but [by the recovery Workers after it](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept).
 
+Migration 0032 also builds an index over the instances. Across it all servers and all recovery Workers must stop first: an earlier Worker stores pages without counting them for the [step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics), so an instance that a new Worker has counted while it ran, and whose end an earlier one stores, keeps the metrics of its version unavailable for good. No wrong number is shown.
+
+After migration 0032 the step metrics of a definition version with more than 100 instances from before it that have ended, or that were read in full, stay unavailable until the recovery Workers have counted them all but 100. They count one instance after the other, so this takes the longer the more such instances there are, and passes by itself.
+
+Migration 0033 stores the time of each registration from then on. An earlier server or Worker that is still running does no harm across it, since the database sets the time by itself; as with every migration it is replaced afterwards, because it cannot start again at the new epoch. The migration reads the table of the instances once and holds up every write to it meanwhile. The instances that exist have none, so one of them whose steps were never read keeps the step metrics of its version unavailable until they are.
+
 ## Tests
 
 The ordinary package loop is database-free:

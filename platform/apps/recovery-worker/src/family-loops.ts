@@ -7,7 +7,11 @@ import type {
   PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
 import {
+  countStoredInstance,
   decodeOperateRecoveryCandidateKey,
+  FlowNodeOccurrenceStoredValueError,
+  PostgresqlOperateRecoveryFailureCode,
+  PostgresqlOperateRecoveryFailureEvidence,
   PostgresqlOperateRecoveryStepKind,
 } from "@bpmn-lean/platform-operate";
 import {
@@ -48,6 +52,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateFlowNodeOccurrence: "operate.flow-node-occurrence",
   OperateIncidentSnapshot: "operate.incident-snapshot",
   OperateReplacedSnapshots: "operate.replaced-snapshots",
+  OperateStepStatistics: "operate.step-statistics",
   WorkAudit: "work.audit",
   WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
@@ -70,6 +75,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateFlowNodeOccurrence,
   RecoveryWorkerFamily.OperateIncidentSnapshot,
   RecoveryWorkerFamily.OperateReplacedSnapshots,
+  RecoveryWorkerFamily.OperateStepStatistics,
   RecoveryWorkerFamily.WorkAudit,
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
@@ -79,6 +85,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
+  listNeverRead?: NonNullable<RecoveryLoopOptions["listNeverRead"]>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
@@ -130,6 +137,7 @@ export function createRecoveryLoops(
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
+      ...(binding.listNeverRead === undefined ? {} : { listNeverRead: binding.listNeverRead }),
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       reportFailure: (error) => { options.reportFailure(family, error); },
     });
@@ -201,6 +209,25 @@ export async function handleIncidentActionRecovery(
  */
 export async function handleReplacedSnapshots(tables: SnapshotTables, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
   await context.applyWhileOwned(async (session) => { await deleteReplacedSnapshots(session, tables); });
+  return completeWithoutChange();
+}
+
+/**
+ * Counts one instance that was stored before the step statistics were, within the attempt as `handleReplacedSnapshots` does.
+ * Damage in what is stored of it fails this instance alone.
+ */
+export async function handleStepStatistics(itemKey: Uint8Array, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
+  const processInstanceId = decodeOperateRecoveryCandidateKey(itemKey);
+  try {
+    await context.applyWhileOwned(async (session) => { await countStoredInstance(session, processInstanceId); });
+  } catch (error: unknown) {
+    if (!(error instanceof FlowNodeOccurrenceStoredValueError)) throw error;
+    return failure({
+      code: PostgresqlOperateRecoveryFailureCode.StoredCorruption,
+      evidence: PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
+      cause: { error },
+    });
+  }
   return completeWithoutChange();
 }
 

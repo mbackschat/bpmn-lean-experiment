@@ -360,6 +360,55 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/double-column-negative-zero-output.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0014"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/long-column-decimal-near-whole.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/long-column-fraction-output.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/long-column-large-double.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0014"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/long-column-large-integer.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0014"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/long-column-large-text.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0014"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/long-column-text-beyond-long.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0014"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/business-rule-hit-policies/unknown-decision.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2033,6 +2082,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/juel-core-forms/long-reload.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/juel-core-table/boolean-receiver-equals.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -3598,6 +3654,27 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/long-beyond-safe-read.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/long-beyond-safe-returned.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/long-returned.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.inputs[0].value.value",
+    "owners": [
+      "CIB-LIM-0052"
     ]
   },
   {

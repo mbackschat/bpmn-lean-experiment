@@ -10,11 +10,13 @@ import {
   PostgresqlRecoveryLeaseStore,
   RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind,
+  RecoveryItemGivenUpError,
   RecoveryLoop,
 } from "../dist/index.js";
 import type {
   ClaimCandidatesInput,
   FailLeaseInput,
+  RecoveryCandidatePage,
   RecoveryCause,
   RecoveryLease,
   RecoveryLeaseStore,
@@ -491,7 +493,46 @@ test("a caught error is reported once, whatever becomes of its item, and a caugh
     },
   }));
   assert.deepEqual(await loop.runOnce(), { claimed: 6, completed: 1, retried: 4, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
-  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered", "answered", "answered"]);
+  const givenUp = reported.pop();
+  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered", "answered"]);
+  assert.ok(givenUp instanceof RecoveryItemGivenUpError && givenUp.cause === answered, "the item that failed for good names itself, with the error as its cause");
+});
+
+test("an item that is given up for good is reported once with its reason, though no error was behind it, and only when that is stored", async () => {
+  const reported: unknown[] = [];
+  const unrecoverable = { ...lease(1), itemKey: Uint8Array.of(0xff, 1) };
+  const store = new FakeLeaseStore([unrecoverable, lease(2), lease(3), lease(4)]);
+  const options = loopOptions({
+    reportFailure: (error) => {
+      if (error instanceof RecoveryItemGivenUpError) assert.equal("cause" in error, false);
+      reported.push(error instanceof RecoveryItemGivenUpError ? [[...error.itemKey], error.reason] : error);
+    },
+    handle: async ({ itemKey }) => {
+      switch (itemKey[0]) {
+        case 2: return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "gap", failureEvidence: Uint8Array.of(1), cause: null };
+        case 3: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => ({ reason: "refused" }), cause: null };
+        default: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+      }
+    },
+  });
+  const run = await new RecoveryLoop(store, options).runOnce();
+  assert.deepEqual([run.permanentlyFailed, run.completed], [2, 2]);
+  assert.deepEqual(reported.splice(0), [[[0xff, 1], "unrecoverableKey"], [[2], "gap"], [[3], "refused"]]);
+
+  const lost = new FakeLeaseStore([lease(2), lease(3), lease(5)]);
+  lost.fail = async () => LeaseMutationResult.LeaseLost;
+  lost.complete = async (_lease, apply) => { await apply({ query: async () => ({ rows: [], rowCount: 0 }) }); return LeaseMutationResult.LeaseLost; };
+  const caught = new Error("damaged");
+  await new RecoveryLoop(lost, { ...options, handle: async (claimed, context) => claimed.itemKey[0] === 5
+    ? { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "damage", failureEvidence: Uint8Array.of(1), cause: { error: caught } }
+    : await options.handle(claimed, context) }).runOnce();
+  assert.deepEqual(reported.splice(0), [caught], "another Worker has the items");
+
+  const refused = Object.assign(new Error("lock timeout"), { code: "55P03" });
+  const waiting = new FakeLeaseStore([lease(3)]);
+  waiting.complete = async (_lease, apply) => { await apply({ query: async () => ({ rows: [], rowCount: 0 }) }); throw refused; };
+  await new RecoveryLoop(waiting, options).runOnce();
+  assert.deepEqual(reported.splice(0), [refused], "the write was rolled back");
 });
 
 test("a reporter that throws changes nothing that becomes of an item", async () => {
@@ -537,6 +578,39 @@ test("a failed settlement is reported, and the first one of a batch reaches the 
   assert.equal(reported.length, 2);
   assert.equal(reported[0], first);
   assert.equal(reported[1], second);
+});
+
+test("a settlement that lost a wait for another transaction is reported once and only tried again, and any other failure of the database is not", async () => {
+  const refused = (code: string) => Object.assign(new Error(`refused with ${code}`), { code });
+  const attempt = async (kind: "complete" | "retry" | "undecided" | "fail", ...errors: readonly Error[]) => {
+    const reported: unknown[] = [];
+    const store = new FakeLeaseStore([lease(1)]);
+    store.outcomeErrors.push(...errors);
+    const apply = async () => undefined;
+    const run = await new RecoveryLoop(store, loopOptions({
+      retryDelayMs: 7,
+      reportFailure: (error) => { reported.push(error); },
+      handle: async () => {
+        switch (kind) {
+          case "complete": return { kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply };
+          case "retry": return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+          case "undecided": return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null, apply };
+          case "fail": return { kind: RecoveryHandlerOutcomeKind.Fail, cause: null, failureCode: "poisoned", failureEvidence: Uint8Array.of(1) };
+        }
+      },
+    })).runOnce();
+    assert.equal(run.claimed, 1);
+    assert.deepEqual(reported, errors);
+    return [run.completed, run.permanentlyFailed, run.retried, run.errors, store.outcomeWrites];
+  };
+  for (const code of ["55P03", "40P01"]) {
+    for (const kind of ["complete", "retry", "undecided", "fail"] as const) {
+      assert.deepEqual(await attempt(kind, refused(code)), [0, 0, 1, 0, 2], `${kind} ${code}`);
+    }
+    assert.deepEqual(await attempt("complete", refused(code), refused(code)), [0, 0, 1, 0, 2], "the lease is left to run out");
+    assert.deepEqual(await attempt("complete", refused(code), refused("57P01")), [0, 0, 0, 1, 2]);
+  }
+  for (const code of ["57014", "40001", "23505"]) assert.deepEqual(await attempt("complete", refused(code)), [0, 0, 0, 1, 1], code);
 });
 
 test("reports every polling result before sleeping or starting another batch", async () => {
@@ -594,6 +668,75 @@ test("propagates an observer failure without starting another batch", async () =
   }
 });
 
+test("one of four claims is for an item never read, from batch to batch, and an endless flow of them delays the others no further", async () => {
+  for (const batchSize of [1, 3]) {
+    const store = new QueueStore();
+    const read: number[] = [];
+    const known = [1, 2, 3, 4, 5];
+    let newest = 100;
+    const unread = [100];
+    const loop = new RecoveryLoop(store, loopOptions({
+      batchSize,
+      listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      listCandidateKeys: async () => [...known, ...unread].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      handle: async ({ itemKey }) => {
+        const id = itemKey[0]!;
+        read.push(id);
+        if (unread.includes(id)) unread.splice(unread.indexOf(id), 1);
+        // More start than are read.
+        for (let count = 0; count < 2 && newest < 160; count += 1) unread.push(newest += 1);
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+      },
+    }));
+    while (read.length < 40) await loop.runOnce();
+    const kinds = read.slice(0, 40).map((id) => id >= 100);
+    assert.deepEqual(kinds, kinds.map((_, index) => index % 4 === 0), String(batchSize));
+    // The items of one batch wait again in the order in which they are supplied, so a round may begin with another of them.
+    const others = read.slice(0, 40).filter((id) => id < 100);
+    assert.ok(known.every((id) => Math.abs(others.filter((other) => other === id).length - 6) <= 1), "each of the others keeps its share of the rounds");
+    const news = read.filter((id) => id >= 100);
+    assert.deepEqual(news, news.toSorted((left, right) => left - right), "the one waiting longest first");
+  }
+});
+
+test("an item never read is claimed first however many wait, and without a listing of its own after them", async () => {
+  const order = async (listed: boolean) => {
+    const read: number[] = [];
+    const known = Array.from({ length: 50 }, (_, index) => index + 1);
+    const page = async () => [...known, 200].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
+    await new RecoveryLoop(new QueueStore(), loopOptions({
+      batchSize: 100, listCandidateKeys: page,
+      ...(listed ? { listNeverRead: async () => [Uint8Array.of(200)] as unknown as RecoveryCandidatePage } : {}),
+      handle: async ({ itemKey }) => { read.push(itemKey[0]!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+    })).runOnce();
+    assert.equal(read.length, 51, "each once");
+    return read.indexOf(200);
+  };
+  assert.deepEqual([await order(true), await order(false)], [0, 50]);
+});
+
+test("an item whose first reading failed waits in the round like the others, and takes no turn from the next new one", async () => {
+  const read: number[] = [];
+  const unread = [100];
+  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+    batchSize: 1,
+    listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    listCandidateKeys: async () => [1, 2, 3, 4, 5, ...unread].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    handle: async ({ itemKey }) => {
+      const id = itemKey[0]!;
+      read.push(id);
+      if (id === 100) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      if (id === 101) unread.pop();
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  while (read.length < 7) await loop.runOnce();
+  assert.deepEqual(read.splice(0), [100, 1, 2, 3, 4, 5, 100]);
+  unread.push(101);
+  while (read.length < 4) await loop.runOnce();
+  assert.deepEqual(read, [101, 1, 2, 3]);
+});
+
 function loopOptions(
   overrides: Partial<RecoveryLoopOptions> = {},
 ): RecoveryLoopOptions {
@@ -629,15 +772,54 @@ function lease(id: number): RecoveryLease {
   };
 }
 
+/** Keeps a queue as the database does: a candidate gets its place when it is first supplied and a new one after it was completed. */
+class QueueStore implements RecoveryLeaseStore {
+  #queue: number[] = [];
+  readonly #attempts = new Map<number, number>();
+
+  async claimCandidates({ candidateKeys, neverRead, batchSize }: ClaimCandidatesInput): Promise<readonly RecoveryLease[]> {
+    const supplied = candidateKeys.map(([id]) => id!);
+    for (const id of supplied) if (!this.#queue.includes(id)) this.#queue.push(id);
+    const unread = new Set((neverRead?.keys ?? []).map(([id]) => id!).filter((id) => !this.#attempts.has(id)));
+    const due = this.#queue.filter((id) => supplied.includes(id));
+    const [own, others] = [due.filter((id) => unread.has(id)), due.filter((id) => !unread.has(id))];
+    const claimed = (neverRead?.turn === true ? [...own, ...others] : [...others, ...own]).slice(0, batchSize);
+    this.#queue = this.#queue.filter((id) => !claimed.includes(id));
+    return claimed.map((id) => {
+      const attempt = (this.#attempts.get(id) ?? 0) + 1;
+      this.#attempts.set(id, attempt);
+      return { ...lease(id), attempt };
+    });
+  }
+
+  async retry({ itemKey }: RecoveryLease): Promise<LeaseMutationResult> {
+    this.#queue.push(itemKey[0]!);
+    return LeaseMutationResult.Applied;
+  }
+
+  async complete({ itemKey }: RecoveryLease, apply: Parameters<RecoveryLeaseStore["complete"]>[1]): Promise<LeaseMutationResult> {
+    this.#attempts.delete(itemKey[0]!);
+    await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
+    return LeaseMutationResult.Applied;
+  }
+
+  applyWhileOwned = async () => assert.fail("no intermediate write");
+  fail = async () => assert.fail("no failure");
+}
+
 /** Leases each of `leases` once, as many as a claim asks for. */
 class FakeLeaseStore implements RecoveryLeaseStore {
   readonly #leases: RecoveryLease[];
   claimOpen = false;
+  /** The transactions of outcomes under way, and how many were begun in all. */
   outcomeTransactions = 0;
+  outcomeWrites = 0;
   maximumOutcomeTransactions = 0;
   readonly intermediateLeaseTokens: string[] = [];
   readonly retryDelaysMs: number[] = [];
   readonly failures: FailLeaseInput[] = [];
+  /** What the next transactions of outcomes fail with. */
+  readonly outcomeErrors: Error[] = [];
 
   constructor(leases: readonly RecoveryLease[]) {
     this.#leases = [...leases];
@@ -689,11 +871,14 @@ class FakeLeaseStore implements RecoveryLeaseStore {
 
   async #inOutcomeTransaction(run: () => Promise<void>): Promise<LeaseMutationResult> {
     this.outcomeTransactions += 1;
+    this.outcomeWrites += 1;
     this.maximumOutcomeTransactions = Math.max(
       this.maximumOutcomeTransactions,
       this.outcomeTransactions,
     );
     try {
+      const refused = this.outcomeErrors.shift();
+      if (refused !== undefined) throw refused;
       await run();
       return LeaseMutationResult.Applied;
     } finally {

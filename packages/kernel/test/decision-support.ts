@@ -65,6 +65,10 @@ export const s = (value: string): Json => ({ kind: "string", value });
 export const n = (value: number): Json => ({ kind: "integer", value });
 export const b = (value: boolean): Json => ({ kind: "boolean", value });
 export const nil: Json = { kind: "null" };
+export const dec = (coefficient: bigint | number, scale = 0): Json => ({ kind: "decimal", coefficient: String(coefficient), scale });
+/** The Double `value` by its bits; a JavaScript NaN is Java's canonical one. */
+export const dbl = (value: number): Json => ({ kind: "double", bits: String(bitsOf(value)) });
+export const bitsOf = (value: number): bigint => new BigUint64Array(new Float64Array([value]).buffer)[0]!;
 
 /** The outcome of starting `program` with `variables`; the program must be admitted. */
 export function started(program: Json, variables: Record<string, Json>): Outcome {

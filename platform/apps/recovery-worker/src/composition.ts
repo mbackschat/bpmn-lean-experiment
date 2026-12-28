@@ -45,7 +45,6 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
   createPostgresqlRuntime,
@@ -82,6 +81,7 @@ import {
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
+  handleStepStatistics,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
@@ -96,15 +96,14 @@ import {
 import type {
   RecoveryWorkerReadinessOptions,
 } from "./readiness.js";
+import { createRecoveryFailureReporter } from "./recovery-failure-reporter.js";
+import type { RecoveryFailureFamily } from "./recovery-failure-reporter.js";
 import {
   RecoveryWorkerRuntime,
 } from "./runtime.js";
 import type {
   RecoveryRunReporter,
 } from "./runtime.js";
-
-/** What the worker's log tells failures of: each recovery family, and the engine's reads, which serve every family. */
-export type RecoveryFailureFamily = RecoveryWorkerFamily | "engine";
 
 export type RecoveryWorkerCompositionOverrides = Readonly<{
   createPostgresqlRuntime?: (config: RecoveryWorkerConfig) => PostgresqlRuntime;
@@ -118,7 +117,7 @@ export type RecoveryWorkerCompositionOverrides = Readonly<{
     reportFailure: FailureReporter<RecoveryWorkerFamily>,
   ) => readonly SupervisedRecoveryLoop[];
   report?: RecoveryRunReporter;
-  /** Told each failure that is answered with an outcome; at most a bounded number of JSON lines on stderr when absent. */
+  /** Told each failure that is answered with an outcome; JSON lines on stderr when absent (`createRecoveryFailureReporter`). */
   reportFailure?: FailureReporter<RecoveryFailureFamily>;
 }>;
 
@@ -130,7 +129,7 @@ export async function createRecoveryWorker(
   const config = snapshotRecoveryWorkerConfig(configValue);
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
-  const reportFailure = overrides.reportFailure ?? createFailureReporter<RecoveryFailureFamily>("recoveryFailure");
+  const reportFailure = overrides.reportFailure ?? createRecoveryFailureReporter();
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
     const createEngine = overrides.createEngineRuntime ?? createEngineGatewayRuntime;
@@ -454,6 +453,14 @@ function createDomainRecoveryBindings(
       handle: async (_lease, context) => await handleReplacedSnapshots(incidentSnapshotTables, context),
     },
     {
+      family: RecoveryWorkerFamily.OperateStepStatistics,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.StepStatistics,
+        config.candidateLimit,
+      ),
+      handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
+    },
+    {
       family: RecoveryWorkerFamily.WorkAudit,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkAudit,
@@ -528,6 +535,10 @@ function operateBinding(
         ? config.projectionRefreshAfterMs
         : undefined,
     ),
+    // The step metrics leave an instance out until both of these have read it.
+    ...(sourceFamily === OperatePostgresqlRecoveryFamily.CommittedExecution || sourceFamily === OperatePostgresqlRecoveryFamily.FlowNodeOccurrence
+      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily) }
+      : {}),
     handle: async (lease, context) => mapOperateRecoveryStep(await prepare(lease.itemKey, context)),
   };
 }

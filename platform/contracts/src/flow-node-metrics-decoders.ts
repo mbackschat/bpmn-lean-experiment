@@ -76,14 +76,12 @@ function requireSnapshot(
     "label",
     "stopped",
     "withoutSteps",
+    "notYetCounted",
   ]);
   const processInstances = requireNonnegativeSafeInteger(
     readOwn(population, "processInstances"),
     "flow-node metrics snapshot.population.processInstances",
   );
-  if (processInstances > 100) {
-    throw new TypeError("flow-node metrics snapshot.population.processInstances must not exceed 100");
-  }
   if (readOwn(population, "label") !== "allRetainedEvidence") {
     throw new TypeError("flow-node metrics snapshot.population.label must be allRetainedEvidence");
   }
@@ -96,6 +94,11 @@ function requireSnapshot(
   if (withoutSteps > stoppedInstances) {
     throw new TypeError("flow-node metrics snapshot.population.withoutSteps counts more than the stopped instances");
   }
+  const notYetCounted = requireNonnegativeSafeInteger(
+    readOwn(population, "notYetCounted"), "flow-node metrics snapshot.population.notYetCounted");
+  if (notYetCounted > processInstances - stoppedInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.notYetCounted counts more than the instances beside the stopped ones");
+  }
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must be a dense array");
@@ -107,6 +110,9 @@ function requireSnapshot(
   if (!decoded.every((metric, index) =>
     index === 0 || compareFlowNodeCanonicalStrings(decoded[index - 1]!.elementId, metric.elementId) < 0)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must use canonical elementId order");
+  }
+  if (processInstances === withoutSteps + notYetCounted && decoded.length > 0) {
+    throw new TypeError("flow-node metrics snapshot.flowNodes count steps without an instance that adds steps");
   }
   if (stoppedInstances === withoutSteps && decoded.some(({ stopped }) => stopped > 0)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes count stopped steps without a stopped instance that adds steps");

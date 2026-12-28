@@ -83,7 +83,7 @@ export type {
   WorkReleaseServiceResult,
 } from "./work-mutation-service.js";
 export { WorkCompletionService } from "./work-completion-service.js";
-export { PostgresqlWorkCompletionRecoveryStep } from "./postgresql-work-completion-recovery-step.js";
+export { PostgresqlWorkCompletionRecoveryStep, workCompletionIntegrityReason } from "./postgresql-work-completion-recovery-step.js";
 export type { PostgresqlWorkCompletionRecoveryStepOptions } from "./postgresql-work-completion-recovery-step.js";
 export { WorkCompletionReconciliationService } from "./work-completion-recovery.js";
 export type {

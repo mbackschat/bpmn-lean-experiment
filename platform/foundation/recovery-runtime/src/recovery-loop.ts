@@ -3,6 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
+  RecoveryItemGivenUpError,
   recoveryBounds,
 } from "./recovery-contracts.js";
 import { guardedFailureReport } from "./failure-report.js";
@@ -10,6 +11,7 @@ import { recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   FailLeaseInput,
   RecoveryCause,
+  RecoveryGivenUp,
   RecoveryHandlerOutcome,
   RecoveryLease,
   RecoveryLeaseStore,
@@ -25,7 +27,7 @@ import {
   validateBoundedInteger,
   validateNonnegativeBoundedInteger,
 } from "./recovery-values.js";
-import { isUnrecoverableKey } from "./unrecoverable-key.js";
+import { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";
 
 type MutableRun = {
   claimed: number;
@@ -36,7 +38,15 @@ type MutableRun = {
   errors: number;
 };
 
+type SettledField = "completed" | "retried" | "permanentlyFailed";
+
 type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
+
+/** While both are due, one of this many claims takes an item for its first attempt that was never read. */
+const claimsPerNeverRead = 4;
+
+/** What one batch chooses from: the items never read, by their keys as text, stand first among the keys. */
+type Candidates = Readonly<{ keys: readonly Uint8Array[]; neverRead: ReadonlySet<string> }>;
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
@@ -52,6 +62,8 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
   readonly #options: RecoveryLoopOptions;
+  /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for a new item. */
+  #claimsOfOthers = claimsPerNeverRead - 1;
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
     const validatedClaim = snapshotClaimCandidates({
@@ -82,7 +94,7 @@ export class RecoveryLoop {
       run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
       settlementFailure: null,
     };
-    const next = this.#claims(await this.#options.listCandidateKeys(), batch);
+    const next = this.#claims(await this.#candidates(), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
     });
@@ -92,13 +104,23 @@ export class RecoveryLoop {
     return batch;
   }
 
+  async #candidates(): Promise<Candidates> {
+    const first = await this.#options.listNeverRead?.() ?? [];
+    const neverRead = new Set(first.map(keyText));
+    const page = await this.#options.listCandidateKeys();
+    return { keys: [...first, ...page.filter((key) => !neverRead.has(keyText(key)))], neverRead };
+  }
+
   /**
-   * Leases the next due item of `candidateKeys` at each call, `null` once none is due or the batch is full. The claims
+   * Leases the next due item of `candidates` at each call, `null` once none is due or the batch is full. The claims
    * follow one another, so that a family with nothing to do costs one claim, however many attempts it may make at once.
    * An item is taken once in a batch, though its retry may be due before the batch ends.
+   *
+   * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
+   * before would otherwise grow older without a limit.
    */
-  #claims(candidateKeys: readonly Uint8Array[], batch: Batch): () => Promise<Leased | null> {
-    let waiting = candidateKeys;
+  #claims({ keys, neverRead }: Candidates, batch: Batch): () => Promise<Leased | null> {
+    let waiting = keys;
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
@@ -109,6 +131,9 @@ export class RecoveryLoop {
       const [lease] = await this.#store.claimCandidates({
         family: this.#options.family,
         candidateKeys: waiting,
+        ...(neverRead.size === 0 ? {} : {
+          neverRead: { keys: waiting.filter((key) => neverRead.has(keyText(key))), turn: this.#claimsOfOthers >= claimsPerNeverRead - 1 },
+        }),
         batchSize: 1,
         leaseDurationMs: this.#options.leaseDurationMs,
         workerId: this.#options.workerId,
@@ -117,6 +142,7 @@ export class RecoveryLoop {
       if (lease === undefined) return null;
       over = false;
       batch.run.claimed += 1;
+      this.#claimsOfOthers = lease.attempt === 1 && neverRead.has(keyText(lease.itemKey)) ? 0 : this.#claimsOfOthers + 1;
       const taken = Buffer.from(lease.itemKey);
       waiting = waiting.filter((key) => !taken.equals(key));
       return { lease, endsEpochMs };
@@ -153,7 +179,7 @@ export class RecoveryLoop {
 
   async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<void> {
     if (isUnrecoverableKey(lease.itemKey)) {
-      await this.#fail(lease, { failureCode: "unrecoverableKey", failureEvidence: lease.itemKey }, batch);
+      await this.#fail(lease, { failureCode: unrecoverableKeyReason, failureEvidence: lease.itemKey }, null, batch);
       return;
     }
     // A claim that took as long as the lease itself: another Worker may have the item by now.
@@ -185,8 +211,8 @@ export class RecoveryLoop {
       );
     } catch (error: unknown) {
       this.#options.reportFailure(error);
-      // A write that outlives its attempt still holds the lease's row. Written now, the retry would wait for that row and
-      // fail at the lock timeout, which ends the Worker with all its families. The lease runs out instead.
+      // A write that outlives its attempt still holds the lease's row. Written now, the retry would only
+      // wait for that row until the lock timeout. The lease runs out instead.
       if (writesUnderWay > 0) {
         batch.run.retried += 1;
         return;
@@ -196,15 +222,15 @@ export class RecoveryLoop {
     }
 
     try {
-      if (outcome.cause !== null) this.#options.reportFailure(outcome.cause.error);
+      if (outcome.cause !== null && outcome.kind !== RecoveryHandlerOutcomeKind.Fail) this.#options.reportFailure(outcome.cause.error);
       switch (outcome.kind) {
-        case RecoveryHandlerOutcomeKind.Complete:
-          recordMutation(
-            await this.#store.complete(fencedLease, outcome.apply),
-            batch.run,
-            "completed",
-          );
+        case RecoveryHandlerOutcomeKind.Complete: {
+          const written: { givenUp: RecoveryGivenUp | void } = { givenUp: undefined };
+          const settled = await this.#settle(fencedLease, "completed", async () =>
+            await this.#store.complete(fencedLease, async (session) => { written.givenUp = await outcome.apply(session); }), batch);
+          if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, null));
           return;
+        }
         case RecoveryHandlerOutcomeKind.Undecided: {
           const retryDelayMs = recoveryBackoffMs(this.#options.retryDelayMs, fencedLease.attempt);
           await this.#applyRetry(
@@ -218,7 +244,7 @@ export class RecoveryLoop {
           await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
           return;
         case RecoveryHandlerOutcomeKind.Fail:
-          await this.#fail(fencedLease, outcome, batch);
+          await this.#fail(fencedLease, outcome, outcome.cause, batch);
           return;
         default:
           throw new TypeError("recovery handler returned an unknown outcome kind");
@@ -228,11 +254,12 @@ export class RecoveryLoop {
     }
   }
 
-  async #fail(lease: RecoveryLease, failure: FailLeaseInput, batch: Batch): Promise<void> {
-    try {
-      recordMutation(await this.#store.fail(lease, snapshotFailure(failure)), batch.run, "permanentlyFailed");
-    } catch (error: unknown) {
-      this.#settlementFailed(error, batch);
+  /** An item that is not given up after all, as another Worker has it or the write failed, leaves only the caught error to report. */
+  async #fail(lease: RecoveryLease, failure: FailLeaseInput, cause: RecoveryCause, batch: Batch): Promise<void> {
+    if (await this.#settle(lease, "permanentlyFailed", async () => await this.#store.fail(lease, snapshotFailure(failure)), batch)) {
+      this.#options.reportFailure(new RecoveryItemGivenUpError(lease.itemKey, failure.failureCode, cause));
+    } else if (cause !== null) {
+      this.#options.reportFailure(cause.error);
     }
   }
 
@@ -241,15 +268,44 @@ export class RecoveryLoop {
     input: RetryLeaseInput,
     batch: Batch,
   ): Promise<void> {
+    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch);
+  }
+
+  /**
+   * Writes what became of an item. A write that lost a wait for another transaction was rolled back whole, the item's domain
+   * work with it, so the item is only tried again: the same work may succeed next time, and no other family has to end for it.
+   * Says whether `write` itself was stored.
+   */
+  async #settle(
+    lease: RecoveryLease,
+    settledField: SettledField,
+    write: () => Promise<LeaseMutationResult>,
+    batch: Batch,
+  ): Promise<boolean> {
     try {
-      recordMutation(
-        await this.#store.retry(lease, input),
-        batch.run,
-        "retried",
-      );
+      const result = await write();
+      recordMutation(result, batch.run, settledField);
+      return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
-      this.#settlementFailed(error, batch);
+      if (!isLostWait(error)) {
+        this.#settlementFailed(error, batch);
+        return false;
+      }
+      this.#options.reportFailure(error);
     }
+    try {
+      recordMutation(await this.#store.retry(lease, { retryDelayMs: this.#options.retryDelayMs }), batch.run, "retried");
+    } catch (error: unknown) {
+      if (!isLostWait(error)) {
+        this.#settlementFailed(error, batch);
+        return false;
+      }
+      // This write waits for the item's own row alone. Whoever has it took the item over after the lease, or was cut off
+      // while holding it; either way the item is free again by itself.
+      this.#options.reportFailure(error);
+      batch.run.retried += 1;
+    }
+    return false;
   }
 
   #settlementFailed(error: unknown, batch: Batch): void {
@@ -257,6 +313,18 @@ export class RecoveryLoop {
     batch.settlementFailure ??= { error };
     this.#options.reportFailure(error);
   }
+}
+
+/**
+ * Whether PostgreSQL ended a statement because of its wait for another transaction: `lock_not_available`, which the lock
+ * timeout raises, or `deadlock_detected`. A `serialization_failure` does not occur at the READ COMMITTED of the runtime.
+ */
+function isLostWait(error: unknown): boolean {
+  return error instanceof Error && "code" in error && (error.code === "55P03" || error.code === "40P01");
+}
+
+function keyText(key: Uint8Array): string {
+  return Buffer.from(key).toString("hex");
 }
 
 function validateLoopOptions(options: RecoveryLoopOptions): void {
@@ -318,7 +386,7 @@ async function withDeadline<Result>(
 function recordMutation(
   result: LeaseMutationResult,
   run: MutableRun,
-  appliedField: "completed" | "retried" | "permanentlyFailed",
+  appliedField: SettledField,
 ): void {
   switch (result) {
     case LeaseMutationResult.Applied:

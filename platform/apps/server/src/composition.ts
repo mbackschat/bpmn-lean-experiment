@@ -71,6 +71,7 @@ import {
   ProcessInstanceSearchService,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
+  SqliteStepStatisticsRepository,
   SqliteIncidentActionRepository,
   SqliteProcessInstanceRepository,
   operateSqliteStore,
@@ -231,6 +232,8 @@ async function createLocalPlatformServer(
         executionPublicationRepository,
       );
     resources.push(flowNodeOccurrenceRepository);
+    const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile);
+    resources.push(stepStatisticsRepository);
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
     );
@@ -276,7 +279,7 @@ async function createLocalPlatformServer(
       });
     const flowNodeMetrics = new FlowNodeMetricsAggregationService({
       definitions: repository,
-      population: processInstanceRepository,
+      statistics: stepStatisticsRepository,
       executions: executionPublicationReconciliation,
       occurrences: flowNodeOccurrenceReconciliation,
     });

@@ -5,6 +5,7 @@ import {
   PostgresqlDefinitionsRecoveryFailureCode,
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryStepKind,
+  startGivenUp,
 } from "@bpmn-lean/platform-definitions";
 import {
   PostgresqlDirectStartRecoveryStep,
@@ -267,7 +268,9 @@ for (const [state, description, kind, written] of [
 
     const step = await recovery.prepare(new TextEncoder().encode(JSON.stringify(["described-instance"])));
     assert.equal(step.kind, kind);
-    if ("apply" in step) await step.apply(rows.runtime);
+    const givenUp = "apply" in step ? await step.apply(rows.runtime) : undefined;
+    assert.deepEqual(givenUp, state === "starting" && description === "notCommitted" ? startGivenUp : undefined);
+    if ("apply" in step) assert.equal(await step.apply(rows.runtime), undefined, "somebody else changed the row");
     assert.deepEqual(rows.written(), written);
   });
 
@@ -291,7 +294,9 @@ for (const [state, description, kind, written] of [
 
     const step = await recovery.prepare(new TextEncoder().encode(JSON.stringify(["described-publication"])));
     assert.equal(step.kind, kind);
-    if ("apply" in step) await step.apply(rows.runtime);
+    const givenUp = "apply" in step ? await step.apply(rows.runtime) : undefined;
+    assert.deepEqual(givenUp, state === "starting" && description === "notCommitted" ? startGivenUp : undefined);
+    if ("apply" in step) assert.equal(await step.apply(rows.runtime), undefined, "somebody else changed the row");
     assert.deepEqual(rows.written(), written);
   });
 }
