@@ -58,5 +58,5 @@ export function createEngineActivities(options: Pick<HostActivityOptions, "scrip
 
 /** Every Activity of the host in one, for a server that keeps no Task Queues apart; `effects` answers each effect it gets. */
 export function createHostActivities(options: HostActivityOptions): HostActivities {
-  return { ...createEngineActivities(options), ...createWaitingActivities(), ...createEffectActivities(options.effects) };
+  return { ...createEngineActivities(options), ...createWaitingActivities(), ...createEffectActivities({ handler: options.effects }) };
 }

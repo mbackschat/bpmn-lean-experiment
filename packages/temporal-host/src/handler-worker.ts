@@ -4,6 +4,8 @@
  */
 import type { NativeConnection } from "@temporalio/worker";
 
+import { longestAttemptMs } from "./activity-retry.js";
+import { canonicalJson } from "./canonical-json.js";
 import { createEffectActivities } from "./effect-activities.js";
 import type { EffectRegistration } from "./handler-contract.js";
 import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
@@ -27,14 +29,20 @@ export interface WorkerPart {
   readonly maxConcurrentActivityTaskPolls?: number;
 }
 
+/** Why a Worker cannot keep the time of a handler, `null` when it can. Temporal ends an attempt at the longest time itself. */
+function timeRefusal({ protocol, operation, timeoutMs }: EffectRegistration): string | null {
+  return timeoutMs === undefined || (Number.isInteger(timeoutMs) && timeoutMs >= 1_000 && timeoutMs <= longestAttemptMs) ? null
+    : `timeoutMs of the handler ${canonicalJson([protocol, operation])} must be a whole number from 1000 to ${String(longestAttemptMs)}, not ${String(timeoutMs)}`;
+}
+
 /** One Worker for each of `handlers`, on its own Task Queue beside `engineQueue`; throws when no process can serve them together. */
 export function handlerParts(engineQueue: string, handlers: readonly EffectRegistration[], calls = defaultCallsPerHandler): readonly WorkerPart[] {
   const refusal = engineQueueRefusal(engineQueue) ?? handlerKeysRefusal(handlers) ??
-    (Number.isSafeInteger(calls) && calls > 0 ? null : "callsPerHandler must be a positive integer");
+    (Number.isSafeInteger(calls) && calls > 0 ? null : "callsPerHandler must be a positive integer") ?? handlers.map(timeRefusal).find((found) => found !== null) ?? null;
   if (refusal !== null) throw new TypeError(refusal);
   return handlers.map((effect) => ({
     taskQueue: handlerQueue(engineQueue, effect),
-    activities: createEffectActivities(effect.handler),
+    activities: createEffectActivities(effect),
     maxConcurrentActivityTaskExecutions: calls,
     maxConcurrentActivityTaskPolls: Math.min(pollersPerHandler, calls),
   }));
