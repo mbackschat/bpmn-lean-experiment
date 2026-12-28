@@ -69,14 +69,14 @@ jobs:
           node-version: ${{ needs.situations.outputs.node }}
           package-manager-cache: false
 
-      - name: Search today's rules, the parts that may stand alone, both bases, their parts and the planted faults
+      - name: Search today's rules, the first part, the record alone, the whole and the planted faults
         env:
           SITUATION: ${{ matrix.situation }}
         run: |
           set -euo pipefail
           # The program ends with 1 on a fault nobody expected, or on an expected one that is missing.
           status=0
-          node protocol-search/protocol-model.ts 'today+loop,part*,d1b*,d2*,plant2-*' "$SITUATION" 2400 | tee result.txt || status=$?
+          node protocol-search/protocol-model.ts 'today+loop,first,part-record,d2*,plant2-*' "$SITUATION" 2400 | tee result.txt || status=$?
           { echo '```'; grep -E '^[^ ]' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
