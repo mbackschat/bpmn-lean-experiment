@@ -412,7 +412,7 @@ export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Resu
  * Lean's `publishedNameCharacters`: the characters (Unicode code points) of a Message or Signal name, or a Signal
  * reference's namespace, at most. CIB persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)
  * (`activiti.postgres.create.engine.sql:250`), which PostgreSQL counts in characters, and the Temporal host publishes
- * every name, bounding a literal one at deployment (`publishedNames` in `admission-registry.ts`, CIB-LIM-0142). A name an
+ * every name, bounding a literal one at deployment (`publishedNames` in `host.ts`, CIB-LIM-0142). A name an
  * expression evaluates to past it is `unsupported` where it is evaluated (`resolveName` and `signalAddress` in
  * `feature/subscriptions.ts`, `thrownAddress` in `feature/propagation/throws.ts`).
  */
