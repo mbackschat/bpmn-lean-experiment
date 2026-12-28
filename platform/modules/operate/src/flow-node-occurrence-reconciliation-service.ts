@@ -7,6 +7,7 @@ import {
 import type { FlowNodeOccurrencePage, ProcessStop } from "@bpmn-lean/platform-contracts";
 
 import {
+  areWholeAt,
   FlowNodeOccurrenceAuthorityNotReadyError,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
@@ -80,15 +81,17 @@ export class FlowNodeOccurrenceReconciliationService {
     );
   }
 
-  /** With the final revision of an instance that is over, occurrences that reach it are answered without asking. */
+  /**
+   * With the final revision of an instance that is over, occurrences that reach it are answered without asking, also where
+   * the engine was away when they were last asked for: nothing can follow them, and the engine may have forgotten it.
+   */
   async reconcile(
     registration: OperateProcessRegistration,
     finalRevision?: number,
   ): Promise<FlowNodeOccurrenceReconciliationResult> {
     if (finalRevision !== undefined) {
       const retained = await this.#options.publications.get(registration.instance.processInstanceId);
-      if (retained?.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
-          retained.headRevision === finalRevision && retained.producerHeadRevision === finalRevision) {
+      if (areWholeAt(retained, finalRevision)) {
         return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained };
       }
     }
@@ -156,7 +159,9 @@ export class FlowNodeOccurrenceReconciliationService {
             }
             throw error;
           }
-          if (projection.headRevision === projection.producerHeadRevision) {
+          // A late page takes no mark back, so the engine is asked again from the head that another call has reached.
+          if (projection.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
+              projection.headRevision === projection.producerHeadRevision) {
             return {
               kind: FlowNodeOccurrenceReconciliationKind.Available,
               projection,
@@ -226,7 +231,7 @@ export class FlowNodeOccurrenceReconciliationService {
     const { EndedOutside, Unavailable } = FlowNodeOccurrenceProjectionStatus;
     const marked = await this.#options.publications.mark(registration, stopped === undefined ? Unavailable : EndedOutside, askedFrom);
     const projection = await this.#options.publications.get(registration.instance.processInstanceId);
-    if (!marked && projection !== null && isUnmoved(projection, askedFrom)) return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection };
+    if (!marked && askedFrom !== undefined && areWholeAt(projection, askedFrom)) return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection };
     return projection?.status === EndedOutside
       ? { kind: FlowNodeOccurrenceReconciliationKind.EndedOutside, projection }
       : { kind: FlowNodeOccurrenceReconciliationKind.Unavailable, ...(cause === undefined ? {} : { cause }) };
@@ -248,15 +253,11 @@ export class FlowNodeOccurrenceReconciliationService {
     const marked = await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap, askedFrom);
     if (marked || askedFrom === undefined) return gap(cause);
     const retained = await this.#options.publications.get(registration.instance.processInstanceId);
-    if (retained === null) return 0;
-    if (isUnmoved(retained, askedFrom)) return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained };
-    return retained.status === FlowNodeOccurrenceProjectionStatus.Gap ? gap(cause) : retained.headRevision;
+    if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) return gap(cause);
+    const head = retained?.headRevision ?? 0;
+    // A mark that did not apply to occurrences still at the head it was asked from met all there are of the instance.
+    return areWholeAt(retained, askedFrom) ? { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained } : head;
   }
-}
-
-/** Whether a mark that did not apply met sound occurrences still at the head it was asked from: it then met all there are. */
-function isUnmoved(retained: FlowNodeOccurrenceProjectionImage, askedFrom: number | undefined): boolean {
-  return retained.status === FlowNodeOccurrenceProjectionStatus.Healthy && retained.headRevision === askedFrom;
 }
 
 function gap(cause: unknown): IncompleteReconciliation {

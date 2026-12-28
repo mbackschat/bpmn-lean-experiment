@@ -14,6 +14,7 @@ import {
   createEmptyFlowNodeOccurrenceProjection,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
+  isFinalWith,
   occurrenceIdentityFromRegistration,
 } from "./flow-node-occurrence-projection.js";
 import type {
@@ -137,6 +138,9 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
         { error },
       );
     }
+    // Nothing is left to learn of them: they are whole, or known to be readable no more, and Temporal deletes the instance later.
+    const settled = snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside ||
+      isFinalWith(snapshot.occurrence, snapshot.execution);
     switch (result.kind) {
       case FlowNodeOccurrencePublicationResultKind.Available:
         return prepareAvailable(
@@ -147,7 +151,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
         );
       case FlowNodeOccurrencePublicationResultKind.Unavailable:
         if (result.stopped === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
-        return snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside
+        return settled
           ? undecided(null)
           : undecided(null, async (session) => {
               await markFlowNodeOccurrencesEndedOutside(session, snapshot.registration, snapshot.occurrence);
@@ -159,8 +163,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           null,
         );
       case FlowNodeOccurrencePublicationResultKind.NotFound:
-        // As the execution's step.
-        if (snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside) return undecided(null);
+        if (settled) return undecided(null);
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,

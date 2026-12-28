@@ -483,6 +483,27 @@ test("after a late answer without a page an instance that goes on is asked for a
   }
 });
 
+test("after a late page that adds nothing to a marked history the engine is asked again from the retained head", async () => {
+  const { Gap: gapMark, EndedOutside: endedMark, Healthy } = ExecutionPublicationProjectionStatus;
+  const { Available, EndedOutside, Gap } = ExecutionPublicationReconciliationKind;
+  for (const [mark, answer, kind, status] of [
+    [gapMark, { kind: "gap" }, Gap, gapMark],
+    [gapMark, { kind: "available", page: headOnlyPage(3, true) }, Available, Healthy],
+    [endedMark, { kind: "notFound" }, EndedOutside, endedMark],
+  ] as const) {
+    await withService([{ kind: "available", page: firstPage() }, answer], async ({ service, publications, registered, calls, setBeforeObserve }) => {
+      setBeforeObserve(async () => {
+        if (calls.length > 1) return;
+        await publications.applyPage(registered, wholePage);
+        await publications.mark(registered, mark);
+      });
+      assert.equal((await service.reconcile("Instance_1")).kind, kind);
+      assert.equal((await publications.get("Instance_1"))?.status, status);
+      assert.deepEqual(askedFrom(calls), [0, 3]);
+    });
+  }
+});
+
 test("a late page that contradicts what is stored is refused, and marks a history that is not over", async () => {
   const { Gap, Healthy } = ExecutionPublicationProjectionStatus;
   for (const [stored, status] of [[wholePage, Gap], [endedPage, Healthy]] as const) {

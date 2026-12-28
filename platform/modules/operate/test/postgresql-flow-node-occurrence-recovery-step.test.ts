@@ -90,8 +90,8 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
 });
 
 test("the step marks, once, that the steps of an ended instance can be read no more, and goes on asking", async () => {
-  const stopped = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
-  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object) => {
+  const further = storedExecution(firstPage(3), { ...secondPage(), current: { ...secondPage().current!, stopped: "endedOutsideEngine" } });
+  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object, stopped = further) => {
     const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
       runtime: { query: async () => ({ rows: [storedPairRow(stopped, occurrence)] }) } as never,
       gateway: { observe: async () => answer },
@@ -113,4 +113,8 @@ test("the step marks, once, that the steps of an ended instance can be read no m
   assert.deepEqual(await attempt(marked, { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(marked, { kind: "unavailable" }), ["retry", []]);
   assert.deepEqual(await attempt(retained, { kind: "notFound" }), ["fail", []]);
+  // All the steps of an instance that is over are no less whole for an engine that can tell them no more.
+  const over = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
+  assert.deepEqual(await attempt(retained, ended, over), ["undecided", []]);
+  assert.deepEqual(await attempt(retained, { kind: "notFound" }, over), ["undecided", []], "Temporal deleted it since");
 });

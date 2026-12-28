@@ -61,7 +61,8 @@ export function markedExecutionPublication(
 /**
  * Validates one complete authoritative page against the retained prefix before advancing. A page asked for before the
  * retained head was reached is a late answer: another call has brought the image further meanwhile. It is no contradiction
- * as long as each of its batches equals the retained one, and it takes neither the head nor the producer's head back.
+ * as long as each of its batches equals the retained one, and it takes neither the head nor the producer's head back. One
+ * that adds nothing leaves the image as it is, its status too: it is older than whatever marked it.
  */
 export function applyExecutionPublicationPage(
   priorValue: ExecutionPublicationProjectionImage,
@@ -126,6 +127,10 @@ export function applyExecutionPublicationPage(
     if (current.revision !== headRevision) {
       throw integrity("publication current is not the projected head");
     }
+  }
+  if (late && headRevision === prior.headRevision && producerHeadRevision === prior.producerHeadRevision &&
+      sameJson(current, prior.current)) {
+    return prior;
   }
   return {
     identity: prior.identity,

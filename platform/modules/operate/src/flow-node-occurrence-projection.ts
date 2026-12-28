@@ -148,6 +148,17 @@ export function isCompleteExecution(execution: ExecutionPublicationProjectionIma
 }
 
 /**
+ * Whether `occurrences` are whole up to `revision`, as far as their producer knew. The batches were judged when they were
+ * stored, so that the engine did not answer since says nothing against them; only a gap does.
+ */
+export function areWholeAt(
+  occurrences: FlowNodeOccurrenceProjectionImage | null, revision: number,
+): occurrences is FlowNodeOccurrenceProjectionImage {
+  return occurrences !== null && occurrences.status !== FlowNodeOccurrenceProjectionStatus.Gap &&
+    occurrences.headRevision === revision && occurrences.producerHeadRevision === revision;
+}
+
+/**
  * Whether `occurrences` are all of the state `execution` retains, whatever else the engine may have to tell, so that the two
  * can be counted together.
  */
@@ -155,17 +166,14 @@ export function reachesRetainedState(
   occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
 ): occurrences is FlowNodeOccurrenceProjectionImage {
   const { headRevision, producerHeadRevision, current } = execution;
-  return current !== null && headRevision === producerHeadRevision &&
-    occurrences !== null && occurrences.status !== FlowNodeOccurrenceProjectionStatus.Gap &&
-    occurrences.headRevision === headRevision && occurrences.producerHeadRevision === headRevision;
+  return current !== null && headRevision === producerHeadRevision && areWholeAt(occurrences, headRevision);
 }
 
-/** `isFinal` for occurrences: whether they are all of an instance that is over, as `execution` retains it. */
+/** `isFinal` for occurrences: whether they are all of an instance that is over, as `execution` retains it (`areWholeAt`). */
 export function isFinalWith(
   occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
 ): occurrences is FlowNodeOccurrenceProjectionImage {
-  return isFinal(execution) && reachesRetainedState(occurrences, execution) &&
-    occurrences.status === FlowNodeOccurrenceProjectionStatus.Healthy;
+  return isFinal(execution) && reachesRetainedState(occurrences, execution);
 }
 
 /**
@@ -215,7 +223,8 @@ export function replayStoredFlowNodeOccurrences(
 
 /**
  * Folds one page onto `priorValue`, against the batches that E1 retains, whole or not. A page that ends before the
- * retained head is a late answer, not a contradiction, as long as each of its batches equals the retained one.
+ * retained head is a late answer, not a contradiction, as long as each of its batches equals the retained one. A late one
+ * that adds nothing leaves the image as it is, its status too (`applyExecutionPublicationPage`).
  */
 function foldPage(
   priorValue: FlowNodeOccurrenceProjectionImage,
@@ -293,6 +302,10 @@ function foldPage(
   }
   if (page.headRevision > page.pageThroughRevision && page.batches.length === 0) {
     throw integrity("occurrence producer omitted an available suffix");
+  }
+  if (page.requestedAfterRevision < prior.headRevision && headRevision === prior.headRevision &&
+      page.headRevision === prior.producerHeadRevision) {
+    return prior;
   }
   return {
     identity,

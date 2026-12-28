@@ -487,6 +487,49 @@ test("a late page that contradicts the whole occurrences of an instance that is 
   });
 });
 
+test("whole occurrences marked unavailable before the instance was known to be over are answered without asking, and a gap is not", async () => {
+  await withProjections(async ({ databaseFile, executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    const gateway = new QueueGateway([{ kind: "unavailable" }, { kind: "gap", retainedAfterRevision: 3 }]);
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway });
+    assert.equal((await service.reconcile(registration)).kind, Unavailable);
+    await executions.applyPage(registration, { ...headOnlyPage(2, true), current: { ...current(2), stopped: ProcessStop.StoppedByEngine } });
+    const known = await service.reconcile(registration, 2);
+    if (known.kind !== Available) return assert.fail(known.kind);
+    assert.equal(known.projection.occurrences.length, 2);
+    assert.deepEqual(gateway.cursors, [2]);
+
+    assert.equal((await service.reconcile(registration)).kind, Available, "a gap told now says nothing against them");
+    assert.deepEqual(gateway.cursors, [2, 2]);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "unavailable");
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE flow_node_occurrence_publications SET status = 'gap'");
+    database.close();
+    assert.equal((await service.reconcile(registration, 2)).kind, Gap);
+    assert.deepEqual(gateway.cursors, [2, 2]);
+  });
+});
+
+test("after a late page that adds nothing to the steps of an instance that was ended outside it is asked for again", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage(3));
+    await executions.applyPage(registration, secondPage());
+    const cursors: number[] = [];
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway: { observe: async ({ afterRevision }) => {
+      cursors.push(afterRevision);
+      if (cursors.length > 1) return { kind: "notFound" };
+      await occurrences.applyPage(registration, occurrenceFirstPage(3));
+      await occurrences.applyPage(registration, occurrenceSecondPage());
+      await occurrences.mark(registration, FlowNodeOccurrenceProjectionStatus.EndedOutside);
+      return available(occurrenceFirstPage(3));
+    } } });
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.EndedOutside);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "endedOutside");
+    assert.deepEqual(cursors, [0, 3]);
+  });
+});
+
 test("a rebuild that finds the engine away leaves a gap a gap", async () => {
   await withProjections(async ({ executions, occurrences, registration }) => {
     await executions.applyPage(registration, firstPage());

@@ -157,7 +157,9 @@ export class ExecutionPublicationReconciliationService {
             throw error;
           }
           retainedHead = projection.headRevision;
-          if (projection.headRevision !== projection.producerHeadRevision) {
+          // A late page takes no mark back, so the engine is asked again from the head that another call has reached.
+          if (projection.status !== ExecutionPublicationProjectionStatus.Healthy ||
+              projection.headRevision !== projection.producerHeadRevision) {
             pageCount += 1;
             break;
           }

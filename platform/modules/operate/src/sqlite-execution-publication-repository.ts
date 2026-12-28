@@ -65,8 +65,13 @@ export class SqliteExecutionPublicationRepository
   async get(
     processInstanceId: string,
   ): Promise<ExecutionPublicationProjectionImage | null> {
+    return SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId);
+  }
+
+  /** `get` over the caller's connection, so that a store beside this one reads the execution in its own transaction. */
+  static readFrom(database: DatabaseSync, processInstanceId: string): ExecutionPublicationProjectionImage | null {
     try {
-      return this.#read(requireText(processInstanceId, "processInstanceId"));
+      return SqliteExecutionPublicationRepository.#read(database, requireText(processInstanceId, "processInstanceId"));
     } catch (error: unknown) {
       if (error instanceof ExecutionPublicationStoredValueError) throw error;
       throw new ExecutionPublicationStoredValueError(error);
@@ -80,7 +85,7 @@ export class SqliteExecutionPublicationRepository
     return this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = projectionIdentityFromRegistration(registration);
-      const prior = this.#read(registration.instance.processInstanceId) ??
+      const prior = SqliteExecutionPublicationRepository.#read(this.#database, registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
       const next = applyExecutionPublicationPage(prior, page);
       if (!sameJson(prior, next)) {
@@ -128,7 +133,7 @@ export class SqliteExecutionPublicationRepository
     return this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = projectionIdentityFromRegistration(registration);
-      const prior = this.#read(registration.instance.processInstanceId) ??
+      const prior = SqliteExecutionPublicationRepository.#read(this.#database, registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
       if (isFinal(prior) || (askedFrom !== undefined && askedFrom !== prior.headRevision)) return false;
       const marked = markedExecutionPublication(prior, status);
@@ -185,8 +190,8 @@ export class SqliteExecutionPublicationRepository
     if (this.#database.isOpen) this.#database.close();
   }
 
-  #read(processInstanceId: string): ExecutionPublicationProjectionImage | null {
-    const row = this.#database.prepare(`
+  static #read(database: DatabaseSync, processInstanceId: string): ExecutionPublicationProjectionImage | null {
+    const row = database.prepare(`
       SELECT
         e.identity_json,
         e.status,
@@ -225,8 +230,8 @@ export class SqliteExecutionPublicationRepository
           (value) => value as CurrentCommittedExecution,
           canonicalText,
         );
-    const batches = this.#readBatches(processInstanceId);
-    const records = this.#database.prepare(`
+    const batches = SqliteExecutionPublicationRepository.#readBatches(database, processInstanceId);
+    const records = database.prepare(`
       SELECT revision, batch_from_revision, record_json
       FROM execution_publication_records
       WHERE process_instance_id = ?
@@ -266,8 +271,8 @@ export class SqliteExecutionPublicationRepository
     return { ...image, status };
   }
 
-  #readBatches(processInstanceId: string): CommittedTransitionBatch[] {
-    return this.#database.prepare(`
+  static #readBatches(database: DatabaseSync, processInstanceId: string): CommittedTransitionBatch[] {
+    return database.prepare(`
       SELECT from_revision, through_revision, command_id, batch_json
       FROM execution_publication_batches
       WHERE process_instance_id = ?

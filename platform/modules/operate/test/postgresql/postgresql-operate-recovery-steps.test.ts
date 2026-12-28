@@ -409,10 +409,16 @@ if (baseUrl === undefined) {
     assert.deepEqual([retained?.status, retained?.current], [ExecutionPublicationProjectionStatus.EndedOutside, current(2)]);
 
     await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "endedOutsideEngine" } });
+    assert.equal(await attempt(occurrences), false, "its steps reach the state in which it stopped, so they are whole");
+    assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.Healthy);
+    assert.deepEqual(await counted(), [1, 0, 2]);
+    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
+
+    await observeExecution(runtime, exact, { ...secondPage(), current: { ...current(3), stopped: "endedOutsideEngine" } });
     assert.equal(await attempt(occurrences), true);
     assert.equal(await attempt(occurrences), false);
     assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.EndedOutside);
-    assert.deepEqual(await counted(), [1, 0, 2], "its steps reach the state in which it stopped");
+    assert.deepEqual(await counted(), [1, 1, 0], "its steps do not reach the state in which it stopped");
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), [processInstanceId]);
   });
 
