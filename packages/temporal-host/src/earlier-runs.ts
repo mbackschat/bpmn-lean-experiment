@@ -152,7 +152,7 @@ export class EarlierRuns {
    * later revision takes the end of an earlier Run for a head that moved back.
    */
   async read(workflowId: string, afterRevision: number, limit: number): Promise<PublicationReading> {
-    this.release(workflowId, afterRevision);
+    this.#release(workflowId, afterRevision);
     const runId = await this.#reads.current(workflowId);
     const beginning = await this.#beginning(workflowId, runId);
     if (beginning === null) throw new Error(`Temporal removed the latest Run of ${workflowId} while its publication was read`);
@@ -227,7 +227,7 @@ export class EarlierRuns {
       const part = this.#partWith(runId, after);
       if (part !== null) {
         const page = cut(part.page, after, limit, headRevision);
-        this.release(workflowId, page.execution.at(-1)!.throughRevision);
+        this.#release(workflowId, page.execution.at(-1)!.throughRevision);
         return page;
       }
       const failure = this.#failures.get(runId);
@@ -252,8 +252,12 @@ export class EarlierRuns {
     return null;
   }
 
-  /** Holds no part any longer that ends at or before `revision`, where a reader of the chain stands, wherever it read so far. */
-  release(workflowId: string, revision: number): void {
+  /**
+   * Holds no part any longer that ends at or before `revision`, where a reader of the chain stands, whichever process told it
+   * so far. Only one that is itself led back to an earlier Run says so: the reader of the executions that has caught up asks
+   * again and again, and would take the parts from the reader of the occurrences that is still behind.
+   */
+  #release(workflowId: string, revision: number): void {
     for (const [name, part] of this.#parts) {
       if (part.workflowId === workflowId && part.through <= revision && part.heldSinceMs !== null) this.#parts.set(name, { ...part, heldSinceMs: null });
     }

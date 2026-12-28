@@ -422,9 +422,7 @@ export class ProcessClient implements ProcessHost {
 
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationReading> {
     const page = await askChain(this.client, workflowId, (chain) => chain.query(publicationQuery, afterRevision, limit));
-    if (page.kind === PageKind.Gap) return await this.earlierRuns.read(workflowId, afterRevision, limit);
-    this.earlierRuns.release(workflowId, afterRevision);
-    return page;
+    return page.kind === PageKind.Gap ? await this.earlierRuns.read(workflowId, afterRevision, limit) : page;
   }
 
   result(workflowId: string): Promise<ProcessResult> {

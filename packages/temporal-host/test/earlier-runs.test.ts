@@ -216,7 +216,7 @@ test("parts whose readers do not come back stop the line for a quarter of an hou
   for (const chain of ["C64", "C65"]) assert.equal(await ask(chain), 90);
 });
 
-test("a part is no longer held once a reader of its chain stands at its end, wherever it read it", async () => {
+test("a part is no longer held once a reader of its chain stands at its end, whoever told it", async () => {
   const server = temporal({ V: threeRuns.W, W: threeRuns.W });
   const runs = server.reader({ partsKept: 1 });
   for (const [chain, after] of [["W", 0], ["V", 0]] as const) {
@@ -224,7 +224,7 @@ test("a part is no longer held once a reader of its chain stands at its end, whe
     await settled();
   }
   assert.equal(server.count("replay V"), 0);
-  assert.equal(through(await runs.read("W", 190, 100)), 200);
+  assert.deepEqual(await runs.read("W", 150, 100), reading, "another process told it the first Run");
   assert.equal(through(await patient(runs, "V", 0)), 100);
 });
 
