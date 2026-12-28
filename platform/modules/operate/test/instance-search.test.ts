@@ -65,13 +65,15 @@ function platform({ repeats = true, pageSize = 500 } = {}) {
 }
 
 test("an installation without a time searches everything, and each instance without a record is told with the version it runs", async () => {
-  const { at, round, told, state } = platform({ pageSize: 2 });
+  const { at, repository, step, round, told, state } = platform({ pageSize: 2 });
   const old = at.now - 30 * day;
   at.held = [direct("known", old), direct("lost-1", old), direct("lost-2", old, 5), direct("lost-3", old, 6), { ...direct("signal", old), definition: null, deploymentId: 7 }];
   at.foreign = 1;
   at.recorded.add("known");
   at.versions = new Map([[4, "5f".repeat(32)], [5, "00".repeat(32)]]);
   assert.deepEqual(await told(), { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, foreign: 0 });
+  await step();
+  assert.deepEqual(await repository.due(at.now, 10), [{ processInstanceId: "lost-1", committed: false }], "one with a record gets no row");
   await round();
   const version = (number: number, held: string) => ({ processId: "Order_Process", version: number, sourceSha256: "5f".repeat(32), state: held, instances: 1 });
   assert.deepEqual(await told(), {
