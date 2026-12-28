@@ -116,6 +116,7 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
   | _, .opaque _ => .error (.unsupported "value-opaque")
+  | .date, .double value => if Double.finiteDouble value.bits then .error failed else .ok (.null .untyped)
   | _, .double value =>
     if Double.finiteDouble value.bits then
       -- dynamic-only(extension CIB-EXT-0032): a Double is the run's data, and no retained CIB answer shows its text or its failure under `boolean`
@@ -127,8 +128,7 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
     | some epochMs => .ok (.date epochMs)
     -- dynamic-only(extension CIB-EXT-0032): `SimpleDateFormat` reads far more, and drops an offset and a fraction without a word
     | none => .error (.unsupported "decision-conversion-text")
-  | .date, .bool _ | .date, .int _ _ | .date, .decimal _ _ =>
-    .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): no retained CIB answer shows a number or a Boolean here
+  | .date, .bool _ | .date, .int _ _ | .date, .decimal _ _ => .error failed
   | _, .date _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): no retained CIB answer shows a Date under another type
   | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _ =>
     .error (.unsupported "decision-type-ref")

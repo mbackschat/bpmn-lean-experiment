@@ -380,10 +380,9 @@ test("a text under date is read only where nothing after its seconds changes the
   }
 });
 
-test("a number, a Boolean or a collection under date is unsupported before any rule is tested", () => {
-  for (const moment of [n(dayTwo), dec(5, 1), dbl(1.5), b(true), { kind: "list", value: [date(0)] }]) {
-    assert.deepEqual(metBy(moment, { always: any }), unsupported("decision-input-kind"));
-  }
+test("a number or a Boolean under date fails the decision, a collection is unsupported (date-form-number)", () => {
+  for (const moment of [n(dayTwo), dec(5, 1), dbl(1.5), b(true)]) assert.deepEqual(metBy(moment, { always: any }), decisionFailed);
+  assert.deepEqual(metBy({ kind: "list", value: [date(0)] }, { always: any }), unsupported("decision-input-kind"));
   for (const typeRef of ["string", "integer", "long", "double", "boolean"]) {
     assert.deepEqual(run(oneOutput([input("moment", typeRef)], [rule("r1", [any], [lit.str("x")])]), { moment: date(0) }), unsupported("decision-input-kind"));
   }

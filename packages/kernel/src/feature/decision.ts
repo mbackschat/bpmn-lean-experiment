@@ -163,8 +163,7 @@ function convertToDate(value: Value): Result<Value> {
     case ValueTag.Int:
     case ValueTag.Decimal:
     case ValueTag.Double:
-      // dynamic-only(extension CIB-EXT-0032): no retained CIB answer shows a number or a Boolean here
-      return failed(FailureTag.Unsupported, "decision-input-kind");
+      return decisionFailed();
     case ValueTag.Date:
     case ValueTag.Null:
     case ValueTag.List:

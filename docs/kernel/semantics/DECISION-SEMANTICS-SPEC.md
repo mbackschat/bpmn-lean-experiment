@@ -181,7 +181,7 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 | `long` | to a Java `Long`, whatever the source's class: a whole `int`, `decimal` or Double. A string that is ASCII and matches `[+-]?[0-9]+` within `Long`. | any other string; a boolean; a non-integral number | `decision-conversion-text`: a string with a non-ASCII character. `decision-conversion-range`: a whole number beyond ±(2^53 − 1), which no value holds; a `decimal` with a fraction and more than 15 significant digits, whose fraction CIB looks for through `double`. |
 | `double` | to a Java `Double`: an `int`, a `decimal` or a Double by its nearest `double`. A string `Double.parseDouble` reads: blanks at its ends, a sign, a decimal or hexadecimal number with an exponent and a type suffix, `NaN`, `Infinity`. | any other string; a boolean | `decision-conversion-range`: a string that is a negative zero, which no value holds. `decision-conversion-digits`: a string of more than 4,096 digits, which only raised `Bounds.textBytes` let in (CIB-LIM-0209). |
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
-| `date` | to a Java `Date`: a Date, unchanged. A string `YYYY-MM-DDThh:mm:ss` from 15 October 1582, read in UTC, with a fraction of at most three zeros and a `Z` allowed after it. | nothing | `decision-conversion-text`: any other string. CIB's `SimpleDateFormat` reads many: it drops an offset and a fraction, turns month 13 into January, and counts earlier days in the Julian calendar. `decision-input-kind`: a number or a boolean, for which no answer is retained. |
+| `date` | to a Java `Date`: a Date, unchanged. A string `YYYY-MM-DDThh:mm:ss` from 15 October 1582, read in UTC, with a fraction of at most three zeros and a `Z` allowed after it. | a number; a boolean | `decision-conversion-text`: any other string. CIB's `SimpleDateFormat` reads many: it drops an offset and a fraction, turns month 13 into January, and counts earlier days in the Julian calendar. |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
 An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a Date under another type than `date` and a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
@@ -191,7 +191,7 @@ An input whose value is a list, a map or a `stringList` is `unsupported` (`decis
 - `boolean`: fails.
 - `long`: a whole value within `long` is that `Long`, and so is exactly 2^63, which becomes the greatest `Long`, because the check compares two rounded numbers (`LongDataTypeTransformer.java:55-58`, `long-column-large-double`); any other fails.
 - `double`: the Double itself.
-- `date`: fails by its source; `unsupported` here (`decision-input-kind`).
+- `date`: fails, as a Decimal and a Boolean do. This rests on the source (`DateDataTypeTransformer.java`); CIB's retained answer is for an Integer (`date-form-number`).
 - No type: a whole value within `long` is that `Long`, any other stays a Double. The kernel refuses an input without a type (`decision-input-type`).
 - A NaN or an infinity is null under every type. CIB evaluates the input expression first, where feel-scala gives null for it (`DefaultValueMapper.scala:69`), and converts afterwards (`DecisionTableEvaluationHandler.java:125-126`), which leaves a null alone (`DmnTypeDefinitionImpl.java:42`). The kernel does the same. This rests on the source: the answers of `double-column-nan` and `double-column-nan-text` are equal, although the second's NaN arises in the conversion, so they show only that FEEL reads a NaN as null, not at which moment, nor anything of an infinity or another type. The [question for the next CIB run](../../../scenarios/open-rows/business-rule-hit-policies/README.md#question-for-the-next-cib-run) separates the two moments.
 
@@ -430,7 +430,7 @@ The `long-column-*` and `double-column-*` witnesses show what an input and an ou
 | `double-column-spaced-text`, `double-column-exponent-text`, `double-column-nan-text`, `double-column-nan` | the texts `Double.parseDouble` takes, and a NaN |
 | `double-column-negative-zero-output`, `double-column-any-outputs` | the output −0.0, and ANY over equal Doubles |
 
-The `date-*` witnesses show the same for the type `date`. The kernel refuses the models of the last row for a limit with a zone or an output without one, and `date-form-text-offset` and `date-form-number` are `unsupported`:
+The `date-*` witnesses show the same for the type `date`. The kernel refuses the models of the last row for a limit with a zone or an output without one, and `date-form-text-offset` is `unsupported`:
 
 | Witness | Separates |
 |---|---|
