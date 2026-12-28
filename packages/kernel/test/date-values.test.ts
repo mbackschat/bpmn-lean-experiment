@@ -165,6 +165,21 @@ test("stored Dates compare in a condition by their milliseconds, and one is no B
   assert.equal(failure.tag, "rolledBack", JSON.stringify(failure));
 });
 
+test("a List finds a Date by its instant, and a loop hands each Date to its instance", () => {
+  const dates = binding("dates", { kind: "list", value: [date(5), date(6)] });
+  const over = (nodes: readonly Json[]): unknown =>
+    held(started(user({ inputs: [mapping("r", juel(...nodes))] }), 0, [dates, binding("x", date(6))]), "r");
+  assert.deepEqual(over([read("dates"), read("x"), call(0, "contains", 1)]), { tag: "bool", value: true });
+  assert.deepEqual(over([read("dates"), read("x"), call(0, "indexOf", 1)]), { tag: "int", value: 1, carrier: "integer" });
+  const each = started(user({ multiInstance: loop({ count: { collection: { items: variable("dates") } }, elementVariable: "day",
+    inputDataItem: null, outputDataItem: null }) }), 0, [dates], { multiInstanceBinding: "loopReferences" });
+  assert.ok(isState(each), shown(each));
+  assert.deepEqual(variablesOf(each.variables).flatMap(([, entries]) => entries).filter(([name]) => name === "day").map(([, value]) => value),
+    [stored(5), stored(6)]);
+  assert.deepEqual(started(user({ multiInstance: loop({ count: { cardinality: { count: variable("x") } }, inputDataItem: null, outputDataItem: null }) }),
+    0, [binding("x", date(6))]), { tag: "rolledBack", code: "multiInstance.notANumber" });
+});
+
 test("both functions stay refused where no variable is written", () => {
   const condition: Json = { condition: { payload: { condition: now, variableName: null, variableEvents: [] } } };
   const sites: Readonly<Record<string, Json>> = {
