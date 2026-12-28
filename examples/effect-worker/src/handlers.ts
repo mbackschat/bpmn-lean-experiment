@@ -49,7 +49,7 @@ async function charge(reference: string): Promise<string> {
 }
 
 /**
- * Charges an order. The bank gets the order's number to know a repetition by, never the `idempotencyKey`: that is another one in
+ * Charges an order, which is paid once. The bank gets the order's number to know a repetition by, however late it comes, never the `idempotencyKey`: that is another one in
  * the next run of the step, after five errors or a repaired incident, and the bank would charge the order twice. Nor does it get
  * the `cancellationSignal`, which would break the request off at every deployment and leave open whether the bank had charged.
  */

@@ -15,9 +15,11 @@ The package depends on the host, never the other way round. A package that depen
 
 ## Writing a handler
 
+**The model needs a CIB profile, such as `cibseven-2.2.0`,** if it reaches the handler by a topic. The BPMN profile `bpmn-2.0.2` refuses every external task (`work.service.unboundImplementation`).
+
 The [example Worker](../../examples/effect-worker/README.md) is a whole process to start from.
 
-**Give an outside system a business key, never the `idempotencyKey`.** The key is the same only while one run of the step is called again. After five errors, or once an operator has repaired an incident, the next run has another one. A bank that had already charged the card would take that run for a new order and charge again. So hand it something from the request that names the business fact, such as the order's number. The `idempotencyKey` is good for what may happen again with the next run, such as finding the calls of one run in a log or keeping an intermediate result for them.
+**Give an outside system a business key, never the `idempotencyKey`.** The key is the same only while one run of the step is called again. After five errors, or once an operator has repaired an incident, the next run has another one. A bank that had already charged the card would take that run for a new order and charge again. So hand it something from the request that names this one payment. An order's number does so only if an order is paid once: a deposit and a remainder, or two shops with the same numbers, need more. **The other system must also know the reference for as long as an incident may lie unrepaired;** if it forgets sooner, ask it first whether the payment was made. The `idempotencyKey` is good for what may happen again with the next run, such as finding the calls of one run in a log or keeping an intermediate result for them.
 
 **A handler may be called again beside itself.** One attempt has a fixed time, 30 seconds in the evaluation distribution (`effectStartToCloseMs`). After it, the handler is called again while the first call may still be running.
 
@@ -40,7 +42,8 @@ A variable names its kind, in `arguments` as in `outputs`:
 ```
 
 - `string`, `boolean` and `integer` have a `value` of that type. `{ kind: "null" }` has none, and 12.34 is `{ kind: "decimal", coefficient: "1234", scale: 2 }`. Doubles, dates, lists and maps have forms of their own (`valueKinds` in [`value.ts`](../kernel/src/il/codec/value.ts)).
-- **A bare value is refused,** such as `"R-1"`, `3` or `null`, and so is `{ type: "string", value: "R-1" }` or an `integer` of 3.5. The step is then held at once, without another call. The Worker's log and Temporal show `malformed-effect-result: effect outputs: [0]: String expected`, which means the `kind` is missing.
+- **A bare value is refused,** such as `"R-1"`, `3` or `null`, and so is `{ type: "string", value: "R-1" }` or an `integer` of 3.5. The step is then held at once, without another call. The Worker's log and Temporal show why: `malformed-effect-result: effect outputs: [0]: String expected` where the `kind` is missing.
+- **An output of an external task that has the name of one of the task's own inputs is lost.** It overwrites the input, which ends with the task, and the process keeps its old value; nothing reports it. So give the output another name: read `amount` and answer `chargedAmount`. This is CIB's rule ([CIB-EXT-0066](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0066--an-external-task-workers-report-beyond-its-outputs)).
 
 ### Heartbeats, cancellation and Temporal
 
@@ -52,7 +55,7 @@ A variable names its kind, in `arguments` as in `outputs`:
 
 ### When a handler is never called
 
-A misspelt topic, protocol, operation or engine Task Queue is no error anywhere: the process serves a queue that nobody fills, and the step waits. The engine cannot tell this from a Worker that has not started yet. [Untaken steps](../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps) shows which steps wait so.
+A misspelt topic, protocol, operation or engine Task Queue is no error anywhere, nor is the Namespace of another engine: the process serves a queue that nobody fills, and the step waits. Only a Namespace that does not exist stops the process at its start. The engine cannot tell this from a Worker that has not started yet. [Untaken steps](../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps) shows which steps wait so.
 
 ## What is still open
 
@@ -61,7 +64,7 @@ These parts will change, and a change replaces them without a transition:
 1. **Which variables a handler is given, and when they are read.** Today `arguments` holds the inputs the model declares, read when the step opens. [Intended](../../docs/PLAN.md) is every variable the step sees (O-A2-1), perhaps only those the handler declares, and perhaps read when its run begins. The properties of an external task do not reach a handler yet, so a model that has any is refused.
 2. **How a run is told from the one before it.** Today `failures` counts the incidents of the step; a number of the run may take its place.
 3. **How the idempotency key is made.** Only that it is opaque and stable within a run is promised. A Worker in another language therefore cannot make it yet.
-4. **What an answer may write.** Today each output of an external task becomes a variable of the process, whether the model declares it or not. A handler may have to declare what it writes, and an undeclared one would then be refused.
+4. **What an answer may write.** Today each output of an external task becomes a variable of the process, whether the model declares it or not, unless [an input of the task has its name](#the-form-of-a-value). A handler may have to declare what it writes, and an undeclared one would then be refused.
 5. **How a process reaches a secured server.** No process of this project offers TLS or an API key yet, `createHandlerWorker` included. Only a finished connection given to the engine's own `createHostWorker` can have them.
 
 Settled are `occurrence`, `protocol` and `operation` of a request, and the four kinds of answer.

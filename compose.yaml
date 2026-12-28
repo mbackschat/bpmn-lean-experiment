@@ -71,7 +71,7 @@ services:
       # neutral configuration in `examples/temporal-mvp`. The probe of `scenarios/service-task-effect` reports one
       # incident and succeeds once an operator retries it, as the walkthrough's incident section needs. The mapped and
       # compensation operations serve catalog models whose guided preparation this host disables. A model uploaded
-      # with any other descriptor is refused here, and its Process stays open at that effect.
+      # with any other descriptor waits at that effect until a Worker serves it.
       BPMN_WORKER_EFFECTS_JSON: '[{"protocol":"urn:bpmn-lean:effect-protocol:activity-v1","operation":"urn:bpmn-lean:effect-operation:probe-v1","technicalFailures":1,"result":{"kind":"success","localPatch":[]}},{"protocol":"urn:bpmn-lean:effect-protocol:activity-v1","operation":"urn:bpmn-lean:effect-operation:mapped-success-v1","result":{"kind":"success","localPatch":[{"name":"result","value":{"kind":"string","value":"example-result"}}]}},{"protocol":"urn:bpmn-lean:effect-protocol:activity-v1","operation":"urn:bpmn-lean:effect-operation:compensation-single-effect-v1","result":{"kind":"success","localPatch":[]}}]'
       BPMN_WORKER_HEALTH_PORT: "8080"
       BPMN_WORKER_IDENTITY: evaluation-bpmn-worker
