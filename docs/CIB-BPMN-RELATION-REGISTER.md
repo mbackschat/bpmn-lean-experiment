@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 65 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 150 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 151 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -3047,6 +3047,24 @@ A bean property of a Date, such as `.time` or `.year`, is `unsupported` as any c
 **Evidence:** The cited source. CIB's answers (Verify run 52244382387): the text, in `date-reload`; the four counts, in `date-count-null`, `date-count-text`, `date-count-double` and `date-count-beyond-int`. `packages/kernel/test/date-functions.test.ts`, paired with the Lean kernel.
 
 **Boundary:** Every formula over a Date under `Evaluator.juel`, whether the two functions compute it or a variable holds it ([CIB-LIM-0014](#cib-lim-0014-the-portable-value-domain-rejects-at-ingress-a-value-cib-stores)).
+
+### CIB-LIM-0212 — on the Temporal host a thrown Signal reaches the instances that wait when it is performed, not when it is thrown
+
+**Status:** Limitation of the Temporal host under every profile; not a deviation
+
+The kernel delivers the Signals an input throws before it takes the next input, so a Signal reaches exactly the instances that waited when it was thrown (`Population`, `inputCascades`). On the Temporal host the throwing instance commits its step first, and the population's ingress performs the Signal afterwards. In the time between, other instances and the thrower itself may take inputs. Three things follow:
+
+- A Signal may reach an instance that began to wait only after it was thrown. Instances A and B each finish a task, throw a Signal and then wait for the other's. When the two tasks are completed at the same time, both can go on, which the kernel gives in no order. One after the other, the first goes on and the second waits for ever, as in the kernel.
+- A Signal may miss an instance that waited when it was thrown and took another input since.
+- The thrower may take something else before the answer to its Signal. A throws a Signal and then waits for a Message or for the Signal with which B answers. A Message published at that moment may be taken first, and B's answer then finds nobody; in the kernel the answer always comes first.
+
+**What is safe:** an instance is reached whose wait was open and registered before the Signal was thrown and is still open when it is performed. The caller whose input opened a wait is answered once the wait is registered, so it is enough that this answer came before the throwing input was sent. The host's capacity limits (`host.population.*`) apply as to every Signal. A model in which the wait stands before the throw does not depend on the moment: with the wait on a parallel branch beside the task that comes before the throw, A and B both go on whichever is completed first, on the host and in the kernel. Receivers inside the throwing instance take the Signal in the throwing step and have no gap.
+
+BPMN 2.0.2 names no moment for the receipt. A published trigger "MAY be received by any catching Events in any scope of the system where the trigger is published" (§10.5.1), and an Intermediate Event begins to wait when it is reached (§13.5.2). Table 10.89 compares a Signal with a flare "for anyone who might be interested to notice and then react". None of the three says how long after the throw a Signal can still be received, or whether an Event reached in the meantime receives it; the picture of the flare rather suggests that it is not kept. CIB Seven `2.2.0` looks the subscriptions up inside the throwing transaction and adds those the same command created. At its start it refuses a connection whose isolation level is not READ COMMITTED, unless that check is switched off. At that level the uncommitted wait of another transaction is not visible, so of two transactions that overlap neither would find the other's new wait, and neither instance would go on (by reading, not run).
+
+**Evidence:** Pinned `bpmn/behavior/ThrowSignalEventActivityBehavior.java:53-61`, `persistence/entity/EventSubscriptionManager.java:111-126` and `cfg/ProcessEngineConfigurationImpl.java:1725-1733`, read and not run. `packages/differential/test/interleaving-known.ts`, "CIB-LIM-0212", runs the compiled host over a stand-in for Temporal: both instances reach the task behind their wait (2026-12-28). `packages/differential/test/host-interleavings.test.ts`, "two instances that wait for each other's Signal …", holds the rest on the same stand-in: one after the other the second is left waiting, and with the wait beside the task both go on, together and in either order. By one run each (2026-12-28), not retained: the Message that overtakes the answer, and the memory host, which left the second waiting also when both completions were sent at once.
+
+**Boundary:** Signals thrown by an input of an instance of a Temporal-hosted population, while another instance or the thrower takes an input before the Signal is performed. What a scan misses while it runs is [CIB-LIM-0205](#cib-lim-0205--the-temporal-host-reads-a-populations-receivers-at-different-instants). The memory host performs a Signal within the input that threw it and has no gap. The order search reports such a run as `unexplained`: the kernel's runner cannot perform a Signal later than its throw, and an excuse for every late receipt would also hide a Signal delivered twice. A cure needs the step and the search for its receivers to hold at one instant, which CIB-LIM-0205 lacks too.
 
 ## Extension register
 

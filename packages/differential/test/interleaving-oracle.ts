@@ -30,6 +30,9 @@
  * - `Verdict.MixedInstants`: a fan-out reads its receivers at no single instant (CIB-LIM-0205). Two steps to different
  *   instances, both under way with one fan-out, change places around it although the first was answered before the second
  *   was sent: the fan-out saw the second and not the first.
+ * Not excused is a thrown Signal that reaches a wait opened after its throw (CIB-LIM-0212): the runner performs a Signal with
+ * the step that threw it, and to allow any later receipt would hide a second one.
+ *
  * - `Verdict.Undecided`: the search came to `kernelRunsBound` or `ordersBound` before it found an order or had tried all.
  * - `Verdict.Unfinished`: the run came to its own bound, `movesBound`, and nothing is known of how it ends.
  */

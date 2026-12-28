@@ -71,7 +71,7 @@ export interface Answered {
   readonly gone?: boolean;
   /** The publication revision an instance input was answered with: its commit's, a start's that or a later one. */
   readonly revision?: number | null;
-  /** A population command's place in the ingress's order, where it was performed first. */
+  /** A population command's place in the ingress's order, where it was performed; `null` when that is not known. */
   readonly ordinal: number | null;
 }
 
@@ -247,8 +247,12 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
       try {
         const answer = await send(step, deploymentId);
         // Sent again, by this client or by Temporal's own when no answer arrives, a command is answered from the ledger under
-        // a new number, which is not where it took effect.
-        operation.answer = answer.ordinal === null ? answer : { ...answer, ordinal: performedAs(commandIdOf(step)) };
+        // a new number, which is not where it took effect. Where another step under the same identifier was sent by now, that
+        // one may be what the ingress performed; whichever was not changed nothing, and an Update it joins tells it the
+        // other's number.
+        const alone = !operations.some((other) => other !== operation && other.issued !== Number.POSITIVE_INFINITY && !isInstance(other.step) &&
+          commandIdOf(other.step) === commandIdOf(step));
+        operation.answer = answer.ordinal === null ? answer : { ...answer, ordinal: alone ? performedAs(commandIdOf(step)) : null };
         break;
       } catch (error) {
         if (attempt < resends) continue;

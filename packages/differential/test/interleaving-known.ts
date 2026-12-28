@@ -7,7 +7,7 @@ import type { Workload as Runnable } from "./host-interleavings.ts";
 import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
 import { Verdict } from "./interleaving-oracle.ts";
 import { replay, type Failing } from "./interleaving-shrink.ts";
-import { complete, ownWorkload, publish, relaying, start } from "./interleaving-workloads.ts";
+import { complete, ownWorkload, publish, relaying, start, throwingToEachOther } from "./interleaving-workloads.ts";
 import { TemporalStandIn, inOrder } from "../../temporal-host/test/temporal-stand-in.ts";
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
@@ -62,6 +62,11 @@ export const known: readonly Known[] = [
     shows: judged(Verdict.MixedInstants, async () => ownWorkload("CIB-LIM-0205", { moving: await moving("signal") },
       [start("moving", "One"), start("moving", "Two"), complete("moving", "One", "H1"), signal, complete("moving", "One", "H2"), complete("moving", "Two", "H1")], 3, 6),
     { ranks: [["client of complete H2 of One", 0.6], ["client of complete H1 of Two", 0.3]], held: ["answer of registryLookup? RegistryShard 0"] }),
+  },
+  {
+    id: "CIB-LIM-0212", what: "a thrown Signal reaches an instance that began to wait after it was thrown",
+    shows: judged(Verdict.Unexplained, async () => ownWorkload("CIB-LIM-0212", await throwingToEachOther(),
+      [start("one", "A"), start("other", "B"), complete("one", "A", "T"), complete("other", "B", "T")], 2, 4, { registry: { shards: 1, pageEntries: 1 } })),
   },
   {
     id: "receiver gone", what: "a command reaches a receiver later than it found it: a Message's sender is told a failure no order gives",
