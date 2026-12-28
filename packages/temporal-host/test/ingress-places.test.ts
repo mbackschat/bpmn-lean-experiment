@@ -113,7 +113,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
   const gate = { opened: Promise.resolve(), scan: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
   /** The chain that offered an emit, told that it was handed back or settled. */
-  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void | Promise<void> => undefined, settle: (_revision: number): void => undefined };
+  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void | Promise<void> => undefined, settle: (_revision: number): void | Promise<void> => undefined };
   /** The commands' records, as their Workflows keep them. */
   const records = new Map<string, import("../src/population-contract.ts").CommandRecord>();
   const activities: Partial<Contract> = {
@@ -165,7 +165,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       return { outcome: { kind: "committed", instanceId, intents: [] }, registration: handsOver(reach, like, instanceId) };
     },
     readPopulationIntents: async () => null,
-    settlePopulationEmit: async ({ revision }) => { emitter.settle(revision); },
+    settlePopulationEmit: async ({ revision }) => { await emitter.settle(revision); },
     wakePopulationEmit: async ({ wake }) => { await emitter.wake(wake); },
     deliverPopulation: async ({ reach, workflowId, delivery }) => {
       calls.deliveries += 1;
@@ -625,6 +625,37 @@ test("a receiver not yet reached registers once while the ingress turns others a
   assert.equal((await settled([broadcast])).length, 1);
   stop = true;
   assert.equal((await settled(registering)).length, registering.length);
+});
+
+// A chain whose Run holds all the Updates it may take refuses the settlement until its next Run, which begins only once the
+// ingress took what the chain owes it: the population stood for good (found 2026-12-27, reproduced in process).
+test("a chain whose hand-off is settled registers and offers its next Signals while the ingress turns others away", async () => {
+  const { settled, until, run, emitter, standing, register, update, chains } = await ingress(serverPlaces);
+  const [chain, ...others] = chains.toReversed();
+  const offer = (revision: number, workflowId = chain!) =>
+    update("emit", { reference: { workflowId, revision, commandId: `threw ${String(revision)}`, count: 1, digest: "" }, behind: null });
+  let [settling, end] = [false, (): void => undefined];
+  emitter.settle = () => {
+    settling = true;
+    return new Promise<void>((resolve) => { end = resolve; });
+  };
+  assert.deepEqual(await settled([offer(1)]), [{ kind: "accepted" }]);
+  await until("the settlement", () => settling);
+  let stop = false;
+  const registering = others.map(async (workflowId) => {
+    while (!stop) await register(workflowId);
+  });
+  await standing();
+  const full = run();
+  await settled([assert.rejects(offer(1, others[0]!), WorkflowUpdateFailedError, "another chain has to wait for the next Run")]);
+  let taken = false;
+  const owes = Promise.all([register(chain!), offer(2)]).then(() => { taken = true; });
+  await until("what the chain owes", () => taken);
+  assert.equal(run(), full, "no other Run took it");
+  emitter.settle = () => undefined;
+  end();
+  stop = true;
+  assert.equal((await settled([owes, ...registering])).length, registering.length + 1);
 });
 
 test("a fan-out no Run could carry yet ends though registrations of others would use up the Run's Updates", async () => {

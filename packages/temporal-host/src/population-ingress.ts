@@ -847,7 +847,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         continue;
       }
     }
-    reaching = action.kind === "deliver" ? { workflowId: action.workflowId, instanceId: null }
+    // A chain whose Run is full takes a settlement, like a delivery, only once it told the ingress what it owes.
+    reaching = action.kind === "deliver" || action.kind === "settleEmit" ? { workflowId: action.workflowId, instanceId: null }
       : action.kind === "start" ? { workflowId: null, instanceId: action.instanceId } : null;
     performed += 1;
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
