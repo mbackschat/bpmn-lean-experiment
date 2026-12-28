@@ -12,8 +12,9 @@
  * are held, but for that one question, only by Updates that end without the main loop. A chain's registration waits on its
  * registry shard's opening and Update, which wait on nothing, on the chain's registration before it (`registration-order.ts`), and
  * near the population's count on the registrations already at their shards. A deployment's
- * registration is serialized with every other: it reads its request's record from its shard, has its program judged by the
- * Worker (`judgeProgram`), reads the key and name records it registers over from the key shards, takes the next ordinal, starts the deployment's Workflow, only then becomes
+ * registration reads its request's record from its shard and has its program judged by the Worker (`judgeProgram`), at most
+ * two at once and beside everything else. Then it is serialized with every other: it reads that record again and
+ * the key and name records it registers over from the key shards, takes the next ordinal, starts the deployment's Workflow, only then becomes
  * visible to commands, writes the records it changed to the key shards, and records its answer in the shard. A command's
  * read of a key record is serialized with the deployments, so it never sees one written midway.
  *
@@ -160,11 +161,11 @@ import {
 } from "./population-carry.js";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
-import { admissionNoVerdictCode } from "./host-contract.js";
+import { admissionNoVerdictCode, type ProgramVerdict } from "./host-contract.js";
 import { readOrRefusal } from "./host-machine.js";
 import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
-  registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
+  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer } from "./population-record.js";
 import {
@@ -452,7 +453,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       state = { ...state, shards: withOpen(state.shards, name) };
     });
   };
-  /** Since when the deployment under way is, `null` for none. */
+  /** Since when each deployment is under way whose program is not judged yet. They stand in no line, and nothing waits for them. */
+  const judging = new Set<Readonly<{ sinceMs: number }>>();
+  /** Since when the deployment in the line is under way, `null` for none; one whose program is still judged stands in `judging`. */
   let deploymentSinceMs: number | null = null;
   /** `register` in its turn, or the refusal once the ingress stands before that turn came. */
   const inTurn = async (register: () => Promise<DeploymentAnswer>): Promise<DeploymentAnswer> => {
@@ -547,30 +550,44 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     standing: standings(),
     // A Run about to end does nothing but wait for its handlers, and takes nothing meanwhile.
     stepSinceMs: rolling || state.queue.length > 0 || itemsInFlight(state).length > 0 ? steppedMs : null,
-    deploymentSinceMs,
+    deploymentSinceMs: [...judging].reduce<number | null>((oldest, { sinceMs }) => oldest === null || sinceMs < oldest ? sinceMs : oldest, deploymentSinceMs),
   } : null);
   setHandler(populationBacklogQuery, () => opened ? state.queue.length + itemsInFlight(state).length + waiting.length : null);
 
-  /** The code `program` is refused with, `null` for none, and `nextRunCode` once this Run is about to end, which waits for no check. */
-  const judged = async (program: JsonValue): Promise<string | null> => {
+  /**
+   * What the Worker says of `program`, or the answer of a deployment that is not taken, of which nothing is recorded, so the
+   * same request can be made again: its check did not finish, or the Run is about to end or the ingress stands, which wait for none.
+   */
+  const judged = async (program: JsonValue): Promise<ProgramVerdict | Readonly<{ notTaken: DeploymentAnswer }>> => {
     const scope = new CancellationScope();
-    const { refused } = await scope.run(() => Promise.race([
-      activities.judgeProgram({ program }), condition(() => rolling).then(() => ({ refused: nextRunCode })),
+    const verdict = await scope.run(() => Promise.race([
+      activities.judgeProgram({ program }),
+      condition(() => rolling || standsWith() !== null).then(() => ({ notTaken: { refused: standsWith() ?? nextRunCode } })),
     ]));
     scope.cancel();
-    return refused;
+    return "refused" in verdict && verdict.refused === admissionNoVerdictCode ? { notTaken: { refused: verdict.refused } } : verdict;
   };
-  setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, (request) => {
-    return inTurn(async (): Promise<DeploymentAnswer> => {
-      const key = { kind: "keys", shard: keyShardOf("request", request.deploymentRequestId) } as const;
-      // First, so a request that was answered is never judged again, which another release might do otherwise.
-      const known = shards.opened(key)
-        ? await refusedAt.at(() => activities.findDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId })) : null;
+  /** The record of the request `deploymentRequestId`, `null` for none. */
+  const requestRecord = async (deploymentRequestId: string): Promise<DeploymentRequestRecord | null> =>
+    shards.opened({ kind: "keys", shard: keyShardOf("request", deploymentRequestId) })
+      ? refusedAt.at(() => activities.findDeploymentRequest({ population: args.population, deploymentRequestId })) : null;
+  setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, async (request) => {
+    const verdictFirst = async (): Promise<ProgramVerdict | Readonly<{ notTaken: DeploymentAnswer }>> => {
+      const check = { sinceMs: Date.now() };
+      judging.add(check);
+      try {
+        // First, so a request that was answered is never judged again, which another release might do otherwise.
+        const known = await requestRecord(request.deploymentRequestId);
+        // Nothing is computed of a program that nobody judged but what its bytes bound: it is decoded and its names are read.
+        return known === null ? await judged(request.program) : { notTaken: requestAnswer(known, request.digest) };
+      } finally {
+        judging.delete(check);
+      }
+    };
+    const register = async (refused: string | null): Promise<DeploymentAnswer> => {
+      // Again, since another sending of the request may have registered meanwhile.
+      const known = await requestRecord(request.deploymentRequestId);
       if (known !== null) return requestAnswer(known, request.digest);
-      // Nothing is computed of a program that nobody judged, whose cost no bound holds.
-      const refused = await judged(request.program);
-      // No judgement of the program: nothing is recorded, so the same request can be made again.
-      if (refused === nextRunCode || refused === admissionNoVerdictCode) return { refused };
       const candidate = refused === null ? deploymentCandidate(port, kernel.decodeProgram(request.program)) : { refused };
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
@@ -626,12 +643,18 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // A new version frees the Timer start ledger entries of the deployment it supersedes.
       admitNow();
       return registered.answer;
-    }).catch((error: unknown): DeploymentAnswer => {
+    };
+    try {
+      // Before the line: a read of a key record waits in it as well, and with that read the main loop, for which a check
+      // takes too long. So two deployments under way at once may register in either order.
+      const verdict = await verdictFirst();
+      return "notTaken" in verdict ? verdict.notTaken : await inTurn(() => register(verdict.refused));
+    } catch (error) {
       if (!(error instanceof LostBefore)) throw error;
       // The ingress stands from here on. Its cancellation ends the wait, as it ends everything.
       void returned(error.shard).catch(() => undefined);
       return { refused: shardLostCode };
-    });
+    }
   }), {
     validator: (request) => {
       requireOpened();
@@ -645,7 +668,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       }
       const stands = standsWith();
       if (stands !== null) throw rejection(stands);
-      if (!takes(state, loads.registerDeployment(request))) throw rejection(nextRunCode);
+      if (judging.size >= populationCapacity.deploymentsJudged || !takes(state, loads.registerDeployment(request))) throw rejection(nextRunCode);
     },
   });
 

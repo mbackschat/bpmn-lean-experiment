@@ -43,7 +43,7 @@ const standText: Readonly<Record<EngineStandCause, Readonly<{ what: string; then
   stepWaits: { what: "What the engine does now has taken more than 15 minutes.", then: mostlyWaits },
   deploymentWaits: {
     what: "A new deployment has taken more than 15 minutes.",
-    then: `All others wait behind it, and so does the next Timer start, with all Messages and Signals behind that. ${mostlyWaits}`,
+    then: `Others may wait behind it, and then the next Timer start does too, with all Messages and Signals behind that. While its model is still checked, as the pending Activity judgeProgram shows, it waits alone. ${mostlyWaits}`,
   },
 };
 

@@ -67,7 +67,7 @@ const retained = {
 
 /** The population's other bounds, by name: each judges a new request alone, or how much an answer or a wait takes, and nothing stored. */
 const judgesNewAlone = {
-  population: ["receivers", "ledger", "queue", "commandsWaiting", "answerUnreadMs", "deploymentRequestIdBytes", "deploymentDigestBytes",
+  population: ["receivers", "ledger", "queue", "commandsWaiting", "deploymentsJudged", "answerUnreadMs", "deploymentRequestIdBytes", "deploymentDigestBytes",
     "processKeyBytes", "messageStartNameBytes", "deploymentKeys", "deploymentMessageStarts", "messageStartSubscribers"],
   registryShards: ["pageEntries"],
 } as const;

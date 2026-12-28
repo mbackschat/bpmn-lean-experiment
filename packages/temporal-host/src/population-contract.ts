@@ -143,8 +143,8 @@ export type TakenCommand =
 export type PopulationResult = TakenCommand | { readonly kind: "unknown" };
 
 /**
- * What the ingress says of itself: every code with which it stands, and since when it does what it does now and makes the
- * deployment under way, each `null` while there is none. Its reader judges whether that takes too long.
+ * What the ingress says of itself: every code with which it stands, and since when it does what it does now and the oldest
+ * deployment under way is, one whose program is still judged included, each `null` while there is none. Its reader judges whether that takes too long.
  */
 export interface IngressStanding {
   readonly standing: readonly string[];
