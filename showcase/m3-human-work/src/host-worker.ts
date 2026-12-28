@@ -1,13 +1,16 @@
 /**
- * The showcase's Temporal side: one cached ephemeral server and one host Worker, which polls the platform's Task Queue and
- * that of each handler it is given.
+ * The showcase's Temporal side: one cached ephemeral server, the engine's population on it, and one host Worker, which polls
+ * the platform's Task Queue and that of each handler it is given.
  *
  * Each showcase owns its own ephemeral server, so the server's default Namespace isolates it as well as a fresh
  * Namespace would; the old adapter registered one only to initialize Worker deployment versioning, which the host
  * does not use.
  */
+import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker, type EffectRegistration } from "@bpmn-lean/temporal-host/worker";
+
+import { showcaseEffectStartToCloseMs } from "../../engine-deployment.ts";
 
 export type TemporalEnvironment = Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 type Worker = Awaited<ReturnType<typeof createHostWorker>>;
@@ -45,6 +48,8 @@ export class ShowcaseWorker {
     environment: TemporalEnvironment,
     options: Readonly<{ taskQueue: string; identity: string; effects: readonly EffectRegistration[] }>,
   ): Promise<ShowcaseWorker> {
+    // A Worker started again finds the population there, which stays as it is.
+    await setUpEnginePopulation(environment.client, options.taskQueue, showcaseEffectStartToCloseMs);
     const worker = await createHostWorker({
       connection: environment.nativeConnection,
       namespace: environmentNamespace(environment),

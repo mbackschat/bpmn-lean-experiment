@@ -9,4 +9,4 @@ export * from "./recovery-loop.js";
 export * from "./replaced-snapshots.js";
 export * from "./start-recovery.js";
 export * from "./stored-text.js";
-export { isUnrecoverableKey } from "./unrecoverable-key.js";
+export { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";

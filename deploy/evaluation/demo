@@ -141,7 +141,7 @@ case "$command" in
     compose pull
     verify_project_images
     compose up --no-build --pull never --wait temporal
-    compose run --rm --no-deps --pull never bpmn-worker initialize-fresh-namespace --retention-seconds 86400
+    compose run --rm --no-deps --pull never bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms 30000
     compose up --no-build --pull never --wait
     prepare_human_showcases
     report_ready

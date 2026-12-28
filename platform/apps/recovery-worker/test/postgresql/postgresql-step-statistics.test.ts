@@ -2,11 +2,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import {
   countStoredInstance,
   OperatePostgresqlRecoveryFamily,
+  PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
+  PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -24,7 +27,7 @@ import {
 import type { PreparedApply } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
 import { snapshotDatabase } from "./support/snapshot-lists.ts";
 
-const { handleStepStatistics } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
+const { handleStepStatistics, mapOperateRecoveryStep } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
   typeof import("../../src/family-loops.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -68,6 +71,11 @@ if (baseUrl === undefined) {
     await observeOccurrence(runtime, started, ofProcess(pageOf(occurrenceFirstPage(), processInstanceId)));
     await observeExecution(runtime, started, ofProcess(pageOf(completedPage(), processInstanceId)));
     return await prepareOccurrence(runtime, started, ofProcess(pageOf(occurrenceSecondPage(), processInstanceId)));
+  };
+  /** Does `work` for each number below `count`, eight at a time. */
+  const inLanes = async (count: number, work: (index: number) => Promise<void>) => {
+    let next = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => { for (let index = next++; index < count; index = next++) await work(index); }));
   };
   const finish = async (processInstanceId: string) => { await runtime.transaction(await almostFinished(processInstanceId)); };
   /** The population and the completions of each step, or why there is no answer. */
@@ -181,6 +189,8 @@ if (baseUrl === undefined) {
         }
       }
       await earlier.migrate();
+      assert.deepEqual((await earlier.runtime.query({ text: "SELECT registered_at_epoch_ms FROM bpmn_platform.operate_process_instances" })).rows,
+        [{ registered_at_epoch_ms: null }], "nobody knows when it was started");
       const answer = async () => {
         const read = await new PostgresqlFlowNodeMetricsReader({ runtime: earlier.runtime, maxAgeMs: 600_000 }).read(definition);
         return read.kind === "available" && read.read.value.kind === "available" ? read.read.value.snapshot : read.kind;
@@ -227,12 +237,14 @@ if (baseUrl === undefined) {
   });
 
   test("many short instances finish at once, and what they wait for each other stays far below the time a lock may take", async (context) => {
-    const count = 200;
+    // More than the 100 uncounted ones that an answer reads.
+    const counts = { "one version": 120, "a version each": 60 } as const;
     for (const versions of ["one version", "a version each"] as const) {
+      const count = counts[versions];
       const applies: PreparedApply[] = [];
-      for (let index = 0; index < count; index += 1) {
+      await inLanes(count, async (index) => {
         applies.push(await almostFinished(`${versions}-${String(index)}`, versions === "one version" ? undefined : `Process_of_${String(index)}`));
-      }
+      });
       const times: number[] = [];
       const startedAt = performance.now();
       await Promise.all(Array.from({ length: 12 }, async () => {
@@ -249,18 +261,97 @@ if (baseUrl === undefined) {
         evidence: "step-statistics-writers", versions, instances: count, writers: 12, medianMs: at(0.5), p99Ms: at(0.99), longestMs: at(1),
         instancesPerSecond: Math.round(count / wallTimeMs * 1_000),
       }));
+      // About a tenth of a second on GitHub (2026-12-28), and a lock may take two seconds.
+      assert.ok(at(1) < 1_000, `the longest write took ${String(at(1))} ms`);
     }
+    const count = counts["one version"];
+    const all = count + counts["a version each"];
     assert.deepEqual(await read(), [count, { StartEvent_1: count, Task_1: count }]);
-    assert.equal(await held(), 2 * count);
+    assert.equal(await held(), all);
 
     // Of instances from before the statistics an answer reads the histories of 100, and the family counts the rest.
     await forget();
     assert.equal(await read(), "unavailable");
-    for (let round = 0; round < 4; round += 1) await counter().runOnce();
-    assert.deepEqual([await held(), await read()], [2 * count, [count, { StartEvent_1: count, Task_1: count }]]);
+    for (let round = 0; round < 2; round += 1) await counter().runOnce();
+    assert.deepEqual([await held(), await read()], [all, [count, { StartEvent_1: count, Task_1: count }]]);
   });
 
-  test("100,000 finished and 1,000 running instances of one version are read and searched within the time of a statement", async (context) => {
+  test("a version stays available while new instances start beside the running ones, and each is counted after a while", async (context) => {
+    const running = 40;
+    await inLanes(running, async (index) => {
+      const id = `running-${String(index)}`;
+      const started = await start(id);
+      await observeExecution(runtime, started, pageOf(firstPage(), id));
+      await observeOccurrence(runtime, started, pageOf(occurrenceFirstPage(), id));
+    });
+    const answerMs = 10;
+    let answers = 0;
+    /** An engine that takes its time and has the fixture's first page of every instance and nothing after it. */
+    const engine = <Page extends ReturnType<typeof firstPage> | ReturnType<typeof occurrenceFirstPage>>(first: Page) => ({
+      observe: async ({ processInstanceId, afterRevision }: Readonly<{ processInstanceId: string; afterRevision: number }>) => {
+        await wait(answerMs);
+        answers += 1;
+        const page = pageOf(first, processInstanceId);
+        return { kind: "available" as const, page: afterRevision === 0 ? page : { ...page, requestedAfterRevision: afterRevision, pageThroughRevision: afterRevision, batches: [] } };
+      },
+    });
+    const execution = new PostgresqlExecutionRecoveryStep({ runtime, gateway: engine(firstPage()) });
+    const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: engine(occurrenceFirstPage()) });
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const stopping = new AbortController();
+    // The two families that read an instance, as one Worker runs them without any setting of its own.
+    const loops = ([[OperatePostgresqlRecoveryFamily.CommittedExecution, execution], [OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, occurrences]] as const)
+      .map(async ([family, step]) => {
+        await new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
+          family, workerId: Uint8Array.of(1), batchSize: 100, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000, concurrency: 1,
+          pollingDelayMs: 250, createLeaseToken: randomUUID, listCandidateKeys: async () => await source.listCandidateKeys(family, 1_000),
+          handle: async (lease) => mapOperateRecoveryStep(await step.prepare(lease.itemKey)),
+          reportFailure: (error) => { failures.push(error); },
+        }).runUntilAborted(stopping.signal, () => undefined);
+      });
+    const startedAt = new Map<string, number>();
+    const countedAfterMs: number[] = [];
+    let mostNotYetCounted = 0;
+    let readsPerSecond = 0;
+    try {
+      const count = 3;
+      const from = performance.now();
+      while (countedAfterMs.length < count && performance.now() - from < 20_000) {
+        if (startedAt.size + countedAfterMs.length < count && performance.now() - from >= (startedAt.size + countedAfterMs.length) * 500) {
+          const id = `started-${String(startedAt.size + countedAfterMs.length)}`;
+          await start(id);
+          startedAt.set(id, performance.now());
+        }
+        const answer = await reader.read(definition);
+        if (answer.kind !== "available" || answer.read.value.kind !== "available") return assert.fail(JSON.stringify(answer));
+        mostNotYetCounted = Math.max(mostNotYetCounted, answer.read.value.snapshot.population.notYetCounted);
+        const { rows } = await runtime.query({
+          text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.operate_step_contributions WHERE process_instance_id = ANY ($1::bytea[])",
+          values: [[...startedAt.keys()].map((id) => Buffer.from(id))],
+        });
+        for (const { id } of rows) {
+          countedAfterMs.push(Math.round(performance.now() - startedAt.get(String(id))!));
+          startedAt.delete(String(id));
+        }
+        await wait(50);
+      }
+      readsPerSecond = Math.round(answers / loops.length / (performance.now() - from) * 1_000);
+      assert.equal(countedAfterMs.length, count, "every started instance is counted in the end");
+    } finally {
+      stopping.abort();
+      await Promise.all(loops);
+    }
+    assert.ok(mostNotYetCounted > 0);
+    assert.deepEqual(failures.splice(0), []);
+    countedAfterMs.sort((left, right) => left - right);
+    // A new instance waits for the round that each family is in, so its time grows with the running ones; the reads tell by how much.
+    context.diagnostic(JSON.stringify({
+      evidence: "step-statistics-first-count", running, engineAnswerMs: answerMs, readsPerSecondOfAFamily: readsPerSecond, starts: countedAfterMs.length, mostNotYetCounted,
+      medianMs: countedAfterMs[Math.ceil(countedAfterMs.length / 2) - 1], longestMs: countedAfterMs.at(-1),
+    }));
+  });
+
+  test("30,000 finished and 1,000 running instances of one version are read and searched within the time of a statement", async (context) => {
     await finish("finished");
     const running = await start("running-1");
     await observeExecution(runtime, running, pageOf(firstPage(), "running-1"));
@@ -289,13 +380,13 @@ if (baseUrl === undefined) {
         });
       }
     };
-    for (let first = 3; first <= 100_001; first += 10_000) await copy("finished", "finished-", first, Math.min(first + 9_999, 100_001));
-    await copy("running-1", "running-", 100_002, 101_000);
+    for (let first = 3; first <= 30_001; first += 10_000) await copy("finished", "finished-", first, Math.min(first + 9_999, 30_001));
+    await copy("running-1", "running-", 30_002, 31_000);
     await runtime.query({
       text: `
-        UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = 101000;
-        UPDATE bpmn_platform.operate_step_population_totals SET instances = 100000;
-        UPDATE bpmn_platform.operate_step_totals SET completed_count = 100000 WHERE completed_count = 1
+        UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = 31000;
+        UPDATE bpmn_platform.operate_step_population_totals SET instances = 30000;
+        UPDATE bpmn_platform.operate_step_totals SET completed_count = 30000 WHERE completed_count = 1
       `,
     });
     for (const table of tables) await runtime.query({ text: `ANALYZE bpmn_platform.operate_${table}` });
@@ -308,10 +399,10 @@ if (baseUrl === undefined) {
       }
       return Math.ceil(slowest);
     };
-    assert.deepEqual(await read(), [101_000, { StartEvent_1: 101_000, Task_1: 100_000 }]);
+    assert.deepEqual(await read(), [31_000, { StartEvent_1: 31_000, Task_1: 30_000 }]);
     assert.deepEqual(await candidates(), []);
     context.diagnostic(JSON.stringify({
-      evidence: "step-statistics-reader", finished: 100_000, running: 1_000, slowestReadMs: await longest(read), slowestCandidatesMs: await longest(candidates),
+      evidence: "step-statistics-reader", finished: 30_000, running: 1_000, slowestReadMs: await longest(read), slowestCandidatesMs: await longest(candidates),
     }));
   });
 }

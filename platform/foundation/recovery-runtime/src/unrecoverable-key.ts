@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 /** No UTF-8 text contains this byte, so no key of a sound row begins with it; a stored key that does names no lease. */
 const mark = 0xff;
 
+/** Why an item with such a key is given up. */
+export const unrecoverableKeyReason = "unrecoverableKey";
+
 /**
  * The lease key of a row whose own key names no lease, because it cannot be read, is longer than a lease key may be or
  * begins as this one does. It lets the row take its turn, fail for good by itself (`RecoveryLoop`) and be found again by

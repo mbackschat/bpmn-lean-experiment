@@ -10,6 +10,7 @@ import {
   PostgresqlRecoveryLeaseStore,
   RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind,
+  RecoveryItemGivenUpError,
   RecoveryLoop,
 } from "../dist/index.js";
 import type {
@@ -491,7 +492,46 @@ test("a caught error is reported once, whatever becomes of its item, and a caugh
     },
   }));
   assert.deepEqual(await loop.runOnce(), { claimed: 6, completed: 1, retried: 4, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
-  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered", "answered", "answered"]);
+  const givenUp = reported.pop();
+  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered", "answered"]);
+  assert.ok(givenUp instanceof RecoveryItemGivenUpError && givenUp.cause === answered, "the item that failed for good names itself, with the error as its cause");
+});
+
+test("an item that is given up for good is reported once with its reason, though no error was behind it, and only when that is stored", async () => {
+  const reported: unknown[] = [];
+  const unrecoverable = { ...lease(1), itemKey: Uint8Array.of(0xff, 1) };
+  const store = new FakeLeaseStore([unrecoverable, lease(2), lease(3), lease(4)]);
+  const options = loopOptions({
+    reportFailure: (error) => {
+      if (error instanceof RecoveryItemGivenUpError) assert.equal("cause" in error, false);
+      reported.push(error instanceof RecoveryItemGivenUpError ? [[...error.itemKey], error.reason] : error);
+    },
+    handle: async ({ itemKey }) => {
+      switch (itemKey[0]) {
+        case 2: return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "gap", failureEvidence: Uint8Array.of(1), cause: null };
+        case 3: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => ({ reason: "refused" }), cause: null };
+        default: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+      }
+    },
+  });
+  const run = await new RecoveryLoop(store, options).runOnce();
+  assert.deepEqual([run.permanentlyFailed, run.completed], [2, 2]);
+  assert.deepEqual(reported.splice(0), [[[0xff, 1], "unrecoverableKey"], [[2], "gap"], [[3], "refused"]]);
+
+  const lost = new FakeLeaseStore([lease(2), lease(3), lease(5)]);
+  lost.fail = async () => LeaseMutationResult.LeaseLost;
+  lost.complete = async (_lease, apply) => { await apply({ query: async () => ({ rows: [], rowCount: 0 }) }); return LeaseMutationResult.LeaseLost; };
+  const caught = new Error("damaged");
+  await new RecoveryLoop(lost, { ...options, handle: async (claimed, context) => claimed.itemKey[0] === 5
+    ? { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "damage", failureEvidence: Uint8Array.of(1), cause: { error: caught } }
+    : await options.handle(claimed, context) }).runOnce();
+  assert.deepEqual(reported.splice(0), [caught], "another Worker has the items");
+
+  const refused = Object.assign(new Error("lock timeout"), { code: "55P03" });
+  const waiting = new FakeLeaseStore([lease(3)]);
+  waiting.complete = async (_lease, apply) => { await apply({ query: async () => ({ rows: [], rowCount: 0 }) }); throw refused; };
+  await new RecoveryLoop(waiting, options).runOnce();
+  assert.deepEqual(reported.splice(0), [refused], "the write was rolled back");
 });
 
 test("a reporter that throws changes nothing that becomes of an item", async () => {

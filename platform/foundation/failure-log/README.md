@@ -10,7 +10,7 @@
 | Different failures of a family told apart at a time | 16 |
 | Failures beyond that | share one line in five minutes, which counts the ones not told in `others` |
 
-A family therefore writes at most 17 lines in five minutes, whatever fails. A failing sink never reaches the caller.
+A family therefore writes at most 17 lines in five minutes, whatever fails. The recovery Worker alone writes further ones, one for each [item it gives up for good](../../apps/recovery-worker/README.md#items-given-up-for-good). A failing sink never reaches the caller.
 
 ```bash
 ./scripts/pnpm.sh --filter @bpmn-lean/platform-failure-log test

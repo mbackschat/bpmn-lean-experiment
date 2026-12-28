@@ -45,7 +45,8 @@ export interface PopulationScope {
  * it continues as new, so a test can force a rollover; `continuationBytes` lowers the bound its argument stays within,
  * so a test fills the ingress with few inputs, since nothing it holds at rest grows with its inputs' identifiers;
  * `historyBytes` lowers its Event History byte budget (`population-history.ts`), so a test reaches it with small
- * populations; `carried` is its state across Continue-As-New.
+ * populations; `carried` is its state across Continue-As-New, `null` of the Run its creation starts, which serves nobody
+ * until the creation opens it (`population-creation.ts`).
  */
 export interface PopulationIngressArgs {
   readonly population: string;
@@ -129,10 +130,13 @@ export type PopulationCommandOutcome =
 
 export type { Action, Answer, ChainRegistration, CommandAnswer, CommandRecord, DeploymentAnswer, EmitReference, IngressState };
 
-/** A command an ingress took: its recorded answer, or that it is still queued or in flight (`pending`). */
+/**
+ * A command an ingress took: its recorded answer, or that it is still queued or in flight (`pending`), `standing` the code
+ * with which the ingress stands meanwhile (`actionFailedCode`), absent while it goes on.
+ */
 export type TakenCommand =
   | { readonly kind: "settled"; readonly answer: CommandAnswer }
-  | { readonly kind: "pending" };
+  | { readonly kind: "pending"; readonly standing?: string };
 
 /** What became of a command, `unknown` when neither the ingress nor a record holds it. */
 export type PopulationResult = TakenCommand | { readonly kind: "unknown" };

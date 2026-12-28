@@ -6,7 +6,7 @@
  * Inputs travel as scenario stimuli, decoded by the kernel's own stimulus codec, so the host adds no input format of
  * its own. A rejected Update is refused by its validator and never enters Event History.
  */
-import { defineQuery, defineUpdate } from "@temporalio/workflow";
+import { defineQuery, defineSignal, defineUpdate } from "@temporalio/workflow";
 
 import type { TextPage } from "./capacity.js";
 import type { CommandResult, HoldRelease, ReleaseReceipt } from "./host-contract.js";
@@ -88,6 +88,8 @@ export const publicationQuery = defineQuery<PublicationPage, [afterRevision: num
  * ingress, which may first defer them; returns the publication head.
  */
 export const settleUpdate = defineUpdate<number>("settle");
+/** Opens the ingress whose creation started it (`population-creation.ts`). */
+export const openPopulationSignal = defineSignal("openPopulation");
 export const registerDeploymentUpdate = defineUpdate<DeploymentAnswer, [DeploymentRequest]>("registerDeployment");
 /** A chain's registration. */
 export const populationRegisterUpdate = defineUpdate<RegistrationVerdict, [KeyedRegistration]>("register");
@@ -100,12 +102,12 @@ export const registrationUnknown = "registration-unknown";
 export const registrationVerdictUpdate = defineUpdate<RegistrationVerdict, [NamedRegistration]>("registrationVerdict");
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
-/** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise. */
+/** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise; `{kind: "absent"}` of an ingress not opened. */
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string, digest: string | null]>("populationResult");
-/** The deploy ordinals of the registered deployments, in deploy order. */
-export const populationDeploymentsQuery = defineQuery<readonly number[]>("deployments");
-/** How many commands and hand-offs the ingress has queued or in flight. */
-export const populationBacklogQuery = defineQuery<number>("populationBacklog");
+/** The deploy ordinals of the registered deployments, in deploy order; `null` of an ingress not opened. */
+export const populationDeploymentsQuery = defineQuery<readonly number[] | null>("deployments");
+/** How many commands and hand-offs the ingress has queued or in flight; `null` of an ingress not opened. */
+export const populationBacklogQuery = defineQuery<number | null>("populationBacklog");
 
 export const deploymentProgramQuery = defineQuery<JsonValue>("program");
 /** The deployment's registered summary (`DeploymentArgs.summary`). */

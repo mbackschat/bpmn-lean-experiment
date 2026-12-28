@@ -16,7 +16,7 @@ The qualified evaluation distribution of the current kernel is the evaluation st
 ```sh
 docker compose build
 docker compose up --no-build --wait temporal
-docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400
+docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms 30000
 docker compose up --no-build --wait
 ```
 

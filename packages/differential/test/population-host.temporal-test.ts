@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 
 import { runPopulation, timerInstanceId } from "@bpmn-lean/kernel";
-import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId, type JsonValue } from "@bpmn-lean/temporal-host/client";
+import { ProcessClient, type PopulationClient, Scheduling, processInstanceWorkflowId, type JsonValue } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
@@ -20,6 +20,7 @@ import { projectRoot } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { deploymentOrder, populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput, type PopulationScenarioDocument } from "./scenario-discovery.ts";
+import { createdPopulation } from "../../temporal-host/test/fixtures/created-population.ts";
 
 const taskQueue = "bpmn-lean-differential-population-host";
 const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
@@ -105,7 +106,7 @@ async function quiet(population: PopulationClient): Promise<void> {
 async function replay(relativePath: string, document: PopulationScenarioDocument, rolloverEvents: number | null) {
   const sources = await populationPrograms(relativePath, document);
   const name = `population-${randomUUID()}`;
-  const population = new PopulationClient(environment.client, taskQueue, name, config, rolloverEvents);
+  const population = await createdPopulation(environment.client, taskQueue, name, config, { rolloverEvents });
   const steps = document.steps as readonly Step[];
   const order = deploymentOrder((document as unknown as Readonly<{ definitions: readonly Step[] }>).definitions
     .map((definition) => definition["definitionRef"] as string), steps);
@@ -211,7 +212,7 @@ test("a population start onto a directly started chain of its instance identity 
   if (input.kind === "refused") throw new Error(`${relativePath} is refused`);
   const program = JSON.parse(JSON.stringify(input.program)) as JsonValue;
   const name = `population-${randomUUID()}`;
-  const population = new PopulationClient(environment.client, taskQueue, name, config);
+  const population = await createdPopulation(environment.client, taskQueue, name, config);
   const deployed = await population.registerDeployment({ deploymentRequestId: name, digest: "timer-start-event", program });
   if (!("deploymentId" in deployed)) throw new Error(`deployment refused: ${deployed.refused}`);
   const startEvent = "TimerStart_PT1S";
