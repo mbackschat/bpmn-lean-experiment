@@ -48,7 +48,7 @@ interface Begun {
  * `ingress`, `W` belongs to a population whose ingress answers a registration and an emit as it does.
  */
 async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: number) => EffectResult | Promise<EffectResult>, pick: Scheduler["pick"] = inOrder.pick,
-  ingress: { readonly registerPopulation: () => Promise<{ readonly kind: "current" }>; readonly emitPopulation?: () => Promise<{ readonly kind: "accepted" }> } | null = null) {
+  ingress: { readonly registerPopulation: () => Promise<{ readonly kind: "current" }>; readonly offerEmit?: () => Promise<{ readonly kind: "accepted" }> } | null = null) {
   const held = { behind: 0, rolls: false };
   const begun: Begun[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
@@ -206,7 +206,7 @@ test("a retry whose answer is queued is started once though the clock moves back
     ...["M1", "M2"].map((name) => `<bpmn:intermediateCatchEvent id="Wait${name}"><bpmn:messageEventDefinition messageRef="${name}"/></bpmn:intermediateCatchEvent>`),
     flows(["Start", "Split"], ["Split", "Slow"], ["Split", "U"], ["U", "Throw"], ["Throw", "WaitM1"], ["WaitM1", "WaitM2"], ["WaitM2", "Join"], ["Slow", "Join"], ["Join", "End"])].join(""), "Thrown");
   const run = await chain(program, (_, nth) => nth === 1 ? technicalFailure : wait(100, success), inOrder.pick,
-    { registerPopulation: () => wait(slow.registration, { kind: "current" }), emitPopulation: () => wait(200, { kind: "accepted" }) });
+    { registerPopulation: () => wait(slow.registration, { kind: "current" }), offerEmit: () => wait(200, { kind: "accepted" }) });
   assert.ok(await run.temporal.settle(() => slowRuns(run) === 2));
   const due = effectOf(run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Slow"))!.dueMs!;
   run.complete("U");
@@ -243,7 +243,7 @@ test("a retry's answer that waits in the queue while the clock reads less than i
     `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition signalRef="Thrown"/></bpmn:intermediateThrowEvent>`,
     flows(["Start", "Split"], ["Split", "Slow"], ["Split", "U"], ["U", "Throw"], ["Throw", "V"], ["V", "Join"], ["Slow", "Join"], ["Join", "End"])].join(""), "Thrown");
   const run = await chain(program, (_, nth) => nth === 1 ? technicalFailure : wait(100, success), inOrder.pick,
-    { registerPopulation: () => Promise.resolve({ kind: "current" }), emitPopulation: () => wait(200, { kind: "accepted" }) });
+    { registerPopulation: () => Promise.resolve({ kind: "current" }), offerEmit: () => wait(200, { kind: "accepted" }) });
   assert.ok(await run.temporal.settle(() => slowRuns(run) === 2));
   run.held.behind = 1_000;
   run.complete("U");

@@ -43,6 +43,40 @@ test("a hand-back names the emits it returns, and only those are offered again, 
   assert.ok(offers.allAnswered(next.emits, next.offers), "the next Run's deferral answers it");
 });
 
+test("a deferral of an emit still owed awaits room, and all are offered again in commit order", () => {
+  const emits = [emit(1), emit(2)];
+  let state = offers.offered(emits, offers.noOffers, 1, { kind: "deferred", run: "X" });
+  assert.equal(offers.awaitsRoom(state.emits, offers.noOffers), false);
+  assert.equal(offers.awaitsRoom(state.emits, state.offers), true);
+  assert.equal(offers.awaitsRoom(state.emits.slice(1), state.offers), false, "it was settled");
+  state = offers.offered(state.emits, state.offers, 2, { kind: "deferred", run: "X" });
+  assert.deepEqual(revisions(offers.dueOffers(state.emits, offers.offeredAgain(state.offers))), [1, 2]);
+});
+
+test("a chain that offers again by itself offers its first emit alone, and all of them once another ingress Run refuses that", () => {
+  const emits = [emit(1, true), emit(2), emit(3)];
+  let state = offers.offered(emits, offers.noOffers, 2, { kind: "deferred", run: "X" });
+  state = offers.offered(state.emits, state.offers, 3, { kind: "deferred", run: "X" });
+  const again = offers.firstAgain(state.emits, state.offers);
+  assert.deepEqual([revisions(offers.dueOffers(state.emits, again)), offers.waitingAt(state.emits, again)], [[2], "X"]);
+  const same = offers.offered(state.emits, again, 2, { kind: "deferred", run: "X" });
+  assert.ok(offers.allAnswered(same.emits, same.offers), "they still wait there");
+  const other = offers.offered(state.emits, again, 2, { kind: "earlierFirst" });
+  assert.deepEqual([revisions(offers.dueOffers(other.emits, other.offers)), offers.waitingAt(other.emits, other.offers)], [[2, 3], null]);
+});
+
+test("an offer names the Run that holds the chain's others, and a Run that does not hold them is offered those first", () => {
+  const emits = [emit(1), emit(2), emit(3)];
+  let state = offers.offered(emits, offers.noOffers, 1, { kind: "deferred", run: "X" });
+  assert.equal(offers.waitingAt(state.emits, offers.noOffers), null);
+  assert.equal(offers.waitingAt(state.emits, state.offers), "X");
+  state = offers.offered(state.emits, state.offers, 2, { kind: "earlierFirst" });
+  assert.deepEqual([revisions(offers.dueOffers(state.emits, state.offers)), offers.waitingAt(state.emits, state.offers)], [[1, 2, 3], null]);
+  state = offers.offered(state.emits, state.offers, 1, { kind: "deferred", run: "Y" });
+  assert.equal(offers.waitingAt(state.emits, state.offers), "Y");
+  assert.equal(offers.waitingAt(state.emits.slice(1), state.offers), null, "the one that waited settled");
+});
+
 test("a verdict for an emit that settled or was accepted meanwhile changes nothing", () => {
   const emits = [emit(1, true)];
   assert.deepEqual(offers.offered(emits, offers.noOffers, 1, { kind: "deferred", run: "X" }), { emits, offers: offers.noOffers });

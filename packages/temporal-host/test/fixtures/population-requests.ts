@@ -6,7 +6,7 @@ export const openShards = "_".repeat(43);
 
 /** A request for each population Activity, as far as it gets before Temporal answers its first call. */
 export const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanReceivers: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null, openShards } as never,
+  askReceivers: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null, openShards, silent: [] } as never,
   readSnapshot: { population: "p", action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
   findFirstReceiver: { population: "p", deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
@@ -17,7 +17,7 @@ export const requests: { readonly [Name in keyof PopulationActivities]: Paramete
   registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1,
     addresses: { strings: [], body: [] } }, reach: "present", populationStart: null },
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
-  emitPopulation: { population: "p", reference: {}, handedBack: null, told: null } as never,
+  offerEmit: { population: "p", reference: {}, behind: null, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,

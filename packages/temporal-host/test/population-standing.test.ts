@@ -19,7 +19,7 @@ const notTaken = (error: unknown): boolean => error instanceof NotTakenError && 
 const stands = (error: unknown): boolean => error instanceof PopulationStandsError && error.code === code;
 const kindOf = (answer: unknown): unknown => (answer as { readonly resolution?: { readonly kind: string } }).resolution?.kind;
 
-for (const name of ["readCommandRecord", "scanReceivers", "deliverPopulation", "writeCommandRecord"] as const) {
+for (const name of ["readCommandRecord", "askReceivers", "deliverPopulation", "writeCommandRecord"] as const) {
   test(`an ingress whose ${name} fails for good takes nothing new, tells its callers and settles what it took once it works`, async () => {
     const { temporal, settled, publishing, deploying, population, calling, breaks, mends, failed, failures, run, took } = await withInstance();
     breaks(name);
@@ -70,7 +70,7 @@ test("an instance whose start failed for good after it was made is started once,
 
 /** What makes an ingress stand with how many calls side by side, each as many as the places for Updates allow. */
 const standingWith: readonly (readonly [string, number, (host: Awaited<ReturnType<typeof withInstance>>) => Promise<unknown>])[] = [
-  ["the scan of a command", 1, async ({ breaks, publishing }) => { breaks("scanReceivers"); return publishing("m1"); }],
+  ["the scan of a command", 1, async ({ breaks, publishing }) => { breaks("askReceivers"); return publishing("m1"); }],
   ["the registration of one instance", 1, async ({ breaks, starting }) => { breaks("registerAtShard"); return starting("W1"); }],
   ["the registrations of twelve instances", 10, async ({ breaks, starting }) => {
     breaks("registerAtShard");
@@ -105,17 +105,17 @@ for (const [what, calls, begin] of standingWith) {
 
 test("a repeated call an operator failed is made again a minute later, or by the next Run at once, and the ingress goes on", async () => {
   const { temporal, settled, publishing, breaks, mends, failed, failures, run, population, calling } = await withInstance();
-  breaks("scanReceivers");
+  breaks("askReceivers");
   const first = publishing("m1");
   await failed(3);
   await assert.rejects(settled(first), stands);
-  temporal.failActivity(ingressId, "scanReceivers");
+  temporal.failActivity(ingressId, "askReceivers");
   await temporal.settle(() => false, { patient: false });
   assert.deepEqual([failures(), run().ordinal], [3, 1]);
   await failed(4);
   await assert.rejects(settled(publishing("m2")), notTaken);
   run().info.continueAsNewSuggested = true;
-  temporal.failActivity(ingressId, "scanReceivers");
+  temporal.failActivity(ingressId, "askReceivers");
   await failed(5);
   assert.equal(run().ordinal, 2);
   await assert.rejects(settled(publishing("m2")), notTaken);
@@ -129,11 +129,11 @@ test("a repeated call an operator failed is made again a minute later, or by the
 const throwing = await wireProgram("message", ["Q"], `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="S"/></bpmn:intermediateThrowEvent>
   <bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition id="WaitD" messageRef="Q"/></bpmn:intermediateCatchEvent>
   <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Throw"/><bpmn:sequenceFlow id="F1" sourceRef="Throw" targetRef="Wait"/><bpmn:sequenceFlow id="F2" sourceRef="Wait" targetRef="End"/>`, "S");
-for (const name of ["registerPopulation", "emitPopulation", "fireTimerStart", "readTimerStart"] as const) {
+for (const name of ["registerPopulation", "offerEmit", "fireTimerStart", "readTimerStart"] as const) {
   test(`an instance or a firing whose ${name} the service refuses as invalid ends, as nothing would cure the call`, async () => {
     const { temporal, breaks, failures, deploying, settled, starting } = await hosted();
     assert.ok("deploymentId" in await settled(deploying("first", throwing), true));
-    const instance = name === "registerPopulation" || name === "emitPopulation";
+    const instance = name === "registerPopulation" || name === "offerEmit";
     breaks(name);
     // Nobody answers for the deployment, and the ingress lets four commands wait, so the fifth firing has an answer to read.
     if (name === "readTimerStart") temporal.breaks(deploymentWorkflowId("P", 1));
@@ -178,7 +178,7 @@ test("an instance whose registration cannot be written is registered once it can
 
 test("an operator's cancellation ends a standing ingress", async () => {
   const { temporal, settled, publishing, breaks, failed, run } = await withInstance();
-  breaks("scanReceivers");
+  breaks("askReceivers");
   const first = publishing("m1");
   await failed(1);
   await assert.rejects(settled(first), stands);

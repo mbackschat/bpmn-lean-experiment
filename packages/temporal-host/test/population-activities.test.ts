@@ -115,6 +115,19 @@ test("a registration handed over is asked for by its name, and sent whole in the
   await assert.rejects(asked(refusing("another refusal")));
 });
 
+test("an offer refused since others of its chain wait at another Run is answered so, and any other refusal stays a failure", async () => {
+  const refused = (message: string) => {
+    const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow: { getHandle: () => ({
+      executeUpdate: async (): Promise<never> => {
+        throw new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message, type: "rejected", nonRetryable: true }));
+      },
+    }) } } as unknown as Client;
+    return new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().offerEmit, requests.offerEmit);
+  };
+  assert.deepEqual(await refused("earlier-emits-wait"), { kind: "earlierFirst" });
+  await assert.rejects(refused("another refusal"));
+});
+
 // Temporal gives a repeated Update the answer of its first sending, whose addresses the chain may have withdrawn since.
 test("a registration is taken from an answer to the present reach alone", async () => {
   const registration = { workflowId: "chain", processInstanceId: "I", deploymentId: 1, revision: 1, addresses: { strings: [], body: [] } };
@@ -339,7 +352,7 @@ test("a chain that answers no Query is read from what the server recorded of its
 });
 
 test("the Signals of a last Run's commit are read from their first offer backwards, and a repeated attempt goes on where the last one stood", async () => {
-  const offer = (revision: number, told: unknown) => scheduled("emitPopulation", { population: "p", reference: { revision }, handedBack: null, told });
+  const offer = (revision: number, told: unknown) => scheduled("offerEmit", { population: "p", reference: { revision }, behind: null, handedBack: null, told });
   const events = [startedWith(byCaller), completed, offer(1, held), offer(2, { ...held, intents: [] }), scheduled("registerPopulation", { reference: { revision: 1 }, told: held }), offer(1, null), {}, {}];
   const pages: number[] = [];
   const page = (all: readonly object[], token: Uint8Array | null, note: (from: number) => void) => {
@@ -407,12 +420,12 @@ test("a Query's failure is logged when the server's records answer in its place"
 });
 
 const lookup = { kind: "signal", address: {} };
-const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null, openShards } as never;
-const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null, openShards } as never;
+const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null, openShards, silent: [] } as never;
+const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null, openShards, silent: [] } as never;
 const snapshotScan = { population: "p", action: { kind: "scanSnapshot", lookup, deployments: [], address: {}, variables: [], emitter: null, reach: 0 },
   from: null, want: 1, openShards } as never;
 /** Every Activity that asks a registered chain whether it waits. */
-const scans = [["scanReceivers", signalScan], ["scanReceivers", messageScan], ["readSnapshot", snapshotScan]] as const;
+const scans = [["askReceivers", signalScan], ["askReceivers", messageScan], ["readSnapshot", snapshotScan]] as const;
 
 /** A population of one registered chain, whose Queries `serve` answers when sent with a condition and `read` otherwise. */
 function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (query: string) => unknown = (query) => assert.fail(`${query} without a condition`)) {
@@ -455,7 +468,8 @@ test("a scan leaves out a chain that is closed for good and answers nothing for 
         const { answer } = await run(name, request) as { readonly answer: { readonly chains: unknown } };
         assert.deepEqual(answer.chains, [], status);
       } else {
-        await assert.rejects(run(name, request), (error: unknown) => error instanceof QueryRejectedError && error.status === statusCodes[status], status);
+        await assert.rejects(run(name, request), ({ cause, message }: Error) =>
+          cause instanceof QueryRejectedError && cause.status === statusCodes[status] && message.startsWith("chain did not answer: "), status);
       }
       assert.deepEqual(asked.map(({ workflowId, rejectsClosed }) => [workflowId, rejectsClosed]), [["chain", true]]);
     }

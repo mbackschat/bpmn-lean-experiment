@@ -50,7 +50,7 @@ async function open(program: JsonValue, population = false) {
         asked.push({ key, answer: () => { resolve({ kind: "success", outputs: [] }); } });
       }),
       registerPopulation: async () => ({ kind: "current" }),
-      emitPopulation: async (_request: EmitRequest) => ({ kind: "deferred", run: "X" }),
+      offerEmit: async (_request: EmitRequest) => ({ kind: "deferred", run: "X" }),
     },
     scheduler: { ...inOrder, suggests: () => settings.suggests, pick: (moves) => {
       const run = temporal.run("W");

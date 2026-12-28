@@ -33,11 +33,11 @@ export const scanPageWorkflows = 256;
 const widestString = (bytes: number): number => 6 * bytes + 2;
 
 /**
- * The most a page adds around its entries: the answer's kind, lists and lost deployments, and the cursor. The wider cursor is a snapshot's,
+ * The most a page adds around its entries: the answer's kind, lists and lost deployments, the silent instances heard, and the cursor. The wider cursor is a snapshot's,
  * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
  * read's (`ScanCursor`) names the Workflow ID alone.
  */
-export const scanPageEnvelopeBytes = 256 + widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
+export const scanPageEnvelopeBytes = 320 + widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
 
 /**
  * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first
@@ -107,6 +107,8 @@ export function unpackScanAnswer(answer: PackedScanAnswer): ScanAnswer {
 export interface ScanPage {
   readonly answer: PackedScanAnswer;
   readonly next: ScanCursor | null;
+  /** The places in `ScanRequest.silent` of the instances that answered after all; left out for none. */
+  readonly heard?: readonly number[];
 }
 
 /** The answers a page gathered so far, an attempt's place among them. */
@@ -141,8 +143,8 @@ export class PageFill {
   }
 
   /** The first of `workflows` with what `question` answers for each, one step's and no more than the page may still ask; only those answered count as asked. */
-  async ask<W, A>(workflows: readonly W[], question: (workflow: W) => Promise<A>): Promise<readonly (readonly [W, A])[]> {
-    const answered = await answeredFirst(workflows.slice(0, Math.min(askedTogether, this.left)), question);
+  async ask<W, A>(workflows: readonly W[], question: (workflow: W) => Promise<A>, failed?: (workflow: W) => void): Promise<readonly (readonly [W, A])[]> {
+    const answered = await answeredFirst(workflows.slice(0, Math.min(askedTogether, this.left)), question, failed);
     this.asked += answered.length;
     return answered;
   }

@@ -317,9 +317,9 @@ for (const [how, close] of unreadable) {
   });
 }
 
-/** That `sent` gets no answer within the moves an ordinary command makes. */
+/** That the caller of `sent` hears no answer but that the population stands. */
 const unanswered = (world: Awaited<ReturnType<typeof hosted>>, sent: Parameters<Awaited<ReturnType<typeof hosted>>["answer"]>[0]) =>
-  assert.rejects(world.answer(sent), /2000 moves/u);
+  assert.rejects(world.answer(sent), { name: "PopulationStandsError", code: "host.population.receiverUnanswered" });
 
 // Such a chain answered with its commit, so what it did stands in its history, which takes no Worker to read.
 test("a receiver no Worker can run, terminated after it committed a delivery and before it registered its addresses, holds up nobody", async () => {
@@ -356,11 +356,11 @@ test("Signals the ingress was offered and no record holds are told by a replay a
   const world = await closedOwing();
   const { temporal, publish, answer } = world;
   const { scheduled } = temporal.run(chainOf("R"))!;
-  scheduled.splice(0, scheduled.length, ...scheduled.filter(([name]) => name !== "emitPopulation"));
+  scheduled.splice(0, scheduled.length, ...scheduled.filter(([name]) => name !== "offerEmit"));
   const later = publish("later", "Z");
   await unanswered(world, later);
   temporal.mends(chainOf("R"));
-  assert.deepEqual(reached(await answer(later)), ["committed", "L", undefined]);
+  assert.deepEqual(reached(await answer(publish("later", "Z"))), ["committed", "L", undefined]);
 });
 
 test("a chain no Worker can run, terminated after its population start and before it registered its addresses, holds up nobody", async () => {

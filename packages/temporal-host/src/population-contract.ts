@@ -251,6 +251,13 @@ export interface ScanRequest {
   readonly from: ScanCursor | null;
   /** The registry shards' bits (`OpenShards`), without which a shard is not asked. */
   readonly openShards: string;
+  /** The instances the Run refused commands for since they did not answer (`population-silent.ts`). */
+  readonly silent: readonly string[];
+}
+
+/** That a command's scan ended at the instance `unanswered`, which does not answer; `heard` as a page tells it. */
+export interface ReceiverUnanswered extends Pick<ScanPage, "heard"> {
+  readonly unanswered: string;
 }
 
 /** A page of a cascade's snapshot from `from` on, its chains and starts in the kernel's order until they hold `want` receivers. */
@@ -292,9 +299,8 @@ export interface RegistrationRequest extends KeptStart {
 }
 
 /** An emit offer; `handedBack` is the ingress Run that last handed the chain's deferred emits back (`emitUpdateId`). */
-export interface EmitRequest {
+export interface EmitRequest extends EmitOffer {
   readonly population: string;
-  readonly reference: EmitReference;
   readonly handedBack: string | null;
   /**
    * The Signals themselves in the first offer that the Run which committed them makes, so that its history holds them once
@@ -303,11 +309,19 @@ export interface EmitRequest {
   readonly told: HeldIntents | null;
 }
 
+/** An emit as the ingress is offered it; `behind` is the ingress Run at which other emits of the chain wait, `null` for none. */
+export interface EmitOffer {
+  readonly reference: EmitReference;
+  readonly behind: string | null;
+}
+
 /**
  * The ingress's answer to an emit: accepted for its queue, or deferred while it holds no room for it (`enqueueEmit`).
- * `run` names the ingress Run that deferred it, which alone wakes the chain again.
+ * `run` names the ingress Run that deferred it, which wakes the chain as it ends. `earlierFirst` comes from another Run than
+ * the one at which the chain's others wait, whose wake the chain missed: it knows nothing of those, so the chain offers it
+ * all of them in commit order, or a later Signal would overtake an earlier one.
  */
-export type EmitVerdict = { readonly kind: "accepted" } | { readonly kind: "deferred"; readonly run: string };
+export type EmitVerdict = { readonly kind: "accepted" } | { readonly kind: "deferred"; readonly run: string } | { readonly kind: "earlierFirst" };
 
 /**
  * What the ingress tells a chain whose emits it deferred: Run `run` is handing back the deferred emits of `revisions` as it
@@ -417,7 +431,7 @@ export interface KeyShardWrite {
  * answer stands in the history, while an Activity a Worker does not know fails and is repeated.
  */
 export interface PopulationActivities {
-  readonly scanReceivers: (request: ScanRequest) => Promise<AtShard<ScanPage>>;
+  readonly askReceivers: (request: ScanRequest) => Promise<AtShard<ScanPage> | ReceiverUnanswered>;
   readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
   readonly findFirstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;
@@ -430,7 +444,7 @@ export interface PopulationActivities {
   /** Tells a chain that the ingress performed its Signals of a revision; for a closed one, which takes no word, a record keeps it. */
   readonly settlePopulationEmit: (request: IntentsRequest) => Promise<void>;
   readonly registerPopulation: (request: RegistrationRequest) => Promise<RegistrationVerdict>;
-  readonly emitPopulation: (request: EmitRequest) => Promise<EmitVerdict>;
+  readonly offerEmit: (request: EmitRequest) => Promise<EmitVerdict>;
   /** Hands a chain's deferred emits back; a chain that no longer exists needs no wake. */
   readonly wakePopulationEmit: (request: WakeRequest) => Promise<void>;
   readonly startDeployment: (request: StartDeploymentRequest) => Promise<void>;
@@ -469,7 +483,7 @@ export interface PopulationActivities {
  * The Activities that send the population ingress an Update, and so wait until it has a place for one and answers. They run
  * on a Task Queue of their own (`waitingQueue`); the ingress schedules none of them.
  */
-export type WaitingActivity = Extract<keyof PopulationActivities, "registerPopulation" | "emitPopulation" | "fireTimerStart">;
+export type WaitingActivity = Extract<keyof PopulationActivities, "registerPopulation" | "offerEmit" | "fireTimerStart">;
 
 /** The answer a chain's population start leaves for a repeated start of the same instance identity. */
 export type PopulationStartOutcome = ReachOutcome;

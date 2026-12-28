@@ -28,6 +28,7 @@ import type { RegistryAsk, RegistryRecords } from "./population-keys.js";
 import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { ShardCount } from "./population-registration.js";
 import { noShards, shardLostCode, type OpenShards } from "./population-shards.js";
+import { receiverUnansweredCode } from "./population-silent.js";
 import type { RegistryLookup } from "./population-registry.js";
 import { scanReceivers, unpackScanAnswer } from "./population-scan.js";
 import {
@@ -351,6 +352,8 @@ export type Answer =
   | { readonly kind: "reached"; readonly outcome: ReachAnswer }
   /** A command's scan the Run's Event History budget cut short, before any receiver. */
   | { readonly kind: "historyBudget" }
+  /** A command's scan that ended at an instance which did not answer, before any receiver. */
+  | { readonly kind: "unanswered" }
   /** The first receiver of a cascade whose snapshot that budget cut short, over every Signal it had still to look up. */
   | { readonly kind: "closed" } & ClosingAnswer;
 
@@ -420,7 +423,7 @@ export function commandRefusal<M>(state: IngressState<M>, command: JsonValue): s
   return null;
 }
 
-/** An emit the ingress accepted for its queue, or deferred: its chain keeps it and offers it again when woken. */
+/** An emit the ingress accepted for its queue, or deferred: its chain keeps it and offers it again when woken or by itself. */
 export type EmitOffer<M> = { readonly state: IngressState<M> } | { readonly deferred: true };
 
 /**
@@ -896,9 +899,9 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
   const view = current.view;
   const capacity = receivers;
   if (given.kind === "closed") return closedCascade(port, state, given);
-  if (given.kind === "historyBudget") {
+  if (given.kind === "historyBudget" || given.kind === "unanswered") {
     if (!unreachedScans.has(phase.kind)) throw new TypeError(`no ${phase.kind} step scans that far`);
-    return rejected(port, state, historyBudgetCode);
+    return rejected(port, state, given.kind === "unanswered" ? receiverUnansweredCode : historyBudgetCode);
   }
   if (unreachedScans.has(phase.kind) && lacksDeployment(given)) return rejected(port, state, deploymentLostCode);
   switch (phase.kind) {

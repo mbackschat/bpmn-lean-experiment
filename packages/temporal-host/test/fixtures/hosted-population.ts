@@ -44,7 +44,9 @@ export async function hosted(asReceiver: JsonValue = receiver) {
   let lost: (move: Move) => boolean = () => false;
   const pick = (open: readonly Move[]): number => {
     const free = open.findIndex((move) => !move.timer && !held(move));
-    return free >= 0 ? free : Math.max(0, open.findIndex(({ timer }) => timer));
+    const timer = open.findIndex((move) => move.timer);
+    // A caller looks after its command for ever, so its own pauses pass only once nothing is held any more.
+    return free >= 0 ? free : timer < 0 || open.length > 1 && open[timer]!.actor === "a client" ? 0 : timer;
   };
   const real = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
   const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, pick, loses: (move) => lost(move), suggests: ({ actor }) => actor === rolling }, activities: { ...real,

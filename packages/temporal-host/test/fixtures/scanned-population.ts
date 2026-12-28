@@ -20,9 +20,9 @@ export const signal = { name: "S" };
 /** The bits of registry shards that are all open. */
 export const openShards = noShards.registry.replace(/./gu, "_");
 
-/** What a read of shards that are all there answered. */
-export function answered<T>(answer: import("../../src/population-shards.ts").AtShard<T>): T {
-  return isLost(answer) ? assert.fail("a shard is lost") : answer;
+/** What a read of shards that are all there and of instances that all answer brought. */
+export function answered<T extends object>(answer: import("../../src/population-shards.ts").AtShard<T> | import("../../src/population-contract.ts").ReceiverUnanswered): T {
+  return isLost(answer) || "unanswered" in answer ? assert.fail(JSON.stringify(answer)) : answer as T;
 }
 
 /** A chain's Workflow ID, its instance identity at the kernel's bound, and its one Signal receiver naming that identity. */
@@ -84,4 +84,5 @@ export function populationClient(chains: number, deployments: number, starting: 
 }
 
 /** The part of a scan's Run that holds its pages' room, for a Run that takes nothing beside the scan. */
-export const nothingBeside: Pick<import("../../src/population-history.ts").ScanRun, "holding"> = { holding: (_bytes, _events, read) => read() };
+export const nothingBeside: Pick<import("../../src/population-history.ts").ScanRun, "holding" | "silent"> =
+  { holding: (_bytes, _events, read) => read(), silent: () => [] };

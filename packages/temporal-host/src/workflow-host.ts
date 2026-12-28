@@ -48,7 +48,8 @@
  * accepted or deferred, never for room (`emit-offers.ts`): behind a deferral the ingress refuses every later command and
  * defers every later emit, so no input overtakes it. Every held emit counts in the continuation bound of each later
  * candidate (`judge`), so a commit the chain could not carry beside them is refused before it commits. An ingress Run
- * that continues as new hands its deferred emits back (`emitWake`), and the chain offers exactly those to the next Run.
+ * that continues as new hands its deferred emits back (`emitWake`), and the chain offers exactly those to the next Run;
+ * one that missed that word offers them by its own Timer.
  *
  * No deadlock: an offer is one Activity whose ingress handler answers at once, and no handler of the chain waits for
  * room. A Run draining for Continue-As-New still registers and offers whatever a handler waits on, a commit made during
@@ -119,6 +120,7 @@ import {
   chainCapacity,
   eventBudget,
   chainRolloverDue,
+  historySpent,
   fullRun,
   historyFence,
   placeFence,
@@ -129,7 +131,7 @@ import {
 import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
-import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
+import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, offerPauseMs, offered, timersPerRun, waitingAt } from "./emit-offers.js";
 import type {
   EmitVerdict,
   EmitWake,
@@ -640,10 +642,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // Both wait for the ingress, so they have the queue of the Activities that do (`WaitingActivity`).
   const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: refusableRetry, taskQueue: waitingQueue(engineQueue) };
 
-  const populationActivities = (): Pick<PopulationActivities, "registerPopulation" | "emitPopulation"> => ({
+  const populationActivities = (): Pick<PopulationActivities, "registerPopulation" | "offerEmit"> => ({
     registerPopulation: (request) => scheduleActivity<RegistrationVerdict>("registerPopulation" satisfies keyof HostActivities, [request],
       populationOptions),
-    emitPopulation: (request) => scheduleActivity<EmitVerdict>("emitPopulation" satisfies keyof HostActivities, [request],
+    offerEmit: (request) => scheduleActivity<EmitVerdict>("offerEmit" satisfies keyof HostActivities, [request],
       populationOptions),
   });
   /**
@@ -687,10 +689,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       }
     }
     for (const emit of dueOffers(held.emits, offers)) {
-      const offer = populationActivities().emitPopulation({
+      // A wake or the chain's Timer may have an earlier one offered again meanwhile, which goes first: the main loop comes back.
+      if (dueOffers(held.emits, offers)[0]?.revision !== emit.revision) return;
+      const offer = populationActivities().offerEmit({
         population: scope.population,
         reference: { workflowId: workflowInfo().workflowId, revision: emit.revision, commandId: emit.commandId, count: emit.held.intents.length, digest: "" },
-        handedBack: offers.handedBack, told: emit.revision > toldUpTo ? emit.held : null,
+        behind: waitingAt(held.emits, offers), handedBack: offers.handedBack, told: emit.revision > toldUpTo ? emit.held : null,
       });
       toldUpTo = Math.max(toldUpTo, emit.revision);
       const verdict = await offer;
@@ -829,6 +833,26 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor, holds: carried,
       ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, carried, halt, inputs) };
   };
+  /**
+   * Offers the first deferred emit again while there are any, since the ingress Run that deferred them may have ended without a
+   * word this chain took.
+   */
+  const offerAgain = async (): Promise<void> => {
+    const stands = (): boolean => awaitsRoom(held.emits, offers);
+    for (let pauseMs: number = offerPauseMs.first, timers = 0; ;) {
+      if (!stands()) pauseMs = offerPauseMs.first;
+      await condition(stands);
+      if (await condition(() => !stands(), pauseMs)) continue;
+      timers += 1;
+      const spent = historySpent(usage());
+      if (timers % timersPerRun === 0 || spent) taken += 1;
+      offers = firstAgain(held.emits, offers);
+      pauseMs = Math.min(spent ? offerPauseMs.spent : offerPauseMs.longest, 2 * pauseMs);
+      // The pause grows as long as the answers are deferrals.
+      await condition(() => !offerDue());
+    }
+  };
+  offerAgain().catch((error: unknown) => { if (!isCancellation(error)) throw error; });
   // The input that began the first Run is its progress; its work starts in the next one should a trigger have fired.
   if (args.kind !== RunKind.Continue) taken += 1;
   // A continued Run starts the work its state waits for before it may drain, or Updates that reach each Run first would

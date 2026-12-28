@@ -797,7 +797,7 @@ test("closed scan: the Signals of a terminated chain whose replay fails are read
   const queue = `${taskQueue}-offered-${randomUUID()}`;
   const id = workflowId("offered");
   const activities = { ...withoutEffects(),
-    registerPopulation: async () => ({ kind: "current" }), emitPopulation: async () => ({ kind: "accepted" }) };
+    registerPopulation: async () => ({ kind: "current" }), offerEmit: async () => ({ kind: "accepted" }) };
   const worker = await workerOf(queue, activities);
   const processes = new ProcessClient(environment.client, queue);
   const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });

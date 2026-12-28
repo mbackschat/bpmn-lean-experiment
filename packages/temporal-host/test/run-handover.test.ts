@@ -32,7 +32,7 @@ function chain(args: RunProcessArgs) {
   const told = { suggests: false };
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { registerPopulation: async () => ({ kind: "current" }), emitPopulation: async () => ({ kind: "deferred", run: "X" }) },
+    activities: { registerPopulation: async () => ({ kind: "current" }), offerEmit: async () => ({ kind: "deferred", run: "X" }) },
     scheduler: { ...inOrder, suggests: () => told.suggests, pick: (moves) => {
       const update = moves.findIndex(({ label }) => label.startsWith("populationDeliver"));
       return update === -1 ? inOrder.pick(moves) : update;

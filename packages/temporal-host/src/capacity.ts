@@ -187,7 +187,7 @@ export interface RunUsage {
 }
 
 /** Whether the Run's Event History leaves no more room for a caller's input. */
-function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyBytes">): boolean {
+export function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyBytes">): boolean {
   return usage.historyEvents >= chainCapacity.callerHistoryEvents || usage.historyBytes >= chainCapacity.callerHistoryBytes;
 }
 
@@ -212,7 +212,8 @@ export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
  * `taken` counts the start it committed, the Updates it accepted and the arrivals it handled, whatever came of them,
  * since each fills its history. A fresh Run has taken nothing, so a trigger it meets at once, such as a budget below its
  * own history, cannot chain Runs without end: nothing bounds how many Runs a chain has. What a Run does by itself is not
- * counted, an offer to the ingress included, since every Run offers what it carries again.
+ * counted, an offer to the ingress included, since every Run offers what it carries again; of its own Timers for those
+ * offers only every `timersPerRun`th is, and each once the history is spent (`historySpent`).
  */
 export function chainRolloverDue(taken: number, usage: RunUsage, eventBudget: number): boolean {
   return taken > 0 && rolloverDue(usage, eventBudget);

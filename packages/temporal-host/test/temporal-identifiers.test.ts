@@ -72,7 +72,7 @@ function recordingClient(failure: ServiceError): { readonly client: Client; read
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards } as never,
+  askReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards, silent: [] } as never,
   readSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
   findFirstReceiver: { population: longest, deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
@@ -83,7 +83,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   registerPopulation: { population: longest, registration: { workflowId: "chain", processInstanceId: longest, deploymentId: 1, revision: 1,
     addresses: { strings: [], body: [] } }, reach: longest, populationStart: null },
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
-  emitPopulation: { population: longest, reference: { workflowId: "chain", revision: 1, commandId: longest, count: 1, digest: "" }, handedBack: null, told: null } as never,
+  offerEmit: { population: longest, reference: { workflowId: "chain", revision: 1, commandId: longest, count: 1, digest: "" }, behind: null, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
@@ -103,7 +103,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
 };
 
 /** The Activities whose first call is a Query of the SDK's own client, for a shard that runs. */
-const asksOpenShard: ReadonlySet<string> = new Set(["scanReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "measureKeyShard"]);
+const asksOpenShard: ReadonlySet<string> = new Set(["askReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "measureKeyShard"]);
 
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {
   const environment = new MockActivityEnvironment(undefined, { client });

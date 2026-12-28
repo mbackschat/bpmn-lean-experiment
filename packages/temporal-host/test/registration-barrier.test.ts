@@ -83,7 +83,7 @@ function hold(args: RunProcessArgs) {
   });
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { registerPopulation: asked("registerPopulation"), emitPopulation: asked("emitPopulation") },
+    activities: { registerPopulation: asked("registerPopulation"), offerEmit: asked("offerEmit") },
   });
   const run = temporal.begin("runProcess", { workflowId, args: [args] }, null);
   const chain = temporal.client().workflow.getHandle(workflowId);
@@ -95,7 +95,8 @@ function hold(args: RunProcessArgs) {
   };
   return {
     run, temporal, activities,
-    settle: async (): Promise<void> => { await temporal.settle(); },
+    /** Everything that needs no time: a chain whose hand-off is deferred offers it again whenever some passed. */
+    settle: async (): Promise<void> => { await temporal.settle(undefined, { patient: false }); },
     /** How the first Run closed, `null` while it runs or once it continued as new. */
     ended: () => run.closed === null ? null : "error" in run.closed ? run.closed.error : run.closed.value as ProcessResult,
     /** The argument the next Run started with, `null` before there is one. */
@@ -281,7 +282,7 @@ test("waits that a caller's input brings back as they stood are registered again
   const { program, run, held, before } = await atU();
   only(run).answer(held.apply(only(run)));
   await run.settle();
-  assert.deepEqual([run.activities.map(({ name }) => name), held.finds("M")], [["emitPopulation"], ["M"]]);
+  assert.deepEqual([run.activities.map(({ name }) => name), held.finds("M")], [["offerEmit"], ["M"]]);
   const delivered = run.update("populationDeliver", messageTo(run, program, "M"));
   await run.settle();
   assert.deepEqual(handsOver(delivered), ["committed", 0], "V holds no wait");
@@ -326,10 +327,10 @@ test("an attempt to register or to offer a Signal is given up after a minute, ho
   for (let left = 5; run.activities.length > 0 && left > 0; left -= 1) {
     const activity = run.activities[0]!;
     seen.add(`${activity.name} ${String(activity.attemptMs)}`);
-    activity.answer(activity.name === "emitPopulation" ? "taken" : held.apply(activity));
+    activity.answer(activity.name === "offerEmit" ? "taken" : held.apply(activity));
     await run.settle();
   }
-  assert.deepEqual([...seen].sort(), ["emitPopulation 60000", "registerPopulation 60000"]);
+  assert.deepEqual([...seen].sort(), ["offerEmit 60000", "registerPopulation 60000"]);
 });
 
 test("a Run continues as new only with a registration the registry acknowledged, which its successor takes as held", async () => {
@@ -369,7 +370,7 @@ async function offering() {
   await run.settle();
   const settle = run.update("settle");
   await run.settle();
-  assert.deepEqual([run.activities.map(({ name }) => name), outcome(thrower), settle.answered], [["emitPopulation"], null, null]);
+  assert.deepEqual([run.activities.map(({ name }) => name), outcome(thrower), settle.answered], [["offerEmit"], null, null]);
   /** Registers the wait the second input opened; only then is anyone answered. */
   const answersOnlyOnceRegistered = async (opening: { readonly answered: unknown }): Promise<void> => {
     assert.deepEqual([held.finds("M"), outcome(thrower), settle.answered, outcome(opening)], [[], null, null, null],
@@ -410,7 +411,7 @@ test("the first offer of Signals in the Run that threw them holds them, and no l
   await run.settle();
   const offer = () => {
     const [activity] = run.activities;
-    assert.equal(activity?.name, "emitPopulation");
+    assert.equal(activity?.name, "offerEmit");
     return activity.request as import("../src/population-contract.ts").EmitRequest;
   };
   const first = offer();
@@ -440,7 +441,7 @@ test("an input sent again to the next Run waits like the first, and is answered 
   assert.deepEqual(first.map(outcome), ["committed", "committed"]);
   assert.equal(run.continued()?.kind, "continue");
   const offered = run.activities[0]!;
-  assert.equal(offered.name, "emitPopulation", "the next Run offers the deferred Signals again");
+  assert.equal(offered.name, "offerEmit", "the next Run offers the deferred Signals again");
   const repeat = run.named(completing("B"));
   await run.settle();
   assert.equal(repeat.answered, null, "a population command sent after the answer would overtake them");

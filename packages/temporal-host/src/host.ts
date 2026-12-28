@@ -39,6 +39,7 @@ export {
 export { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 export { actionFailedCode } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
+export { receiverUnansweredCode } from "./population-silent.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
 export { deploymentRequestConflictCode } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";

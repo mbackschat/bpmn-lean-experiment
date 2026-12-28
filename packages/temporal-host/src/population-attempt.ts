@@ -17,6 +17,11 @@ export interface Attempt<Place> {
   readonly leave: (place: Place) => void;
 }
 
+/** An attempt that also leaves its place at once and goes on, for what the next must know though this one is cut off. */
+export interface NotingAttempt<Place> extends Attempt<Place> {
+  readonly note: (place: Place) => void;
+}
+
 /** An attempt that has all the time it needs, as a reader without an Activity has. */
 export const unhurried = <Place>(): Attempt<Place> => ({ left: null, leave: () => undefined });
 
@@ -31,13 +36,14 @@ export const askedTogether = 16;
  * The first of `questions` with what `ask`, which puts them side by side, answers each, up to the first that failed: what
  * was answered before it is kept, and it stands first in the next group, where it fails as what it is if it fails again.
  * When the first itself failed, it is asked once more alone, since the others may have taken the time it had, in whatever
- * order the Worker took them. So a group answers at least one question or fails.
+ * order the Worker took them. So a group answers at least one question or fails. `failed` is told each time the first fails.
  *
  * A page therefore ends as long as, again and again, some attempt has its next question answered in the half minute left
  * to it after the group that question stood in failed, the lookup that names an instance included where the page has yet
  * to make it; how many others are answered, and in which order, does not matter.
  */
-export async function answeredFirst<Q, A>(questions: readonly Q[], ask: (question: Q) => Promise<A>): Promise<readonly (readonly [Q, A])[]> {
+export async function answeredFirst<Q, A>(questions: readonly Q[], ask: (question: Q) => Promise<A>,
+  failed: (question: Q) => void = () => undefined): Promise<readonly (readonly [Q, A])[]> {
   const settled = await Promise.allSettled(questions.map(ask));
   const answered: (readonly [Q, A])[] = [];
   for (const [index, outcome] of settled.entries()) {
@@ -46,6 +52,7 @@ export async function answeredFirst<Q, A>(questions: readonly Q[], ask: (questio
       continue;
     }
     if (index > 0) break;
+    failed(questions[0]!);
     if (questions.length === 1) throw outcome.reason;
     return [[questions[0]!, await ask(questions[0]!)]];
   }
