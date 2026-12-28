@@ -511,7 +511,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
     const applied = applyInput(port, program, instance?.state ?? null, input);
-    if (!applied.committed) return { ...applied, capacity: false };
+    if (!applied.committed) return applied;
     return judgeCommitted(frame, log, held, { kind: InputOrigin.Chain }, commandId, applied.state, applied.view);
   };
   const commitJudged = (judged: Extract<Judged<S>, { committed: true }>): void => {

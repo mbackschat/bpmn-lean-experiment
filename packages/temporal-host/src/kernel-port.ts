@@ -9,6 +9,8 @@
  */
 import {
   occurrenceFromJson,
+  ElementTag,
+  EventRoleTag,
   InputTag,
   EffectOutcomeTag,
   FailureCauseTag,
@@ -35,6 +37,7 @@ import {
   programProcessOf,
   runStep,
   type EffectOutcome,
+  type Outcome,
   type Input,
   type TimerFiring,
   type OccurrenceRef,
@@ -48,6 +51,7 @@ import {
 } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
+import { CapacityBound, capacityCode, chainCapacity } from "./capacity.js";
 import { assertNever, hostWork, WorkKind } from "./host-machine.js";
 import {
   EffectResultKind,
@@ -209,6 +213,38 @@ export function hostRecorded(failure: Failure): RecordedFailure {
   return record.value;
 }
 
+/** Each program by the one the host steps (`programWithinHost`), so that the kernel, which indexes a program by its object, does it once. */
+const heldPrograms = new WeakMap<Program, Program>();
+
+/**
+ * `program` as the host steps it: its closures run at most `chainCapacity.closureUnits` units. One with a Link Event keeps
+ * its own budget, since a unit at a Link Event publishes no transition (the kernel's `programPublishesOccurrences`).
+ */
+export function programWithinHost(program: Program): Program {
+  const { options, elements } = program;
+  if (options.bounds.closureSteps <= chainCapacity.closureUnits) return program;
+  const known = heldPrograms.get(program);
+  if (known !== undefined) return known;
+  const linked = elements.some((element) => element.tag === ElementTag.Event &&
+    (element.payload.role.tag === EventRoleTag.LinkThrow || element.payload.role.tag === EventRoleTag.LinkCatch));
+  const held = linked ? program : { ...program, options: { ...options, bounds: { ...options.bounds, closureSteps: chainCapacity.closureUnits } } };
+  heldPrograms.set(program, held);
+  return held;
+}
+
+const batchRefused = capacityCode(CapacityBound.PublicationBatch);
+
+/**
+ * `outcome` of a step of `programWithinHost(program)`, told as the host tells it: a closure the kernel stopped at the
+ * host's units outgrows its publication batch. The kernel has one code for its two closure bounds, so one that scans too
+ * many state entries first is told alike.
+ */
+export function outcomeWithinHost(program: Program, outcome: Outcome): Outcome {
+  return !outcome.ok && outcome.failure.tag === FailureTag.Unsupported && outcome.failure.code === "closure-bound" &&
+      programWithinHost(program) !== program
+    ? { ok: false, failure: { tag: FailureTag.Unsupported, code: batchRefused } } : outcome;
+}
+
 /** How a wait ends is one type to the host and to the kernel, both ways: a way the kernel adds does not compile here until the host knows it. */
 type Same<Host, Kernel> = [Host] extends [Kernel] ? [Kernel] extends [Host] ? true : never : never;
 export const sameEnds: Same<WaitEnds, KernelWaitEnds> = true;
@@ -247,10 +283,11 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // The single-instance run's step, not the bare step: a chain is the degenerate population, so a Timer start that is
   // not on time is refused before the step exactly as the kernel runner refuses it (`Kernel.Run.runStep`).
   step: (program, before, held) => {
-    const outcome = runStep(program, before, held.input, held.firing);
+    const outcome = outcomeWithinHost(program, runStep(programWithinHost(program), before, held.input, held.firing));
     if (outcome.ok) return { committed: true, state: outcome.value };
     const failure = hostRecorded(outcome.failure);
-    return { committed: false, rejected: failure.tag === FailureTag.Rejected, outcome: failureName(failure), code: failureCode(failure) };
+    const code = failureCode(failure);
+    return { committed: false, rejected: failure.tag === FailureTag.Rejected, outcome: failureName(failure), code, capacity: code === batchRefused };
   },
   // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field; `sameEnds` holds the one part the
   // host acts on to the kernel's own type.

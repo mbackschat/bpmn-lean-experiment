@@ -511,7 +511,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
    */
   #take(workflowId: string, chain: Chain<P, S>, { commandId, input }: DecodedStimulus<I>, callers: boolean): Judged<S> {
     const applied = applyInput(this.port, chain.program, chain.instance?.state ?? null, input);
-    if (!applied.committed) return { ...applied, capacity: false };
+    if (!applied.committed) return applied;
     const judged = this.#judge(workflowId, chain, { kind: InputOrigin.Chain }, commandId, applied.state, applied.view);
     if (!judged.committed) return judged;
     if (callers && changesHeld(chain.holds, judged.view)) return heldStepChanged;

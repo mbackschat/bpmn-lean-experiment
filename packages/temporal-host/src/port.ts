@@ -216,10 +216,20 @@ export interface DecodedStimulus<I> {
   readonly input: I;
 }
 
-/** The kernel's verdict on one input. A rejected input never changes state; `outcome` is the canonical name. */
+/**
+ * The kernel's verdict on one input, or the host's where `capacity` says so. A rejected input never changes state; `outcome`
+ * is the canonical name.
+ */
 export type StepResult<S> =
   | { readonly committed: true; readonly state: S }
-  | { readonly committed: false; readonly rejected: boolean; readonly outcome: string; readonly code: string };
+  | StepRefusal;
+export interface StepRefusal {
+  readonly committed: false;
+  readonly rejected: boolean;
+  readonly outcome: string;
+  readonly code: string;
+  readonly capacity: boolean;
+}
 
 /** Everything the host asks of the kernel. `decode*` throw `TypeError` on malformed input, a harness error. */
 export interface KernelPort<P, S, I> {

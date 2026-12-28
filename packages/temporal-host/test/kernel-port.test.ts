@@ -304,7 +304,7 @@ test("a durable timer arrival that raises a Conditional contest is unsupported, 
     kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
   assert.ok(started.committed);
   const fired = kernelPort.step(program, started.state, kernelPort.timerInput({ processInstanceId: "I", elementId: "Wait", activation: 1 }, 1000, 1000));
-  assert.deepEqual(fired, { committed: false, rejected: false, outcome: "unsupported", code: "conditions-simultaneous" });
+  assert.deepEqual(fired, { committed: false, rejected: false, outcome: "unsupported", code: "conditions-simultaneous", capacity: false });
 });
 
 // The reference marker `{"$": i}` must be unreachable from business data: a state names object members only from its

@@ -20,11 +20,11 @@ const { CapacityBound, chainCapacity } = capacity;
 
 const KiB = 1_024;
 
-test("the table holds the approved values with the two raises of 2026-11-13, the element identifier row of 2026-12-09 and the callers' history and handler key of 2026-12-27", () => {
+test("the table holds the approved values with the two raises of 2026-11-13, the element identifier row of 2026-12-09, the callers' history and handler key of 2026-12-27 and the closure's units of 2026-12-28", () => {
   assert.deepEqual(chainCapacity, {
     historyEvents: 8_000, historyBytes: 8 * KiB * KiB, callerHistoryEvents: 16_000, callerHistoryBytes: 16 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
     updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, elementIdentifierBytes: 255, startBytes: 64 * KiB,
-    stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, queryBytes: 192 * KiB,
+    stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, closureUnits: 10_000, queryBytes: 192 * KiB,
     effectRequestBytes: 64 * KiB, handlerKeyBytes: 720, effectResultBytes: 64 * KiB, continuationBytes: 448 * KiB,
   });
   assert.equal(capacity.capacityCode(CapacityBound.PublicationBatch), "host.capacity.publicationBatch");
