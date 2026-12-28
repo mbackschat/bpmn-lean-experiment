@@ -348,7 +348,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return { workflowId, firstRunId: workflowId, workflowType, taskQueue: this.taskQueue,
       // As on Temporal, a chain whose instance is over still runs while the ingress has Signals of it to take.
       chain: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0) ? ChainState.Running : ChainState.Ended,
-      memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null };
+      memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null,
+      // No step waits for a Worker here: whoever drives this host submits the results.
+      pending: [] };
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */

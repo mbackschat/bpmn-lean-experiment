@@ -53,6 +53,7 @@ const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
 const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
+const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../dist/untaken-steps.js", import.meta.url).href) as typeof import("../src/untaken-steps.ts");
 const { openWorker } = await import(new URL("../dist/sdk-worker.js", import.meta.url).href) as typeof import("../src/sdk-worker.ts");
 const { openWorkers } = await import(new URL("../dist/worker-group.js", import.meta.url).href) as typeof import("../src/worker-group.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
@@ -406,6 +407,59 @@ test("handler queues: an effect waits without an attempt while no Worker serves 
   const queues = (await environment.client.workflow.getHandle(first).fetchHistory()).events?.flatMap((event) =>
     event.activityTaskScheduledEventAttributes?.taskQueue?.name ?? []);
   assert.deepEqual([...queues ?? []].sort(), [handlerQueue(queue, probe), handlerQueue(queue, shipping)].sort());
+});
+
+test("untaken steps: the server tells of a step nobody took, and of the next attempt of one whose Worker was lost, what the reading needs", async () => {
+  const queue = `${taskQueue}-untaken-${randomUUID()}`;
+  const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const id = workflowId("untaken");
+  /** The one pending step while it waits for its attempt `attempt`, and what is told of it five minutes after that attempt was due. */
+  const waiting = async (attempt: number) => {
+    const described = await until(`attempt ${String(attempt)} waits`, () => processes.describe(id),
+      (value) => value?.pending?.some((step) => step.attempt === attempt && step.stand === PendingStand.Waiting) ?? false);
+    const [step, ...others] = described?.pending ?? [];
+    assert.ok(step !== undefined && others.length === 0);
+    assert.deepEqual([step.activity, step.taskQueue], ["executeEffect", handlerQueue(queue, probe)]);
+    const again = async () => (await processes.describe(id))?.pending ?? null;
+    const at = async (sinceMs: number) => (await readUntakenSteps([step], await processes.hostView(id), queue, step.scheduledAtMs + sinceMs, again)).untaken;
+    assert.deepEqual(await at(untakenAfterMs - 1), []);
+    return { step, told: await at(untakenAfterMs) };
+  };
+  await servedBy(queue, [], async () => {
+    const before = Date.now();
+    assert.equal((await processes.start({ workflowId: id, program, config: { ...withoutScenario, effectStartToCloseMs: 2_000 }, start: firstStart })).outcome, "committed");
+    const first = await waiting(1);
+    // The server runs on this computer, by the same clock.
+    assert.ok(first.step.scheduledAtMs >= before - 1 && first.step.scheduledAtMs <= Date.now(), "it was scheduled when the effect opened");
+    const line = { handler: probe, steps: 1, elementIds: ["Probe"], among: false };
+    assert.deepEqual(first.told, [{ ...line, reason: UntakenReason.NotTaken, sinceMs: first.step.scheduledAtMs }]);
+
+    // A Worker that takes the step, polls no more and never answers: to the server it is lost.
+    let give = (): void => undefined;
+    const given = new Promise<void>((resolve) => { give = resolve; });
+    let took = false;
+    const lost = await Worker.create({ connection: environment.nativeConnection, taskQueue: handlerQueue(queue, probe),
+      activities: { executeEffect: async () => { took = true; await given; } } });
+    const over = lost.run();
+    try {
+      await until("the first attempt", async () => took, Boolean);
+      const taken = await processes.describe(id);
+      assert.deepEqual(taken?.pending?.map(({ stand, attempt }) => [stand, attempt]), [[PendingStand.Taken, 1]]);
+      lost.shutdown();
+      const second = await waiting(2);
+      assert.ok(second.step.scheduledAtMs > first.step.scheduledAtMs, "the time is the next attempt's own");
+      assert.deepEqual(second.told, [{ ...line, reason: UntakenReason.NextAttemptNotTaken, sinceMs: second.step.scheduledAtMs }]);
+    } finally {
+      give();
+      if (lost.getState() === "RUNNING") lost.shutdown();
+      await over;
+    }
+  });
+  await servedBy(queue, [{ ...probe, handler: async () => ({ kind: EffectResultKind.Success, outputs: [] }) }], async () => {
+    assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+  });
+  finished.push(id);
 });
 
 test("Workers opened beside one that cannot be are ended without a poll, so that their connection closes", async () => {
