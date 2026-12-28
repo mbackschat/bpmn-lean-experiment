@@ -893,7 +893,9 @@ const resolutionOf = (answer: Awaited<ReturnType<PopulationClient["command"]>>):
   "refused" in answer ? assert.fail(answer.refused) : answer.resolution;
 
 test("a command sent again after the ingress rolled over without it is answered from its record, and acts again only once Temporal removed that", async (context) => {
-  const { population, ingress, start, waits, handle } = await forgetful("record", 1_500, 200);
+  // A Run must last until its ledger, of some five answers, has forgotten the command: the next Run holds every answer it is
+  // handed for `answerUnreadMs` more. The first one also opens the shards, about 50 Events.
+  const { population, ingress, start, waits, handle } = await forgetful("record", 1_500, 350);
   const publication = orderPublication(0, "again");
   const one = await start();
   const first = await ingress.command("publish", publication);
