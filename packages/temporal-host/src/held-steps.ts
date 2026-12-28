@@ -11,6 +11,7 @@
  */
 import { canonicalBytes, chainCapacity, digestOf, utf8Bytes } from "./capacity.js";
 import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
+import type { Line } from "./effect-slots.js";
 import { ArrivalKind, assertNever, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
 import { canonicalJson, jsonText } from "./canonical-json.js";
 import { EffectResultKind, type EffectResult, type HostView, type JsonValue, type KernelPort, type WaitView } from "./port.js";
@@ -129,18 +130,21 @@ function workedWaits(view: HostView): readonly (readonly [work: HostWork, wait: 
 
 const keysDigest = (worked: ReturnType<typeof workedWaits>): string => digestOf(JSON.stringify(worked.map(([{ key }]) => key)));
 
-/** `holds`, whose attempts `view` asks for, as the next Run is handed them. */
-export function carriedHolds(holds: Holds, view: HostView): CarriedHolds {
+/** `holds`, whose attempts `view` asks for, and the effects of `line` that gave a slot back, as the next Run is handed them. */
+export function carriedHolds(holds: Holds, line: Line, view: HostView): CarriedHolds {
   const worked = workedWaits(view);
   return { issued: holds.issued, keys: keysDigest(worked), open: holds.open.map((hold) => {
     const place = worked.findIndex(([{ key }]) => key === hold.work.key);
     if (place < 0) throw new TypeError(`the held step ${String(hold.number)} has no open work`);
     return [place, hold.number, hold.atMs, hold.reason, hold.received] as const;
+  }), givenBack: worked.flatMap(([{ key }], place) => {
+    const { sinceMs = null, atMs = 0 } = line.get(key) ?? {};
+    return sinceMs === null ? [] : [[place, sinceMs, atMs] as const];
   }) };
 }
 
 /** The holds a Run was handed with the state whose host view is `view`. */
-export function openedHolds({ issued, keys, open }: CarriedHolds, view: HostView): Holds {
+export function openedHolds({ issued, keys, open }: Omit<CarriedHolds, "givenBack">, view: HostView): Holds {
   const worked = workedWaits(view);
   if (keysDigest(worked) !== keys) throw new TypeError("the held steps were handed over with another state");
   return { issued, open: open.map(([place, number, atMs, reason, received]) => {
@@ -151,15 +155,29 @@ export function openedHolds({ issued, keys, open }: CarriedHolds, view: HostView
   }) };
 }
 
+/** The effects that gave a slot back in an earlier Run, from holds that `openedHolds` took with the same `view`. */
+export function openedLine({ givenBack }: CarriedHolds, view: HostView): Line {
+  const worked = workedWaits(view);
+  return new Map(givenBack.map(([place, sinceMs, atMs]) => {
+    const entry = worked[place];
+    if (entry === undefined) throw new TypeError("an effect that gave its slot back names no open work");
+    return [entry[0].key, { sinceMs, atMs }];
+  }));
+}
+
 const widest = <T extends string>(names: Readonly<Record<string, T>>): T =>
   Object.values(names).reduce((longest, name) => canonicalBytes(name) > canonicalBytes(longest) ? name : longest);
 /** The latest instant a Date holds. */
 const latestMs = 8_640_000_000_000_000;
-const widestFrame = canonicalBytes({ issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [] } satisfies CarriedHolds);
-const widestRow = canonicalBytes([chainCapacity.pendingActivities + chainCapacity.pendingTimers - 1, Number.MAX_SAFE_INTEGER, latestMs,
+const widestFrame = canonicalBytes({ issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [], givenBack: [] } satisfies CarriedHolds);
+// No state asks for as much work as it has bytes.
+const widestRow = canonicalBytes([chainCapacity.stateBytes, Number.MAX_SAFE_INTEGER, latestMs,
   widest(HoldReason), widest(HoldReceived)] satisfies CarriedHolds["open"][number]) + 1;
 
-/** The bytes the carried holds take at most when each of `works`, the work a state asks its host for, is held. */
+/**
+ * The bytes the carried holds take at most when each of `works`, the work a state asks its host for, is held. One that gave its
+ * slot back is not held, and its row is the shorter.
+ */
 export function holdReserveBytes(works: number): number {
   return widestFrame + works * widestRow;
 }

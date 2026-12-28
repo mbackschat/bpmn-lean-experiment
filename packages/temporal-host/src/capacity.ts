@@ -30,11 +30,11 @@ export const chainCapacity = {
   retainedPublicationBytes: 2 * MiB,
   updatesPerRun: 1_500,
   updatesInFlight: 8,
-  /** Open effect waits, whether their Activity runs or their next run waits for its due time. */
+  /** Service steps with an Activity at a time; the further ones wait in a line (`effect-slots.ts`). */
   pendingActivities: 32,
   /**
    * The Timers that are due at a time and the jobs a firing runs, one whose incident is open left out. The delayed runs of
-   * failed effects sleep beside them, each an effect wait counted above, so up to 96 durable timers stand in one Run.
+   * failed effects sleep beside them, only the `pendingActivities` due earliest, so up to 96 durable timers stand in one Run.
    */
   pendingTimers: 64,
   programBytes: 192 * KiB,
@@ -72,7 +72,6 @@ export enum CapacityBound {
   Stimulus = "stimulus",
   State = "state",
   PublicationBatch = "publicationBatch",
-  PendingActivities = "pendingActivities",
   EffectRequest = "effectRequest",
   HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
@@ -110,7 +109,6 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.Stimulus]: null,
   [CapacityBound.State]: null,
   [CapacityBound.PublicationBatch]: null,
-  [CapacityBound.PendingActivities]: null,
   [CapacityBound.EffectRequest]: null,
   [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
@@ -156,7 +154,7 @@ export interface ChainMeasures {
   readonly stateBytes: number;
   /** The candidate's execution and occurrence batches together; 0 when its journal is empty. */
   readonly batchBytes: number;
-  /** The Activities the candidate's open waits need, under durable scheduling; empty otherwise. */
+  /** The requests of all the candidate's open effects, those that wait for a slot included, under durable scheduling; empty otherwise. */
   readonly activityRequestBytes: readonly number[];
   /** The effects among them whose handler no Worker can register (`handlerKeyRefusal`), over `handlerKeyBytes` or no text. */
   readonly unservableHandlers: number;
@@ -169,7 +167,6 @@ export interface ChainMeasures {
 export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.stateBytes > chainCapacity.stateBytes) return CapacityBound.State;
   if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
-  if (measures.activityRequestBytes.length > chainCapacity.pendingActivities) return CapacityBound.PendingActivities;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
   if (measures.timers > chainCapacity.pendingTimers) return CapacityBound.PendingTimers;
