@@ -1,5 +1,7 @@
 /** That a list notices every instance it leaves out: the closed ones by their number, an open one by its registration. */
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -8,6 +10,9 @@ import {
   PostgresqlWorkSnapshotStoredValueError,
   WorkSnapshotUnavailableError,
 } from "@bpmn-lean/platform-work";
+
+const { recordUnansweredWorkSnapshotItem } = await import(new URL("../dist/postgresql-work-snapshot-generation.js", import.meta.url).href) as
+  typeof import("../src/postgresql-work-snapshot-generation.ts");
 
 /** One step of a generation over the ordinals 2 to 4, whose statement says that it reached `through`. */
 async function step(answer: Readonly<{ through: string; inserted_count: string; closed_count: string }>) {
@@ -60,4 +65,30 @@ test("a list is told only when its rows and the closed instances cover every reg
   for (const over of [
     { closed_count: 0 }, { closed_count: 2 }, { item_count: 1 }, { actual_settled_count: 1 }, { registration_count: 2 }, { uncovered_count: 1 },
   ]) await assert.rejects(read(over), WorkSnapshotUnavailableError, JSON.stringify(over));
+});
+
+test("an instance's silence is noted in the generation being built, or else in the complete one, and in no other", async () => {
+  for (const [building, complete, asked, noted] of [[null, 2, 2, [2]], [3, 2, 3, [3]], [3, 2, 2, []], [null, 3, 2, []]] as const) {
+    // SQLite runs the module's own statement, which needs a clock and no type names there.
+    const database = new DatabaseSync(":memory:");
+    database.function("clock_timestamp", () => 1);
+    database.exec(`
+      ATTACH ':memory:' AS bpmn_platform;
+      CREATE TABLE bpmn_platform.work_snapshot_control (singleton INTEGER, building_generation INTEGER, completed_generation INTEGER);
+      CREATE TABLE bpmn_platform.work_snapshot_generation_items (
+        generation INTEGER, population_ordinal INTEGER, state TEXT, observed_at INTEGER, unread_cause TEXT, unread_since_at INTEGER
+      );
+      INSERT INTO bpmn_platform.work_snapshot_control VALUES (1, ${String(building)}, ${String(complete)});
+      INSERT INTO bpmn_platform.work_snapshot_generation_items VALUES (2, 1, 'pending', NULL, NULL, NULL), (3, 1, 'pending', NULL, NULL, NULL);
+    `);
+    const session = {
+      query: async ({ text, values }: { text: string; values: readonly SQLInputValue[] }) => {
+        database.prepare(text.replaceAll("::text", "")).run(Object.fromEntries(values.map((value, index) => [`$${String(index + 1)}`, value])));
+      },
+    };
+    await recordUnansweredWorkSnapshotItem(session as never, asked, 1, "unanswered");
+    const marked = database.prepare("SELECT generation FROM bpmn_platform.work_snapshot_generation_items WHERE unread_cause = 'unanswered' AND unread_since_at = 1").all();
+    assert.deepEqual(marked.map(({ generation }) => generation), noted, JSON.stringify([building, complete, asked]));
+    database.close();
+  }
 });

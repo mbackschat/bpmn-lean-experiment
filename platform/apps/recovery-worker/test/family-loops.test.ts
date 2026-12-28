@@ -166,12 +166,12 @@ test("replaced snapshots are deleted within the attempt, where a failure is only
       query: async ({ text }) => {
         const table = /DELETE FROM (\w+)/u.exec(text)?.[1];
         if (table !== undefined) deletedFrom.push(table);
-        return { rows: [{ completed_generation: "3" }], rowCount: 1 } as never;
+        return { rows: [{ completed_generation: "3" }], rowCount: table === "contents" ? 0 : 1 } as never;
       },
     });
     return LeaseMutationResult.Applied;
   }));
-  assert.deepEqual([deleting.kind, deletedFrom], [RecoveryHandlerOutcomeKind.Complete, ["contents", "items", "generations"]]);
+  assert.deepEqual([deleting.kind, deletedFrom], [RecoveryHandlerOutcomeKind.Complete, ["contents", "items"]]);
 
   const lost = await handleReplacedSnapshots(tables, handlerContext(async () => LeaseMutationResult.LeaseLost));
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);

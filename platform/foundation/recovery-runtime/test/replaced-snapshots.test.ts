@@ -22,7 +22,8 @@ test("portion by portion everything older than the complete snapshot goes, and n
     assert.equal(before - total(counts()), portions.at(-1), "the number told is what went");
     assert.deepEqual(used(), whole, "the complete snapshot and the one being built stay whole");
   }
-  assert.deepEqual(portions, [4, 4, 4, 2]);
+  // Six contents, six items and two snapshots: no portion goes on to a second table, so that it stays one large delete.
+  assert.deepEqual(portions, [4, 2, 4, 2, 2]);
   assert.deepEqual(counts().map(({ generation }) => generation), [3, 4]);
   assert.equal(await deleteReplacedSnapshots(session, tables, 4), 0);
 });

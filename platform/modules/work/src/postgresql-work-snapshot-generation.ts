@@ -84,7 +84,8 @@ export class PostgresqlWorkSnapshotGeneration {
 
 /**
  * Notes that the engine gave no reading of an instance, from the first time on. The item stays a candidate, and silence
- * replaces nothing the engine told of the instance before.
+ * replaces nothing the engine told of the instance before. A question may outlast its generation: into a replaced one nothing
+ * is written, because the clean-up deletes it, and the next question notes the silence in the generation in use.
  */
 export async function recordUnansweredWorkSnapshotItem(
   session: PostgresqlSession,
@@ -98,6 +99,9 @@ export async function recordUnansweredWorkSnapshotItem(
       SET unread_cause = CASE WHEN $3::text = 'unanswered' THEN COALESCE(unread_cause, $3::text) ELSE $3::text END,
           unread_since_at = COALESCE(unread_since_at, clock_timestamp())
       WHERE generation = $1 AND population_ordinal = $2 AND state <> 'succeeded' AND observed_at IS NULL
+        AND generation = (
+          SELECT COALESCE(building_generation, completed_generation) FROM bpmn_platform.work_snapshot_control WHERE singleton = true
+        )
     `,
     values: [generation, populationOrdinal, cause],
   });

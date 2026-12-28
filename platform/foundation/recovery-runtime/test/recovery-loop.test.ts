@@ -400,6 +400,48 @@ test("an item whose key cannot be recovered fails for good unseen by the handler
   assert.match(new TextDecoder().decode(store.failures[0]?.failureEvidence), new RegExp(digest, "u"));
 });
 
+test("an attempt that still writes when its time is over leaves its lease to run out, and nothing waits for that write", async () => {
+  const store = new FakeLeaseStore([lease(1), lease(2)]);
+  let endWrite = () => {};
+  const slowWrite = new Promise<void>((resolve) => { endWrite = resolve; });
+  // The attempt's own transaction holds the lease's row, so PostgreSQL would answer a retry like this.
+  const retry = store.retry.bind(store);
+  store.retry = async (...input) => {
+    if (store.outcomeTransactions > 0) throw new Error("canceling statement due to lock timeout");
+    return await retry(...input);
+  };
+  const failures: string[] = [];
+  const loop = new RecoveryLoop(store, loopOptions({
+    itemDeadlineMs: 10,
+    handle: async ({ itemKey }, context) => {
+      if (itemKey[0] === 1) await context.applyWhileOwned(async () => await slowWrite);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+    reportFailure: (error) => { failures.push(String(error)); },
+  }));
+  assert.deepEqual(await loop.runOnce(), { claimed: 2, completed: 1, retried: 1, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
+  assert.deepEqual(failures, ["Error: recovery handler deadline exceeded"]);
+  assert.deepEqual(store.retryDelaysMs, []);
+  endWrite();
+});
+
+test("an attempt whose time is over begins no write any more", async () => {
+  const store = new FakeLeaseStore([lease(1)]);
+  let late: Promise<LeaseMutationResult> | undefined;
+  await new RecoveryLoop(store, loopOptions({
+    itemDeadlineMs: 10,
+    handle: async (_lease, context) => {
+      await new Promise((resolve) => { context.signal.addEventListener("abort", resolve, { once: true }); });
+      late = context.applyWhileOwned(async () => assert.fail("written after the attempt"));
+      await late;
+      return await new Promise<never>(() => undefined);
+    },
+  })).runOnce();
+  assert.equal(await late, LeaseMutationResult.LeaseLost);
+  assert.deepEqual(store.intermediateLeaseTokens, []);
+  assert.deepEqual(store.retryDelaysMs, [50]);
+});
+
 test("a timed-out handler retries while unrelated work completes", async () => {
   const store = new FakeLeaseStore([lease(1), lease(2)]);
   const never = new Promise<never>(() => undefined);
