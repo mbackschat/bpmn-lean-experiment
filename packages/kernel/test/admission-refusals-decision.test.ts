@@ -163,6 +163,11 @@ const rows: Row[] = [
     control: stringOutput(lit.num("9007199254740991"), "long") },
   { code: "decision.number", description: "a long text output beyond the portable range", mutate: stringOutput(lit.str("9007199254740992"), "long"),
     control: stringOutput(lit.str("-9007199254740991"), "long") },
+  ...["integer", "long"].map((typeRef): Row => (
+    { code: "decision.number", description: `a text output under ${typeRef} with a digit beyond ASCII, which Java reads`,
+      mutate: stringOutput(lit.str("٧"), typeRef), control: stringOutput(lit.str("seven"), typeRef) })),
+  { code: "decision.outputText", description: "a text output under boolean with a letter beyond ASCII, which Java folds",
+    mutate: stringOutput(lit.str("falſe"), "boolean"), control: stringOutput(lit.str("False"), "boolean") },
   { code: "decision.number", description: "a double output of sixteen digits", mutate: stringOutput(lit.num("1234567890123456", 1), "double"),
     control: stringOutput(lit.num("123456789012345", 1), "double") },
   { code: "decision.number", description: "a double text output that is a negative zero", mutate: stringOutput(lit.str("-0.0"), "double"),

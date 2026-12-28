@@ -77,14 +77,19 @@ def inputEntry (typeRef : TypeRef) : InputEntry → Option String
 
 /-- A literal written as text is at most `textBytes` long, so the written String lies in the value domain
 (CIB-LIM-0140); one read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits
-(CIB-LIM-0209). A text that is no such number fails when its rule matches, as in CIB. -/
+(CIB-LIM-0209). Java reads Unicode digits under `integer` and `long` and folds letters beyond ASCII under `boolean`, which
+the kernel does not decide, so such a text is refused. Any other text the type does not read fails when its rule matches,
+as in CIB. -/
 def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Option String :=
   match typeRef with
   | none | some .string => if text.utf8ByteSize > bounds.textBytes then some "decision.textTooLong" else none
+  | some .integer => if isAscii text then none else some "decision.number"
+  | some .boolean => if isAscii text then none else some "decision.outputText"
   | some .long =>
-    match parseJavaLong? text with
-    | none => none
-    | some value => if portableInteger value then none else some "decision.number"
+    if !isAscii text then some "decision.number"
+    else match parseJavaLong? text with
+      | none => none
+      | some value => if portableInteger value then none else some "decision.number"
   | some .double =>
     match Double.doubleNumeral? text with
     | none => none
@@ -92,7 +97,7 @@ def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Op
       if numeral.digitCount > Double.decimalBound then some "decision.textTooLong"
       else if (KeptDouble.of? numeral.nearest).isNone then some "decision.number"
       else none
-  | some .integer | some .boolean | some .date | some (.foreign _) => none
+  | some .date | some (.foreign _) => none
 
 /-- A number output (item 3): an `int` under `integer` or `string`, a whole number a value may hold under `long`, any in
 the portable domain under `double`; none without a type, since CIB holds an untyped number as a `Long` or `Double`, and

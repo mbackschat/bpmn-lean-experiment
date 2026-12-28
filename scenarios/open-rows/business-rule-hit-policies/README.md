@@ -169,6 +169,10 @@ Every schedule starts the process; the two on `decision-contexts.bpmn` that reac
 | [double-column-negative-zero-output](double-column-negative-zero-output.scenario.json) | `double-negative-zero-output.dmn`, `north` | The output text `"-0.0"`, which no value of the kernel can be. Predicted CIB answer: the Double −0.0. |
 | [double-column-any-outputs](double-column-any-outputs.scenario.json) | `doubleAny`, `amount` the Double 2.5 | ANY over two rules that both give 2.5. Predicted CIB answer: they agree, and the output is 2.5. |
 
+## Question for the next CIB run
+
+Does CIB read an infinity as null before it converts an input? No witness asks yet. The Double Infinity as an input under `integer`, over a table with a rule that tests `null`, separates the two orders: if FEEL gives null first, as `DecisionTableEvaluationHandler.java:125-126` states, the `null` rule matches and the start commits; if the conversion came first, `IntegerDataTypeTransformer` would refuse the number and the start would be rolled back. The kernel answers the first.
+
 ## Observation boundary
 
 - A failure inside a command (an overlap under UNIQUE, ANY or `singleResult`, a conversion failure, a mapper over two outputs) is the command's outcome, never a harness failure.

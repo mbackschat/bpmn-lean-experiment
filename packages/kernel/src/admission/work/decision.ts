@@ -9,7 +9,7 @@
  */
 import {
   BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
-  keptDouble, parseJavaLong, withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
+  isAscii, keptDouble, parseJavaLong, withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
   DecisionLogicTag,
@@ -187,15 +187,21 @@ function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral
 
 /**
  * A literal written as text is at most `textBytes` long, so the written String lies in the value domain (CIB-LIM-0140); one
- * read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits (CIB-LIM-0209). A
- * text that is no such number fails when its rule matches, as in CIB.
+ * read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits (CIB-LIM-0209). Java
+ * reads Unicode digits under `integer` and `long` and folds letters beyond ASCII under `boolean`, which the kernel does not
+ * decide, so such a text is refused. Any other text the type does not read fails when its rule matches, as in CIB.
  */
 function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string | null {
   if (ref === null) return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
   switch (ref.tag) {
     case TypeRefTag.String:
       return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
+    case TypeRefTag.Integer:
+      return isAscii(text) ? null : "decision.number";
+    case TypeRefTag.Boolean:
+      return isAscii(text) ? null : "decision.outputText";
     case TypeRefTag.Long: {
+      if (!isAscii(text)) return "decision.number";
       const parsed = parseJavaLong(text);
       return parsed === null || portableInteger(parsed) ? null : "decision.number";
     }
@@ -205,8 +211,6 @@ function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string |
       if (digitCount(numeral) > decimalBound) return "decision.textTooLong";
       return keptDouble(nearestDouble(numeral)) === null ? "decision.number" : null;
     }
-    case TypeRefTag.Integer:
-    case TypeRefTag.Boolean:
     case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return null;

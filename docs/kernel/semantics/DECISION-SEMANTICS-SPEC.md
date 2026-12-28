@@ -92,7 +92,8 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
 - Each output entry is a non-blank literal:
   - a string, `true`, `false` or `null`;
   - a number literal: under `integer` or `string` a whole one within Java `int`; under `long` a whole one within ±(2^53 − 1), the range a value may hold ([CIB-LIM-0014](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0014-the-portable-value-domain-rejects-at-ingress-a-value-cib-stores)); under `double` any in the portable domain (item 4);
-  - a text that reads as a number no value may hold is refused too: under `long` one beyond ±(2^53 − 1), under `double` a negative zero. A text that is no number at all fails when its rule matches, as in CIB;
+  - a text that reads as a number no value may hold is refused too: under `long` one beyond ±(2^53 − 1), under `double` a negative zero;
+  - a text with a character beyond ASCII is refused under `integer`, `long` and `boolean`, since Java reads Unicode digits there and folds letters such as `ſ`, which the kernel does not decide. Under `double` it names no number in Java either. Any other text its `typeRef` does not read fails when its rule matches, as in CIB;
   - under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
 
 Untyped inputs, untyped number outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
@@ -184,7 +185,7 @@ An input whose value is a list, a map or a `stringList` is `unsupported` (`decis
 - `double`: the Double itself.
 - `date`: fails. Admission refuses the type (`decision.typeRef`).
 - No type: a whole value within `long` is that `Long`, any other stays a Double. The kernel refuses an input without a type (`decision-input-type`).
-- A NaN or an infinity is null under every type, since feel-scala hands it on as null, so it converts to nothing and fails nothing. The kernel does the same. `double-column-nan` shows it for a NaN under `double`; for an infinity and the other types it rests on the source.
+- A NaN or an infinity is null under every type. CIB evaluates the input expression first, where feel-scala gives null for it (`DefaultValueMapper.scala:69`), and converts afterwards (`DecisionTableEvaluationHandler.java:125-126`), which leaves a null alone (`DmnTypeDefinitionImpl.java:42`). The kernel does the same. This rests on the source: the answers of `double-column-nan` and `double-column-nan-text` are equal, although the second's NaN arises in the conversion, so they show only that FEEL reads a NaN as null, not at which moment, nor anything of an infinity or another type. The [question for the next CIB run](../../../scenarios/open-rows/business-rule-hit-policies/README.md#question-for-the-next-cib-run) separates the two moments.
 
 A test reads a Double as FEEL does, whose numbers are decimals: by the decimal `Double.toString` writes for it (Scala's `BigDecimal(double)`), so the Double 0.1 equals the test `0.1`, although its exact value lies above it (`double-column-tenth`). A Double that a text spelled `NaN` or `Infinity` stays that Double, but a test reads it as null (`double-column-nan-text`).
 
@@ -338,7 +339,8 @@ structure DecisionResource where
 | `decision.outputName` | a nameless or duplicate output name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
 | `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
-| `decision.number` | a number literal outside the portable domain; a number output beyond what its `typeRef` admits (item 3), without a `typeRef`, or under `boolean`; a text output that reads as a number no value may hold |
+| `decision.number` | a number literal outside the portable domain; a number output beyond what its `typeRef` admits (item 3), without a `typeRef`, or under `boolean`; a text output that reads as a number no value may hold, or that has a character beyond ASCII under `integer` or `long` |
+| `decision.outputText` | a text output with a character beyond ASCII under `boolean` |
 | `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); one that is a number of more than 4,096 digits under `double` (CIB-LIM-0209) |
 | `decision.blankOutput` | a blank output entry |
 | `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
