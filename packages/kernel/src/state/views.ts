@@ -93,13 +93,15 @@ export function asNumber(value: Value): Result<NumberView> {
 }
 
 /**
- * The forms of a value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`, although the two
- * agree while no Date is admitted: a site that waits for a moment must answer for an instant, and a site that casts to a
- * String refuses one.
+ * The forms of a value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`: a site that
+ * waits for a moment answers for an instant, and a site that casts to a String refuses one.
  */
-export enum MomentViewTag { Text = "text", Null = "null", Other = "other" }
+export enum MomentViewTag { Text = "text", Instant = "instant", Null = "null", Other = "other" }
 
-export type MomentView = { readonly tag: MomentViewTag.Text; readonly value: string } | { readonly tag: MomentViewTag.Null | MomentViewTag.Other };
+export type MomentView =
+  | { readonly tag: MomentViewTag.Text; readonly value: string }
+  | { readonly tag: MomentViewTag.Instant; readonly epochMs: bigint }
+  | { readonly tag: MomentViewTag.Null | MomentViewTag.Other };
 
 export function asMoment(value: Value): Result<MomentView> {
   switch (value.tag) {
@@ -117,8 +119,7 @@ export function asMoment(value: Value): Result<MomentView> {
     case ValueTag.Opaque:
       return committed({ tag: MomentViewTag.Other });
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
+      return committed({ tag: MomentViewTag.Instant, epochMs: value.epochMs });
   }
   return assertNever(value);
 }

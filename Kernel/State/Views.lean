@@ -55,19 +55,18 @@ def Value.asNumber : Value → Except Failure NumberView
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
   | .date _ => .error (.unsupported "value-kind")
 
-/-- A value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`, although the two agree while no
-Date is admitted: a site that waits for a moment must answer for an instant, and a site that casts to a String refuses
-one. -/
+/-- A value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`: a site that waits for a
+moment answers for an instant, and a site that casts to a String refuses one. -/
 inductive MomentView where
   | text (value : String)
+  | instant (epochMs : Int)
   | null
   | other
 
 def Value.asMoment : Value → Except Failure MomentView
   | .string value => .ok (.text value)
   | .null _ => .ok .null
+  | .date epochMs => .ok (.instant epochMs)
   | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ | .opaque _ => .ok .other
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-  | .date _ => .error (.unsupported "value-kind")
 
 end Kernel

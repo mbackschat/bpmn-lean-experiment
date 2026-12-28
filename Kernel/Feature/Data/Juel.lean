@@ -99,14 +99,14 @@ def negate (value : JVal) : Eval JVal :=
   | .int value .unknown =>
     -- dynamic-only(capacity CIB-LIM-0010): the least Integer or Short negates to itself, the same number as a Long does not.
     if value == -2147483648 || value == -32768 then limit "juel.integerCarrier" else .ok (.int (wrap64 (-value)) .unknown)
-  | .bool _ | .list _ | .map _ => fail elError
+  | .bool _ | .date _ | .list _ | .map _ => fail elError
 
 def isEmpty : JVal → Bool
   | .null => true
   | .string value => value.isEmpty
   | .list items => items.isEmpty
   | .map entries => entries.isEmpty
-  | .bool _ | .int _ _ | .decimal _ _ | .double _ => false
+  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ => false
 
 def unary (op : JuelUnary) (value : JVal) : Eval JVal :=
   match op with
@@ -127,10 +127,11 @@ def order (left right : JVal) : Eval (Option Ordering) := do
   | .double => return Double.orderDoubles? (← toDouble left) (← toDouble right)
   | .long => return some (orderOf (← toLong left) (← toLong right))
   | .text => return some (compareUnits (utf16 (← toText left)) (utf16 (← toText right)))
-  | .boolean _ | .incomparable =>
+  | .boolean _ | .date _ | .incomparable =>
     match orderClass left, orderClass right with
     | .boolean a, .boolean b => return some (orderOf (if a then 1 else 0) (if b then 1 else 0))
-    -- A Boolean against a List or Map is a `ClassCastException`; two collections are no `Comparable`.
+    | .date a, .date b => return some (orderOf a b)
+    -- A Boolean or a Date against another class is a `ClassCastException`; two collections are no `Comparable`.
     | _, _ => fail elError
 
 /-- `<`, `>`, `<=` or `>=`: `inclusive` answers two nulls, `holds` reads the order of two non-null operands. `<=` is
@@ -160,8 +161,8 @@ def integersEqual (a : Int) (classA : IntClass) (b : Int) (classB : IntClass) : 
     | _, _ => some (classA == classB)
 
 /-- Java `equals` of an evaluated value against a context value, three-valued: `none` when it depends on the class of
-an Integer one side does not record, on a Date, which no admitted run holds until A3, or on an opaque value, which
-`fromValue` keeps out of every evaluated value (`value-opaque`). Every comparison the evaluator makes has a
+an Integer one side does not record, or on an opaque value, which `fromValue` keeps out of
+every evaluated value (`value-opaque`). Every comparison the evaluator makes has a
 context value on one side, an item or entry of a collection or the collection itself, whose `equals` Java keeps
 symmetric; so two equal Integers leave the answer to their classes. -/
 def javaEquals (left : JVal) (right : Value) : Option Bool :=
@@ -169,68 +170,78 @@ def javaEquals (left : JVal) (right : Value) : Option Bool :=
   | .int a classA =>
     match right with
     | .int b classB => integersEqual a classA b classB
-    | .date _ | .opaque _ => none
-    | .null _ | .bool _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .opaque _ => none
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
   | .decimal a scaleA =>
     match right with
     | .decimal b scaleB => some (a == b && scaleA == (scaleB : Int))
-    | .date _ | .opaque _ => none
-    | .null _ | .bool _ | .int _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .opaque _ => none
+    | .null _ | .bool _ | .int _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
   | .double a =>
     match right with
     | .double b => some (a == b.bits)
-    | .date _ | .opaque _ => none
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .opaque _ => none
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
+  | .date a =>
+    match right with
+    | .date b => some (a == b)
+    | .opaque _ => none
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .list items => valueEquals (.list items) right
   | .map entries => valueEquals (.map entries) right
   | .null =>
     match right with
     | .null _ => some true
-    | .date _ | .opaque _ => none
-    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .opaque _ => none
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
   | .bool a =>
     match right with
     | .bool b => some (a == b)
-    | .date _ | .opaque _ => none
-    | .null _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .opaque _ => none
+    | .null _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
   | .string a =>
     match right with
     | .string b => some (a == b)
-    | .date _ | .opaque _ => none
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ => some false
+    | .opaque _ => none
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ | .date _ => some false
 where
   /-- Two context values, each Integer of the class its source recorded. -/
   valueEquals : Value → Value → Option Bool
-    | .date _, _ | .opaque _, _ => none
+    | .opaque _, _ => none
+    | .date a, right =>
+      match right with
+      | .date b => some (a == b)
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .int a classA, right =>
       match right with
       | .int b classB => integersEqual a classA b classB
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
     | .decimal a scaleA, right =>
       match right with
       | .decimal b scaleB => some (a == b && scaleA == scaleB)
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
     | .double a, right =>
       match right with
       | .double b => some (a.bits == b.bits)
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
     | .list left, right =>
       match right with
       | .list right =>
         if left.length != right.length then some false
         else allEqual ((left.attach.zip right).map fun (⟨a, _⟩, b) => valueEquals a b)
       | .stringList right => textsEqual right left
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .map _ | .date _ => some false
     | .stringList left, right =>
       match right with
       | .stringList right => some (left == right)
       | .list right => textsEqual left right
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .map _ | .date _ => some false
     | .map left, right =>
       match right with
       | .map right =>
@@ -239,23 +250,23 @@ where
           match right.find? (·.1 == entry.1) with
           | some (_, other) => valueEquals entry.2 other
           | none => some false)
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .date _ => some false
     | .null _, right =>
       match right with
       | .null _ => some true
-      | .date _ | .opaque _ => none
-      | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .opaque _ => none
+      | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
     | .bool a, right =>
       match right with
       | .bool b => some (a == b)
-      | .date _ | .opaque _ => none
-      | .null _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .date _ => some false
     | .string a, right =>
       match right with
       | .string b => some (a == b)
-      | .date _ | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ => some false
+      | .opaque _ => none
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ | .date _ => some false
   termination_by left => sizeOf left
   decreasing_by
     all_goals simp_wf
@@ -268,7 +279,7 @@ where
     else allEqual ((texts.zip items).map fun (text, item) =>
       match item with
       | .string other => some (other == text)
-      | .date _ | .opaque _ => none
+      | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ => some false)
 
 def decided (answer : Option Bool) : Eval Bool :=
@@ -287,7 +298,7 @@ def equal (left right : JVal) : Eval Bool := do
   | .long => return (← toLong left) == (← toLong right)
   | .boolean => return (← toBool left) == (← toBool right)
   | .text => return (← toText left) == (← toText right)
-  | .collection value => decided (javaEquals left value)
+  | .byEquals value => decided (javaEquals left value)
 
 /-- `left op right`, the one dispatch over `JuelBinary`: `and` and `or` skip their right operand once the left one
 decides (EL §1.9); every other operator evaluates both, left first. -/
@@ -312,25 +323,41 @@ def binary (op : JuelBinary) (sub : Nat → Eval JVal) (leftIndex rightIndex : N
   | .mul => both (arithmetic multiplyDecimal Double.multiplyDoubles (· * ·))
   | .mod => both remainder
 
+/-! ## Arguments of a method, and a list's index -/
+
+-- dynamic-only(capacity CIB-LIM-0010): an argument kind outside the listed parameter's is the run's data.
+def wrongArgument {α : Type} : Eval α := limit "juel.methodArgument"
+
+def textArgument : Option JVal → Eval String
+  | some (.string value) => .ok value
+  | none | some .null | some (.bool _) | some (.int _ _) | some (.decimal _ _) | some (.double _) | some (.date _)
+  | some (.list _) | some (.map _) => wrongArgument
+
+def intArgument : Option JVal → Eval Int
+  | some (.int value _) => .ok (wrap32 value)
+  | some (.double bits) =>
+    match intOfDouble? bits with
+    | some value => .ok value
+    | none => wrongArgument
+  | none | some .null | some (.bool _) | some (.decimal _ _) | some (.date _) | some (.string _) | some (.list _)
+  | some (.map _) => wrongArgument
+
 /-! ## Property access (`AstProperty.eval`; EL §1.6) -/
 
 /-- `ListELResolver`'s index: an Integer narrowed as `intValue`, a Double by `intOfDouble?`, a String through
 `Integer.parseInt`. -/
-def listIndex : JVal → Eval Int
-  | .int value _ => .ok (wrap32 value)
-  | .string text =>
+def listIndex (name : JVal) : Eval Int :=
+  match textArgument (some name), intArgument (some name) with
+  | .ok digits, _ =>
     -- dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
-    if !isAscii text then limit "juel.nonAsciiText"
-    else match parseJavaInt? text with
+    if !isAscii digits then limit "juel.nonAsciiText"
+    else match parseJavaInt? digits with
       | some parsed => .ok parsed
       | none => fail elError
-  | .double bits =>
-    match intOfDouble? bits with
-    | some index => .ok index
-    -- dynamic-only(interpretation CIB-LIM-0010): CIB reads index 0 for a NaN; no infinity or number beyond `int` was asked
-    | none => limit "juel.indexType"
-  -- dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver.
-  | .null | .bool _ | .decimal _ _ | .list _ | .map _ => limit "juel.indexType"
+  | .error _, .ok index => .ok index
+  -- dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver; CIB reads index 0
+  -- for a NaN, and no infinity or number beyond `int` was asked.
+  | .error _, .error _ => limit "juel.indexType"
 
 def listItem? (items : List Value) (index : Int) : Option Value :=
   if index < 0 then none else items[index.toNat]?
@@ -348,11 +375,13 @@ def property (base name : JVal) : Eval JVal := do
     match name with
     | .string key => (entries.find? (·.1 == key)).elim (pure .null) (fromValue ·.2)
     -- dynamic-only(interpretation CIB-LIM-0010): a non-String key's lookup depends on the host Map class.
-    | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .list _ | .map _ => limit "juel.indexType"
+    | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => limit "juel.indexType"
   | .list items => (listItem? items (← listIndex name)).elim (pure .null) fromValue
   | .string _ => scalarProperty ["class", "empty", "blank", "bytes"] name
   -- `isNaN` and `isInfinite` are bean properties (`Introspector.decapitalize`).
   | .double _ => scalarProperty ["class", "naN", "infinite"] name
+  | .date _ =>
+    scalarProperty ["class", "date", "day", "hours", "minutes", "month", "seconds", "time", "timezoneOffset", "year"] name
   | .bool _ | .int _ _ | .decimal _ _ | .null => scalarProperty ["class"] name
 
 /-! ## Methods (`AstMethod.invoke`; the closed list) -/
@@ -360,26 +389,10 @@ def property (base name : JVal) : Eval JVal := do
 -- dynamic-only(capacity CIB-LIM-0010): the receiver's class has a method of that name the kernel does not model (a scalar carrier's `equals`,
 -- the writing `Map.replace`), or an argument kind is outside the listed parameter's; either is the run's data.
 def wrongReceiver {α : Type} : Eval α := limit "juel.methodReceiver"
--- dynamic-only(capacity CIB-LIM-0010): an argument kind outside the listed parameter's is the run's data.
-def wrongArgument {α : Type} : Eval α := limit "juel.methodArgument"
 
 /-- A listed method the receiver's class lacks: no String, List or Map carrier CIB hands JUEL (CIB-CFG-0009) declares
 it, so the call throws `MethodNotFoundException` (`AstMethod.java:91-93`), an `ELException`. -/
 def missingMethod {α : Type} : Eval α := fail elError
-
-def textArgument : Option JVal → Eval String
-  | some (.string value) => .ok value
-  | none | some .null | some (.bool _) | some (.int _ _) | some (.decimal _ _) | some (.double _) | some (.list _)
-  | some (.map _) => wrongArgument
-
-def intArgument : Option JVal → Eval Int
-  | some (.int value _) => .ok (wrap32 value)
-  | some (.double bits) =>
-    match intOfDouble? bits with
-    | some value => .ok value
-    | none => wrongArgument
-  | none | some .null | some (.bool _) | some (.decimal _ _) | some (.string _) | some (.list _) | some (.map _) =>
-    wrongArgument
 
 /-- A String a cut or insertion produced, unless it split a surrogate pair. -/
 def whole (units : List Nat) : Eval JVal :=
@@ -404,8 +417,8 @@ def stringMethod (method : JuelMethod) (receiver : String) (args : List JVal) : 
   | .equals =>
     return .bool (match args.head? with
       | some (.string other) => other == receiver
-      | none | some .null | some (.bool _) | some (.int _ _) | some (.decimal _ _) | some (.double _) | some (.list _)
-      | some (.map _) => false)
+      | none | some .null | some (.bool _) | some (.int _ _) | some (.decimal _ _) | some (.double _) | some (.date _)
+      | some (.list _) | some (.map _) => false)
   | .contains => return .bool (firstIndex (utf16 (← textArgument args.head?)) units).isSome
   | .startsWith => return .bool ((utf16 (← textArgument args.head?)).isPrefixOf units)
   | .endsWith => return .bool ((utf16 (← textArgument args.head?)).isSuffixOf units)
@@ -476,7 +489,58 @@ def applyMethod (method : JuelMethod) (receiver : JVal) (args : List JVal) : Eva
   | .string value => stringMethod method value args
   | .list items => listMethod method items first
   | .map entries => mapMethod method entries first
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ => wrongReceiver
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ => wrongReceiver
+
+/-- The unit a step of a `dateTime()` chain adds and its direction; none for `toDate`, which ends the chain. -/
+def dateStep? : JuelDateMethod → Option (Moment.MomentUnit × Int)
+  | .plusYears => some (.years, 1)
+  | .plusMonths => some (.months, 1)
+  | .plusWeeks => some (.weeks, 1)
+  | .plusDays => some (.days, 1)
+  | .plusHours => some (.hours, 1)
+  | .plusMinutes => some (.minutes, 1)
+  | .plusSeconds => some (.seconds, 1)
+  | .plusMillis => some (.millis, 1)
+  | .minusYears => some (.years, -1)
+  | .minusMonths => some (.months, -1)
+  | .minusWeeks => some (.weeks, -1)
+  | .minusDays => some (.days, -1)
+  | .minusHours => some (.hours, -1)
+  | .minusMinutes => some (.minutes, -1)
+  | .minusSeconds => some (.seconds, -1)
+  | .minusMillis => some (.millis, -1)
+  | .toDate => none
+
+/-- How many units a step takes: an Integer of any class within `int`, as Joda's methods declare it. -/
+def dateCount (count : Option JVal) : Eval Int :=
+  -- dynamic-only(interpretation CIB-LIM-0211): a count that is none is the run's data, a literal's `expression.juel.dateCount`.
+  let refused : Eval Int := limit "juel.dateCount"
+  match count with
+  | some (.int value _) => if wrap32 value == value then .ok value else refused
+  | none | some .null | some (.bool _) | some (.decimal _ _) | some (.double _) | some (.date _) | some (.string _)
+  | some (.list _) | some (.map _) => refused
+
+/-- An instant the kernel counts with, within the years 1 to 9999. -/
+def dateResult (epochMs : Option Int) : Eval JVal :=
+  match epochMs with
+  | some epochMs => .ok (.date epochMs)
+  -- dynamic-only(capacity CIB-LIM-0211): the instant depends on the clock and the run's data.
+  | none => limit "juel.dateRange"
+
+/-- The instant a chain has reached, as every site that takes a Date reads it (`Value.asMoment`). -/
+def instantOf? (receiver : JVal) : Option Int :=
+  match (siteValue receiver).map Value.asMoment with
+  | some (.ok (.instant epochMs)) => some epochMs
+  | some (.ok (.text _)) | some (.ok .null) | some (.ok .other) | some (.error _) | none => none
+
+/-- A call of a `dateTime()` chain on the instant it has reached. -/
+def dateMethod (method : JuelDateMethod) (receiver : JVal) (args : List JVal) : Eval JVal :=
+  match instantOf? receiver, dateStep? method with
+  | none, _ => limit "expression.juel.method"
+  | some _, none => .ok receiver
+  | some epochMs, some (unit, direction) => do
+    let count ← dateCount args.head?
+    dateResult (Moment.stepMoment epochMs unit (direction * count))
 
 def methodCall (payload : JuelCallNode) (sub : Nat → Eval JVal) : Eval JVal := do
   match payload.target with
@@ -487,6 +551,11 @@ def methodCall (payload : JuelCallNode) (sub : Nat → Eval JVal) : Eval JVal :=
       let receiver ← sub payload.receiver
       if isNull receiver then fail "juel.propertyNotFound"
       else applyMethod method receiver (← payload.args.mapM sub)
+  | .date method =>
+    if payload.args.length != method.arguments then limit "expression.juel.method"
+    else
+      let receiver ← sub payload.receiver
+      dateMethod method receiver (← payload.args.mapM sub)
 
 /-! ## Nodes -/
 
@@ -514,7 +583,10 @@ def visit (context : EvalContext) (sub : Nat → Eval JVal) : JuelNode → Eval 
     match context.variables.find? (·.1 == name) with
     | some (_, value) => fromValue value
     | none => fail "unknown-variable"
-  | .function _ => limit "expression.juel.function"
+  | .function payload =>
+    match payload.clock? with
+    | some .now | some .dateTime => dateResult (if Moment.withinYears context.nowMs then some context.nowMs else none)
+    | none => limit "expression.juel.function"
   | .dot base name => do
     let value ← sub base
     if isNull value then return .null else property value (.string name)
@@ -543,7 +615,7 @@ def boundedDecimal (value : JVal) : Eval JVal :=
     if coefficient.natAbs < decimalDigitsEnd && scale.natAbs ≤ Double.decimalBound.toNat then .ok value
     -- dynamic-only(capacity CIB-LIM-0209): the digits and the scale depend on the run's data.
     else limit "juel.decimalRange"
-  | .incomparable | .boolean _ | .text | .long | .double => .ok value
+  | .incomparable | .boolean _ | .date _ | .text | .long | .double => .ok value
 
 /-- Node `position`, its value bounded once here; every child is an earlier node, so the recursion ends. -/
 def node (context : EvalContext) (nodes : Array JuelNode) (position : Nat) : Eval JVal :=

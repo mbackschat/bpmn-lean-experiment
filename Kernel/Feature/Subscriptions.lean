@@ -94,16 +94,22 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
   | .identifier, none, _ => .error (.unsupported "signal-unspecified")
   | .addresses, _, none => .error (.unsupported "signal-unnamed")
 
-/-- The text a Timer value holds when it is armed: a literal's, or an expression's String value, evaluated once
-(`TimerDeclarationImpl.java:109-153`, PC-TIMER-03). A failure or a value that is no String is CIB's
-`ProcessEngineException` at arming, which rolls back the input that reached it; `true` marks an evaluated value. -/
-def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failure (String × Bool)
-  | .literal text => .ok (text, false)
+/-- What a Timer value states when it is armed. -/
+inductive TimerValue where
+  | text (lexeme : String) (evaluated : Bool)
+  | instant (epochMs : Int)
+
+/-- The value a Timer is armed from: a literal's text, or an expression's String or Date, evaluated once
+(`TimerDeclarationImpl.java:109-153`, PC-TIMER-03). A failure or a value of another kind is CIB's
+`ProcessEngineException` at arming, which rolls back the input that reached it. -/
+def timerValue (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failure TimerValue
+  | .literal text => .ok (.text text false)
   | .expression body =>
     match ctx.evaluate context body with
     | .value value => do
       match ← value.asMoment with
-      | .text text => .ok (text, true)
+      | .text text => .ok (.text text true)
+      | .instant epochMs => .ok (.instant epochMs)
       | .null | .other => .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
@@ -112,27 +118,38 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
 /-- A Timer armed at `context.nowMs`, classified by the one Timer lexeme rule (`Kernel.Timer.classify`), the dialect
 of a cycle read from its text as CIB reads it (`CycleBusinessCalendar.java:55`). A lexeme outside the subset is
 `unsupported`, statically refused when it is a literal; a malformed one rolls back an evaluated value always and a
-literal under `MalformedTimer.rollsBackArming`. A site that fires once keeps only the first occurrence. -/
+literal under `MalformedTimer.rollsBackArming`. A site that fires once keeps only the first occurrence.
+
+A Date is the deadline whatever the Timer's kind (`TimerDeclarationImpl.java:131-136`), and one already past fires at once.
+A cycle that repeats reads its repetition from the text a Date does not have, which throws (`:155-160`). -/
 def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except Failure TimerDetail := do
   let (kind, value) : Timer.Kind × ValueSource := match trigger.schedule with
     | .duration value => (.duration, value)
     | .date value => (.date, value)
     | .cycle value _ => (.cycle, value)
-  let (text, evaluated) ← timerText ctx arming.values value
-  match Timer.classify kind text with
-  | .admitted parsed =>
-    match Timer.armAt arming.values.nowMs parsed with
-    | some armed =>
+  match ← timerValue ctx arming.values value with
+  | .instant epochMs =>
+    if kind == .cycle && arming.repeats then .error (.rolledBack "timer-value-type")
+    -- dynamic-only(via Code.dynamic): a deadline is counted from the epoch, and the Date depends on the run's data (CIB-LIM-0211)
+    else if epochMs < 0 then .error (.unsupported (Timer.Code.dynamic .date))
+    else
       let priority ← jobPriority ctx arming.values arming.jobPriority
-      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none, priority }
-    -- dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
-    | none => .error (.unsupported "timer-deadline")
-  -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
-  | .outside code => .error (.unsupported code.dynamic)
-  | .malformed code =>
-    if evaluated || ctx.program.options.malformedTimer == .rollsBackArming then .error (.rolledBack code.dynamic)
+      .ok { deadlineMs := epochMs.toNat, recurrence := none, priority }
+  | .text text evaluated =>
+    match Timer.classify kind text with
+    | .admitted parsed =>
+      match Timer.armAt arming.values.nowMs parsed with
+      | some armed =>
+        let priority ← jobPriority ctx arming.values arming.jobPriority
+        .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none, priority }
+      -- dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
+      | none => .error (.unsupported "timer-deadline")
     -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
-    else .error (.unsupported code.dynamic)
+    | .outside code => .error (.unsupported code.dynamic)
+    | .malformed code =>
+      if evaluated || ctx.program.options.malformedTimer == .rollsBackArming then .error (.rolledBack code.dynamic)
+      -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
+      else .error (.unsupported code.dynamic)
 
 /-- The Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4), its job's priority
 the task's, the inner activity's of a looping one (`BpmnParse.java:3107`). -/

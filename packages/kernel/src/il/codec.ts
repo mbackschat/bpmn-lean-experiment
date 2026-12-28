@@ -178,7 +178,7 @@ import {
   type Work,
 } from "./types.js";
 import {
-  JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, type JuelBinaryNode, type JuelCall, type JuelCallNode,
+  JuelBinary, JuelCallTag, JuelDateMethod, JuelMethod, JuelNodeTag, JuelUnary, type JuelBinaryNode, type JuelCall, type JuelCallNode,
   type JuelChoiceNode, type JuelComputedCallNode, type JuelFunctionNode, type JuelNode,
 } from "./types/juel.js";
 import type { Binding } from "../state.js";
@@ -199,21 +199,26 @@ const simpleBoolean = inductive<SimpleBoolean>("SimpleBoolean", {
 });
 
 const juelMethod = members("JuelMethod", JuelMethod);
+const juelDateMethod = members("JuelDateMethod", JuelDateMethod);
 
 /**
  * `Kernel.Codec`'s hand-written `JuelCall` instances: a call target travels as the Java method name the reader read,
- * looked up among the listed methods, whose wire names are the Java names; any other name stays `other`.
+ * looked up among the listed methods and those of a `dateTime()` chain, whose wire names are the Java names; any other name
+ * stays `other`.
  */
 const juelCall: Codec<JuelCall> = {
   decode: (json) => {
     const listed = juelMethod.decode(json);
     if (listed.ok) return accept({ tag: JuelCallTag.Listed, method: listed.value });
+    const date = juelDateMethod.decode(json);
+    if (date.ok) return accept({ tag: JuelCallTag.Date, method: date.value });
     const name = string.decode(json);
     return name.ok ? accept({ tag: JuelCallTag.Other, name: name.value }) : refuseDecoding(`JuelCall: ${name.refusal}`);
   },
   encode: (call) => {
     switch (call.tag) {
       case JuelCallTag.Listed:
+      case JuelCallTag.Date:
         return call.method;
       case JuelCallTag.Other:
         return call.name;

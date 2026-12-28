@@ -107,7 +107,9 @@ def targets (mappings : List Mapping) : List String := mappings.map (·.target)
 
 /-- How a subscription in the scope of `id` reads an expression of its trigger: the Core JUEL table at that site. -/
 def subscriptionReading (program : Program) (id : Option ElementId) : Admission.Subscriptions.Reading :=
-  { juel := fun nodes => Admission.Data.juelNodes nodes (site program id), name := Admission.Data.juelName (site program id) }
+  { juel := fun nodes => Admission.Data.juelNodes nodes (site program id)
+    dates := fun nodes => Admission.Data.juelNodes nodes { site program id with dates := true }
+    name := Admission.Data.juelName (site program id) }
 
 /-- The ItemAwareElements of the process `header`'s element belongs to (`Program.declarations`). -/
 def declarations (program : Program) (header : Header) : List ItemDecl :=
@@ -360,7 +362,8 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
           (site program (some header.id), copiedMappings work.outputs)] <|>
           work.businessKeys.findSome? (Admission.Data.valueSource program.options (site program (some header.id)) true) <|>
           Admission.Data.copies program.options.deploymentErrors (copiedMappings (work.inputs ++ work.outputs))) <|>
-      Admission.Work.activity program header payload (Admission.Data.loopAt program.options.bounds (site program (some header.id))) <|>
+      Admission.Work.activity program header payload
+          (fun dates => Admission.Data.loopAt program.options.bounds { site program (some header.id) with dates }) <|>
       activityOrigin program header payload <|>
       handlerPlacement program header payload.envelope none <|>
       payload.envelope.multiInstance.bind

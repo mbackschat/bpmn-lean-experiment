@@ -82,9 +82,9 @@ def textField (code : String) (value : Value) : Except Failure (Option String) :
   | .other => .error (.rolledBack code)
 
 /-- A due or follow-up date of a task that opens at `nowMs` (`TaskDecorator.java:82-119`), published as its UTC instant:
-CIB resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads those of `Moment.taskDate?`;
-`null` leaves the date unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the
-task. -/
+a `Date` is taken as it is, and CIB resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads
+those of `Moment.taskDate?`; `null` leaves the date unset, and any other value throws, which rolls back the input that
+opened the task. -/
 def dateField (nowMs : Nat) (code : String) (value : Value) : Except Failure (Option String) := do
   match ← value.asMoment with
   | .text text =>
@@ -93,6 +93,7 @@ def dateField (nowMs : Nat) (code : String) (value : Value) : Except Failure (Op
     -- dynamic-only(extension CIB-LIM-0092): a text CIB may read and the kernel does not, which a literal date states statically
     -- (`work.user.dueDate`, `work.user.followUpDate`), or a period that leaves the years 1 to 9999
     | none => .error (.unsupported "task-date-text")
+  | .instant epochMs => .ok (some (Moment.instantText epochMs))
   | .null => .ok none
   | .other => .error (.rolledBack code)
 
