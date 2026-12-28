@@ -5,8 +5,8 @@
  * refused, as long as it reached nobody, and those behind it go on.
  *
  * The first one costs `silenceLimit`. A release that breaks one instance mostly breaks many, so from then on, and until each
- * instance refused for has answered or shown otherwise that it runs, the ingress's Run refuses a command for any instance
- * that fails twice in a row within it. One failure alone never refuses.
+ * instance refused for has answered, shown otherwise that it runs or lapsed (`silenceKeptMs`), the ingress's Run refuses a
+ * command for any instance that fails twice in a row within it. One failure alone never refuses.
  *
  * Only attempts of the asking Activity count in which the instance's registry shard answered, and no time in which nobody
  * could ask (`silenceGapMs`), so that a Worker or a server that is away refuses nobody. Time is the server's, the instant it
@@ -36,9 +36,25 @@ export interface Silence {
   readonly seenMs: number;
 }
 
-/** `kept` with `workflowId` as its newest. */
-export const remembered = (kept: readonly string[], workflowId: string): readonly string[] =>
-  [workflowId, ...kept.filter((other) => other !== workflowId)].slice(0, silencesKept);
+/**
+ * How long after the last refusal for it an instance is remembered: one that was repaired or ended is not asked again, and
+ * would have others refused for as long as the ingress's Run lasts.
+ */
+export const silenceKeptMs = 3_600_000;
+
+/** An instance a command was refused for at `atMs`, by the ingress's clock. */
+export interface RefusedFor {
+  readonly workflowId: string;
+  readonly atMs: number;
+}
+
+/** `kept` with `refused` as its newest. */
+export const remembered = (kept: readonly RefusedFor[], refused: RefusedFor): readonly RefusedFor[] =>
+  [refused, ...kept.filter(({ workflowId }) => workflowId !== refused.workflowId)].slice(0, silencesKept);
+
+/** The Workflow IDs of `kept` that have not lapsed at `nowMs`. */
+export const stillSilent = (kept: readonly RefusedFor[], nowMs: number): readonly string[] =>
+  kept.filter(({ atMs }) => nowMs - atMs < silenceKeptMs).map(({ workflowId }) => workflowId);
 
 /**
  * What one attempt, scheduled at `nowMs`, knows of silent instances: those the Run refused commands for, `silent`, without

@@ -162,7 +162,7 @@ import { populationResult, takeAnswer } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
-import { receiverUnansweredCode, remembered } from "./population-silent.js";
+import { receiverUnansweredCode, remembered, stillSilent, type RefusedFor } from "./population-silent.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -455,9 +455,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   let steppedMs = Date.now();
   const stepped = (): void => { steppedMs = Date.now(); };
   /** The instances that did not answer and for which this Run refused commands; the next one learns of them anew. */
-  let silences: readonly string[] = [];
+  let silences: readonly RefusedFor[] = [];
   /** That `workflowId` runs: it answered, or it came by itself. */
-  const heard = (workflowId: string): void => { silences = silences.filter((silent) => silent !== workflowId); };
+  const heard = (workflowId: string): void => { silences = silences.filter((silent) => silent.workflowId !== workflowId); };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
   let waiting: readonly EmitReference[] = [];
   /** Accepts the waiting hand-offs that now fit, in order; their chains learn of it when each settles. */
@@ -762,7 +762,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
   };
   const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), holding: (bytes, events, read) => fence.holding({ bytes, events }, read), mayRoll: () => acted && carriable(),
-    silent: () => silences, ahead: () => thrownAhead(port, state) };
+    silent: () => stillSilent(silences, Date.now()), ahead: () => thrownAhead(port, state) };
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
   /** Whether the next Run would hold more than this one, which then is not as good as fresh. */
@@ -851,7 +851,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, heard, reach(), collected);
       } catch (error) {
         if (error instanceof ScanUnanswered) {
-          silences = remembered(silences, error.workflowId);
+          silences = remembered(silences, { workflowId: error.workflowId, atMs: Date.now() });
           return { kind: "unanswered" };
         }
         if (!failedForGood(error)) throw error;

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
-import type { Silence } from "../src/population-silent.ts";
+import type { RefusedFor, Silence } from "../src/population-silent.ts";
 import { chainOf, hosted as roles, reached, waitsAt } from "./fixtures/hosted-population.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { flows } from "./fixtures/service-tasks.ts";
@@ -17,7 +17,7 @@ import { hosted, ingressId, withInstance } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { PopulationStandsError } = await load("population-gone") as typeof import("../src/population-gone.ts");
-const { Silences, remembered, silenceGapMs, silencesKept } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { Silences, remembered, silenceGapMs, silenceKeptMs, silencesKept, stillSilent } = await load("population-silent") as typeof import("../src/population-silent.ts");
 const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
 const code = "host.population.receiverUnanswered";
@@ -126,6 +126,27 @@ test("an instance that fails once is asked again and takes its Message, also aft
   assert.ok((await timed(host, publishing("m2", "M2")))[1] < 0.1);
 });
 
+for (const [what, becomes] of [["was repaired", (host: Host) => { host.temporal.mends("M0-0"); }],
+  ["was terminated", (host: Host) => { host.temporal.terminate("M0-0"); }]] as const) {
+  test(`an instance is refused for a short failure within an hour of the last silent one, and no longer, though that ${what} and nobody asked it since`, async () => {
+    const host = await crowded(1);
+    const { temporal, publishing } = host;
+    /** Whether a Message to `M1` is refused, whose instance fails for six seconds. */
+    const refusedAfter = async (commandId: string, minutes: number): Promise<boolean> => {
+      temporal.now += minutes * minute;
+      temporal.breaks("M1-0");
+      const told = publishing(commandId, "M1");
+      await passes(host, 0.1);
+      temporal.mends("M1-0");
+      return JSON.stringify(resolutionOf((await timed(host, told))[0])) === JSON.stringify({ kind: "rejected", code });
+    };
+    temporal.breaks("M0-0");
+    await timed(host, publishing("m0", "M0"));
+    becomes(host);
+    assert.deepEqual([await refusedAfter("within", 50), await refusedAfter("within that one's hour", 50), await refusedAfter("later", 61)], [true, true, false]);
+  });
+}
+
 test("time in which every Worker was away counts for no silence", async () => {
   const host = await withInstance();
   const { temporal, publishing } = host;
@@ -233,7 +254,13 @@ test("a silent instance is asked alone, those before it together, and the ingres
   assert.deepEqual(silences.heard, [2]);
   for (const workflowId of ["a", "e", "d"]) silences.answered(workflowId);
   assert.deepEqual([silences.heard, silences.together(["d", "e"]), silences.found("d").sinceMs], [[2, 1], ["d", "e"], null]);
-  const many = Array.from({ length: silencesKept + 1 }, (_, index) => String(index)).reduce(remembered, [] as readonly string[]);
-  assert.deepEqual([many.length, many[0], many.includes("0")], [silencesKept, String(silencesKept), false]);
-  assert.deepEqual(remembered(many, "5").filter((workflowId) => workflowId === "5"), ["5"]);
+});
+
+test("a Run remembers the newest instances it refused commands for, each for an hour after the last of those", () => {
+  const refused = (workflowId: string, atMs = 0): RefusedFor => ({ workflowId, atMs });
+  const many = Array.from({ length: silencesKept + 1 }, (_, index) => refused(String(index))).reduce(remembered, [] as readonly RefusedFor[]);
+  assert.deepEqual(stillSilent(many, 0), Array.from({ length: silencesKept }, (_, index) => String(silencesKept - index)));
+  const again = remembered(many, refused("5", minute));
+  assert.deepEqual([again.length, stillSilent(again, silenceKeptMs - 1).length], [silencesKept, silencesKept]);
+  assert.deepEqual([stillSilent(again, silenceKeptMs), stillSilent(again, silenceKeptMs + minute)], [["5"], []]);
 });
