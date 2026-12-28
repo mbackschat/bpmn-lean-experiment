@@ -20,6 +20,7 @@ import type {
   ExecutionPublicationProjectionImage,
   PublicationObservationRequest,
 } from "./execution-publication-contracts.js";
+import { isFinal } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 
 export enum FlowNodeOccurrenceProjectionStatus {
@@ -68,7 +69,8 @@ export interface FlowNodeOccurrenceRepository {
   /**
    * Classifies the retained row, and answers whether it did. With `askedFrom` it classifies only a row still at that
    * head: an answer to a question from there says nothing about a row that another call has brought further. A retained
-   * gap stays a gap, and an instance that ended outside the engine is not merely unavailable.
+   * gap stays a gap, and an instance that ended outside the engine is not merely unavailable. It never classifies all the
+   * occurrences of an instance that is over (`isFinalWith`).
    */
   mark(
     registration: OperateProcessRegistration,
@@ -156,6 +158,14 @@ export function reachesRetainedState(
   return current !== null && headRevision === producerHeadRevision &&
     occurrences !== null && occurrences.status !== FlowNodeOccurrenceProjectionStatus.Gap &&
     occurrences.headRevision === headRevision && occurrences.producerHeadRevision === headRevision;
+}
+
+/** `isFinal` for occurrences: whether they are all of an instance that is over, as `execution` retains it. */
+export function isFinalWith(
+  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
+): occurrences is FlowNodeOccurrenceProjectionImage {
+  return isFinal(execution) && reachesRetainedState(occurrences, execution) &&
+    occurrences.status === FlowNodeOccurrenceProjectionStatus.Healthy;
 }
 
 /**

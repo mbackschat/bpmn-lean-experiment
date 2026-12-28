@@ -23,6 +23,7 @@ import {
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
+  isFinalWith,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
   replayStoredFlowNodeOccurrences,
@@ -171,6 +172,7 @@ export class SqliteFlowNodeOccurrenceRepository
         return status === FlowNodeOccurrenceProjectionStatus.Gap;
       }
       if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
+      if (execution !== null && isFinalWith(prior, execution)) return false;
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
         return true;
       }
