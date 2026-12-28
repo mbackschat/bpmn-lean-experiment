@@ -25,6 +25,7 @@ import {
   type EngineServedRequirements,
   type EngineSourceOverlaySelection,
   type EngineStartReadiness,
+  type TemporalTls,
 } from "@bpmn-lean/engine-api";
 import type {
   ExactPublicSourceIdentity,
@@ -309,6 +310,8 @@ function platformStart<R extends EngineDefinitionStartResult | EngineDefinitionS
 
 export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   temporalAddress: string;
+  /** `null` for a connection in the clear. */
+  temporalTls: TemporalTls | null;
   temporalNamespace: string;
   temporalTaskQueue: string;
   temporalConnectTimeoutMs: number;
@@ -347,6 +350,7 @@ export class BpmnEngineGatewayRuntime {
     }
     this.#runtime = options.engineHostRuntime ?? createEngineHostRuntime({
       address: options.temporalAddress,
+      tls: options.temporalTls,
       namespace: options.temporalNamespace,
       taskQueue: options.temporalTaskQueue,
       connectTimeoutMs: options.temporalConnectTimeoutMs,
@@ -427,6 +431,7 @@ export {
   type DefinitionScheduleValidationRequest,
   type DefinitionScheduleValidationResult,
 } from "./definition-schedule-gateway.js";
+export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-lean/engine-api";
 export {
   decodeEngineDeployment,
   engineDeploymentEnvironmentVariable,

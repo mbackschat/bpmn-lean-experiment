@@ -2,7 +2,10 @@ import {
   decodeEngineDeployment,
   EngineDeploymentError,
   readEngineDeploymentEnvironment,
+  readTemporalTls,
+  TemporalSettingsError,
   type EngineDeployment,
+  type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
 
 import { PlatformConfigurationError } from "./configuration-error.js";
@@ -46,6 +49,8 @@ export type PlatformServerConfig = Readonly<{
   maxSourceBytes: number;
   parserDeadlineMs: number;
   temporalAddress: string;
+  /** `null` for a connection in the clear. */
+  temporalTls: TemporalTls | null;
   temporalNamespace: string;
   temporalTaskQueue: string;
   temporalConnectTimeoutMs: number;
@@ -115,6 +120,7 @@ export function readPlatformServerConfig(
       "PLATFORM_TEMPORAL_ADDRESS",
       defaultTemporalAddress,
     ),
+    temporalTls: toldAsSetting(() => readTemporalTls(environment, "PLATFORM_TEMPORAL_")),
     temporalNamespace: readNonemptyString(
       environment,
       "PLATFORM_TEMPORAL_NAMESPACE",
@@ -152,7 +158,7 @@ export function readPlatformServerConfig(
       defaultMaxWorkTasks,
     ),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.
-    engineDeployment: readDeployment(() => readEngineDeploymentEnvironment(environment)),
+    engineDeployment: toldAsSetting(() => readEngineDeploymentEnvironment(environment)),
   };
 }
 
@@ -183,21 +189,21 @@ export function snapshotPlatformServerConfig(
     config.temporalConnectTimeoutMs,
     "temporalConnectTimeoutMs",
   );
-  const engineDeployment = readDeployment(() => decodeEngineDeployment(structuredClone(config.engineDeployment)));
+  const engineDeployment = toldAsSetting(() => decodeEngineDeployment(structuredClone(config.engineDeployment)));
   requireNonempty(config.fakeActorId, "fakeActorId");
   const fakeActorGroups = snapshotFakeActorGroups(config.fakeActorGroups);
   requireIdentifier(config.operationsGroupId, "operationsGroupId");
   requirePositiveSafeInteger(config.maxWorkProcesses, "maxWorkProcesses");
   requirePositiveSafeInteger(config.maxWorkTasks, "maxWorkTasks");
-  return { ...normalized, publicOrigin, engineDeployment, fakeActorGroups };
+  return { ...normalized, temporalTls: structuredClone(config.temporalTls), publicOrigin, engineDeployment, fakeActorGroups };
 }
 
-/** Only the gateway's own refusal is a setting's sentence: any other error's text may quote what it could not read. */
-function readDeployment(read: () => EngineDeployment): EngineDeployment {
+/** Only the gateway's own refusals are a setting's sentence: any other error's text may quote what it could not read. */
+function toldAsSetting<T>(read: () => T): T {
   try {
     return read();
   } catch (error: unknown) {
-    if (!(error instanceof EngineDeploymentError)) throw error;
+    if (!(error instanceof EngineDeploymentError || error instanceof TemporalSettingsError)) throw error;
     throw new PlatformConfigurationError(error.message, { cause: error });
   }
 }

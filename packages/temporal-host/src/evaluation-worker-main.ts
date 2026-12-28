@@ -7,7 +7,7 @@ import { runEvaluationWorkerCommand } from "./evaluation-worker.js";
 try {
   await runEvaluationWorkerCommand(process.env, process.argv.slice(2));
 } catch (error) {
-  // The message names a variable or an address, never a configured value, so it is safe to print.
+  // The message may quote the server's address and its name, but no file's content or path, so it is safe to print.
   process.stderr.write(`Evaluation BPMN Worker failed: ${error instanceof Error ? error.message : String(error)}\n`);
   // A failed Worker may never end (TD-009, `docs/TEMPORAL-DEFECTS-LEDGER.md`), and its native part keeps the process alive.
   process.exit(1);

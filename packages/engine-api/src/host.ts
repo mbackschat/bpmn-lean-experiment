@@ -11,6 +11,7 @@ import {
   type PopulationHost,
   type ProcessHost,
   type ScheduleHost,
+  type TemporalTls,
 } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, sha256Hex, type EngineDefinitionIdentity } from "./common.js";
@@ -82,6 +83,8 @@ export function engineDefinitionScheduleId(reference: EngineScheduleReference): 
 
 export type EngineHostRuntimeOptions = Readonly<{
   address: string;
+  /** `null` for a connection in the clear. */
+  tls: TemporalTls | null;
   namespace: string;
   taskQueue: string;
   connectTimeoutMs: number;
@@ -100,6 +103,7 @@ export type EngineHostRuntime = Readonly<{
 export function createEngineHostRuntime(options: EngineHostRuntimeOptions): EngineHostRuntime {
   const runtime = createHostClientRuntime({
     address: options.address,
+    tls: options.tls,
     namespace: options.namespace,
     taskQueue: requireWireString(options.taskQueue, "taskQueue"),
     connectTimeoutMs: options.connectTimeoutMs,

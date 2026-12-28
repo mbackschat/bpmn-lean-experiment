@@ -10,11 +10,12 @@
 import { createServer, type Server } from "node:http";
 
 import { Client, isGrpcServiceError } from "@temporalio/client";
-import { NativeConnection } from "@temporalio/worker";
+import type { NativeConnection } from "@temporalio/worker";
 
 import { configuredEffectHandlers } from "./configured-effects.js";
 import { loadEvaluationWorkerConfig, type EvaluationWorkerConfig } from "./evaluation-worker-config.js";
 import { setUpEnginePopulation, setUpFreshEnginePopulation } from "./population-setup.js";
+import { connectWorker as connectTemporal } from "./worker-connection.js";
 import { combined } from "./worker-group.js";
 import { createHostWorker } from "./worker.js";
 
@@ -148,14 +149,6 @@ function closeServer(server: Server): Promise<void> {
   });
 }
 
-async function connectTemporal(address: string): Promise<NativeConnection> {
-  try {
-    return await NativeConnection.connect({ address });
-  } catch (error) {
-    throw new Error(`Temporal at ${address} is unreachable: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-  }
-}
-
 async function describeNamespace(connection: NativeConnection, namespace: string): Promise<void> {
   try {
     await connection.workflowService.describeNamespace({ namespace });
@@ -169,7 +162,7 @@ async function describeNamespace(connection: NativeConnection, namespace: string
 }
 
 async function connectWorker(config: EvaluationWorkerConfig): Promise<EvaluationWorkerRuntime> {
-  const connection = await connectTemporal(config.address);
+  const connection = await connectTemporal(config);
   try {
     await describeNamespace(connection, config.namespace);
     const worker = await createHostWorker({
@@ -206,7 +199,7 @@ async function connectWorker(config: EvaluationWorkerConfig): Promise<Evaluation
 }
 
 async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number, effectStartToCloseMs: number): Promise<void> {
-  const connection = await connectTemporal(config.address);
+  const connection = await connectTemporal(config);
   try {
     await connection.workflowService.registerNamespace({
       namespace: config.namespace,
@@ -226,7 +219,7 @@ async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentio
 }
 
 async function createPopulation(config: EvaluationWorkerConfig, effectStartToCloseMs: number): Promise<void> {
-  const connection = await connectTemporal(config.address);
+  const connection = await connectTemporal(config);
   try {
     await describeNamespace(connection, config.namespace);
     await setUpEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue, effectStartToCloseMs);

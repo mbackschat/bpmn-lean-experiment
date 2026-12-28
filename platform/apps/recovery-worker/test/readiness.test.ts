@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { LeaseMutationResult } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   checkRecoveryWorkerReadiness,
 } from "../dist/readiness.js";
+import { reportRecoveryWorkerFailure } from "../dist/runtime.js";
 
 test("proves version and exact epoch in one query, a disposable lease, and engine connectivity", async () => {
   const events: string[] = [];
@@ -70,6 +72,21 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
   }, LeaseMutationResult.LeaseLost);
   await assert.rejects(checkRecoveryWorkerReadiness(fixture.options), /readiness lease/u);
   assert.equal(fixture.engineCalls(), 0);
+});
+
+test("says that the engine refused the connection and which settings to look at, and shows nothing of the cause's text", async () => {
+  const { options } = readinessFixture({ server_major: 18, epoch_rows: 1, schema_epoch: 33 });
+  const cause = new Error("SECRET-7f3a");
+  const failure = await checkRecoveryWorkerReadiness({ ...options, engineRuntime: { ensureConnected: () => Promise.reject(cause) } })
+    .then(() => assert.fail("it was ready"), (error: unknown) => error);
+  assert.ok(failure instanceof DiagnosedFailure);
+  assert.equal(failure.diagnosis, FailureDiagnosis.EngineConnection);
+  assert.equal(failure.cause, cause);
+  const lines: string[] = [];
+  reportRecoveryWorkerFailure(failure, (line) => lines.push(line));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.includes(FailureDiagnosis.EngineConnection), true, lines[0]);
+  assert.equal(lines[0]!.includes("SECRET"), false, lines[0]);
 });
 
 function readinessFixture(

@@ -42,7 +42,7 @@ test("the example Worker serves an engine from a process of its own, goes on aft
     return id;
   };
   const worker = spawn(process.execPath, ["--import", ownDeadline, fileURLToPath(new URL("../../../examples/effect-worker/dist/main.js", import.meta.url))], {
-    env: { PATH: process.env["PATH"], BPMN_TEMPORAL_ADDRESS: environment.address, BPMN_TEMPORAL_NAMESPACE: environment.namespace ?? "default",
+    env: { PATH: process.env["PATH"], BPMN_TEMPORAL_ADDRESS: environment.address, BPMN_TEMPORAL_TLS: "off", BPMN_TEMPORAL_NAMESPACE: environment.namespace ?? "default",
       BPMN_TEMPORAL_TASK_QUEUE: queue, BPMN_WORKER_IDENTITY: "example-worker" },
     stdio: ["ignore", "pipe", "pipe"],
   });

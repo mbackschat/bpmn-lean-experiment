@@ -128,6 +128,7 @@ export class IncidentOperationsShowcaseRuntime {
       ...configured,
       dataDirectory: this.#dataDirectory,
       temporalAddress: environment.address,
+      temporalTls: null,
       temporalNamespace: environmentNamespace(environment),
     });
     try {

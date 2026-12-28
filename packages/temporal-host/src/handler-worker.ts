@@ -2,13 +2,17 @@
  * A process that serves effect handlers and nothing else of the engine, whose own Worker (`worker.ts`) may run in another
  * process or on another computer. The two meet only at the server, by the names of the handlers' Task Queues (`handler-queue.ts`).
  */
-import { NativeConnection } from "@temporalio/worker";
+import type { NativeConnection } from "@temporalio/worker";
 
 import { createEffectActivities } from "./effect-activities.js";
 import type { EffectRegistration } from "./handler-contract.js";
 import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
 import { openWorker } from "./sdk-worker.js";
+import type { TemporalServer } from "./temporal-server.js";
+import { connectWorker } from "./worker-connection.js";
 import { combined, openWorkers } from "./worker-group.js";
+
+export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 
 /** The SDK's own default for all Activities of a Worker (1.27.0). */
 const defaultCallsPerHandler = 100;
@@ -36,9 +40,7 @@ export function handlerParts(engineQueue: string, handlers: readonly EffectRegis
   }));
 }
 
-export interface HandlerWorkerOptions {
-  /** Host and port of the Temporal server, reached without TLS. */
-  readonly address: string;
+export interface HandlerWorkerOptions extends TemporalServer {
   readonly namespace: string;
   /** The Task Queue of the engine whose steps the handlers answer. */
   readonly engineTaskQueue: string;
@@ -66,10 +68,10 @@ export interface HandlerWorker {
  * not there, and before it connects when the handlers cannot be served together.
  */
 export async function createHandlerWorker(options: HandlerWorkerOptions): Promise<HandlerWorker> {
-  const { address, namespace, identity } = options;
+  const { namespace, identity } = options;
   if (options.handlers.length === 0) throw new TypeError("a Worker without a handler serves nothing");
   const parts = handlerParts(options.engineTaskQueue, options.handlers, options.callsPerHandler);
-  const connection = await NativeConnection.connect({ address });
+  const connection = await connectWorker(options);
   const workers = await closing(connection, false, () =>
     openWorkers(parts.map((part) => () => openWorker({ ...part, connection, namespace, ...(identity === undefined ? {} : { identity }) }))));
   return { run: () => closing(connection, true, () => workers.run()), shutdown: () => { workers.shutdown(); } };

@@ -88,7 +88,7 @@ test("a handler list with an empty part, a key that is too long or one named twi
 });
 
 test("a client refuses an engine queue no Worker can serve before it opens a connection", () => {
-  const over = (taskQueue: string) => () => createHostClientRuntime({ address: "127.0.0.1:1", namespace: "n", taskQueue, connectTimeoutMs: 1 });
+  const over = (taskQueue: string) => () => createHostClientRuntime({ address: "127.0.0.1:1", tls: null, namespace: "n", taskQueue, connectTimeoutMs: 1 });
   assert.throws(over("q".repeat(256)), /at most 255/u);
   assert.throws(over(handlerQueue("q", { protocol: "p", operation: "o" })), /handler's own/u);
 });

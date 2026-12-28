@@ -117,7 +117,7 @@ export class RcShowcaseRuntime {
         host: "127.0.0.1", port: this.#port, publicOrigin: origin,
         dataDirectory: join(this.#directory, "data"), webAssetDirectory: join(this.#directory, "web"),
         maxSourceBytes: 1024 * 1024, parserDeadlineMs: 5_000,
-        temporalAddress: this.#environment.address, temporalNamespace: environmentNamespace(this.#environment),
+        temporalAddress: this.#environment.address, temporalTls: null, temporalNamespace: environmentNamespace(this.#environment),
         temporalTaskQueue: identity,
         temporalConnectTimeoutMs: 5_000,
         fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"],

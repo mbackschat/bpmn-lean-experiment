@@ -73,7 +73,7 @@ before(async () => {
   });
   running = worker.run();
   const options = {
-    address: environment.address, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
+    address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
     served: servesEverything, effectStartToCloseMs: 10_000, reportFailure: () => undefined,
   };
   await setUpEnginePopulation(environment.client, taskQueue, 10_000);

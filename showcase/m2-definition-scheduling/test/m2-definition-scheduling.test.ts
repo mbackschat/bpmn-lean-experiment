@@ -562,6 +562,7 @@ async function startPlatform(
     maxSourceBytes: 1024 * 1024,
     parserDeadlineMs: 5_000,
     temporalAddress,
+    temporalTls: null,
     temporalNamespace,
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
