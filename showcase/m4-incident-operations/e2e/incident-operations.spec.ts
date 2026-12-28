@@ -229,7 +229,10 @@ test("operates both graduated current incidents through the production boundary"
   })).toContainText(retryProfile);
 
   const audit = capture(publicCaptures, await readIncidentAudit(apiOrigin)).value;
-  expect(audit.events.map((event) => [event.actionKind, incidentAuditSubjectParts(event).generation, event.outcome]))
+  expect(audit.events.map((event) => {
+    const subject = incidentAuditSubjectParts(event);
+    return [event.actionKind, subject.kind === "incident" ? subject.generation : subject.kind, event.outcome];
+  }))
     .toEqual([
       ["retryIncident", 1, "reserved"],
       ["retryIncident", 1, "committed"],
