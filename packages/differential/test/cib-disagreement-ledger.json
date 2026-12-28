@@ -1816,13 +1816,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/human-task-field-expressions/due-date-duration.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-EXT-0058"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/human-task-field-expressions/priority-long.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [

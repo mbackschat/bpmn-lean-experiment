@@ -2,8 +2,8 @@ module
 
 /-! # Java's lexical rules for text
 
-The one place each Java text rule the kernel reproduces is stated, so the sites that read text as a number, an instant
-or a list share one reading: expressions, Multi-Instance counts, decisions and User Task fields, both where admission
+The one place each Java text rule the kernel reproduces is stated, so the sites that read text as a number or
+a list share one reading: expressions, Multi-Instance counts, decisions and User Task fields, both where admission
 checks a literal and where a step reads an evaluated value. Every rule covers ASCII text only: Java reads digits
 through `Character.digit`, which also accepts other Unicode digits, so a caller first refuses non-ASCII text with
 `isAscii` and its own stable code. Part of `Kernel.IL.Types`, which re-exports it.
@@ -81,31 +81,6 @@ def decimalNumeral? (chars : List Char) : Option (List Char × Int) :=
 /-- The number ASCII digits spell in base ten. -/
 def decimalNumber (digits : List Char) : Nat :=
   digits.foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
-
-/-- The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. -/
-def digitsAt (chars : List Char) (start count : Nat) : Option Nat :=
-  let part := (chars.drop start).take count
-  if part.length == count && part.all Char.isDigit then some (part.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0)
-  else none
-
-def daysIn (year month : Nat) : Nat :=
-  if month == 2 then (if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) then 29 else 28)
-  else if month == 4 || month == 6 || month == 9 || month == 11 then 30
-  else 31
-
-/-- `YYYY-MM-DDTHH:MM:SSZ`, a calendar instant in UTC: the one date form CIB reads as the same instant on every
-engine, since it reads a form without offset in the JVM's zone and one starting with `P` as a duration from now
-(`DueDateBusinessCalendar#resolveDuedate`, `DateTimeUtil#parseDate`), and its projection prints it back unchanged. -/
-def utcInstant (value : String) : Bool :=
-  let chars := value.toList
-  let charAt (index : Nat) (char : Char) : Bool := chars[index]? == some char
-  match digitsAt chars 0 4, digitsAt chars 5 2, digitsAt chars 8 2, digitsAt chars 11 2, digitsAt chars 14 2,
-      digitsAt chars 17 2 with
-  | some year, some month, some day, some hour, some minute, some second =>
-    chars.length == 20 && charAt 4 '-' && charAt 7 '-' && charAt 10 'T' && charAt 13 ':' && charAt 16 ':' && charAt 19 'Z' &&
-      0 < year &&
-      0 < month && month ≤ 12 && 0 < day && day ≤ daysIn year month && hour < 24 && minute < 60 && second < 60
-  | _, _, _, _, _, _ => false
 
 /-- A User Task priority's text as the kernel reads it: `Integer.parseInt` (`TaskDecorator#initializeTaskPriority`)
 without the leading `+` Java also reads, which the kernel refuses rather than carries, for a literal and an evaluated

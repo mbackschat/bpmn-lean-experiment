@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Moment
 public import Kernel.IL.Types
 
 /-! # Timer lexemes
@@ -20,13 +21,10 @@ public section
 
 namespace Kernel.Timer
 
-/-- Java's `Integer.MAX_VALUE`. -/
-def maxComponent : Nat := 2147483647
+open Kernel.Moment
 
 /-- The canonical schema's safe integer, `2^53 - 1`. -/
 def maxDeadlineMs : Nat := 9007199254740991
-
-def msPerDay : Nat := 86400000
 
 /-- Which Timer definition a lexeme fills. A cycle's dialect is read from the lexeme, as CIB does
 (`CycleBusinessCalendar.java:55`: a leading `R` is ISO 8601, anything else Cron), never from `CycleDialect`. -/
@@ -77,36 +75,6 @@ inductive Classified where
 
 /-! ## Calendar -/
 
-def leap (year : Nat) : Bool := year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-
-def daysInMonth (year month : Nat) : Nat :=
-  match month with
-  | 2 => if leap year then 29 else 28
-  | 4 | 6 | 9 | 11 => 30
-  | _ => 31
-
-/-- Days from the epoch to a proleptic Gregorian date of a year from 1 (H. Hinnant's `days_from_civil`). -/
-def daysFromCivil (year month day : Nat) : Int :=
-  let y := if month ≤ 2 then year - 1 else year
-  let era := y / 400
-  let yoe := y - era * 400
-  let mp := if month > 2 then month - 3 else month + 9
-  let doy := (153 * mp + 2) / 5 + day - 1
-  let doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
-  (era * 146097 + doe : Nat) - 719468
-
-/-- The date of a day counted from the epoch (H. Hinnant's `civil_from_days`). -/
-def civilFromDays (days : Nat) : Nat × Nat × Nat :=
-  let z := days + 719468
-  let era := z / 146097
-  let doe := z - era * 146097
-  let yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-  let doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
-  let mp := (5 * doy + 2) / 153
-  let day := doy - (153 * mp + 2) / 5 + 1
-  let month := if mp < 10 then mp + 3 else mp - 9
-  (if month ≤ 2 then yoe + era * 400 + 1 else yoe + era * 400, month, day)
-
 /-- `duration` added at `now`: years, then months (each a calendar step clamping the day of month, as
 `GregorianCalendar.add`), then days, hours, minutes, seconds and milliseconds (`DurationImpl.java:1790-1803`). -/
 def addDuration (now : Nat) (duration : Duration) : Nat :=
@@ -121,13 +89,6 @@ def addDuration (now : Nat) (duration : Duration) : Nat :=
     duration.hours * 3600000 + duration.minutes * 60000 + duration.seconds * 1000 + duration.millis
 
 /-! ## Lexical helpers -/
-
-def digitsValue (digits : List Char) : Nat :=
-  digits.foldl (fun value char => value * 10 + (char.toNat - '0'.toNat)) 0
-
-/-- The leading digits and the rest. -/
-def spanDigits (chars : List Char) : List Char × List Char :=
-  (chars.takeWhile Char.isDigit, chars.dropWhile Char.isDigit)
 
 /-- `chars` split at every `separator`. -/
 def splitAt (chars : List Char) (separator : Char) : List (List Char) :=
@@ -221,67 +182,17 @@ def classifyDuration (lexeme : String) : Classified :=
             .admitted (.duration {
               years := componentValue date 'Y', months := componentValue date 'M', days := componentValue date 'D',
               hours := componentValue time 'H', minutes := componentValue time 'M',
-              seconds := componentValue time 'S', millis := digitsValue (fraction ++ List.replicate (3 - fraction.length) '0') })
+              seconds := componentValue time 'S', millis := fractionMillis fraction })
     | _ => .malformed .duration
 
 /-! ## Dates -/
 
-/-- The characters an ISO 8601 date lexeme can contain. -/
-def dateAlphabet (char : Char) : Bool := char.isDigit || "+-:.,TtZzWw".toList.contains char
-
-/-- `chars` against `template`, where `d` is a digit and `T` either case of the designator. -/
-def shaped (template : String) (chars : List Char) : Bool :=
-  template.length == chars.length && (template.toList.zip chars).all fun (expected, char) =>
-    match expected with
-    | 'd' => char.isDigit
-    | 'T' => char == 'T' || char == 't'
-    | other => other == char
-
-def fieldDigits (chars : List Char) (start count : Nat) : Nat := digitsValue ((chars.drop start).take count)
-
-/-- The offset in minutes east of UTC, `none` when the zone designator is not `Z` or `±hh:mm`; malformed ranges
-answer `some (none)`. -/
-def offsetMinutes : List Char → Option (Option Int)
-  | ['Z'] | ['z'] => some (some 0)
-  | zone@(sign :: _ :: _ :: ':' :: _ :: _ :: []) =>
-    if (sign == '+' || sign == '-') && shaped "+dd:dd" ('+' :: zone.drop 1) then
-      let hours := fieldDigits zone 1 2
-      let minutes := fieldDigits zone 4 2
-      if hours > 23 || minutes > 59 then some none
-      else some (some ((if sign == '-' then -1 else 1) * ((hours * 60 + minutes : Nat) : Int)))
-    else none
-  | _ => none
-
+/-- A date lexeme (`Moment.readDate`); one before the epoch or past `maxDeadlineMs` is outside, as no deadline holds it. -/
 def classifyDate (lexeme : String) : Classified :=
-  let chars := lexeme.toList
-  match chars with
-  | [] => .malformed .date
-  | 'P' :: _ => .outside .date
-  | _ =>
-    if !chars.all dateAlphabet then .malformed .date
-    else if !shaped "dddd-dd-ddTdd:dd:dd" (chars.take 19) then .outside .date
-    else
-      let rest := chars.drop 19
-      let (fraction, zone) := match rest with
-        | '.' :: more => spanDigits more
-        | _ => ([], rest)
-      let fractionOk := match rest with
-        | '.' :: _ => !fraction.isEmpty
-        | _ => true
-      match fractionOk, offsetMinutes zone with
-      | true, some (some offset) =>
-        let (year, month, day) := (fieldDigits chars 0 4, fieldDigits chars 5 2, fieldDigits chars 8 2)
-        let (hour, minute, second) := (fieldDigits chars 11 2, fieldDigits chars 14 2, fieldDigits chars 17 2)
-        if month < 1 || month > 12 || day < 1 || day > daysInMonth year month || hour > 23 || minute > 59 ||
-            second > 59 then .malformed .date
-        else if fraction.length > 3 || year < 1 then .outside .date
-        else
-          let millis := digitsValue (fraction ++ List.replicate (3 - fraction.length) '0')
-          let instant := daysFromCivil year month day * (msPerDay : Int) +
-            ((hour * 3600000 + minute * 60000 + second * 1000 + millis : Nat) : Int) - offset * 60000
-          if instant < 0 || instant > (maxDeadlineMs : Int) then .outside .date else .admitted (.date instant.toNat)
-      | true, some none => .malformed .date
-      | _, _ => .outside .date
+  match readDate lexeme.toList with
+  | .instant ms => if ms < 0 || ms > (maxDeadlineMs : Int) then .outside .date else .admitted (.date ms.toNat)
+  | .unread => .outside .date
+  | .malformed => .malformed .date
 
 /-! ## Cron (Quartz as CIB parses it by default, CIB-CFG; owner decision 2026-11-08) -/
 
