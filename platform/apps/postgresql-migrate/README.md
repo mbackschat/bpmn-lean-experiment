@@ -22,6 +22,8 @@ Across migration 0029 all of them must stop too: an earlier recovery Worker cann
 
 After migration 0030 the incident list says for every open instance that it is not known whether a Worker has taken its steps, until the recovery Workers have read the instance again. That is no failure and passes with the next generation.
 
+Migration 0031 takes longer the more instances an installation has ever started, because it builds an index over them. Across it all servers must stop too: an earlier one takes the new, shorter generations for incomplete, so both lists stay unavailable there. The replaced generations of the time before are not deleted by the migration but [by the recovery Workers after it](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept).
+
 ## Tests
 
 The ordinary package loop is database-free:

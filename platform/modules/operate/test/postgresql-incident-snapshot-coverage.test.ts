@@ -1,0 +1,63 @@
+/** That a list notices every instance it leaves out: the closed ones by their number, an open one by its registration. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  PostgresqlIncidentSnapshotGeneration,
+  PostgresqlIncidentSnapshotReader,
+  PostgresqlIncidentSnapshotStoredValueError,
+  IncidentSnapshotUnavailableError,
+} from "@bpmn-lean/platform-operate";
+
+/** One step of a generation over the ordinals 2 to 4, whose statement says that it reached `through`. */
+async function step(answer: Readonly<{ through: string; inserted_count: string; closed_count: string }>) {
+  const written: (readonly unknown[] | undefined)[] = [];
+  const answers = [
+    { population_head: "4", next_generation: "3", building_generation: "2", completed_generation: "1" },
+    {},
+    { state: "building", target_population_head: "4", materialized_through: "1" },
+    answer,
+  ];
+  const session = {
+    query: async ({ text, values }: { text: string; values?: readonly unknown[] }) => {
+      if (text.includes("closed_count = closed_count +")) {
+        written.push(values);
+        return { rows: [], rowCount: 1 };
+      }
+      const row = answers.shift();
+      if (row !== undefined) return { rows: [row], rowCount: 1 };
+      return text.includes("target_population_head, materialized_through, succeeded_count")
+        ? { rows: [{ state: "building", target_population_head: "4", materialized_through: "4", succeeded_count: "3" }], rowCount: 1 }
+        : { rows: [], rowCount: 0 };
+    },
+  };
+  const runtime = { transaction: async (run: (over: typeof session) => Promise<unknown>) => await run(session) } as never;
+  await new PostgresqlIncidentSnapshotGeneration(runtime).listCandidateKeys(10, 1_000);
+  return written;
+}
+
+test("a step counts the closed instances it passed over, and fails when an ordinal is neither written nor passed over", async () => {
+  assert.deepEqual(await step({ through: "4", inserted_count: "1", closed_count: "2" }), [[2, 4, 2, 1]]);
+  assert.deepEqual(await step({ through: "3", inserted_count: "2", closed_count: "0" }), [[2, 3, 0, 1]]);
+  for (const [through, inserted_count, closed_count] of [["4", "1", "1"], ["4", "2", "2"], ["1", "0", "0"]] as const) {
+    await assert.rejects(step({ through, inserted_count, closed_count }), PostgresqlIncidentSnapshotStoredValueError);
+  }
+});
+
+test("a list is told only when its rows and the closed instances cover every registration, and every open one has a row", async () => {
+  // Three instances: one was closed when the generation came to it, the two others have rows and ended since.
+  const row = {
+    valid: true, now_epoch_ms: 1_000, population_head: 3, completed_generation: 1, generation_state: "completed", target_population_head: 3,
+    materialized_through: 3, succeeded_count: 3, closed_count: 1, item_count: 2, actual_settled_count: 2, registration_count: 3,
+    uncovered_count: 0, open_item_count: 0, closed_content_count: 0, incident_count: 0, actual_observed_after_at: new Date(999),
+    item_population_ordinal: null,
+  };
+  const read = async (over: object) => (await new PostgresqlIncidentSnapshotReader({
+    runtime: { query: async () => ({ rows: [{ ...row, ...over }] }) } as never,
+    maxAgeMs: 1_000, maxProcesses: 10, maxIncidents: 10, maxIncidentsPerProcess: 10,
+  }).read()).value;
+  assert.deepEqual(await read({}), { incidents: [] });
+  for (const over of [
+    { closed_count: 0 }, { closed_count: 2 }, { item_count: 1 }, { actual_settled_count: 1 }, { registration_count: 2 }, { uncovered_count: 1 },
+  ]) await assert.rejects(read(over), IncidentSnapshotUnavailableError, JSON.stringify(over));
+});

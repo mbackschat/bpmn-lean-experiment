@@ -29,6 +29,9 @@ export const workSnapshotTables: SnapshotTables = {
   contents: "bpmn_platform.work_snapshot_tasks",
 };
 
+/** So many population ordinals are looked through in one step at most, so that one over closed instances alone stays short. */
+const maximumPassedOrdinals = 50_000;
+
 /** Owns bounded Work snapshot generation creation, materialization, and pointer swaps. */
 export class PostgresqlWorkSnapshotGeneration {
   readonly #pager = new RecoveryCandidatePager();
@@ -324,7 +327,12 @@ async function settleUnanswered(session: PostgresqlSession, generation: number):
   if (counted.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
 }
 
-/** Every item begins as pending, with the mark its instance has in the last complete generation. */
+/**
+ * Gives the next open instances an item, which begins as pending with the mark its instance has in the last complete
+ * generation. An instance known as closed gets none: it is counted as passed over, by a condition of its own, and what was
+ * written and passed over must fill the ordinals of the step exactly. So an instance is never left out unnoticed, and a
+ * generation costs what is open and not what ever ran.
+ */
 async function materializeNextBatch(
   session: PostgresqlSession,
   generation: number,
@@ -351,65 +359,65 @@ async function materializeNextBatch(
   const through = safeCount(row.materialized_through, "materialized through");
   if (through >= target) return;
 
-  const inserted = await session.query<PostgresqlRow & Readonly<{
-    population_ordinal: unknown;
-    state: unknown;
-  }>>({
+  const step = await session.query<PostgresqlRow>({
     text: `
-      INSERT INTO bpmn_platform.work_snapshot_generation_items (
-        generation, population_ordinal, process_instance_id,
-        expected_public_instance_json, expected_work_locator,
-        expected_observation, state, observed_at,
-        unread_cause, unread_since_at
+      WITH open_registrations AS MATERIALIZED (
+        SELECT process.*, earlier.unread_cause, earlier.unread_since_at
+        FROM bpmn_platform.work_processes AS process
+        LEFT JOIN bpmn_platform.work_snapshot_generation_items AS earlier
+          ON earlier.population_ordinal = process.population_ordinal AND earlier.generation = (
+            SELECT completed_generation FROM bpmn_platform.work_snapshot_control WHERE singleton = true
+          )
+        WHERE process.observation IN ('active', 'indeterminate')
+          AND process.population_ordinal > $2::bigint
+          AND process.population_ordinal <= $3::bigint
+        ORDER BY process.population_ordinal ASC
+        LIMIT $4::bigint
+      ), reached AS MATERIALIZED (
+        SELECT CASE WHEN count(*) = $4::bigint THEN max(population_ordinal) ELSE $3::bigint END AS through
+        FROM open_registrations
+      ), inserted AS (
+        INSERT INTO bpmn_platform.work_snapshot_generation_items (
+          generation, population_ordinal, process_instance_id,
+          expected_public_instance_json, expected_work_locator,
+          expected_observation, state, observed_at,
+          unread_cause, unread_since_at
+        )
+        SELECT
+          $1::bigint, population_ordinal, process_instance_id,
+          public_instance_json, work_locator,
+          observation, 'pending', NULL,
+          unread_cause, unread_since_at
+        FROM open_registrations
+        RETURNING population_ordinal
       )
       SELECT
-        $1,
-        process.population_ordinal,
-        process.process_instance_id,
-        process.public_instance_json,
-        process.work_locator,
-        process.observation,
-        CASE WHEN process.observation = 'closed' THEN 'succeeded' ELSE 'pending' END,
-        NULL,
-        CASE WHEN process.observation <> 'closed' THEN earlier.unread_cause END,
-        CASE WHEN process.observation <> 'closed' THEN earlier.unread_since_at END
-      FROM bpmn_platform.work_processes AS process
-      LEFT JOIN bpmn_platform.work_snapshot_generation_items AS earlier
-        ON earlier.population_ordinal = process.population_ordinal AND earlier.generation = (
-          SELECT completed_generation FROM bpmn_platform.work_snapshot_control WHERE singleton = true
-        )
-      WHERE process.population_ordinal > $2
-        AND process.population_ordinal <= $3
-      ORDER BY process.population_ordinal ASC
-      LIMIT $4
-      RETURNING population_ordinal, state
+        reached.through,
+        (SELECT count(*) FROM inserted) AS inserted_count,
+        (
+          SELECT count(*) FROM bpmn_platform.work_processes AS process
+          WHERE process.observation = 'closed'
+            AND process.population_ordinal > $2::bigint
+            AND process.population_ordinal <= reached.through
+        ) AS closed_count
+      FROM reached
     `,
-    values: [generation, through, target, limit],
+    values: [generation, through, Math.min(target, through + maximumPassedOrdinals), limit],
   });
-  if (inserted.rows.length === 0) {
-    throw new PostgresqlWorkSnapshotStoredValueError();
-  }
-  const ordinals = inserted.rows.map((item) =>
-    positiveCount(item.population_ordinal, "materialized ordinal"));
-  const nextThrough = ordinals[ordinals.length - 1]!;
-  if (ordinals[0] !== through + 1 ||
-      ordinals.some((ordinal, index) => ordinal !== through + index + 1)) {
-    throw new PostgresqlWorkSnapshotStoredValueError();
-  }
-  const terminalCount = inserted.rows.filter(({ state }) => state === "succeeded").length;
-  if (inserted.rows.some(({ state }) => state !== "pending" && state !== "succeeded")) {
+  const passed = step.rows[0];
+  if (passed === undefined) throw new PostgresqlWorkSnapshotStoredValueError();
+  const nextThrough = positiveCount(passed.through, "materialized through");
+  const closedCount = safeCount(passed.closed_count, "closed count");
+  if (nextThrough <= through || safeCount(passed.inserted_count, "inserted count") + closedCount !== nextThrough - through) {
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
   const changed = await session.query({
     text: `
       UPDATE bpmn_platform.work_snapshot_generations
-      SET materialized_through = $2,
-          succeeded_count = succeeded_count + $3
-      WHERE generation = $1
-        AND state = 'building'
-        AND materialized_through = $4
+      SET materialized_through = $2, succeeded_count = succeeded_count + $3, closed_count = closed_count + $3
+      WHERE generation = $1 AND state = 'building' AND materialized_through = $4
     `,
-    values: [generation, nextThrough, terminalCount, through],
+    values: [generation, nextThrough, closedCount, through],
   });
   if (changed.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
 }

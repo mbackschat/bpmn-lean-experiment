@@ -176,7 +176,7 @@ The work list and the incident list count every registration that is not known t
 
 A local list learns of an end only by asking the engine. Above the ceiling it therefore asks the registrations in turn whether they have ended, in each request as many as the ceiling allows and going on where the last request stopped, and it answers as soon as enough have ended. An instance that does not answer ends the questions of that request, so that a silent engine costs one wait. The turn is kept in memory and begins at the front after a restart.
 
-A shared list counts at the moment of its one reading statement: the registrations that are not closed then, and the entries and notices of those. An instance that ended after the generation was built is neither delivered nor counted, so a list one registration above its ceiling returns with the first confirmed end and without a new generation. The reading fails, with a report, when an open registration stands as closed in the generation or a closed item of the generation holds an entry or a notice.
+A shared list counts at the moment of its one reading statement: the registrations that are not closed then, and the entries and notices of those. An instance that ended after the generation was built is neither delivered nor counted, so a list one registration above its ceiling returns with the first confirmed end and without a new generation. The reading fails, with a report, when an open registration stands as closed in the generation or [is missing from it](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-without-an-item), or when a closed item of the generation holds an entry or a notice.
 
 ### Incidents Product 2 cannot present
 
