@@ -38,6 +38,7 @@ import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, ou
 import { seededPick } from "./schedule-agreement.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { exitPlaces, exitShapes } from "./schedule-oracle-exits.ts";
 import { coverageOf, emptyFamilies, hunt, type Family } from "./schedule-oracle-families.ts";
 import { mergeKinds, meets, mergeShapes, type MergeShape } from "./schedule-oracle-merges.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
@@ -608,6 +609,34 @@ for (const runSeed of [6, 17]) {
     holdNoAdmittedRace(t, runShapes(runSeed, runCount), runCount / 2, ["flow.concurrentInterference", "flow.concurrentWrite"], fastOccurrenceBounds);
   });
 }
+
+/**
+ * The fast lane's shapes in which a raise leaves a handler, an Event Sub-Process or a Scope: a fixed seed, so a failure replays, which
+ * draws races of five places admission let through while it trusted a catcher the run does not offer (2026-12-28).
+ */
+const exitSeed = 13;
+const exitCount = 60;
+
+test(`schedule oracle: ${String(exitCount)} shapes of seed ${String(exitSeed)} whose raise leaves the place it is made in hold no admitted race`, (t) => {
+  const all = holdNoAdmittedRace(t, exitShapes(exitSeed, exitCount), exitCount / 2, checkedCodes, fastOccurrenceBounds);
+  for (const place of exitPlaces) {
+    const from = ({ shape }: Judged<Shape>): boolean => shape.tag.startsWith(`exits ${place}:`);
+    assert.ok(counted(all, true, (one) => from(one) && one.verdict.chosen.size > 0) >= 1, `no admitted model with a choice raises in ${place}`);
+    assert.ok(counted(all, false, (one) => from(one) && [RaceTier.Data, RaceTier.Journal].some((tier) => tier === one.verdict.tier)) >= 1, `no refused model races in ${place}`);
+  }
+});
+
+/** The draws only the hosted hunt makes (`Drawing.seldom`), a few of each generator that has them. */
+test("schedule oracle: a Call as handler, a throw at one Activity, a held handler and a loop that ends early hold no admitted race", (t) => {
+  const drawn = [2, 4].flatMap((seed) => [recordShapes, runShapes, chainShapes, readinessShapes].flatMap((shapesOf) => shapesOf(seed, 10, 200, true)));
+  const extras = [/ in a Call$/u, /, only /u, / held for /u, /, loop /u];
+  const wide = drawn.filter(({ tag }) => extras.some((extra) => extra.test(tag)));
+  for (const extra of extras) assert.ok(wide.some(({ tag }) => extra.test(tag)), `no shape has ${String(extra)}`);
+  holdNoAdmittedRace(t, wide, wide.length / 2, [], fastOccurrenceBounds);
+  for (const { json, tag, scripted } of wide.filter(({ tag: drew }) => extras[1]!.test(drew))) {
+    if (admissionOf(programOf(json)).code === null) assert.equal(undoing(json, scripted![0]!).wrong, null, tag);
+  }
+});
 
 /**
  * The fast lane's shapes whose data tell the compensation order: a fixed seed, so a failure replays, which draws three models the

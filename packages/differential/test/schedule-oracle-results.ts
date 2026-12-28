@@ -111,10 +111,10 @@ export function cancelledHostWaits(json: Json, stimuli: readonly Stimulus[]): st
 export const resultShapes = (seed: number, count: number, attempts = count * 20): Shape[] => distinctShapes(results, seed, count, attempts);
 
 /** `count` models of `seed` that `drawn` draws, no tag twice, within `attempts` draws. */
-export function distinctShapes(drawn: (draw: Drawing) => Shape, seed: number, count: number, attempts: number): Shape[] {
+export function distinctShapes(drawn: (draw: Drawing) => Shape, seed: number, count: number, attempts: number, wide = false): Shape[] {
   const found = new Map<string, Shape>();
   for (let index = 0; index < attempts && found.size < count; index += 1) {
-    const shape = drawn(new Drawing(seededPick(seed * 65_537 + index)));
+    const shape = drawn(new Drawing(seededPick(seed * 65_537 + index), wide));
     if (!found.has(shape.tag)) found.set(shape.tag, shape);
   }
   return [...found.values()];

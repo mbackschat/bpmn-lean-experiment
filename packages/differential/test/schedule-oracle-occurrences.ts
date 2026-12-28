@@ -46,7 +46,7 @@ export const command = (occurrence: unknown, action: Json, ranked: readonly stri
 export const completed = (wait: Wait): Stimulus => command(wait.id, { kind: "completeUserTask", values: [] });
 
 /** `stimuli` and then the completion of each User Task `of` names, one after the other as they open. */
-function completing(json: Json, stimuli: readonly Stimulus[], of: (elementId: string) => boolean): Stimulus[] {
+export function completing(json: Json, stimuli: readonly Stimulus[], of: (elementId: string) => boolean): Stimulus[] {
   const sequence = [...stimuli];
   const done = new Set<string>();
   for (;;) {
@@ -63,9 +63,15 @@ export class Drawing {
   readonly flows: Json[] = [];
   readonly #pick: (options: number, round: number) => number;
 
-  constructor(pick: (options: number, round: number) => number) { this.#pick = pick; }
+  readonly #wide: boolean;
+
+  /** `wide` adds the draws `seldom` makes, which the hosted hunt takes and the fast lane's fixed seeds, chosen for the shapes they drew before, do not. */
+  constructor(pick: (options: number, round: number) => number, wide = false) { this.#pick = pick; this.#wide = wide; }
 
   rand(options: number): number { return this.#pick(options, 0); }
+
+  /** One in `options`, and never where the drawing is not a wide one. */
+  seldom(options: number): boolean { return this.#wide && this.rand(options) === 0; }
 
   lead(source: string, target: string): void { this.flows.push(flow(`${source}_${target}`, source, target)); }
 

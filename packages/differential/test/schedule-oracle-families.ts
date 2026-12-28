@@ -5,6 +5,7 @@
  * slow family takes no time from a fast one, and a failure replays from its family's seed.
  */
 import { undoing, chainShapes } from "./schedule-oracle-chains.ts";
+import { exitShapes } from "./schedule-oracle-exits.ts";
 import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
 import { mergeShapes } from "./schedule-oracle-merges.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
@@ -46,6 +47,9 @@ const nearBounds = (shape: Shape, deadline: number): readonly string[] => {
   return wrong === null ? [] : [wrong];
 };
 
+/** The shapes of a wide drawing (`Drawing.seldom`). */
+const wide = (drawn: (seed: number, count: number, attempts: number, wide: boolean) => Shape[]): Family["draw"] => (seed, count) => drawn(seed, count, count * 20, true);
+
 /** The broad generator gets three shares; two go to each that draws merges, readiness or host inputs and to the chains, slow to draw and mostly refused; one to each other. */
 export const families: readonly Family[] = [
   { name: "generated", share: 3, perSeed: 100, draw: shapes, bounds: generatedBounds },
@@ -55,13 +59,14 @@ export const families: readonly Family[] = [
   { name: "contested", share: 1, perSeed: 40, draw: contestedShapes, bounds: openedBounds },
   { name: "standing", share: 1, perSeed: 40, draw: standingShapes, bounds: openedBounds },
   { name: "occurrences", share: 1, perSeed: 20, draw: occurrenceShapes, bounds: occurrenceBounds },
-  { name: "records", share: 1, perSeed: 20, draw: recordShapes, bounds: occurrenceBounds },
-  { name: "runs", share: 1, perSeed: 20, draw: runShapes, bounds: occurrenceBounds },
-  { name: "chains", share: 2, perSeed: 20, draw: chainShapes, bounds: occurrenceBounds, beside: misordered },
+  { name: "records", share: 1, perSeed: 20, draw: wide(recordShapes), bounds: occurrenceBounds },
+  { name: "runs", share: 1, perSeed: 20, draw: wide(runShapes), bounds: occurrenceBounds },
+  { name: "chains", share: 2, perSeed: 20, draw: wide(chainShapes), bounds: occurrenceBounds, beside: misordered },
   { name: "results", share: 2, perSeed: 20, draw: resultShapes, bounds: resultBounds },
-  { name: "readiness", share: 2, perSeed: 10, draw: readinessShapes, bounds: occurrenceBounds, beside: nearBounds },
+  { name: "readiness", share: 2, perSeed: 10, draw: wide(readinessShapes), bounds: occurrenceBounds, beside: nearBounds },
   { name: "merges", share: 2, perSeed: 20, draw: mergeShapes, bounds: occurrenceBounds },
   { name: "rests", share: 1, perSeed: 20, draw: restShapes, bounds: occurrenceBounds },
+  { name: "exits", share: 1, perSeed: 40, draw: exitShapes, bounds: occurrenceBounds },
 ];
 
 /**

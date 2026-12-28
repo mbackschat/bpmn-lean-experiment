@@ -647,7 +647,8 @@ function standingShape(shape: Shape, pick: (options: number, round: number) => n
   };
   const watching = handler("JK", on, rand(2) === 0 ? [name()] : [], rand(2) === 0);
   const signalled = handler("JG", signal(), rand(2) === 0 ? [name(), name()] : [name()], rand(2) === 0);
-  // Admission defers a job at every other place (`job.asynchronous.<place>`), so a mark there would only discard the shape.
+  // A mark elsewhere shows no more: an inner start's, a boundary's and an Event Sub-Process's job is admitted, but the check walks
+  // through it as if none stood (2026-12-28), and an End's or a throw's is refused (`job.asynchronous.event`).
   const sites = (program.elements as Json[]).flatMap((element) => {
     const [tag, body] = Object.entries(element)[0] as [string, Json];
     const { id, parent } = body.header as { id: string; parent: string | null };
