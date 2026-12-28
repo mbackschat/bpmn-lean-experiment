@@ -270,7 +270,7 @@ test("the driver's Workflow reaches no kernel, so no change of it can break the 
     if (reached.has(module)) continue;
     reached.add(module);
     const text = await readFile(new URL(`../dist/${module}.js`, import.meta.url), "utf8");
-    for (const [, specifier] of text.matchAll(/^(?:import|export)\b[^;]*?from "([^"]+)";/gmu)) {
+    for (const [, specifier] of text.matchAll(/^(?:import|export)\b(?:[^;"]*\bfrom)?\s*"([^"]+)";/gmu)) {
       if (specifier!.startsWith("./")) open.push(specifier!.slice(2, -3));
       else packages.add(specifier!);
     }
