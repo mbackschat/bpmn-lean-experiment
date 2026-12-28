@@ -70,7 +70,7 @@ import {
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
 import { requireIngress } from "./population-creation.js";
-import { PopulationGoneError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
+import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
@@ -374,7 +374,8 @@ export class PopulationClient implements PopulationHost {
   /**
    * What became of a command: `waits` reads on while it is pending, a pause apart. One that was `taken`, or that a read
    * saw pending, is never `unknown` after it: its answer is lost then. `refusedReads` reads in a row that the server had
-   * no room for fail as the last of them, since whether an ingress took the command stays open.
+   * no room for fail as the last of them, since whether an ingress took the command stays open. Nobody waits for one that
+   * stands (`PopulationStandsError`).
    */
   private async fate(kind: string, command: PopulationCommand, { taken, waits }: { readonly taken: boolean; readonly waits: boolean }): Promise<PopulationResult> {
     let accepted = taken;
@@ -392,6 +393,7 @@ export class PopulationClient implements PopulationHost {
           throw accepted ? answerGone(command) : held.error;
         case "pending":
           if (!waits) return held;
+          if (held.standing !== undefined) throw new PopulationStandsError(held.standing, this.population);
           [accepted, unread] = [true, 0];
           break;
         case "unread":
@@ -424,8 +426,9 @@ export class PopulationClient implements PopulationHost {
 
   /**
    * One read of what became of a command: `unknown` when neither the ingress nor a record holds it, `gone` when there is no
-   * ingress to ask and no record, `unread` when the server had no room for it. When the check is `due`, a `pending` answer is told only once the ingress was seen to run,
-   * and `unread` says as well that the check was not finished.
+   * ingress to ask and no record, `unread` when the server had no room for it. When the check is `due`, or the ingress says
+   * that it stands, a `pending` answer is told only once the ingress was seen to run, and `unread` says as well that the
+   * check was not finished.
    */
   private async look(kind: string, command: PopulationCommand, due: boolean): Promise<Look> {
     const unread = (error: unknown): Look => {
@@ -435,7 +438,7 @@ export class PopulationClient implements PopulationHost {
     const read = () => this.recorded(command.commandId, populationCommandDigest(kind, command)).catch(unread);
     let held = await read();
     if (held.kind === "pending") {
-      if (!due) return held;
+      if (!due && held.standing === undefined) return held;
       const closed = await this.closed().catch(unread);
       if (closed === false) return held;
       if (closed !== true) return closed;

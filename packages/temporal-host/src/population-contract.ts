@@ -130,10 +130,13 @@ export type PopulationCommandOutcome =
 
 export type { Action, Answer, ChainRegistration, CommandAnswer, CommandRecord, DeploymentAnswer, EmitReference, IngressState };
 
-/** A command an ingress took: its recorded answer, or that it is still queued or in flight (`pending`). */
+/**
+ * A command an ingress took: its recorded answer, or that it is still queued or in flight (`pending`), `standing` the code
+ * with which the ingress stands meanwhile (`actionFailedCode`), absent while it goes on.
+ */
 export type TakenCommand =
   | { readonly kind: "settled"; readonly answer: CommandAnswer }
-  | { readonly kind: "pending" };
+  | { readonly kind: "pending"; readonly standing?: string };
 
 /** What became of a command, `unknown` when neither the ingress nor a record holds it. */
 export type PopulationResult = TakenCommand | { readonly kind: "unknown" };

@@ -171,7 +171,8 @@ export interface PopulationHost {
   /**
    * Submits a command in the population scenario contract's form, `kind` its step kind; its answer once it settled, or
    * the ingress's refusal before acceptance. Refused for good while an earlier sending could not be looked for, it fails
-   * with the refusal instead (`EarlierUnreadError`), and so does a registration.
+   * with the refusal instead (`EarlierUnreadError`), and so does a registration. Nobody waits for a command that the ingress
+   * took and stands with (`PopulationStandsError`): it settles once the ingress goes on, and `result` tells it.
    */
   command(kind: string, command: JsonValue & { readonly commandId: string }): Promise<CommandAnswer | PopulationRefusal>;
   /** A command's recorded answer, from a population that ended as well; `unknown` when never submitted or no longer retained. */
