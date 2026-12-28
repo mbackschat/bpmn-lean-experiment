@@ -13,6 +13,8 @@ import type {
   ConfirmedProcessInstanceRepository,
   ConfirmedProcessInstanceReservationResult,
   ConfirmedProcessInstanceSubscriber,
+  ConfirmedProcessInstanceStart,
+  DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 import {
@@ -22,7 +24,7 @@ import {
   encodeDirectIntent,
   encodePublicInstance,
   requireAllowedTransition,
-  requireDirectEvidencePair,
+  requireDirectEvidence,
   requireOwnInstance,
   requireState,
   sameConfirmedRecord,
@@ -80,10 +82,11 @@ export class PostgresqlConfirmedProcessInstanceRepository
 
   async confirm(
     publication: ConfirmedProcessInstancePublication,
+    intent: DirectProcessInstanceIntent | null = null,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return await this.#insert(
       publication,
-      null,
+      encodeDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
     );
@@ -155,7 +158,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
 
   async takeOver(
     judged: ConfirmedProcessInstanceRecord,
-    held: DirectProcessInstanceReservation,
+    held: ConfirmedProcessInstanceStart,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     const taking = takenOver(judged, held);
     const { processInstanceId } = judged.instance;
@@ -211,7 +214,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
     state: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     const exact = snapshotConfirmedPublication(publication);
-    requireDirectEvidencePair(decodeDirectIntent(intentJson), startCommandBytes, state);
+    requireDirectEvidence(decodeDirectIntent(intentJson), startCommandBytes, state);
     return await this.#runtime.transaction(async (session) => {
       const inserted = await session.query({
         text: `
@@ -301,7 +304,7 @@ export function decodePostgresqlConfirmedProcessInstanceRecord(
       requireNullablePostgresqlBytes(row, "direct_start_command"),
     );
     const state = requireState(requireNonemptyString(row, "state"));
-    requireDirectEvidencePair(intent, startCommandBytes, state);
+    requireDirectEvidence(intent, startCommandBytes, state);
     return {
       instance,
       locator: requireNonemptyByteText(row, "work_locator"),

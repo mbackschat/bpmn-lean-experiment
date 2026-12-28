@@ -17,7 +17,7 @@ import {
   type EngineHeldStep,
   type EngineHoldReleaseResult,
   type EngineHost,
-  type EngineInstanceStart,
+  type EngineInstanceStartAnswer,
   type EngineListedInstances,
   type EngineIncidentWait,
   type EngineObservationIntegrityError,
@@ -204,7 +204,7 @@ export class BpmnProcessOperationsGateway {
   }
 
   /** What the engine says of the start of one of them (`engineInstanceStart`). */
-  instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<EngineInstanceStart> {
+  instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<EngineInstanceStartAnswer> {
     return engineInstanceStart(this.#host, processInstanceId, committed, sendBeforeEpochMs);
   }
 

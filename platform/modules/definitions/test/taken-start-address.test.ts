@@ -51,16 +51,18 @@ function platform({ gateway, definition }: Engine, rows = new InMemoryConfirmedP
     ...changed,
   };
   const delivered: string[] = [];
-  const service = new DefinitionStartService(starter, { put: async () => ({ status: ArtifactPutStatus.Stored }), get: async () => bytes }, {
-    allocateNext: async () => { throw new Error("deployment is outside this fixture"); },
-    listLatest: async () => [], listVersions: async () => [], get: async () => definition,
-  }, () => instanceId, new ConfirmedProcessInstancePublicationService({
+  const publications = new ConfirmedProcessInstancePublicationService({
     reportFailure: () => undefined, repository: rows,
     operate: { recordConfirmedProcessInstance: async ({ instance }) => { delivered.push(instance.processInstanceId); } },
     work: { recordConfirmedProcessInstance: async () => undefined },
-  }));
+  });
+  const service = new DefinitionStartService(starter, { put: async () => ({ status: ArtifactPutStatus.Stored }), get: async () => bytes }, {
+    allocateNext: async () => { throw new Error("deployment is outside this fixture"); },
+    listLatest: async () => [], listVersions: async () => [], get: async () => definition,
+  }, () => instanceId, publications);
   return {
     rows, delivered,
+    takeUp: publications.takeUp.bind(publications),
     host: service.directStartRecoveryHost(),
     recover: async () => { await service.reconcileProcessInstance(instanceId); },
     state: async () => (await rows.get(instanceId))?.state,
@@ -182,6 +184,74 @@ test("a row that failed before its cause was kept heals with the next request", 
     assert.deepEqual(await later.start(first), first === "a" ? started(false) : conflict("otherStart"));
     assert.equal(await later.state(), first === "a" ? "confirmed" : "addressTaken");
   }
+});
+
+test("a start that was taken up answers its repeat, whose command is kept then, and refuses other values", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  const { instance, locator, intent, startCommandBytes } = (await first.rows.get(instanceId))!;
+  for (const earlier of ["nothing", "a wrong repeat"]) {
+    const restored = platform(one);
+    if (earlier !== "nothing") assert.deepEqual(await restored.start("b"), conflict("otherStart"));
+    await restored.takeUp({ instance, locator }, intent);
+    await restored.takeUp({ instance, locator }, intent);
+    assert.deepEqual([(await restored.rows.get(instanceId))?.startCommandBytes, restored.delivered], [null, [instanceId]]);
+    assert.deepEqual(await restored.start("b"), conflict("otherStart"));
+    assert.deepEqual(await restored.start("a"), started(false));
+    assert.deepEqual((await restored.rows.get(instanceId))?.startCommandBytes, startCommandBytes);
+    assert.deepEqual([await restored.start("a"), await restored.start("b")], [started(false), conflict("otherStart")]);
+  }
+  assert.equal(await chains(one.host), 1);
+});
+
+test("a repeat of a start that was taken up is answered as not compared where the engine compiles its version to another program or refuses it", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  const { instance, locator, intent } = (await first.rows.get(instanceId))!;
+  const failure = { code: "host.deployment.programChanged", evidence: "another program" };
+  const prepare: DefinitionVersionStarter["prepareDefinitionVersion"] = async (request) => await one.gateway.prepareDefinitionVersion(request);
+  const changes: Partial<DefinitionVersionStarter>[] = [{
+    prepareDefinitionVersion: async (request) => {
+      const prepared = await prepare(request);
+      return prepared.status === "admitted" ? { ...prepared, intent: { ...prepared.intent, intentSha256: "0".repeat(64) } } : prepared;
+    },
+    readyDefinitionVersionStart: async () => ({ status: "rejected", failure }) as Awaited<ReturnType<DefinitionVersionStarter["readyDefinitionVersionStart"]>>,
+  }, ...["rejected", "integrityFailure"].map((status) => ({
+    prepareDefinitionVersion: async (request: Parameters<DefinitionVersionStarter["prepareDefinitionVersion"]>[0]) => ({ ...await prepare(request), status, failure }) as Awaited<ReturnType<DefinitionVersionStarter["prepareDefinitionVersion"]>>,
+  }))];
+  for (const changed of changes) {
+    const restored = platform(one, undefined, changed);
+    await restored.takeUp({ instance, locator }, intent);
+    assert.deepEqual(await restored.start("a"), started(false, false));
+    assert.deepEqual((await restored.rows.get(instanceId))?.intent, intent);
+  }
+});
+
+test("a found start whose intent was not learned is answered as not compared, whatever values its repeat has", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  const { instance, locator } = (await first.rows.get(instanceId))!;
+  const restored = platform(one);
+  await restored.takeUp({ instance, locator }, null);
+  for (const value of ["a", "b"]) assert.deepEqual(await restored.start(value), started(false, false));
+});
+
+test("a request that stores its start while the same one is taken up goes on with it", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  const { instance, locator, intent } = (await first.rows.get(instanceId))!;
+  const rows = new InMemoryConfirmedProcessInstanceRepository();
+  const restored = platform(one, rows, { readyDefinitionVersionStart: async (request) => {
+    const readiness = await one.gateway.readyDefinitionVersionStart(request);
+    if (await rows.get(instanceId) === null) await restored.takeUp({ instance, locator }, intent);
+    return readiness;
+  } });
+  assert.deepEqual(await restored.start("a"), started(false));
+  assert.equal(await chains(one.host), 1);
 });
 
 test("an instance found under the start identity without its values is answered, and named as not compared", async () => {

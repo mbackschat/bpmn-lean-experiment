@@ -18,7 +18,7 @@ const fired = {
   transitions: [{ revision: 7, role: { kind: "input", input: "timerFire" }, element: "BoundaryTimer_Review", sourceType: "boundaryEvent" }],
 } as const satisfies CommittedTransitionBatch;
 const gap = { afterRevision: 2, throughRevision: 6, noticedAtEpochMs: 1_000 };
-const { ExecutionOverview } = await loadOverview();
+const { ExecutionOverview, TakenUpNote } = await loadOverview();
 
 const render = (gaps: readonly ExecutionHistoryGap[], batches: readonly CommittedTransitionBatch[]): string => renderToStaticMarkup(createElement(ExecutionOverview, {
   busy: false, instance: { processInstanceId: "order-1", definition }, onDownload: () => undefined,
@@ -39,8 +39,13 @@ test("the list of Timer firings says that some may be missing where the history 
   assert.doesNotMatch(render([], []), /Committed Timer firings/u);
 });
 
+test("the page of an instance that was taken up says that the platform did not start it and what is not known", () => {
+  const html = renderToStaticMarkup(createElement(TakenUpNote)).replaceAll(/\s+/gu, " ");
+  assert.match(html, /found this instance in the engine and took it up[\s\S]*Who started it and when is not known here[\s\S]*History tab names them/u);
+});
+
 /** Builds the page without the tabs, whose diagram and links need a browser. */
-async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>> }>> {
+async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>>; TakenUpNote: ComponentType }>> {
   const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
   const tabs = /process-instance-execution-diagram|process-operator-history|process-description-link/u;
   const built = await build({

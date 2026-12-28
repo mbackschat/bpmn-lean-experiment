@@ -49,15 +49,26 @@ export function InstanceSearchSection({ view }: Readonly<{ view: InstanceSearchV
 }
 
 function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
-  const { looking, searchedAt, versions, moreVersions, startedByEngine, undecided, foreign } = view;
-  const found = versions.reduce((sum, { instances }) => sum + instances, 0);
+  const { looking, searchedAt, versions, moreVersions, startedByEngine, undecided, takenUp, foreign } = view;
+  const count = (counted: readonly UnrecordedVersion[]): number => counted.reduce((sum, { instances }) => sum + instances, 0);
+  // Those whose version is here are recorded one after another, and the others cannot be. While the search looks, others may wait that were not asked for.
+  const waiting = count(versions.filter(({ state }) => state === "present"));
+  const found = count(versions);
+  const lost = found - waiting;
   return (
     <>
       {looking ? <p role="status">The platform is still looking for instances that it has no record of. Some may be missing in the lists.</p> : null}
-      {found === 0 ? null : (
+      {lost === 0 ? null : (
         <p role="alert">
-          The platform found {moreVersions ? "at least " : ""}{among(found)} that it has no record of, probably because its database was restored
-          from a backup. They run on in the engine, but the lists, the tasks and the histories do not show them.
+          The platform found {moreVersions ? "at least " : ""}{among(lost)} that it has no record of and cannot show, probably because its database was
+          restored from a backup. The engine has them, but the lists, the tasks and the histories do not show them.
+        </p>
+      )}
+      {waiting === 0 && takenUp === 0 ? null : (
+        <p role="status">
+          {takenUp === 0 ? null : <>The platform found {among(takenUp)} in the engine that it had no record of, and has taken {takenUp === 1 ? "it" : "them"} up: the lists show {takenUp === 1 ? "it" : "them"}, and the page of each says so. </>}
+          {waiting === 0 ? null : <>{moreVersions ? "At least " : ""}{takenUp > 0 ? `${String(waiting)} more` : `${moreVersions ? among(waiting) : instances(waiting)} that the platform found in the engine`} {waiting === 1 ? "is" : "are"} still to be taken up. </>}
+          {waiting === 0 && !looking ? null : <>Until all are taken up, the lists of tasks and incidents and the step statistics can be unavailable, because none of them leaves out an instance that the platform knows. The statistics need the history of each instance too, which is read afterwards, and a list stays unavailable while more instances run than it can hold.</>}
         </p>
       )}
       {versions.length === 0 ? null : <ul>{versions.map((version) => <li key={`${String(version.version)} ${version.sourceSha256} ${version.processId} ${version.state}`}><Version version={version} /></li>)}</ul>}
@@ -79,7 +90,7 @@ function Version({ version: { processId, version, sourceSha256, state, instances
   const run = `${instances(count)} ${count === 1 ? "runs" : "run"} version ${String(version)} of ${processId}`;
   switch (state) {
     case "present":
-      return <>{run}.</>;
+      return <>{run} and {count === 1 ? "is" : "are"} still to be taken up.</>;
     case "missing":
       return <>{run}, which the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again; it must become version {String(version)}.</>;
     case "replaced":

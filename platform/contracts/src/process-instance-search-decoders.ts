@@ -67,19 +67,23 @@ export function decodeProcessInstanceSearchPage(
   requireExactKeys(value, "process instance search page", [
     "instances",
     "nextCursor",
+    "takenUp",
   ]);
   const instances = readOwn(value, "instances");
   if (!Array.isArray(instances)) {
     throw new TypeError("process instance search page.instances must be an array");
   }
   const nextCursor = readOwn(value, "nextCursor");
+  const takenUp = readOwn(value, "takenUp");
+  const decoded = Array.from(instances, (instance, index) =>
+    decodePublicProcessInstanceIdentity(instance, `process instance search page.instances[${index}]`));
+  const listed = new Set(decoded.map(({ processInstanceId }) => processInstanceId));
+  if (!Array.isArray(takenUp) || new Set(takenUp).size !== takenUp.length || !takenUp.every((id) => listed.has(id))) {
+    throw new TypeError("process instance search page.takenUp must name instances of the page, each once");
+  }
   return {
-    instances: Array.from(instances, (instance, index) =>
-      decodePublicProcessInstanceIdentity(
-        instance,
-        `process instance search page.instances[${index}]`,
-      )
-    ),
+    instances: decoded,
+    takenUp: [...takenUp],
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueCursor(nextCursor, "process instance search page.nextCursor"),

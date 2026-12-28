@@ -41,6 +41,7 @@ import {
   OperatePostgresqlRecoveryFamily,
   EnginePopulationService,
   InstanceSearchService,
+  takingUp,
   enginePopulationLines,
   PostgresqlEnginePopulationRepository,
   PostgresqlInstanceSearchRepository,
@@ -302,6 +303,7 @@ function createDomainRecoveryBindings(
     population: enginePopulation,
     recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
     version: async (processId, version) => await definitions.get({ processId, version }),
+    takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,

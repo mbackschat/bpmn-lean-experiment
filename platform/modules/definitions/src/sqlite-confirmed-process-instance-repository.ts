@@ -14,6 +14,8 @@ import type {
   ConfirmedProcessInstanceRepository,
   ConfirmedProcessInstanceReservationResult,
   ConfirmedProcessInstanceSubscriber,
+  ConfirmedProcessInstanceStart,
+  DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 import {
@@ -23,7 +25,7 @@ import {
   encodeDirectIntent,
   encodePublicInstance,
   requireAllowedTransition,
-  requireDirectEvidencePair,
+  requireDirectEvidence,
   requireOwnInstance,
   requireState,
   sameConfirmedRecord,
@@ -87,10 +89,11 @@ export class SqliteConfirmedProcessInstanceRepository
 
   async confirm(
     publication: ConfirmedProcessInstancePublication,
+    intent: DirectProcessInstanceIntent | null = null,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return this.#insert(
       publication,
-      null,
+      encodeDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
     );
@@ -159,7 +162,7 @@ export class SqliteConfirmedProcessInstanceRepository
 
   async takeOver(
     judged: ConfirmedProcessInstanceRecord,
-    held: DirectProcessInstanceReservation,
+    held: ConfirmedProcessInstanceStart,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     const taking = takenOver(judged, held);
     const { processInstanceId } = judged.instance;
@@ -204,7 +207,7 @@ export class SqliteConfirmedProcessInstanceRepository
     state: ConfirmedProcessInstanceState,
   ): ConfirmedProcessInstanceReservationResult {
     const exact = snapshotConfirmedPublication(publication);
-    requireDirectEvidencePair(decodeDirectIntent(intentJson), startCommandBytes, state);
+    requireDirectEvidence(decodeDirectIntent(intentJson), startCommandBytes, state);
     this.#database.exec("BEGIN IMMEDIATE");
     try {
       const existingRow = this.#database.prepare(`
@@ -299,7 +302,7 @@ function decodeRow(
       requireNullableBlobField(row, "direct_start_command"),
     );
     const state = requireState(requireStringField(row, "state"));
-    requireDirectEvidencePair(intent, startCommandBytes, state);
+    requireDirectEvidence(intent, startCommandBytes, state);
     return {
       instance,
       locator: requireStringField(row, "work_locator"),

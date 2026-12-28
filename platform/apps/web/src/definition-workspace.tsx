@@ -36,7 +36,7 @@ export type DefinitionWorkspaceProps = Readonly<{
   messageStartPublicationApi: MessageStartPublicationApiClient;
   onDeploy: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onOpenDefinition: (definition: DeployedDefinitionVersion) => Promise<void>;
-  onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
+  onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
   onSelectVersion: (definition: DeployedDefinitionVersion) => void;
   scheduleApi: DefinitionScheduleApiClient;
   selected: DeployedDefinitionVersion | null;
@@ -194,7 +194,7 @@ function DefinitionDetails({
   startAttempts: DefinitionStartAttempts;
   correlatedMessageApi: CorrelatedMessageApi;
   definition: DeployedDefinitionVersion;
-  onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
+  onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
   messageStartPublicationApi: MessageStartPublicationApiClient;
   scheduleApi: DefinitionScheduleApiClient;
 }>) {

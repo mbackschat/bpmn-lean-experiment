@@ -100,6 +100,7 @@ export type {
   PostgresqlProjectionRead,
 } from "./postgresql-projection-read.js";
 export type {
+  FoundProcessInstance,
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
   StoredProcessInstance,
@@ -171,8 +172,11 @@ export {
   type InstanceSearchRepository,
   type InstanceSearchState,
   type InstanceSearchStep,
+  type InstanceToTakeUp,
+  type RecordedInstances,
   type UnrecordedInstance,
 } from "./instance-search.js";
+export { takingUp } from "./taking-up.js";
 export { InstanceSearchHttpRoutes } from "./instance-search-http-routes.js";
 export { PostgresqlInstanceSearchRepository } from "./postgresql-instance-search-repository.js";
 export { SqliteInstanceSearchRepository } from "./sqlite-instance-search-repository.js";

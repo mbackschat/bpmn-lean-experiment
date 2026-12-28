@@ -3,10 +3,11 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 
 import { encodePostgresqlText } from "./flow-node-occurrence-storage.js";
 import { instanceSearchEveryMs, type InstanceSearchChange, type InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
+import { definitionText, instanceSearchColumns, readDefinition, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 
 const searchTable = "bpmn_platform.operate_instance_search";
 const instancesTable = "bpmn_platform.operate_unrecorded_instances";
+const takenUpTable = "bpmn_platform.operate_taken_up_instances";
 
 /** Finds a row while a step of the search is due. A rest that ends later than the longest one counts as none, or a clock put back would stop the search. */
 export const instanceSearchDueSql = `
@@ -16,12 +17,12 @@ export const instanceSearchDueSql = `
   )
 `;
 
-/** What is told of: each instance without those that were registered since. */
+/** What is told of: each instance without those that were registered since, unless a taking up began to and did not end. */
 const told = `
   FROM ${instancesTable} AS unrecorded
-  WHERE NOT EXISTS (
+  WHERE (NOT EXISTS (
     SELECT 1 FROM bpmn_platform.operate_process_instances AS registered WHERE registered.process_instance_id = unrecorded.process_instance_id
-  )
+  ) OR EXISTS (SELECT 1 FROM ${takenUpTable} AS begun WHERE begun.process_instance_id = unrecorded.process_instance_id))
 `;
 
 /** The shared store's search for instances without a record, in the time of the database. */
@@ -34,7 +35,7 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
     return { ...readInstanceSearchRow(row), nowEpochMs };
   }
 
-  async write(revision: number, { state, anew = false, found = [], answered = [], settled = [] }: InstanceSearchChange): Promise<boolean> {
+  async write(revision: number, { state, anew = false, found = [], answered = [], settled = [], arrived }: InstanceSearchChange): Promise<boolean> {
     return await this.runtime.transaction(async (session) => {
       const { rowCount } = await session.query({
         text: `
@@ -78,18 +79,37 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
       if (settled.length > 0) {
         await session.query({ text: `DELETE FROM ${instancesTable} WHERE process_instance_id = ANY($1::bytea[])`, values: [settled.map(encodePostgresqlText)] });
       }
+      if (arrived !== undefined && arrived.definitions.length > 0) {
+        await session.query({
+          text: `UPDATE ${instancesTable} SET asks_at_epoch_ms = $2::bigint WHERE start_state = 'committed' AND asks_at_epoch_ms > $2::bigint AND definition_json = ANY($1::text[])`,
+          values: [arrived.definitions.map((definition) => definitionText(definition)), arrived.asksAtEpochMs],
+        });
+      }
       return true;
     });
   }
 
   async due(nowEpochMs: number, limit: number): ReturnType<InstanceSearchRepository["due"]> {
     const { rows } = await this.runtime.query({
-      text: `SELECT process_instance_id, start_state FROM ${instancesTable} WHERE asks_at_epoch_ms <= $1 ORDER BY asks_at_epoch_ms, process_instance_id LIMIT $2`,
+      text: `
+        SELECT process_instance_id, start_state, definition_json,
+          EXISTS (SELECT 1 FROM ${takenUpTable} AS begun WHERE begun.process_instance_id = due.process_instance_id) AS begun
+        FROM ${instancesTable} AS due WHERE asks_at_epoch_ms <= $1 ORDER BY asks_at_epoch_ms, process_instance_id LIMIT $2
+      `,
       values: [nowEpochMs, limit],
     });
     return rows.map((row) => ({
       processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), committed: row.start_state === "committed",
+      definition: row.definition_json === null ? null : readDefinition(row.definition_json), begun: row.begun === true,
     }));
+  }
+
+  async waiting(nowEpochMs: number): ReturnType<InstanceSearchRepository["waiting"]> {
+    const { rows } = await this.runtime.query({
+      text: `SELECT DISTINCT definition_json FROM ${instancesTable} WHERE start_state = 'committed' AND definition_json IS NOT NULL AND asks_at_epoch_ms > $1`,
+      values: [nowEpochMs],
+    });
+    return rows.map((row) => readDefinition(row.definition_json));
   }
 
   async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
@@ -98,7 +118,9 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
         SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,
           count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= $1::bigint) AS unasked,
           count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
-          count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
+          count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine,
+          (SELECT count(*) FROM ${takenUpTable} AS begun
+            WHERE NOT EXISTS (SELECT 1 FROM ${instancesTable} AS open WHERE open.process_instance_id = begun.process_instance_id)) AS taken_up ${told}
       `,
       values: [unaskedSinceEpochMs],
     });
@@ -111,6 +133,6 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
       `,
       values: [versions],
     });
-    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), takenUp: whole(counts?.taken_up), versions: rows.map(readVersionRow) };
   }
 }

@@ -8,6 +8,8 @@ const load = (module: string): Promise<unknown> => import(new URL(`../dist/${mod
 const { setUpEnginePopulation, setUpFreshEnginePopulation } = await load("population-setup") as typeof import("../src/population-setup.ts");
 
 interface Server {
+  /** The name the population is set up on; by default one that Temporal cannot be asked for exactly. */
+  readonly taskQueue?: string;
   /** What Temporal says of the ingress; none when absent. */
   readonly ingress?: string;
   /** The Task Queues of the Workflows that Temporal lists, one to a page. */
@@ -20,8 +22,9 @@ interface Server {
   readonly unknown?: number;
 }
 
-function served({ ingress, workflows = [], schedules = {}, unknown = 0, rival = false }: Server) {
+function served({ taskQueue: name = 'a "queue"', ingress, workflows = [], schedules = {}, unknown = 0, rival = false }: Server) {
   const asked: string[] = [];
+  const pageSizes: (number | null)[] = [];
   let [starts, status] = [0, ingress];
   const client = {
     withDeadline: <R>(deadline: number, call: () => Promise<R>): Promise<R> => {
@@ -45,10 +48,11 @@ function served({ ingress, workflows = [], schedules = {}, unknown = 0, rival = 
     },
     options: { namespace: "default" },
     workflowService: {
-      listWorkflowExecutions: async ({ query, nextPageToken }: { query: string; nextPageToken: Uint8Array | null }) => {
+      listWorkflowExecutions: async ({ query, pageSize, nextPageToken }: { query: string; pageSize: number | null; nextPageToken: Uint8Array | null }) => {
+        pageSizes.push(pageSize);
         if (nextPageToken === null) asked.push(query);
         if (rival) status = "RUNNING";
-        const listed = rival ? ['a "queue"'] : workflows;
+        const listed = rival ? [name] : workflows;
         const at = nextPageToken?.[0] ?? 0;
         return { executions: listed.slice(at, at + 1).map((taskQueue) => ({ taskQueue })), nextPageToken: at + 1 < listed.length ? Uint8Array.of(at + 1) : new Uint8Array() };
       },
@@ -63,7 +67,7 @@ function served({ ingress, workflows = [], schedules = {}, unknown = 0, rival = 
       } }),
     },
   } as unknown as Client;
-  return { asked, setUp: () => setUpEnginePopulation(client, 'a "queue"'), afresh: () => setUpFreshEnginePopulation(client, "queue") };
+  return { asked, pageSizes, setUp: () => setUpEnginePopulation(client, name), afresh: () => setUpFreshEnginePopulation(client, "queue") };
 }
 
 const free = 'TaskQueue STARTS_WITH "a "';
@@ -81,6 +85,15 @@ test("a Task Queue with a Workflow or a Schedule of an earlier population is ref
   const scheduled = served({ schedules: { ours: ["runTimerStartFiring", 'a "queue"'] } });
   await assert.rejects(scheduled.setUp(), /Schedule ours starts a Workflow/u);
   assert.deepEqual(scheduled.asked, [free, "describe ours"]);
+});
+
+test("one Workflow answers for a name that is asked for exactly, and a full page is read where rows of others may come", async () => {
+  const exact = served({ taskQueue: "queue", workflows: ["queue", "queue"] });
+  await assert.rejects(exact.setUp(), /not free for a new population: Temporal holds Workflows/u);
+  assert.deepEqual([exact.asked, exact.pageSizes], [['TaskQueue = "queue"'], [1]]);
+  const other = served({ workflows: ["a "] });
+  await other.setUp();
+  assert.deepEqual(other.pageSizes, [null]);
 });
 
 test("a population that is there needs no free name, and one that ended is refused", async () => {

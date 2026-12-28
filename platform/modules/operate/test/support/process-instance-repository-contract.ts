@@ -41,6 +41,26 @@ export function registerProcessInstanceRepositoryContract(
   label: string,
   create: () => Promise<ProcessRepositoryContractFixture>,
 ): void {
+  test(`${label} marks an instance that was taken up for good, closed where its chain has ended, and no other`, async () => {
+    const fixture = await create();
+    try {
+      const { repository } = fixture;
+      const [runs, ended, own] = ["runs \u0000", "ended", "own"].map((id) => processPublication(id));
+      await repository.recordConfirmed(own!);
+      for (const _ of [1, 2]) {
+        await repository.takeUp(runs!, false);
+        await repository.takeUp(ended!, true);
+      }
+      await repository.recordConfirmed(runs!);
+      await assert.rejects(repository.takeUp({ ...runs!, locator: "changed" }, false), { name: "ProcessInstanceIdentityIntegrityError" });
+      assert.deepEqual((await repository.search({ limit: 10 })).map(({ instance, takenUp }) => [instance.processInstanceId, takenUp]),
+        [["ended", true], ["runs \u0000", true], ["own", false]]);
+      assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["own", "runs \u0000"]);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   test(`${label} preserves exact retries, conflicts, filters, and stable pages`, async () => {
     const fixture = await create();
     try {

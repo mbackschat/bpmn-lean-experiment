@@ -4,6 +4,7 @@ import {
   currentProcessInstanceDatabaseSchemaEpoch,
   gaplessDatabaseSchemaEpoch,
   incidentOnlyDatabaseSchemaEpoch,
+  onlyFindingDatabaseSchemaEpoch,
   OperateSchemaResetRequiredError,
   stepOnlyDatabaseSchemaEpoch,
   unboundDatabaseSchemaEpoch,
@@ -212,6 +213,12 @@ const instanceSearchObjects: ReadonlyArray<readonly [string, string]> = [
   `],
 ];
 
+const takenUpInstancesSql = `
+  CREATE TABLE taken_up_instances (
+    process_instance_id TEXT PRIMARY KEY NOT NULL
+  ) STRICT
+`;
+
 const schemaObjects = new Map<string, string>([
   ["process_instances", processInstanceTableSql],
   ["process_instances_process_id_ordinal", `
@@ -352,12 +359,14 @@ const schemaObjects = new Map<string, string>([
   ...stepStatisticsObjects,
   ["engine_population", enginePopulationSql],
   ...instanceSearchObjects,
+  ["taken_up_instances", takenUpInstancesSql],
 ]);
 
 /** What an epoch lacks that this release opens by adding it alone. */
 const addedObjects: ReadonlyMap<number, ReadonlyArray<readonly [string, string]>> = new Map([
-  [unboundDatabaseSchemaEpoch, [["engine_population", enginePopulationSql], ...instanceSearchObjects]],
-  [unsearchedDatabaseSchemaEpoch, instanceSearchObjects],
+  [unboundDatabaseSchemaEpoch, [["engine_population", enginePopulationSql], ...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql]]],
+  [unsearchedDatabaseSchemaEpoch, [...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql]]],
+  [onlyFindingDatabaseSchemaEpoch, [["taken_up_instances", takenUpInstancesSql]]],
 ]);
 
 const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
@@ -401,6 +410,7 @@ export function initializeOperateSchema(database: DatabaseSync): void {
         .set("step_population_totals", populationTotalsSql(""));
       expected.delete("execution_history_gaps");
       expected.delete("engine_population");
+      expected.delete("taken_up_instances");
       for (const [name] of instanceSearchObjects) expected.delete(name);
       if (!counted) for (const [name] of stepStatisticsObjects) expected.delete(name);
       requireExactSchema(objects, expected, database);
@@ -411,6 +421,7 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       } else for (const [, sql] of stepStatisticsObjects) database.exec(sql);
       database.exec(schemaObjects.get("execution_history_gaps")!);
       database.exec(enginePopulationSql);
+      database.exec(takenUpInstancesSql);
       for (const [, sql] of instanceSearchObjects) database.exec(sql);
       widen(database, "flow_node_occurrence_publications", "process_instance_id, identity_json, status, head_revision, producer_head_revision");
       // What was a contradiction and what was only gone had one status: each is asked for once more, and a contradiction found again.

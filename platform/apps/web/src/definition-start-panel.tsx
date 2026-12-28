@@ -22,7 +22,8 @@ export type DefinitionStartPanelProps = Readonly<{
   /** The page's starts, which outlive this panel: another version gets another panel. */
   attempts: DefinitionStartAttempts;
   definition: DeployedDefinitionVersion;
-  onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
+  /** `found` tells that the start was answered from an instance that the platform found in the engine. */
+  onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
 export function DefinitionStartPanel({
@@ -56,7 +57,7 @@ export function DefinitionStartPanel({
       setResult(started);
       if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
-        onOpenInstance?.(started.instance);
+        onOpenInstance?.(started.instance, !started.contentCompared);
       }
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Unknown platform failure");
@@ -142,7 +143,7 @@ export function DefinitionStartPanel({
           ) : (
             <p>{showcase?.showcase?.mode === "guided" ? "The showcase host supplies simulated participants and services. " : ""}Open this instance to see its current state, diagram and History.</p>
           )}
-          {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance)}>View instance in Operations</Button>}
+          {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
         </div>
       ) : null}
     </section>

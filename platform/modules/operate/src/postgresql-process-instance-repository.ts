@@ -13,6 +13,7 @@ import {
 import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
+  FoundProcessInstance,
   StoredProcessInstance,
 } from "./contracts.js";
 import type {
@@ -177,6 +178,23 @@ export class PostgresqlProcessInstanceRepository
     return retained.ordinal;
   }
 
+  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean): Promise<void> {
+    const exact = snapshotConfirmedPublication(publication);
+    const processInstanceId = encodePostgresqlByteText(exact.instance.processInstanceId);
+    await this.#runtime.transaction(async (session) => {
+      await this.#recordConfirmed(session, exact);
+      await session.query({
+        text: "INSERT INTO bpmn_platform.operate_taken_up_instances (process_instance_id) VALUES ($1) ON CONFLICT DO NOTHING",
+        values: [processInstanceId],
+      });
+      if (!ended) return;
+      await session.query({
+        text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = $1",
+        values: [processInstanceId],
+      });
+    });
+  }
+
   async getRegistration(
     processInstanceIdValue: string,
   ): Promise<OperateProcessRegistration | null> {
@@ -242,7 +260,7 @@ export class PostgresqlProcessInstanceRepository
 
   async search(
     queryValue: ProcessInstanceRepositoryQuery,
-  ): Promise<ReadonlyArray<StoredProcessInstance>> {
+  ): Promise<ReadonlyArray<FoundProcessInstance>> {
     const query = snapshotRepositoryQuery(queryValue);
     const result = await this.#runtime.query({
       text: `
@@ -252,7 +270,10 @@ export class PostgresqlProcessInstanceRepository
           process_id,
           definition_version,
           source_sha256,
-          public_identity_json
+          public_identity_json,
+          EXISTS (
+            SELECT 1 FROM bpmn_platform.operate_taken_up_instances AS taken WHERE taken.process_instance_id = operate_process_instances.process_instance_id
+          ) AS taken_up
         FROM bpmn_platform.operate_process_instances
         WHERE ($1::bytea IS NULL OR process_instance_id = $1)
           AND ($2::bytea IS NULL OR process_id = $2)
@@ -275,7 +296,7 @@ export class PostgresqlProcessInstanceRepository
         query.limit,
       ],
     });
-    return result.rows.map(decodeIdentityRow);
+    return result.rows.map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === true }));
   }
 }
 

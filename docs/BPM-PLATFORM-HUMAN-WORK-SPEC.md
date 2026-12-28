@@ -64,6 +64,12 @@ A repeat with other start data, or for a version number that holds another file,
 
 Nothing is sent again to an address that was once seen with another start. The engine forgets an ended instance after its retention, and a start sent then would begin a second one. Once it has forgotten the other start, every request with this `startId` is answered with 409, also the one that would have been right, and only a new `startId` starts an instance. If the engine gives no answer about the address, the request is refused with 500 and may be repeated.
 
+[The search](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) may take the instance up before anybody repeats its start. The row is then `confirmed` and holds the digest that the engine retained of the start, but no command. A repeat is prepared and compared by that digest:
+
+- The digest is the same: 200 with `contentCompared: true`, and the row keeps the command from then on.
+- It differs, and the engine still compiles the version to the program that is registered: 409, because the start data are others.
+- It differs or cannot be made, because the engine compiles the version to another program by now or refuses it: 200 with `contentCompared: false`, because nobody can compare them.
+
 A row that failed as `integrityFailure` before migration 0037 keeps no cause. The next request with its `startId` asks the engine about the address and ends in one of the answers above.
 
 An inbox refresh first builds one complete system-visible aggregation equal to the fresh engine-published task sets for every nonclosed confirmed registration. Actor policy is a separate projection over that complete aggregation. The equality oracle runs before policy filtering, so an authorization rule cannot hide a missing producer or task from the engine-to-platform agreement check.

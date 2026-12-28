@@ -15,7 +15,7 @@ test("Definitions separates showcase navigation from model selection @responsive
   await expect(page.getByText("Additional models document technical coverage. Automated examples require a separate automation host; they are not interactive human-work showcases.", { exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Operations", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Process instances", exact: true })).toBeVisible();
-  await expect(page.getByText("Instances started through this app, including scheduled and message-triggered starts.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Instances started through this app, including scheduled and message-triggered starts, and those the platform found in the engine after a restore.", { exact: true })).toBeVisible();
 });
 
 test("Process instance cards explain values and keep technical details optional @responsive", async ({ page }) => {
@@ -30,7 +30,7 @@ test("Process instance cards explain values and keep technical details optional 
     },
   };
   await page.route("**/api/v1/process-instances?**", (route) => route.fulfill({ json: {
-    instances: [instance, { ...instance, processInstanceId: "another-instance" }], nextCursor: null,
+    instances: [instance, { ...instance, processInstanceId: "another-instance" }], takenUp: [], nextCursor: null,
   } }));
   await page.goto("/#/operations");
   await page.getByRole("button", { name: "Search", exact: true }).click();

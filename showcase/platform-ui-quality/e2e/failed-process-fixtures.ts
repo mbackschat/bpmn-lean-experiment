@@ -137,7 +137,7 @@ export async function installFailedProcessFixtures(
     if (request.method() !== "GET") return route.fallback();
     switch (path) {
       case "/api/v1/process-instances":
-        return json(route, { instances: [instance], nextCursor: null });
+        return json(route, { instances: [instance], takenUp: [], nextCursor: null });
       case executionPath:
         return json(route, failedProcessExecutionPage(message, status));
       case `${executionPath}/export`:

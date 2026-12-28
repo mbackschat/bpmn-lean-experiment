@@ -26,9 +26,11 @@ The current producer set is exactly:
 2. one-shot definition Schedule reaching `started`;
 3. Message Start publication reaching `accepted`.
 
+Later the [search of the engine](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) became a fourth producer: after a restored database it records the instances that the engine has and Product 2 lost.
+
 Pending, scheduled, missed, cancelled, rejected, indeterminate, integrity-failed, and host-only executions create no search item. Search absence is not proof that no Temporal Workflow exists. This M2 specification records the boundary implemented at its closure target: the then-current non-idempotent direct-start route could lose its response after host acceptance but before Product 2 recorded success. The later [M3 human-work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md#selected-account) supersedes that producer failure boundary with a reviewed durable direct-start reservation, private intent Memo, describe-only recovery, and one shared confirmed-start publication lifecycle. The M2 evidence claim remains historical to its immutable target.
 
-Instances started through the engine runner, a Temporal client, or another adopter outside the Product 2 public API are absent under the current producer set. Adding an engine publication feed is a separate public-observation change and requires its own reviewed contract; the identity-only search result does not prevent that later producer addition.
+Instances started through the engine runner, a Temporal client, or another adopter outside the Product 2 public API are absent under the first three producers; the search of the engine takes up one that names a version of this platform. Adding an engine publication feed is a separate public-observation change and requires its own reviewed contract; the identity-only search result does not prevent that later producer addition.
 
 ## Public contract
 
@@ -46,11 +48,13 @@ type ProcessInstanceSearchRequest = Readonly<{
 
 type ProcessInstanceSearchPage = Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
+  /** The IDs of those on this page that the platform found in the engine and did not start itself, each once. */
+  takenUp: ReadonlyArray<string>;
   nextCursor: string | null;
 }>;
 ```
 
-`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no origin, lifecycle status, or timestamp.
+`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status and no timestamp, and of the origin only `takenUp`.
 
 All nested fields are compile-time immutable. Strict unknown decoders reject missing, extra, empty, malformed, unsafe-number, wrong-union, and private host fields. The response decoder reuses the existing exact public Process-instance decoder, so source identity, semantic profile, Process ID, version, and both start-capability collections remain complete.
 
@@ -79,7 +83,7 @@ The repository enforces one Process-instance identity globally. Re-recording the
 
 The current [database test boundary](kernel/ENGINEERING-POLICY.md#verification) assigns sequential exact retries and changed-identity refusal to local SQLite, and same-identity races to shared PostgreSQL. Concurrent byte-equivalent PostgreSQL records resolve idempotently to one row and one ordinal. Concurrent conflicting PostgreSQL records against an initially absent identity produce one winner and one classified integrity failure, leaving the winner byte-identical and unchanged. The original M2 SQLite race evidence belongs to its historical closure target; it no longer selects a concurrent local deployment or test contract.
 
-The index is not an engine source of truth and is not a transition-record projection. It is an append-only Product 2 registry of confirmed starts. Deleting or corrupting its database loses or blocks search but does not alter an engine Process. Rebuild from engine Event History or Temporal Visibility is prohibited. Backfill of starts that predate this feature is excluded.
+The index is not an engine source of truth and is not a transition-record projection. It is an append-only Product 2 registry of confirmed starts. Deleting or corrupting its database loses or blocks search but does not alter an engine Process. It is not rebuilt from Temporal's Event History. Instances that it lacks are taken up through the engine's own answers about each start, never by what Temporal's list alone says.
 
 ## Producer integration and failure boundary
 

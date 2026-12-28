@@ -1,4 +1,4 @@
-/** Migration 0037 over a database that holds a direct start and a Message start in every state from before it. */
+/** Migrations 0037 and 0038 over a database that holds a direct start and a Message start in every state from before them. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -50,17 +50,18 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken", async () => {
+  test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken or be taken up without its command", async () => {
     const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const messages = new PostgresqlMessageStartPublicationRepository(runtime);
     await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
     const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(messageMetadata());
 
+    const intent = { protocol: "direct-v1", intentSha256: "4".repeat(64) };
     await direct.confirm(confirmedPublication("by schedule"));
     for (const path of [[], ["starting"], ["starting", "indeterminate"], ["starting", "confirmed"], ["starting", "integrityFailure"]] as const) {
       const id = `direct ${path.at(-1) ?? "reserved"}`;
       await direct.reserveDirect({
-        ...confirmedPublication(id), intent: { protocol: "direct-v1", intentSha256: "4".repeat(64) }, startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
+        ...confirmedPublication(id), intent, startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
       });
       for (const state of path) assert.ok(await direct.compareAndSetState((await direct.get(id))!, state) !== null, `${id}: ${state}`);
     }
@@ -83,10 +84,13 @@ if (baseUrl === undefined) {
     const [directOpen, messageOpen] = [(await direct.get("direct indeterminate"))!, (await messages.get("message indeterminate"))!];
     await assert.rejects(direct.compareAndSetState(directOpen, "addressTaken"));
     await assert.rejects(messages.compareAndSet(messageOpen, "addressTaken"));
+    await assert.rejects(direct.confirm(confirmedPublication("found"), intent));
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await stored(), earlier);
     assert.equal((await direct.compareAndSetState(directOpen, "addressTaken"))?.state, "addressTaken");
     assert.equal((await messages.compareAndSet(messageOpen, "addressTaken"))?.state, "addressTaken");
+    const { record } = await direct.confirm(confirmedPublication("found"), intent);
+    assert.deepEqual([record.intent, record.startCommandBytes, record.state], [intent, null, "confirmed"]);
   });
 }

@@ -10,6 +10,7 @@ import {
 import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
+  FoundProcessInstance,
   StoredProcessInstance,
 } from "./contracts.js";
 import type {
@@ -92,6 +93,15 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     });
   }
 
+  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean): Promise<void> {
+    const { processInstanceId } = snapshotConfirmedPublication(publication).instance;
+    await this.recordConfirmed(publication);
+    this.#transaction(() => {
+      this.#database.prepare("INSERT INTO taken_up_instances (process_instance_id) VALUES (?) ON CONFLICT DO NOTHING").run(processInstanceId);
+      if (ended) this.#database.prepare("UPDATE process_instances SET observation = 'closed' WHERE process_instance_id = ?").run(processInstanceId);
+    });
+  }
+
   async getRegistration(
     processInstanceId: string,
   ): Promise<OperateProcessRegistration | null> {
@@ -145,7 +155,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   /** Decodes and cross-checks every selected public snapshot before returning it. */
   async search(
     query: ProcessInstanceRepositoryQuery,
-  ): Promise<ReadonlyArray<StoredProcessInstance>> {
+  ): Promise<ReadonlyArray<FoundProcessInstance>> {
     requireRepositoryQuery(query);
     const parameters: SQLInputValue[] = [];
     let where = addFilter("", parameters, "process_instance_id", query.processInstanceId);
@@ -164,12 +174,13 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
         process_id,
         definition_version,
         source_sha256,
-        public_identity_json
+        public_identity_json,
+        EXISTS (SELECT 1 FROM taken_up_instances AS taken WHERE taken.process_instance_id = process_instances.process_instance_id) AS taken_up
       FROM process_instances
       ${where}
       ORDER BY ordinal DESC
       LIMIT ?
-    `).all(...parameters).map(decodeIdentityRow);
+    `).all(...parameters).map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === 1 }));
   }
 
   close(): void {

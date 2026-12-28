@@ -4,7 +4,8 @@
  */
 import { ChainState, populationStarted, sendingBefore, type ListedChain } from "@bpmn-lean/temporal-host/host";
 
-import type { EngineDefinitionIdentity } from "./common.js";
+import type { EngineDefinitionIdentity, EngineIntent } from "./common.js";
+import { engineDirectStartProtocol } from "./definition-start.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import { retainedInstanceId, retainedMemo } from "./start-dispatch.js";
 
@@ -63,25 +64,41 @@ export enum EngineInstanceStart {
   Missing = "missing",
 }
 
+/** `Committed` tells what a caller without a record of the instance needs to make one. */
+export type EngineInstanceStartAnswer =
+  | Readonly<{
+      status: EngineInstanceStart.Committed;
+      /** The intent of a direct start, by which its repeat is compared; `null` for every other start, whose callers compare none. */
+      directIntent: EngineIntent | null;
+      /** Whether its chain has ended, however it did. */
+      ended: boolean;
+    }>
+  | Readonly<{ status: Exclude<EngineInstanceStart, EngineInstanceStart.Committed> }>;
+
 /**
  * What the engine says of the start of `processInstanceId`, whoever made it. Only a chain can tell that its start committed, which
  * takes a Worker; one known to be `committed` is only looked for. A question without an answer is reported and leaves the start undecided.
  */
-export async function engineInstanceStart(host: EngineHost, processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<EngineInstanceStart> {
+export async function engineInstanceStart(host: EngineHost, processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<EngineInstanceStartAnswer> {
   const workflowId = engineProcessWorkflowId(host.population.population, processInstanceId);
   try {
     return await sendingBefore(sendBeforeEpochMs, async () => {
       const described = await host.processes.describe(workflowId);
-      if (described === null || retainedInstanceId(described.memo) !== processInstanceId) return EngineInstanceStart.Missing;
-      if (committed) return EngineInstanceStart.Committed;
-      if (described.failing !== null) return EngineInstanceStart.Undecided;
+      if (described === null || retainedInstanceId(described.memo) !== processInstanceId) return { status: EngineInstanceStart.Missing };
+      const intent = retainedMemo(described.memo)?.intent;
+      const answer = {
+        status: EngineInstanceStart.Committed, directIntent: intent?.protocol === engineDirectStartProtocol ? intent : null,
+        ended: described.chain !== ChainState.Running,
+      } as const;
+      if (committed) return answer;
+      if (described.failing !== null) return { status: EngineInstanceStart.Undecided };
       const { view, firstRunId } = await host.processes.hostView(workflowId);
-      if (firstRunId !== described.firstRunId) return EngineInstanceStart.Undecided;
-      if (view !== null) return EngineInstanceStart.Committed;
-      return described.chain === ChainState.Running ? EngineInstanceStart.Undecided : EngineInstanceStart.NotCommitted;
+      if (firstRunId !== described.firstRunId) return { status: EngineInstanceStart.Undecided };
+      if (view !== null) return answer;
+      return { status: answer.ended ? EngineInstanceStart.NotCommitted : EngineInstanceStart.Undecided };
     });
   } catch (error) {
     reportUnanswered(host, error);
-    return EngineInstanceStart.Undecided;
+    return { status: EngineInstanceStart.Undecided };
   }
 }

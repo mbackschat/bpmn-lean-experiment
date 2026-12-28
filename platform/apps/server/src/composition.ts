@@ -65,6 +65,7 @@ import {
   EnginePopulationService,
   InstanceSearchHttpRoutes,
   InstanceSearchService,
+  takingUp,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
@@ -280,13 +281,6 @@ async function createLocalPlatformServer(
     });
     const instanceSearchRepository = new SqliteInstanceSearchRepository(processInstanceDatabaseFile, now);
     resources.push(instanceSearchRepository);
-    const instanceSearch = new InstanceSearchService({
-      repository: instanceSearchRepository,
-      engine: engineRuntime.processOperations,
-      population: enginePopulation,
-      recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
-      version: async (processId, version) => await repository.get({ processId, version }),
-    });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
     );
@@ -387,6 +381,14 @@ async function createLocalPlatformServer(
       repository: confirmedRepository,
       operate: processInstances,
       work,
+    });
+    const instanceSearch = new InstanceSearchService({
+      repository: instanceSearchRepository,
+      engine: engineRuntime.processOperations,
+      population: enginePopulation,
+      recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
+      version: async (processId, version) => await repository.get({ processId, version }),
+      takeUp: takingUp({ operate: processInstanceRepository, work, starts: confirmedInstances, locators: engineRuntime.processWork }),
     });
     const service = new DefinitionDeploymentService(
       announcingRegistrations(engineRuntime.gateway, async () => {

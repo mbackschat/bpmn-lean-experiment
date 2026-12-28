@@ -5,7 +5,7 @@ import {
   installExecutionPublicationFixtures,
 } from "./execution-publication-fixtures.ts";
 
-test("diagram leads to explicit start and its exact instance without a search @responsive", async ({ page }) => {
+for (const found of [false, true]) test(`${found ? "a start answered from an instance that the platform found" : "diagram"} leads to explicit start and its exact instance without a search @responsive`, async ({ page }) => {
   await installExecutionPublicationFixtures(page);
   const definition = {
     processId: executionPublicationLabels.processId,
@@ -35,7 +35,7 @@ test("diagram leads to explicit start and its exact instance without a search @r
   await page.route(`**${startsPath}*`, (route) => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({ initialVariables: [] });
-    return route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance } });
+    return route.fulfill({ status: found ? 200 : 201, json: { status: "started", contentCompared: !found, instance } });
   });
   const executionRequests: string[] = [];
   const searchRequests: string[] = [];
@@ -76,6 +76,7 @@ test("diagram leads to explicit start and its exact instance without a search @r
     `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`,
   ]);
   expect(searchRequests).toEqual([]);
+  await expect(detail.getByText("The platform found this instance in the engine", { exact: false })).toHaveCount(found ? 1 : 0);
 
   await detail.getByRole("button", { name: "Back to Process instances", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Process instances", exact: true })).toBeFocused();

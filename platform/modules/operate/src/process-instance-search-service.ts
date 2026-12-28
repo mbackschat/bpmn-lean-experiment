@@ -51,6 +51,7 @@ export class ProcessInstanceSearchService {
       instances: pageRows.map(({ instance }) =>
         snapshotProcessInstanceIdentity(instance)
       ),
+      takenUp: pageRows.filter(({ takenUp }) => takenUp).map(({ instance }) => instance.processInstanceId),
       nextCursor: hasMore && last !== undefined
         ? encodeCursor(last.ordinal)
         : null,

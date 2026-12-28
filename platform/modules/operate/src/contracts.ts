@@ -15,6 +15,9 @@ export type StoredProcessInstance = Readonly<{
   instance: PublicProcessInstanceIdentity;
 }>;
 
+/** One found row; `takenUp` says that the platform found the instance in the engine and has no record of its start. */
+export type FoundProcessInstance = StoredProcessInstance & Readonly<{ takenUp: boolean }>;
+
 /** Exact filters plus one private insertion boundary for repository access. */
 export type ProcessInstanceRepositoryQuery = Readonly<{
   processInstanceId?: string;
@@ -29,10 +32,12 @@ export type ProcessInstanceRepositoryQuery = Readonly<{
 export interface ProcessInstanceRepository {
   /** Returns the original positive ordinal when the exact publication already exists. */
   recordConfirmed(publication: ConfirmedProcessOperationsPublication): Promise<number>;
+  /** Records an instance that was found in the engine, for good as one of those, and as closed where its chain has `ended`. */
+  takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean): Promise<void>;
   /** Returns at most `limit` decoded rows newest-first below the optional ordinal. */
   search(
     query: ProcessInstanceRepositoryQuery,
-  ): Promise<ReadonlyArray<StoredProcessInstance>>;
+  ): Promise<ReadonlyArray<FoundProcessInstance>>;
   getRegistration(processInstanceId: string): Promise<OperateProcessRegistration | null>;
   /** At most `limit` registrations that are not closed, oldest first, from the one behind `after` on. */
   listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
