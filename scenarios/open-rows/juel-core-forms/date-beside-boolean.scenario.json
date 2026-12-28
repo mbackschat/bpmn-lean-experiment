@@ -1,0 +1,30 @@
+{
+  "kind": "scenario",
+  "id": "juel-core-forms-date-beside-boolean",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "juel-core-forms-date-beside-boolean-process",
+    "relativePath": "scenarios/open-rows/juel-core-forms/date-beside-boolean.bpmn",
+    "sha256": "48fb4823e9b8ccbb3534b457fca3e2b1a9995dfc88fcb763c7b22e76df565165",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/BooleanOperations.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/DateTimeFunctions.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/TypeConverterImpl.java"
+    ]
+  }
+}

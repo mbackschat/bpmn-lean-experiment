@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DateColumns" name="DateColumns" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="dateTests" name="dateTests">
+    <decisionTable id="DecisionTable_dateTests" hitPolicy="COLLECT">
+      <input id="Input_dateTests" label="moment">
+        <inputExpression id="InputExpression_dateTests" typeRef="date"><text>moment</text></inputExpression>
+      </input>
+      <output id="Output_dateTests" name="result" typeRef="string" />
+      <rule id="Rule_dateTests_1">
+        <inputEntry id="InputEntry_dateTests_1"><text>&lt; date and time("1970-01-02T00:00:00")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateTests_1"><text>"before"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateTests_2">
+        <inputEntry id="InputEntry_dateTests_2"><text>date and time("1970-01-02T00:00:00")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateTests_2"><text>"equal"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateTests_3">
+        <inputEntry id="InputEntry_dateTests_3"><text>&gt; date and time("1970-01-02T00:00:00")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateTests_3"><text>"after"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <decision id="dateOutputs" name="dateOutputs">
+    <decisionTable id="DecisionTable_dateOutputs" hitPolicy="UNIQUE">
+      <input id="Input_dateOutputs" label="region">
+        <inputExpression id="InputExpression_dateOutputs" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_dateOutputs" name="result" typeRef="date" />
+      <rule id="Rule_dateOutputs_1">
+        <inputEntry id="InputEntry_dateOutputs_1"><text>"north"</text></inputEntry>
+        <outputEntry id="OutputEntry_dateOutputs_1"><text>date and time("1970-01-03T00:00:00")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateOutputs_2">
+        <inputEntry id="InputEntry_dateOutputs_2"><text>"south"</text></inputEntry>
+        <outputEntry id="OutputEntry_dateOutputs_2"><text>"1970-01-04T00:00:00"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

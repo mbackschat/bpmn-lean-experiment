@@ -46,6 +46,14 @@ Two models place a Script Task in a scope, one each, so that a refusal of one co
 | [nested-scope-write](nested-scope-write.scenario.json) | A result written to a Sub-Process local that has no namesake at the root. |
 | [multi-instance-body](multi-instance-body.scenario.json) | A body whose result variable each iteration rewrites. |
 
+Three models hand a Script Task a `java.util.Date`, 1,500 ms after the clock's start, which `dateTime()` computes into the Sub-Process around it.
+
+| Schedule | Case it separates |
+|---|---|
+| [date-read](date-read.scenario.json) | [script-date.bpmn](script-date.bpmn): what a script sees of the Date. Predicted CIB answer: an `object` that is no JavaScript `Date`, with the text `Thu Jan 01 00:00:01 UTC 1970` and 1500 from `getTime()`; no source settles the comparison with a number, predicted `true`. |
+| [date-unchanged](date-unchanged.scenario.json) | [script-date-unchanged.bpmn](script-date-unchanged.bpmn): the Date returned unchanged. Predicted CIB answer: the same Date is stored. |
+| [date-made](date-made.scenario.json) | [script-date-made.bpmn](script-date-made.bpmn): a JavaScript `Date` as the result. Predicted CIB answer: the start is rolled back, since the value reaches CIB as a script object that no serializer takes; no source settles it. |
+
 Notes for the target runners:
 
 - The CIB runner evaluates JavaScript through GraalJS `21.3.12` and JUEL natively, and reports each completed Script Task as an execution of the command that reached it; no schedule supplies a Script's result, which the differential records once with the host evaluator and folds into that command.

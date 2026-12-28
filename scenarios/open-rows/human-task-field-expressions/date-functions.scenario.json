@@ -1,0 +1,37 @@
+{
+  "kind": "scenario",
+  "id": "human-task-field-expressions-date-functions",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "human-task-field-expressions-date-functions-process",
+    "relativePath": "scenarios/open-rows/human-task-field-expressions/date-functions.bpmn",
+    "sha256": "7fe78d51d118e738d80dcc5af4448e1b7dfb1d462bb5ce0a0f213db3d2ec36a9",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "days",
+          "value": {
+            "kind": "integer",
+            "value": 2
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/DateTimeFunctions.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java"
+    ]
+  }
+}

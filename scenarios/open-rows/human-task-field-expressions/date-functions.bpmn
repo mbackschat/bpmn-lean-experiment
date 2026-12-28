@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateFunctions" targetNamespace="urn:bpmn-lean:scenarios:human-task-field-expressions:date-functions">
+  <process id="Process_DateFunctions" name="Dates counted from the engine's clock" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <parallelGateway id="Gateway_Split" gatewayDirection="Diverging" />
+    <sequenceFlow id="Flow_StartEvent_Start_Gateway_Split" sourceRef="StartEvent_Start" targetRef="Gateway_Split" />
+    <userTask id="InAWeek" name="Due in a week" camunda:dueDate="${dateTime().plusWeeks(1).toDate()}" camunda:followUpDate="${now()}" />
+    <endEvent id="End_InAWeek" />
+    <sequenceFlow id="Flow_Gateway_Split_InAWeek" sourceRef="Gateway_Split" targetRef="InAWeek" />
+    <sequenceFlow id="Flow_InAWeek_End_InAWeek" sourceRef="InAWeek" targetRef="End_InAWeek" />
+    <userTask id="MonthEnd" name="Due past the end of a month" camunda:dueDate="${dateTime().plusDays(30).plusMonths(1).toDate()}" camunda:followUpDate="${dateTime().plusMonths(1).plusDays(30).toDate()}" />
+    <endEvent id="End_MonthEnd" />
+    <sequenceFlow id="Flow_Gateway_Split_MonthEnd" sourceRef="Gateway_Split" targetRef="MonthEnd" />
+    <sequenceFlow id="Flow_MonthEnd_End_MonthEnd" sourceRef="MonthEnd" targetRef="End_MonthEnd" />
+    <userTask id="Fraction" name="Due at a fraction of a second" camunda:dueDate="${dateTime().plusMillis(1500).toDate()}" camunda:followUpDate="${dateTime().minusMillis(1).toDate()}" />
+    <endEvent id="End_Fraction" />
+    <sequenceFlow id="Flow_Gateway_Split_Fraction" sourceRef="Gateway_Split" targetRef="Fraction" />
+    <sequenceFlow id="Flow_Fraction_End_Fraction" sourceRef="Fraction" targetRef="End_Fraction" />
+    <userTask id="Counted" name="Due after a number of days in a variable" camunda:dueDate="${dateTime().plusDays(days).toDate()}" camunda:followUpDate="${dateTime().plusDays(days).plusHours(12).toDate()}" />
+    <endEvent id="End_Counted" />
+    <sequenceFlow id="Flow_Gateway_Split_Counted" sourceRef="Gateway_Split" targetRef="Counted" />
+    <sequenceFlow id="Flow_Counted_End_Counted" sourceRef="Counted" targetRef="End_Counted" />
+  </process>
+</definitions>
