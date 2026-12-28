@@ -1,7 +1,7 @@
 /**
  * Admission registry, transcribed from `Kernel/AdmissionRegistry.lean`: the first refusal of any element, in program
- * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
- * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
+ * order. Within the kernel only `run.ts` imports it; the package publishes it as an entry of its own,
+ * `./admission`, which no Workflow may reach (guard 4's admission clause, `scripts/kernel-guards-admission.ts`).
  */
 import {
   DeploymentErrors,
@@ -90,8 +90,9 @@ import { catchWrites, writes } from "./il/footprint.js";
 
 // The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
 // imports `Admission.Work` publicly.
-export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 export { isJavascriptFormat } from "./admission/work.js";
+// What the closure's checks compare its walk with (`packages/differential/test`).
+export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 // The accounts admission compares branches by, which the runner answers for (`run.ts#readsAnswer`).
 export { footprint, heldReads, type NameSet } from "./il/footprint.js";
 
