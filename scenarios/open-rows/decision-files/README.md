@@ -1,6 +1,6 @@
 # Decision files
 
-Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for what a file deployed again changes ([PC-AUTO-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md#parser-and-source-binding)). The profile is `cibseven-2.2.0` with no source overlay. The [hit-policy schedules](../business-rule-hit-policies/README.md) own what a table's rules mean. CIB answered every schedule as the tables below say (Verify run 52355247828).
+Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for what a file deployed again changes ([PC-AUTO-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md#parser-and-source-binding)). The profile is `cibseven-2.2.0` with no source overlay. The [hit-policy schedules](../business-rule-hit-policies/README.md) own what a table's rules mean. CIB answered every schedule that has an evidence file beside it as the tables below say (Verify run 52355247828).
 
 [bonus.bpmn](bonus.bpmn) starts with the variable `customerClass`, evaluates `customerBonus` and waits at the User Task *Confirm the bonus*, where the variable `bonus` shows which rule answered. Unless the table says otherwise, a table gives 5 for `"gold"` and 1 for every other class, and the schedule starts with `gold`. Every file validates against `DMN13.xsd`, so a refusal is not one of the schema.
 
@@ -20,6 +20,21 @@ Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for wh
 | [without-definitions-id](without-definitions-id.scenario.json), [without-input-id](without-input-id.scenario.json), [without-output-id](without-output-id.scenario.json), [without-rule-id](without-rule-id.scenario.json) | [without-definitions-id.dmn](without-definitions-id.dmn), [without-input-id.dmn](without-input-id.dmn), [without-output-id.dmn](without-output-id.dmn), [without-rule-id.dmn](without-rule-id.dmn) | One `id` missing, which the schema allows. Predicted CIB answer: the deployment is refused. |
 | [one-id-two-decisions-each](one-id-two-decisions-each.scenario.json) | [two-decisions.dmn](two-decisions.dmn), [two-other-decisions.dmn](two-other-decisions.dmn) | Two files with one definitions `id` and two decisions each. Predicted CIB answer: the deployment is refused. |
 | [one-id-one-decision-each](one-id-one-decision-each.scenario.json) | [reduced-to-the-table.dmn](reduced-to-the-table.dmn), [one-other-decision.dmn](one-other-decision.dmn) | The same with one decision each. Predicted CIB answer: deployed. |
+
+## A single output without a name
+
+[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`, and the kernel refuses each file (`decision.outputName`).
+
+| Schedule | Process | Case it separates |
+|---|---|---|
+| [nameless-output-single-entry](nameless-output-single-entry.scenario.json) | [bonus.bpmn](bonus.bpmn) | `singleEntry`. Predicted CIB answer: `bonus` is 5. |
+| [nameless-output-collect-entries](nameless-output-collect-entries.scenario.json) | [bonus-collect-entries.bpmn](bonus-collect-entries.bpmn) | `collectEntries`. Predicted CIB answer: `bonus` is the list of the one value 5. |
+| [nameless-output-collect-policy](nameless-output-collect-policy.scenario.json) | [bonus-collect-entries.bpmn](bonus-collect-entries.bpmn) | `collectEntries` over [nameless-output-collect-policy.dmn](nameless-output-collect-policy.dmn), the same table with the hit policy COLLECT, where both rules match. Predicted CIB answer: `bonus` is the list 5, 1. |
+| [nameless-output-no-variable](nameless-output-no-variable.scenario.json) | [bonus-no-variable.bpmn](bonus-no-variable.bpmn) | Neither a result variable nor a mapping. Predicted CIB answer: the process waits at *Confirm the bonus*, and there is no variable `bonus`. |
+| [nameless-output-single-result](nameless-output-single-result.scenario.json) | [bonus-single-result.bpmn](bonus-single-result.bpmn) | `singleResult`. Predicted CIB answer: `bonusText` is `Bonus: {null=5}`. |
+| [nameless-output-result-list](nameless-output-result-list.scenario.json) | [bonus-result-list.bpmn](bonus-result-list.bpmn) | No `mapDecisionResult`, which means `resultList`. Predicted CIB answer: `bonusText` is `Bonus: [{null=5}]`. |
+
+No observed value can hold a map whose key is `null`. So in the last two processes the result stays in a variable of the task, which its input parameter `bonus` creates, and an output parameter writes it into the text `bonusText`.
 
 ## Population schedules
 
