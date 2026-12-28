@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleColumns" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:double-columns">
+  <process id="Process_DoubleColumns" name="Decide over Double columns" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="tests">unset</camunda:inputParameter>
+          <camunda:inputParameter name="output">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Test" sourceRef="StartEvent_Hold" targetRef="Rule_Test" />
+      <businessRuleTask id="Rule_Test" name="Collect the tests the amount meets" camunda:decisionRef="doubleTests"
+                        camunda:mapDecisionResult="collectEntries" camunda:resultVariable="tests" />
+      <sequenceFlow id="Flow_Test_Output" sourceRef="Rule_Test" targetRef="Rule_Output" />
+      <businessRuleTask id="Rule_Output" name="Look up the output of the region" camunda:decisionRef="doubleOutputs"
+                        camunda:mapDecisionResult="singleEntry" camunda:resultVariable="output" />
+      <sequenceFlow id="Flow_Output_Inspect" sourceRef="Rule_Output" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="tenth">${tests.contains('tenth')}</camunda:inputParameter>
+            <camunda:inputParameter name="threeTenths">${tests.contains('threeTenths')}</camunda:inputParameter>
+            <camunda:inputParameter name="aboveThreeTenths">${tests.contains('aboveThreeTenths')}</camunda:inputParameter>
+            <camunda:inputParameter name="twoAndHalf">${tests.contains('twoAndHalf')}</camunda:inputParameter>
+            <camunda:inputParameter name="three">${tests.contains('three')}</camunda:inputParameter>
+            <camunda:inputParameter name="threePointZero">${tests.contains('threePointZero')}</camunda:inputParameter>
+            <camunda:inputParameter name="thousand">${tests.contains('thousand')}</camunda:inputParameter>
+            <camunda:inputParameter name="none">${tests.contains('none')}</camunda:inputParameter>
+            <camunda:inputParameter name="outputText">output=${output}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

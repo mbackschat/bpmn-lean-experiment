@@ -82,19 +82,21 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
 
 - The decision's logic is one decision table, with no information requirements.
 - The hit policy is UNIQUE (also when absent), FIRST, ANY, RULE ORDER, or COLLECT without an aggregator.
-- Each input expression is a bare name. Each input has a `typeRef` of exactly `string`, `integer` or `boolean` (lower case).
-- Each output has a name, unique within the table, and a `typeRef` that is absent or one of those three.
+- Each input expression is a bare name. Each input has a `typeRef` of exactly `string`, `integer`, `long`, `double` or `boolean` (lower case).
+- Each output has a name, unique within the table, and a `typeRef` that is absent or one of those five.
 - Each input entry follows the grammar below, and each test's kind agrees with its input's `typeRef`:
-  - `integer`: number tests;
+  - `integer`, `long` and `double`: number tests;
   - `string`: string literals;
   - `boolean`: `true` and `false`;
   - `null` is allowed under every `typeRef`.
 - Each output entry is a non-blank literal:
   - a string, `true`, `false` or `null`;
-  - an integer number literal within Java `int`, and only when the output's `typeRef` is `integer` or `string`;
+  - a number literal: under `integer` or `string` a whole one within Java `int`; under `long` a whole one within ±(2^53 − 1), the range a value may hold ([CIB-LIM-0014](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0014-the-portable-value-domain-rejects-at-ingress-a-value-cib-stores)); under `double` any in the portable domain (item 4);
+  - a text that reads as a number no value may hold is refused too: under `long` one beyond ±(2^53 − 1), under `double` a negative zero;
+  - a text with a character beyond ASCII is refused under `integer`, `long` and `boolean`, since Java reads Unicode digits there and folds letters such as `ſ`, which the kernel does not decide. Under `double` it names no number in Java either. Any other text its `typeRef` does not read fails when its rule matches, as in CIB;
   - under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
 
-Untyped inputs, untyped number outputs, decimal outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
+Untyped inputs, untyped number outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
 
 ### 4. FEEL subset (lexical and syntactic)
 
@@ -131,7 +133,7 @@ Evaluation happens in one step, with no open item:
 5. The hit policy selects the result list:
    - UNIQUE: the one matching rule, or none.
    - FIRST: the first matching rule.
-   - ANY: the first matching rule, when every matching rule's entries are equal by output name, kind and value. A typed equality is used: an Integer equals an Integer of the same value, and two nulls are equal.
+   - ANY: the first matching rule, when every matching rule's entries are equal by output name, kind and value. A typed equality is used: an Integer equals an Integer of the same value, a Double one of the same bits, and two nulls are equal.
    - RULE ORDER and COLLECT: every matching rule, in rule order.
 
 Tests are three-valued (true, false or null), and a rule matches only when every entry is true:
@@ -169,19 +171,23 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 | `typeRef` | Converts | Fails | `unsupported` (dynamic) |
 |---|---|---|---|
 | `integer` | to a Java `Integer`, whatever the source's class: an `int` within Java `int`. A `decimal` or a Double whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range finite number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
+| `long` | to a Java `Long`, whatever the source's class: a whole `int`, `decimal` or Double. A string that is ASCII and matches `[+-]?[0-9]+` within `Long`. | any other string; a boolean; a non-integral number | `decision-conversion-text`: a string with a non-ASCII character. `decision-conversion-range`: a whole number beyond ±(2^53 − 1), which no value holds; a `decimal` with a fraction and more than 15 significant digits, whose fraction CIB looks for through `double`. |
+| `double` | to a Java `Double`: an `int`, a `decimal` or a Double by its nearest `double`. A string `Double.parseDouble` reads: blanks at its ends, a sign, a decimal or hexadecimal number with an exponent and a type suffix, `NaN`, `Infinity`. | any other string; a boolean | `decision-conversion-range`: a string that is a negative zero, which no value holds. `decision-conversion-digits`: a string of more than 4,096 digits, which only raised `Bounds.textBytes` let in (CIB-LIM-0209). |
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
-An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a Double, save a finite one under `integer`: the retained [double-input](../../../scenarios/open-rows/business-rule-hit-policies/README.md) answer shows that CIB takes a whole one there ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
+An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
 
 - `integer`: a whole value within `int` is that `Integer`; a fraction and a number beyond `int` fail.
 - `string`: never fails. A whole value within `long` is the text of that `Long`, so 3.0 is `3`; any other is `String.valueOf` of the Double.
 - `boolean`: fails.
-- `long`: a whole value within `long` is that `Long`; any other fails. Admission refuses the type (`decision.typeRef`).
-- `double`: the Double itself. Admission refuses the type (`decision.typeRef`).
+- `long`: a whole value within `long` is that `Long`, and so is exactly 2^63, which becomes the greatest `Long`, because the check compares two rounded numbers (`LongDataTypeTransformer.java:55-58`, `long-column-large-double`); any other fails.
+- `double`: the Double itself.
 - `date`: fails. Admission refuses the type (`decision.typeRef`).
 - No type: a whole value within `long` is that `Long`, any other stays a Double. The kernel refuses an input without a type (`decision-input-type`).
-- A NaN or an infinity is null under every type, since feel-scala hands it on as null, so it converts to nothing and fails nothing. No retained answer shows it, so the kernel answers `decision-input-kind` under `integer` too.
+- A NaN or an infinity is null under every type. CIB evaluates the input expression first, where feel-scala gives null for it (`DefaultValueMapper.scala:69`), and converts afterwards (`DecisionTableEvaluationHandler.java:125-126`), which leaves a null alone (`DmnTypeDefinitionImpl.java:42`). The kernel does the same. This rests on the source: the answers of `double-column-nan` and `double-column-nan-text` are equal, although the second's NaN arises in the conversion, so they show only that FEEL reads a NaN as null, not at which moment, nor anything of an infinity or another type. The [question for the next CIB run](../../../scenarios/open-rows/business-rule-hit-policies/README.md#question-for-the-next-cib-run) separates the two moments.
+
+A test reads a Double as FEEL does, whose numbers are decimals: by the decimal `Double.toString` writes for it (Scala's `BigDecimal(double)`), so the Double 0.1 equals the test `0.1`, although its exact value lies above it (`double-column-tenth`). A Double that a text spelled `NaN` or `Infinity` stays that Double, but a test reads it as null (`double-column-nan-text`).
 
 ### 8. Failure
 
@@ -225,8 +231,8 @@ Every field outside the subset stays in the shape and is refused, so a later lev
 ```lean
 inductive TypeRef where
   | string | integer | boolean
-  | double                                       -- carried for A3, refused `decision.typeRef`
-  | long | date                                  -- carried for a later level, refused `decision.typeRef`
+  | double | long
+  | date                                         -- carried for a later level, refused `decision.typeRef`
   | foreign (name : String)                      -- refused `decision.typeRef`, also any other spelling
 inductive Comparison where
   | lt | le | gt | ge
@@ -329,16 +335,17 @@ structure DecisionResource where
 | `decision.literalExpression` | a literal-expression decision, carried with its `variable`, language and text until a level admits it |
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
-| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `boolean`; the IL carries `double`, `long` and `date` for a later level |
+| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `long`, `double`, `boolean`; the IL carries `date` for a later level |
 | `decision.outputName` | a nameless or duplicate output name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
 | `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
-| `decision.number` | a number literal outside the portable domain; a decimal output; a number output without a `typeRef`, or under `boolean` |
-| `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)) |
+| `decision.number` | a number literal outside the portable domain; a number output beyond what its `typeRef` admits (item 3), without a `typeRef`, or under `boolean`; a text output that reads as a number no value may hold, or that has a character beyond ASCII under `integer` or `long` |
+| `decision.outputText` | a text output with a character beyond ASCII under `boolean` |
+| `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); one that is a number of more than 4,096 digits under `double` (CIB-LIM-0209) |
 | `decision.blankOutput` | a blank output entry |
 | `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
 | dynamic `decision-failed` | item 8 |
-| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
+| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-digits`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
 
 `activity.inputMappings`, `activity.outputMappings` and `activity.multiInstanceBody` keep refusing those envelope fields.
 
@@ -401,6 +408,17 @@ The `form-*` witnesses on [forms.dmn](../../../scenarios/open-rows/business-rule
 | `form-inverted-interval` | an interval whose low end exceeds its high end matches nothing |
 | `form-escaped-quote`, `form-escaped-backslash` | the `\"` and `\\` String escapes |
 | `form-boolean-output-true`, `form-boolean-and-null-output` | `true`, `false` and `null` output literals |
+
+The `long-column-*` and `double-column-*` witnesses show what an input and an output column of type `long` or `double` mean. The kernel refuses the models of the third row and of `long-column-fraction-output` and `double-column-negative-zero-output` (`decision.number`), and `long-column-decimal-near-whole` is `unsupported`:
+
+| Witness | Separates |
+|---|---|
+| `long-column-integer`, `long-column-text`, `long-column-double`, `long-column-decimal` | the inputs that become a `Long`, and the class of the output |
+| `long-column-double-fraction`, `long-column-decimal-near-whole`, `long-column-fraction-output` | a fraction, a fraction that rounding to a Double removes, and an output with one |
+| `long-column-large-text`, `long-column-large-integer`, `long-column-large-double`, `long-column-text-beyond-long` | the numbers beyond 2^53 and the end of `Long` |
+| `double-column-tenth`, `double-column-sum`, `double-column-integer`, `double-column-decimal` | equality of a Double with a number literal |
+| `double-column-spaced-text`, `double-column-exponent-text`, `double-column-nan-text`, `double-column-nan` | the texts `Double.parseDouble` takes, and a NaN |
+| `double-column-negative-zero-output`, `double-column-any-outputs` | the output −0.0, and ANY over equal Doubles |
 
 Every admitted form appears in at least one witness. A form the plan does not witness is refused by a code above.
 

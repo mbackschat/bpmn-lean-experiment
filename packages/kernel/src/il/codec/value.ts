@@ -324,6 +324,15 @@ export const bindingOrder = "codec.bindingOrder";
  */
 export const valueOutsideDomain = "codec.valueOutsideDomain";
 
+/**
+ * An Integer value's number: one beyond the range a value may hold is refused as such, apart from the malformed, with or
+ * without a fraction, since `JSON.parse` has rounded the fraction away. For the same reason the text names no number.
+ */
+const integerNumber = (json: unknown): Decoded<number> =>
+  typeof json === "number" && Math.abs(json) > Number.MAX_SAFE_INTEGER
+    ? refuseDecoding(`${valueOutsideDomain}: the integer cannot be represented; sending it again fails again`)
+    : int.decode(json);
+
 export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {
   const entries = list<Binding>({ decode: entryFromJson, encode: entryToJson, shape: leaf({ name: "x", value: { kind: "null" } }) }).decode(json);
   if (!entries.ok) return entries;
@@ -423,7 +432,7 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
   [
     "integer",
     (json) => {
-      const value = int.decode(objValD(json, "value"));
+      const value = integerNumber(objValD(json, "value"));
       if (!value.ok) return value;
       const carrier = intClassOf(json);
       if (!carrier.ok) return carrier;

@@ -50,6 +50,11 @@ const doubleBits: ReadonlyArray<readonly [string, string, string]> = [
   ["a signalling NaN", "9218868437227405313", "codec.valueOutsideDomain"], ["a negative NaN", "18444492273895866368", "codec.valueOutsideDomain"],
   ["the last pattern", "18446744073709551615", "codec.valueOutsideDomain"], ["more than 64 bits", "18446744073709551616", "codec.malformed"],
 ];
+/** An Integer's wire number, directly and in a List in a completion. */
+const integerNumbers: ReadonlyArray<readonly [number, string]> = [
+  [9007199254740991, "accepted"], [-9007199254740991, "accepted"], [9007199254740992, "codec.valueOutsideDomain"],
+  [-9007199254740992, "codec.valueOutsideDomain"], [2 ** 63, "codec.valueOutsideDomain"], [2.5, "codec.malformed"],
+];
 const mapOf = (...names: readonly string[]): Json => ({ kind: "map", value: names.map((name) => binding(name)) });
 
 /** `depth` Lists, or Maps, each the one member of the one around it. */
@@ -105,6 +110,11 @@ const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
     [`a ${String(variable["name"])} spelled ${JSON.stringify(spelled)}`, start({ variables: [variable] }), "codec.malformed"])),
   ...doubleBits.flatMap(([name, bits, expected]) => doubleAt(bits).map((document, at): readonly [string, Json, string] =>
     [`the Double ${name} ${["alone", "in a List in a Map", "in a completion"][at] ?? ""}`, document, expected])),
+  ...integerNumbers.flatMap(([number, expected]): ReadonlyArray<readonly [string, Json, string]> => [
+    [`the Integer ${String(number)}`, start({ variables: [binding("x", { kind: "integer", value: number })] }), expected],
+    [`the Integer ${String(number)} of class long in a List in a completion`, { kind: "command", commandId: "c", occurrence,
+      action: { kind: "completeUserTask", values: [binding("x", { kind: "list", value: [{ kind: "integer", value: number, carrier: "long" }] })] } }, expected],
+  ]),
   ["an Integer of each Java class", start({ variables: ["integer", "long", "short"].map((carrier) =>
     binding(carrier, { kind: "integer", value: 7, carrier })) }), "accepted"],
   ["an Integer carrier named unknown, which is spelled by absence", start({ variables: [binding("x", { kind: "integer", value: 7, carrier: "unknown" })] }),
@@ -140,6 +150,20 @@ const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
 for (const [description, stimulus, expected] of stimuli) {
   test(`stimulus codec: ${description} is ${expected}`, () => assert.equal(stimulusCode(stimulus), expected));
 }
+
+// A recorded case is written out again, which loses the spelling; the differential's strict-decoding comparison asks both
+// kernels for these.
+test("stimulus codec: an Integer beyond the range is one refusal however it is spelled, with no number in its text", () => {
+  const refusal = (spelled: string): string => {
+    const text = JSON.stringify(start({ variables: [binding("x", { kind: "integer", value: 7 })] })).replace("7", spelled);
+    const decoded = stimulusFromJson(JSON.parse(text));
+    return decoded.ok ? "accepted" : decoded.refusal;
+  };
+  assert.equal(refusal("9007199254740991"), "accepted");
+  for (const spelled of ["9007199254740992", "9007199254740992.0", "9007199254740992.5", "1e400", "-9007199254740993", "-1e400"]) {
+    assert.match(refusal(spelled), /^codec\.valueOutsideDomain: \[0\]: the integer cannot be represented;[^0-9]*$/u, spelled);
+  }
+});
 
 const formFields = (fields: unknown): Json => replace(base(), "T", activity("T", userWork({ form: { key: null, fields, ref: null } })));
 const elements = (element: unknown): Json => ({ ...base(), elements: [element] });

@@ -293,12 +293,16 @@ test("the Lean and TypeScript kernels refuse the same malformed inputs with the 
     ["negative Integer value", programText, valueStart({ kind: "integer", value: -1 }), "accepted"],
     ["Decimal value at scale 7", programText, valueStart({ kind: "decimal", coefficient: "1", scale: 7 }), "accepted"],
     ["Integer value at 2^53 − 1", programText, valueStart({ kind: "integer", value: 9007199254740991 }), "accepted"],
-    ["Integer value at 2^53", programText, valueStart({ kind: "integer", value: 9007199254740992 }), "codec.malformed"],
+    ["Integer value at 2^53", programText, valueStart({ kind: "integer", value: 9007199254740992 }), "codec.valueOutsideDomain"],
+    // The text is spliced in, since writing the number out again would lose its spelling.
+    ...["9007199254740992.0", "9007199254740992.5", "1e400", "-9007199254740993"].map((spelled) =>
+      [`Integer value spelled ${spelled}`, programText, valueStart({ kind: "integer", value: 9007199254740991 }).replace("9007199254740991", spelled),
+        "codec.valueOutsideDomain"] as const),
     ["Decimal scale at 2^53", programText, valueStart({ kind: "decimal", coefficient: "1", scale: 9007199254740992 }),
       "codec.malformed"],
     ["mistyped Integer value", programText, valueStart({ kind: "integer", value: "1" }), "codec.malformed"],
-    ...[{ kind: "integer", value: "1" }, { kind: "integer", value: 9007199254740992 }].flatMap((value) =>
-      atSurfaces(value).map(([surface, text]) => [`${surface} Integer ${JSON.stringify(value.value)}`, programText, text, "codec.malformed"] as const)),
+    ...([[{ kind: "integer", value: "1" }, "codec.malformed"], [{ kind: "integer", value: 9007199254740992 }, "codec.valueOutsideDomain"]] as const).flatMap(([value, code]) =>
+      atSurfaces(value).map(([surface, text]) => [`${surface} Integer ${JSON.stringify(value.value)}`, programText, text, code] as const)),
   ];
   const directory = await mkdtemp(path.join(tmpdir(), "bpmn-kernel-strict-"));
   try {

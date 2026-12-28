@@ -30,6 +30,15 @@ A Script Task here carries its script in the model and writes its value to a `ca
 | [number-types](number-types.scenario.json) | The Java type CIB stores for `6 / 2`, `7 / 2`, `Math.round(2.5)`, a choice between two whole numbers by a Double, a Double times two, and `0.5` times 8 and times 7. |
 | [number-types-agreeing](number-types-agreeing.scenario.json) | [script-number-types-agreeing.bpmn](script-number-types-agreeing.bpmn): the same kinds of script with other numbers, without the texts of the two results whose Java type the kernel does not keep. Predicted CIB answer: `8 / 2`, `Math.round(3.5)` and the choice are Integers, `9 / 2` and `0.5` times 9 are Doubles, and every product with `1.0` is one. |
 
+Four models hand a Script Task an Integer beyond Java's `int`, which a formula computes into the Sub-Process around it. Every script that computes catches its own error and returns its name, so that one failure hides no other answer. A script that returns the number unchanged has a model of its own.
+
+| Schedule | Case it separates |
+|---|---|
+| [long-read](long-read.scenario.json) | [script-long.bpmn](script-long.bpmn): `typeof`, the text and the successor of the `Long` 5000000000. Predicted CIB answer: a number, `5000000000` and `5000000001`. |
+| [long-returned](long-returned.scenario.json) | [script-long-returned.bpmn](script-long-returned.bpmn): the `Long` 3000000000 returned unchanged, shown as text. Predicted CIB answer: CIB stores the same `Long`, `3000000000`; the kernel keeps no class of a script's number and stores a Double, `3.0E9` (CIB-LIM-0052). |
+| [long-beyond-safe-read](long-beyond-safe-read.scenario.json) | [script-long-beyond-safe.bpmn](script-long-beyond-safe.bpmn): `typeof`, the text, the successor and the comparison with 2^53 of the `Long` 2^53 + 1, which no JavaScript number holds. CIB's answer: a number whose text is exact, `9007199254740993`, but which equals 2^53 and has the successor `9007199254740992`. |
+| [long-beyond-safe-returned](long-beyond-safe-returned.scenario.json) | [script-long-beyond-safe-returned.bpmn](script-long-beyond-safe-returned.bpmn): the same number returned unchanged, shown as text. CIB's answer: `9007199254740993`, exactly. |
+
 Two models place a Script Task in a scope, one each, so that a refusal of one context hides nothing of the other. In [scoped-script-subprocess.bpmn](scoped-script-subprocess.bpmn) *Apply discount* runs in the Sub-Process *Pricing*, which declares the local `lineTotal` from the String `price`, parses it in the script and copies the result out as `total`. In [scoped-script-body.bpmn](scoped-script-body.bpmn) *Label each body* is a sequential Multi-Instance body with a cardinality of two, whose script reads the body's `loopCounter`. Both start with `price = "100"` and wait in the User Task *Inspect result*.
 
 | Schedule | Case it separates |

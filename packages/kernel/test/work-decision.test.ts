@@ -8,9 +8,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  any, b, between, cmp, decision, eq, grades, input, lit, n, nil, not, output, resource, rootValue, rule, ruleProgram, s,
+  any, b, between, bitsOf, cmp, dbl, dec, decision, eq, grades, input, lit, n, nil, not, output, resource, rootValue, rule, ruleProgram, s,
   started, startedUngated, table, tests,
 } from "./decision-support.ts";
+import { withOptions } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { elementReads } from "./lean-paired.ts";
 
@@ -156,8 +157,6 @@ test("integer conversion: signed ASCII text, integral numbers within int, else a
 });
 
 test("a Double under integer: a whole one within int is that Integer, any other finite one fails", () => {
-  const double = (value: number): Json =>
-    ({ kind: "double", bits: String(new BigUint64Array(new Float64Array([value]).buffer)[0]) });
   const echo = oneOutput([input("score")], [
     rule("three", [tests(eq(lit.num(3)))], [lit.str("three")]),
     rule("zero", [tests(eq(lit.num(0)))], [lit.str("zero")]),
@@ -165,20 +164,129 @@ test("a Double under integer: a whole one within int is that Integer, any other 
     rule("least", [tests(eq(lit.num(-2147483648)))], [lit.str("least")]),
   ]);
   for (const [value, label] of [[3, "three"], [0, "zero"], [2147483647, "greatest"], [-2147483648, "least"]] as const) {
-    assert.deepEqual(rootValue(run(echo, { score: double(value) }), "grade"), str(label));
+    assert.deepEqual(rootValue(run(echo, { score: dbl(value) }), "grade"), str(label));
   }
   // `(int) doubleValue` is held at the bounds of `int`, so no number beyond them equals it (`IntegerDataTypeTransformer.java:54-57`).
   for (const value of [3.5, -0.5, 3.0000000000000004, 2147483648, -2147483649, 2147483646.5, 2 ** 63, 1e300, 5e-324]) {
-    assert.deepEqual(run(echo, { score: double(value) }), decisionFailed, String(value));
-  }
-  // feel-scala hands a NaN and an infinity on as null, which no retained CIB answer shows.
-  for (const value of [Number.NaN, Infinity, -Infinity]) {
-    assert.deepEqual(run(echo, { score: double(value) }), unsupported("decision-input-kind"), String(value));
+    assert.deepEqual(run(echo, { score: dbl(value) }), decisionFailed, String(value));
   }
   for (const typeRef of ["boolean", "string"]) {
-    assert.deepEqual(run(oneOutput([input("score", typeRef)], [rule("any", [any], [lit.str("x")])]), { score: double(3) }),
+    assert.deepEqual(run(oneOutput([input("score", typeRef)], [rule("any", [any], [lit.str("x")])]), { score: dbl(3) }),
       unsupported("decision-input-kind"), typeRef);
   }
+});
+
+// Admission refuses both types, so only an ungated run reaches them.
+test("a finite Double under an unread type is unsupported by its kind, any other scalar by the type", () => {
+  for (const typeRef of ["date", { foreign: { name: "money" } }]) {
+    const program = ruleProgram({}, [resource([decision("d", oneOutput([input("score", typeRef)], [rule("any", [any], [lit.str("x")])]))])]);
+    const outcome = (value: Json) => startedUngated(program, { score: value });
+    assert.deepEqual(outcome(dbl(3)), unsupported("decision-input-kind"), JSON.stringify(typeRef));
+    assert.deepEqual(outcome(n(3)), unsupported("decision-type-ref"), JSON.stringify(typeRef));
+  }
+});
+
+// feel-scala reads the input expression before any conversion and gives null for either (`DefaultValueMapper.scala:69`).
+test("a NaN and an infinity are null under every type", () => {
+  for (const typeRef of ["string", "integer", "boolean", "double", "long"]) {
+    const nullness = oneOutput([input("score", typeRef)], [
+      rule("null", [tests(eq(lit.null))], [lit.str("null")]),
+      rule("a value", [not(eq(lit.null))], [lit.str("value")]),
+    ]);
+    for (const value of [Number.NaN, Infinity, -Infinity]) {
+      assert.deepEqual(rootValue(run(nullness, { score: dbl(value) }), "grade"), str("null"), `${typeRef} ${String(value)}`);
+    }
+  }
+});
+
+/** A decision output under `long` and under `double`. */
+const long = (value: number) => ({ tag: "int", value, carrier: "long" });
+const real = (value: number) => ({ tag: "double", bits: bitsOf(value) });
+/** The names of the rules of `tested` that match the one input `x` under `typeRef`, in rule order. */
+const matched = (typeRef: string, tested: Record<string, Json>, x: Json) => {
+  const outcome = run(oneOutput([input("x", typeRef)], Object.entries(tested).map(([name, entry]) => rule(name, [entry], [lit.str(name)])), "collect"),
+    { x }, { resultMapping: "collectEntries" });
+  return outcome.ok ? (rootValue(outcome, "grade") as { items: Array<{ value: string }> }).items.map((item) => item.value) : outcome;
+};
+/** The value `literal` has as an output under `typeRef`, or the failure of its conversion. */
+const written = (typeRef: string, literal: Json | string) => {
+  const outcome = run(oneOutput([input("x")], [rule("r1", [any], [literal])], "unique", typeRef), {});
+  return outcome.ok ? rootValue(outcome, "grade") : outcome;
+};
+const range = unsupported("decision-conversion-range");
+
+test("a long input: whole numbers and Long.parseLong's text, exactly, within the portable range", () => {
+  const tested = { equal: tests(eq(lit.num(3000000000))), above: tests(cmp("gt", 3000000000)), null: tests(eq(lit.null)) };
+  for (const x of [n(3000000000), s("3000000000"), s("+3000000000"), dbl(3e9), dec(3000000000)]) assert.deepEqual(matched("long", tested, x), ["equal"]);
+  for (const x of [n(3000000001), dbl(2 ** 53 - 1), s("9007199254740991"), dec(9007199254740991n)]) assert.deepEqual(matched("long", tested, x), ["above"]);
+  assert.deepEqual(matched("long", tested, nil), ["null"]);
+  for (const x of [b(true), s(" 3"), s("3.0"), s("9223372036854775808"), dbl(3000000000.5), dec(5, 1)]) {
+    assert.deepEqual(matched("long", tested, x), decisionFailed, JSON.stringify(x));
+  }
+  // `isLong` compares through `doubleValue`, which takes this fraction for a whole number (`LongDataTypeTransformer.java:55-58`).
+  assert.deepEqual(matched("long", tested, dec(45035996273704974n, 1)), range);
+  for (const x of [dec(9007199254740992n), dbl(2 ** 53), dbl(-(2 ** 63)), s("9007199254740992"), s("-9223372036854775808")]) {
+    assert.deepEqual(matched("long", tested, x), range, JSON.stringify(x));
+  }
+  assert.deepEqual(matched("long", tested, s("٧")), unsupported("decision-conversion-text"));
+});
+
+test("a long output is a Java Long, from a number literal and from text", () => {
+  assert.deepEqual(written("long", lit.num(5000000000)), long(5000000000));
+  assert.deepEqual(written("long", lit.num(-9007199254740991)), long(-9007199254740991));
+  assert.deepEqual(written("long", lit.str("41")), long(41));
+  assert.deepEqual(written("long", lit.null), none);
+  for (const literal of [lit.str("4.1"), lit.str("9223372036854775808"), lit.bool(true)]) assert.deepEqual(written("long", literal), decisionFailed);
+});
+
+test("a double input meets a number literal by its shortest decimal, as FEEL reads a Java double", () => {
+  const tested = {
+    tenth: tests(eq(lit.num(1, 1))), "three tenths": tests(eq(lit.num(3, 1))), "above three tenths": tests(cmp("gt", 3, 1)),
+    three: tests(eq(lit.num(3))), "up to three": tests({ interval: { value: { low: lit.num(1), lowClosed: true, high: lit.num(30, 1), highClosed: true } } }),
+    null: tests(eq(lit.null)),
+  };
+  assert.deepEqual(matched("double", tested, dbl(0.1)), ["tenth"]);
+  assert.deepEqual(matched("double", tested, dec(1, 1)), ["tenth"]);
+  assert.deepEqual(matched("double", tested, dbl(0.3)), ["three tenths"]);
+  assert.deepEqual(matched("double", tested, dbl(0.1 + 0.2)), ["above three tenths"]);
+  for (const x of [n(3), dbl(3), dec(3), s("3"), s(" 3.0 "), s("0.3e1"), s("3d"), s("0x3p0")]) {
+    assert.deepEqual(matched("double", tested, x), ["above three tenths", "three", "up to three"], JSON.stringify(x));
+  }
+  for (const x of [dbl(1e300), s("1e300"), n(9007199254740991)]) assert.deepEqual(matched("double", tested, x), ["above three tenths"]);
+  for (const x of [dbl(-1e300), dbl(5e-324), dbl(0), dbl(0.30000000000000004 - 0.3)]) assert.deepEqual(matched("double", tested, x), []);
+  // The text `NaN` becomes a Double, which the tests then read as null.
+  for (const x of [s("NaN"), s("Infinity"), s("-1e999"), nil]) assert.deepEqual(matched("double", tested, x), ["null"], JSON.stringify(x));
+  for (const x of [b(true), s("three"), s(""), s("٧")]) assert.deepEqual(matched("double", tested, x), decisionFailed, JSON.stringify(x));
+  // No value holds a negative zero (CIB-LIM-0014).
+  for (const x of [s("-0.0"), s("-1e-999")]) assert.deepEqual(matched("double", tested, x), range, JSON.stringify(x));
+});
+
+test("a text of more digits than are computed with is unsupported before it is converted, where the program's bounds let one in", () => {
+  const program = ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry" },
+    [resource([decision("d", oneOutput([input("x", "double")], [rule("r1", [any], [lit.str("read")])]))])]);
+  const wide = withOptions(program, { bounds: { ...(program["options"] as { bounds: Json }).bounds, textBytes: 8192 } });
+  assert.deepEqual(rootValue(started(wide, { x: s("1".repeat(4096)) }), "grade"), str("read"));
+  assert.deepEqual(started(wide, { x: s("1".repeat(4097)) }), unsupported("decision-conversion-digits"));
+});
+
+test("a double output is a Java Double, from a number literal and from text", () => {
+  assert.deepEqual(written("double", lit.num(5)), real(5));
+  assert.deepEqual(written("double", lit.num(25, 1)), real(2.5));
+  assert.deepEqual(written("double", lit.num(-1, 1)), real(-0.1));
+  assert.deepEqual(written("double", lit.num("100000000000000000000")), real(1e20));
+  assert.deepEqual(written("double", lit.str("1e3")), real(1000));
+  assert.deepEqual(written("double", lit.str("NaN")), real(Number.NaN));
+  assert.deepEqual(written("double", lit.null), none);
+  for (const literal of [lit.str("much"), lit.bool(true)]) assert.deepEqual(written("double", literal), decisionFailed);
+});
+
+test("ANY takes equal Doubles for equal, as Double.equals does", () => {
+  const twice = (first: Json | string, second: Json | string) =>
+    run(oneOutput([input("x")], [rule("r1", [any], [first]), rule("r2", [any], [second])], "any", "double"), {});
+  assert.deepEqual(rootValue(twice(lit.num(25, 1), lit.str("2.5")), "grade"), real(2.5));
+  assert.deepEqual(rootValue(twice(lit.str("NaN"), lit.str("NaN")), "grade"), real(Number.NaN));
+  assert.deepEqual(twice(lit.num(25, 1), lit.num(26, 1)), decisionFailed);
+  assert.deepEqual(twice(lit.num(25, 1), lit.null), decisionFailed);
 });
 
 test("string conversion: Booleans and integers as their text, a number output literal as its digits", () => {

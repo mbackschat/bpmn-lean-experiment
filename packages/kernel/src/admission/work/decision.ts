@@ -9,7 +9,7 @@
  */
 import {
   BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
-  withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
+  isAscii, keptDouble, parseJavaLong, withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
   DecisionLogicTag,
@@ -33,6 +33,8 @@ import {
   type TypeRef,
   type UnaryTest,
 } from "../../il/types/decision.js";
+import { decimalBound, digitCount, doubleNumeral, nearestDouble } from "../../il/double.js";
+import { portableInteger } from "../../il/values.js";
 
 /**
  * The DMN 1.3 model namespace (`DmnModelConstants.java:22-37`) and its FEEL namespace, the `expressionLanguage` CIB
@@ -51,9 +53,9 @@ function typeRef(ref: TypeRef): string | null {
     case TypeRefTag.String:
     case TypeRefTag.Integer:
     case TypeRefTag.Boolean:
-      return null;
     case TypeRefTag.Double:
     case TypeRefTag.Long:
+      return null;
     case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return "decision.typeRef";
@@ -62,21 +64,21 @@ function typeRef(ref: TypeRef): string | null {
 }
 
 /**
- * A literal a test of an input with `ref` may name (item 3): numbers under `integer`, Strings under `string`, `true`
- * and `false` under `boolean`, `null` under every one.
+ * A literal a test of an input with `ref` may name (item 3): numbers under `integer`, `long` and `double`, Strings under
+ * `string`, `true` and `false` under `boolean`, `null` under every one.
  */
 function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
-  const kindOf = (admitted: TypeRefTag): string | null => {
+  const kindOf = (...admitted: readonly TypeRefTag[]): string | null => {
     switch (ref.tag) {
-      case TypeRefTag.Double:
-      case TypeRefTag.Long:
       case TypeRefTag.Date:
       case TypeRefTag.Foreign:
         return "decision.typeRef";
       case TypeRefTag.String:
       case TypeRefTag.Integer:
       case TypeRefTag.Boolean:
-        return ref.tag === admitted ? null : "decision.testKind";
+      case TypeRefTag.Double:
+      case TypeRefTag.Long:
+        return admitted.includes(ref.tag) ? null : "decision.testKind";
     }
     return assertNever(ref);
   };
@@ -84,7 +86,8 @@ function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
     case FeelLiteralTag.Null:
       return null;
     case FeelLiteralTag.Number:
-      return kindOf(TypeRefTag.Integer) ?? (portableNumber(literal.coefficient, literal.scale) ? null : "decision.number");
+      return kindOf(TypeRefTag.Integer, TypeRefTag.Long, TypeRefTag.Double) ??
+        (portableNumber(literal.coefficient, literal.scale) ? null : "decision.number");
     case FeelLiteralTag.String:
       return kindOf(TypeRefTag.String);
     case FeelLiteralTag.Bool:
@@ -93,7 +96,7 @@ function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
   return assertNever(literal);
 }
 
-/** A number bound, the only one a comparison or an interval has in the grammar; under `integer` only. */
+/** A number bound, the only one a comparison or an interval has in the grammar; under a number type only. */
 function bound(ref: TypeRef, literal: FeelLiteral): string | null {
   switch (literal.tag) {
     case FeelLiteralTag.Number:
@@ -130,17 +133,22 @@ function inputEntry(ref: TypeRef, entry: InputEntry): string | null {
   return assertNever(entry);
 }
 
-/** A number output is an `int`, and only under `integer` or `string` (item 3). */
+/**
+ * A number output (item 3): an `int` under `integer` or `string`, a whole number a value may hold under `long`, any in the
+ * portable domain under `double`.
+ */
 function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): string | null {
-  if (scale !== 0 || !withinJavaInt(coefficient) || ref === null) return "decision.number";
+  if (ref === null) return "decision.number";
   switch (ref.tag) {
     case TypeRefTag.Integer:
     case TypeRefTag.String:
-      return null;
+      return scale === 0 && withinJavaInt(coefficient) ? null : "decision.number";
+    case TypeRefTag.Long:
+      return scale === 0 && portableInteger(coefficient) ? null : "decision.number";
+    case TypeRefTag.Double:
+      return portableNumber(coefficient, scale) ? null : "decision.number";
     case TypeRefTag.Boolean:
       return "decision.number";
-    case TypeRefTag.Double:
-    case TypeRefTag.Long:
     case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return "decision.typeRef";
@@ -149,8 +157,8 @@ function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): 
 }
 
 /**
- * An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds an
- * untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3).
+ * An output entry is a non-blank literal; a number only under a number type or `string`, since CIB holds an untyped number
+ * as a `Long` or `Double` and `boolean` refuses every number (item 3).
  */
 function outputEntry(bounds: Bounds, ref: TypeRef | null, entry: OutputEntry): string | null {
   switch (entry.tag) {
@@ -177,16 +185,32 @@ function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral
   return assertNever(literal);
 }
 
-/** A literal written as text is at most `textBytes` long, so the written String lies in the value domain (CIB-LIM-0140). */
+/**
+ * A literal written as text is at most `textBytes` long, so the written String lies in the value domain (CIB-LIM-0140); one
+ * read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits (CIB-LIM-0209). Java
+ * reads Unicode digits under `integer` and `long` and folds letters beyond ASCII under `boolean`, which the kernel does not
+ * decide, so such a text is refused. Any other text the type does not read fails when its rule matches, as in CIB.
+ */
 function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string | null {
   if (ref === null) return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
   switch (ref.tag) {
     case TypeRefTag.String:
       return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
     case TypeRefTag.Integer:
+      return isAscii(text) ? null : "decision.number";
     case TypeRefTag.Boolean:
-    case TypeRefTag.Double:
-    case TypeRefTag.Long:
+      return isAscii(text) ? null : "decision.outputText";
+    case TypeRefTag.Long: {
+      if (!isAscii(text)) return "decision.number";
+      const parsed = parseJavaLong(text);
+      return parsed === null || portableInteger(parsed) ? null : "decision.number";
+    }
+    case TypeRefTag.Double: {
+      const numeral = doubleNumeral(text);
+      if (numeral === null) return null;
+      if (digitCount(numeral) > decimalBound) return "decision.textTooLong";
+      return keptDouble(nearestDouble(numeral)) === null ? "decision.number" : null;
+    }
     case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return null;

@@ -1,0 +1,73 @@
+{
+  "kind": "scenario",
+  "id": "business-rule-hit-policies-long-column-double",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "business-rule-hit-policies-long-columns-process",
+    "relativePath": "scenarios/open-rows/business-rule-hit-policies/long-columns.bpmn",
+    "sha256": "7d8e8ae971c12801dcbaeb15b2636e3079013f9401bbb56087ee151f949544f6",
+    "sourceOverlay": null,
+    "decisions": [
+      {
+        "relativePath": "scenarios/open-rows/business-rule-hit-policies/long-columns.dmn",
+        "sha256": "3f37bea67b31a6a2cb9c07edb8d864646545116c8c5d2b130657b1162188f820"
+      }
+    ]
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "amount",
+          "value": {
+            "kind": "double",
+            "bits": "4748581863621132288"
+          }
+        },
+        {
+          "name": "limits",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "integer",
+                "value": 7,
+                "carrier": "long"
+              },
+              {
+                "kind": "integer",
+                "value": 41,
+                "carrier": "long"
+              },
+              {
+                "kind": "integer",
+                "value": 5000000000,
+                "carrier": "long"
+              }
+            ]
+          }
+        },
+        {
+          "name": "region",
+          "value": {
+            "kind": "string",
+            "value": "west"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/DmnBusinessRuleTaskActivityBehavior.java",
+      "engine-dmn/engine/src/main/java/org/cibseven/bpm/dmn/engine/impl/type/LongDataTypeTransformer.java"
+    ]
+  }
+}
