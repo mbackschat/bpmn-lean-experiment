@@ -9,7 +9,7 @@ import type { Client } from "@temporalio/client";
 
 import { FailingReason, PopulationPart, failingChainsShown, sendLimitEpochMs } from "@bpmn-lean/temporal-host/host";
 
-const { failingReason, readFailingChains } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as
+const { failingReason, partOf, readFailingChains } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as
   typeof import("../src/failing-chains.ts");
 
 const marked = (...problems: string[]) => ({ TemporalReportedProblems: problems });
@@ -87,7 +87,7 @@ test("one question finds the running instances of this engine alone, and each te
     more: false,
     population: { parts: [], more: false },
   });
-  assert.deepEqual(asked.queries, ['"runProcess"', '"runPopulationIngress"', '"runRegistryShard","runKeyShard","runDeployment"'].map((types) =>
+  assert.deepEqual(asked.queries, ['"runProcess"', '"runPopulationIngress"', '"runRegistryShard","runKeyShard","runDeployment","runTimerStartFiring"'].map((types) =>
     `TaskQueue = "queue \\"a\\"" AND WorkflowType IN (${types}) AND ExecutionStatus = "Running" AND ` +
     'TemporalReportedProblems IN ("category=WorkflowTaskFailed", "category=WorkflowTaskTimedOut")'));
 });
@@ -131,6 +131,16 @@ test("the population's own Workflows are told apart from the instances, the ingr
     { part: PopulationPart.RegistryShard, reason: FailingReason.NotFinished, sinceMs: 3_005 },
     { part: PopulationPart.Deployment, reason: FailingReason.Failed, sinceMs: 4_005 },
   ] });
+});
+
+test("every Workflow type of the bundle is told, or left out for a reason", async () => {
+  const leftOut = {
+    runProcess: "an instance, told by itself",
+    runCommandRecord: "a reader takes it from its first Event",
+    runSettledRecord: "that it exists is all a reader asks",
+  };
+  const types = Object.keys(await import(new URL("../dist/workflows.js", import.meta.url).href) as object);
+  assert.deepEqual(types.sort(), [...Object.keys(partOf), ...Object.keys(leftOut)].sort());
 });
 
 test("neither many instances nor many shards hide the ingress", async () => {

@@ -59,7 +59,7 @@ test("no such instance shows nothing, and a question without an answer is no suc
     assert.equal(render(view), "");
     assert.equal(tellsFailingInstance(view), false);
   }
-  assert.match(render("unknown"), /is not known: the engine could not be asked/u);
+  assert.match(render("unknown"), /is not known, nor whether Messages and new starts stand still: the engine could not be asked/u);
 });
 
 async function loadSection(): Promise<Readonly<{ FailingInstancesSection: ComponentType<Section>; tellsFailingInstance: (view: View) => boolean }>> {

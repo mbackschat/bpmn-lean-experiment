@@ -3,7 +3,7 @@
  * realize them over Temporal and the memory host in process. It imports nothing from the Temporal SDK, so its users
  * type-check without the SDK.
  */
-import type { FailingChains, FailingReason } from "./failing-step.js";
+import type { FailingChains, FailingReason, PopulationStand } from "./failing-step.js";
 import type { CommandResult, HoldRelease, HostConfig, HostSnapshot, ReleaseReceipt } from "./host-contract.js";
 import type { PageKind, PublicationPage } from "./publication.js";
 import type {
@@ -206,6 +206,12 @@ export interface PopulationHost {
    * can tell whether it holds the command, so the call fails after its client's deadline and never says `unknown`.
    */
   result(commandId: string): Promise<PopulationResult>;
+  /**
+   * Why the population does not go on, nothing while it does. The ingress answers from what it does now, so a Workflow that
+   * cannot be replayed is found by the step that waits for it, once that took fifteen minutes, and one nobody asks is not.
+   * It takes a Worker, and fails after five seconds without an answer.
+   */
+  standing(): Promise<readonly PopulationStand[]>;
   /** How many commands and hand-offs the ingress has queued, in flight or waiting for room. */
   backlog(): Promise<number>;
 }

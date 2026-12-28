@@ -1,26 +1,31 @@
 /**
  * A population whose ingress no Worker can replay, on the pinned server: the engine's report tells it apart from the
- * instances, it goes on with the earlier release, and what a Reset does to an Update that it never accepted.
+ * instances, it goes on with the earlier release, and what a Reset does to an Update that it never accepted. Beside it one that
+ * waits for a deployment nobody can replay, which only the ingress itself can tell.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
+import { WorkflowUpdateRPCTimeoutOrCancelledError } from "@temporalio/client";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
-import { FailingReason, PopulationPart } from "@bpmn-lean/temporal-host/host";
+import { FailingReason, PopulationPart, PopulationStandCause } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { createdPopulation } from "./fixtures/created-population.ts";
 import { servedBy, until } from "./fixtures/live-instance.ts";
+import { startedBy } from "./fixtures/boundary-sequence.ts";
 import { flows, model, user } from "./fixtures/service-tasks.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
-const { openPopulationSignal } = await load("protocol") as typeof import("../src/protocol.ts");
+const { workerParts } = await load("worker") as typeof import("../src/worker.ts");
+const { openPopulationSignal, registerDeploymentUpdate } = await load("protocol") as typeof import("../src/protocol.ts");
+const { silenceLimit } = await load("population-silent") as typeof import("../src/population-silent.ts");
 
 const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 let environment: TestWorkflowEnvironment;
@@ -44,10 +49,23 @@ async function begun(queue: string, name: string) {
   return { population, deploy, ingress: environment.client.workflow.getHandle(populationIngressWorkflowId(name)) };
 }
 
-/** Lets a release that cannot replay the ingress of a `silent` population serve `queue` while `work` goes on. */
+/** `until` for what the server lists: it allows a Namespace ten list requests a second, of which one reading takes three. */
+const listed = <T>(label: string, read: () => Promise<T>, done: (value: T) => boolean, withinMs: number): Promise<T> =>
+  until(label, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    return read();
+  }, done, withinMs);
+
+/**
+ * Lets a release that cannot replay the ingress of a `silent` population or the deployments of a `mute` one serve `queue`, with
+ * its Activities, while `work` goes on.
+ */
 async function brokenDuring(queue: string, work: () => Promise<void>): Promise<void> {
-  const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: unreplayable });
-  await worker.runUntil(work);
+  const connection = environment.nativeConnection;
+  const { engine, waiting } = workerParts({ taskQueue: queue, scriptTimeoutMs: 1_000, callsPerHandler: 1, effects: [] });
+  const serving = await Worker.create({ connection, ...engine, workflowBundle: unreplayable });
+  const answering = await Worker.create({ connection, ...waiting });
+  await serving.runUntil(answering.runUntil(work));
 }
 
 test("a standing ingress is told apart from the instances, since when and why, and goes on with the earlier release", { timeout: 170_000 }, async (context) => {
@@ -61,10 +79,11 @@ test("a standing ingress is told apart from the instances, since when and why, a
 
   // The server runs on this computer, by the same clock.
   const began = Date.now();
+  // A caller's Update counts alike: the server makes a normal Workflow Task of the first one that fails (`respondworkflowtaskfailed/api.go`).
   await ingress.signal(openPopulationSignal);
   await brokenDuring(queue, async () => {
     // Its Tasks have the server's own 10 s, which each attempt after the first runs out.
-    const { chains, population } = await until("the ingress in the list", () => processes.failing(queue), (told) => told.population.parts.length > 0, 120_000);
+    const { chains, population } = await listed("the ingress in the list", () => processes.failing(queue), (told) => told.population.parts.length > 0, 90_000);
     context.diagnostic(`told ${String(Math.round((Date.now() - began) / 1_000))} s after its first failed Task was due`);
     assert.deepEqual([chains, population.more], [[], false]);
     assert.deepEqual(population.parts.map(({ part, reason }) => [part, reason]), [[PopulationPart.Ingress, FailingReason.OtherRelease]]);
@@ -74,10 +93,52 @@ test("a standing ingress is told apart from the instances, since when and why, a
   });
 
   await servedBy(environment.nativeConnection, queue, [], async () => {
-    await until("the empty list", () => processes.failing(queue), (told) => told.population.parts.length === 0, 90_000);
+    await listed("the empty list", () => processes.failing(queue), (told) => told.population.parts.length === 0, 60_000);
     assert.ok("deploymentId" in await deploy("second"));
   });
 });
+
+test("a deployment that nobody can replay carries no mark, and the ingress tells the step that waits for it", { timeout: 170_000 }, async () => {
+  const queue = `mute-${randomUUID()}`;
+  const processes = new ProcessClient(environment.client, queue);
+  const population = await createdPopulation(environment.client, queue, `standing-mute-${randomUUID()}`, config);
+  await servedBy(environment.nativeConnection, queue, [], async () => {
+    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: await startedBy("message", "N") }));
+    assert.deepEqual(await population.standing(), []);
+  });
+  // A step counts as standing after one and a half times as long, fifteen minutes in earnest.
+  const usual = silenceLimit.ms;
+  silenceLimit.ms = 10_000;
+  try {
+    const began = Date.now();
+    await brokenDuring(queue, async () => {
+      // Its caller may hear that the population stands; what became of the Message its record tells.
+      population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
+      const [stand, ...others] = await listed("the step that waits", () => population.standing(), (told) => told.length > 0, 60_000);
+      assert.deepEqual([stand?.cause, others], [PopulationStandCause.StepWaits, []]);
+      assert.ok(stand!.sinceMs! >= began - 1_000 && stand!.sinceMs! < began + 10_000, String(stand!.sinceMs! - began));
+      assert.deepEqual((await processes.failing(queue)).population.parts, [], "a failed Query is no failed Task");
+    });
+    await servedBy(environment.nativeConnection, queue, [], async () => {
+      const told = await listed("the Message's answer", () => population.result("m1"), ({ kind }) => kind === "settled", 90_000);
+      assert.ok(told.kind === "settled" && "resolution" in told.answer);
+      assert.equal((told.answer.resolution as { readonly kind: string }).kind, "committed");
+      assert.deepEqual(await population.standing(), []);
+    });
+  } finally {
+    silenceLimit.ms = usual;
+  }
+});
+
+/** How far the server says the Update `updateId` came, which it answers at once for want of a stage to wait for. */
+async function stageOf(workflowId: string, updateId: string) {
+  const { stage } = await environment.client.workflowService.pollWorkflowExecutionUpdate({
+    namespace: environment.client.options.namespace, updateRef: { workflowExecution: { workflowId }, updateId },
+  });
+  return stage;
+}
+/** `UPDATE_WORKFLOW_EXECUTION_LIFECYCLE_STAGE_ADMITTED`: the server holds it, and no Worker accepted it. */
+const admitted = 1;
 
 test("an Update a standing ingress never accepted is taken once it goes on, and a Reset to its last completed Task drops it", { timeout: 150_000 }, async () => {
   const queue = `reset-${randomUUID()}`;
@@ -88,16 +149,21 @@ test("an Update a standing ingress never accepted is taken once it goes on, and 
   const [left, reset] = populations as [typeof populations[number], typeof populations[number]];
 
   await brokenDuring(queue, async () => {
-    await Promise.all([left, reset].map(async ({ deploy, ingress }) => {
+    await Promise.all([left, reset].map(async ({ ingress }) => {
       await ingress.signal(openPopulationSignal);
       // The server refuses an Update from the third attempt on; this one comes during the second. A caller that waits on would
       // send it again to whatever Run there is, so this one gives up.
-      await assert.rejects(environment.client.withDeadline(Date.now() + 5_000, () => deploy("abandoned")));
+      const failure = await environment.client.withDeadline(Date.now() + 5_000, () => ingress.executeUpdate(registerDeploymentUpdate, {
+        updateId: "abandoned", args: [{ config, deploymentRequestId: "abandoned", digest: "abandoned", program }],
+      })).then(() => null, (error: unknown) => error);
+      assert.ok(failure instanceof WorkflowUpdateRPCTimeoutOrCancelledError, `the caller gave up, and nobody refused it: ${String(failure)}`);
+      assert.equal(await stageOf(ingress.workflowId, "abandoned"), admitted, "the server holds the Update, and the ingress did not accept it");
     }));
   });
   const { events } = await reset.ingress.fetchHistory();
   const completed = events?.findLast((event) => event.workflowTaskCompletedEventAttributes);
   assert.ok(completed?.eventId, "the ingress completed a Task");
+  assert.ok(events?.every((event) => event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest?.meta?.updateId !== "abandoned"));
   await environment.client.workflowService.resetWorkflowExecution({
     namespace: environment.client.options.namespace, workflowExecution: { workflowId: reset.ingress.workflowId }, requestId: randomUUID(),
     reason: "a standing ingress", workflowTaskFinishEventId: completed.eventId,

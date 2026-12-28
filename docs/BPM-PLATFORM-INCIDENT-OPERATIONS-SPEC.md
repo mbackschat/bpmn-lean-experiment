@@ -306,12 +306,17 @@ type PublicFailingInstances = DeepReadonly<{
   /** What stands of the engine itself, which all instances share: one entry for each kind and reason. */
   engine: {
     parts: {
-      part: "ingress" | "registryShard" | "keyShard" | "deployment";
+      part: "ingress" | "registryShard" | "keyShard" | "deployment" | "timerStart";
       reason: "failed" | "notFinished" | "otherRelease";
       count: number;
       since: string | null;
     }[];
     more: boolean;
+    /** What the engine says by itself of why it goes on with none of them; without its answer `known` is false. */
+    ingress: {
+      known: boolean;
+      stands: { cause: "gone" | "shardLost" | "actionFailed" | "stepWaits" | "deploymentWaits"; since: string | null }[];
+    };
   };
 }>;
 ```
@@ -322,7 +327,9 @@ No operation of the platform reaches such an instance, Cancel Process included. 
 
 The person who started it learns it too: the [open answer of a direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) says so when the same start is sent again after the fifth failure. A Message start keeps the answer that its delivery is indeterminate.
 
-The engine also runs [Workflows of its own](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-engines-own-workflows-that-stand) for all instances of an environment together: one that takes Messages, Signals, Timer starts and new deployments, and others that keep the waits, the versions and the programs. When one of them fails so, `engine` tells it, and the page says above the instances that Messages and new starts stand still, what waits for each part, why, and since when. A release that breaks one of them mostly breaks many, which nobody can tell apart, so those of one kind and reason are one line with their number and the earliest known time. The page names what helps, which is the repair of the engine or the engine Workers of the earlier release, and warns against ending the part in Temporal. It says that nobody has tried a Reset yet.
+The engine also runs [Workflows of its own](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-engines-own-workflows-that-stand) for an environment: one that takes Messages, Signals, Timer starts and new deployments, others that keep the waits, the versions and the programs, and one for each Timer start that is due. When a step of one of them fails so, `engine` tells it. The page says it above the table of incidents, since it concerns the whole environment: that Messages and new starts stand still, what waits for each part, why, and since when. A release that breaks one part mostly breaks many, which nobody can tell apart, so those of one kind and reason are one line with their number and the earliest known time. The page says how to change the release, which is to stop every engine Worker of the present one before the first of the fitting one starts, and warns against ending or resetting a part in Temporal.
+
+The engine can stand without failing at a step, as where it waits for a part that no Worker can replay. So the same request [asks it for that](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself), and `ingress` tells its answer: what takes Messages ended or never was, a part was lost, a call fails for good, or a step or a new deployment has taken more than 15 minutes. The page says each in words, with what an operator can do and, for a lost part, the one Reset that is right. Where the engine gives no answer within five seconds, the page says that it is not known whether Messages and new starts go on, and tells the rest. An absent section is still no proof that they do: the first 15 minutes, a broken part that nothing has asked yet, and a direct start that waits for one stay [silent](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
 
 ### Cancelling an instance
 

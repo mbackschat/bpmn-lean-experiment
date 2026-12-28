@@ -56,7 +56,10 @@ export {
 export {
   PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs, type PendingStep, type UntakenElement, type UntakenReading, type UntakenSteps,
 } from "./untaken-steps.js";
-export { FailingReason, PopulationPart, failingChainsShown, type FailingChain, type FailingChains, type FailingPart } from "./failing-step.js";
+export {
+  FailingReason, PopulationPart, PopulationStandCause, failingChainsShown,
+  type FailingChain, type FailingChains, type FailingPart, type PopulationStand,
+} from "./failing-step.js";
 export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {

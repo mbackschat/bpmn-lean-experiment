@@ -11,6 +11,7 @@ import {
   EngineDefinitionStartStatus,
   EngineFailingReason,
   EnginePart,
+  EngineStandCause,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   EngineUntakenReason,
@@ -163,9 +164,22 @@ test("the instances whose step the engine fails to carry out are told by their o
   };
   assert.deepEqual(await failingEngineInstances({ ...host, processes: { ...answeringAs(host.processes), failing } }),
     { instances: [{ processInstanceId: "incident-instance", reason: EngineFailingReason.OtherRelease, sinceEpochMs: 5_000 }], more: true,
-      engine: { more: false, parts: [{ part: EnginePart.Ingress, reason: EngineFailingReason.NotFinished, sinceEpochMs: 6_000 }] } });
+      engine: { more: false, parts: [{ part: EnginePart.Ingress, reason: EngineFailingReason.NotFinished, sinceEpochMs: 6_000 }], ingress: { known: true, stands: [] } } });
   assert.deepEqual(asked, [testPopulation]);
-  assert.deepEqual(await failingEngineInstances(host), { instances: [], more: false, engine: { parts: [], more: false } });
+  assert.deepEqual(await failingEngineInstances(host), { instances: [], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
+});
+
+test("what the ingress says of itself is told beside the instances, and its silence takes nothing from them and is reported", async () => {
+  const host = await begun();
+  const reported: unknown[] = [];
+  const asking = async (standing: EngineHost["population"]["standing"]) => (await failingEngineInstances({
+    ...host, population: Object.assign(Object.create(host.population) as EngineHost["population"], { standing }), reportFailure: (error) => { reported.push(error); },
+  })).engine;
+  assert.deepEqual((await asking(async () => [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }])).ingress,
+    { known: true, stands: [{ cause: EngineStandCause.StepWaits, sinceEpochMs: 7_000 }] });
+  const silent = new Error("no Worker answers");
+  assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [] } });
+  assert.deepEqual(reported, [silent]);
 });
 
 /** The members of `processes` as an object that can be spread. */

@@ -1,4 +1,4 @@
-import type { EnginePart, PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
+import type { EnginePart, EngineStandCause, PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
@@ -13,55 +13,105 @@ const partText: Readonly<Record<EnginePart, string>> = {
   registryShard: "The record of which instances wait for a Message or a Signal",
   keyShard: "The record of the deployed versions and what starts them",
   deployment: "The program of a deployed version",
+  timerStart: "A Timer start that is due",
 };
 
 const effectText: Readonly<Record<EnginePart, string>> = {
-  ingress: "None of these is taken. A start or a step after which a Process waits for a Message or a Signal, or that sends a Signal, is not confirmed either.",
-  registryShard: "The next Message or Signal waits for it, and all others behind that one. A start or a step after which a Process waits for one may not be confirmed.",
-  keyShard: "Some Processes may neither be started nor get a new version. A Timer start that needs it waits, and all Messages and Signals behind that one.",
-  deployment: "The next Message, Signal or Timer start that has to ask it waits, and all others behind that one.",
+  ingress: "Every Message, Signal, Timer start and new deployment. A start or a step, Cancel Process included, is not confirmed if it changes which Messages or Signals a Process waits for, or sends a Signal.",
+  registryShard: "The next Message or Signal, and all others behind it. A start or a step, Cancel Process included, may not be confirmed if it changes which of them a Process waits for. Once ten of these wait, the engine takes nothing more.",
+  keyShard: "The first new deployment that needs it, and then every other one, of any Process. Behind such a deployment, or if it needs the record itself, a Timer start waits too, and all Messages and Signals behind that. Some Processes cannot be started.",
+  deployment: "The next Message, Signal or Timer start that has to ask it, and all others behind that one.",
+  timerStart: "Only the Process it starts, which does not begin.",
 };
 
-/** Whether the view tells of a part, so that the page is not empty. */
+const activity = "The pending Activity of the Workflow runPopulationIngress in Temporal";
+const mostlyWaits = `Mostly it waits for a Process instance or for a part of its own that the present release cannot continue. ${activity} shows for what.`;
+
+const standText: Readonly<Record<EngineStandCause, Readonly<{ what: string; then: string }>>> = {
+  gone: {
+    what: "What takes them in the engine has ended, or was never set up.",
+    then: "Nothing takes the place of one that ended: this environment takes no Message, Signal, Timer start or new deployment any more, and a new one needs another Task Queue or Namespace. One that never was is made with the engine Worker's command create-population.",
+  },
+  shardLost: {
+    what: "Something the engine keeps its records in was ended or deleted in Temporal.",
+    then: `${activity} names the Workflow. Reset that one alone, to its last Workflow Task and without leaving out Updates. This is possible only while Temporal retains it. Once it is gone, so is the way back.`,
+  },
+  actionFailed: {
+    what: "Temporal refuses a call that the engine needs, or somebody failed it there.",
+    then: `The engine makes it again, about once a minute. ${activity} tells the cause. Do not complete that Activity by hand.`,
+  },
+  stepWaits: { what: "What the engine does now has taken more than 15 minutes.", then: mostlyWaits },
+  deploymentWaits: {
+    what: "A new deployment has taken more than 15 minutes.",
+    then: `All others wait behind it, and so does the next Timer start, with all Messages and Signals behind that. ${mostlyWaits}`,
+  },
+};
+
+const anotherRelease: ReadonlySet<EngineStandCause> = new Set(["stepWaits", "deploymentWaits"]);
+
+/** Whether the view tells that the engine stands, so that the page is not empty. */
 export function tellsStandingEngine(view: FailingInstancesView): boolean {
-  return view !== null && view !== "unknown" && view.engine.parts.length > 0;
+  return view !== null && view !== "unknown" && (view.engine.parts.length > 0 || view.engine.ingress.stands.length > 0);
 }
 
 /** What stands of the engine itself, which all instances share. No operation of the platform reaches it, so none is offered. */
 export function StandingEngineSection({ view }: Readonly<{ view: FailingInstancesView }>) {
-  if (view === "unknown") {
-    return (
+  // One sentence for both is enough, and the section of the instances says it.
+  if (view === null || view === "unknown") return null;
+  const { parts, more, ingress: { known, stands } } = view.engine;
+  // An entrance that fails cannot answer, and its line says why.
+  const unanswered = known || parts.some(({ part }) => part === "ingress") ? null : (
+    <p role="status">
+      Whether Messages and new starts go on is not known: the engine did not answer within five seconds, as when none of its Workers runs. Reload the page to ask again.
+    </p>
+  );
+  if (!tellsStandingEngine(view)) {
+    return unanswered === null ? null : (
       <section className={styles.failing} data-ui="standing-engine" aria-label="Messages and new starts">
         <h3>Messages and new starts</h3>
-        <p role="status">Whether they stand still is not known: the engine could not be asked. Reload the page to ask again.</p>
+        {unanswered}
       </section>
     );
   }
-  if (view === null || !tellsStandingEngine(view)) return null;
-  const { parts, more } = view.engine;
   return (
     <section className={styles.failing} data-ui="standing-engine" aria-label={heading}>
       <h3>{heading}</h3>
       <p>
-        Wholly or in part: the engine fails at work of its own that all Process instances of this environment share. It takes Messages, Signals
-        and Timer starts one after the other, so one that waits holds up all behind it. Steps that need none of this go on.
+        Wholly or in part: Messages, Signals and new starts of this environment depend on work that the engine does for all of them. It takes
+        them one after the other, so one that waits holds up all behind it. Steps that need none of this go on.
       </p>
+      {stands.map(({ cause, since }) => (
+        <p key={cause}>
+          <strong>{standText[cause].what}</strong>{since === null ? null : <> It began at <time dateTime={since}>{new Date(since).toLocaleString()}</time>.</>} {standText[cause].then}
+        </p>
+      ))}
+      {parts.length === 0 ? null : (
+        <p>
+          The engine fails at its own steps below. The log of the engine Worker tells the cause. The engine tries again by itself, at the latest
+          after ten minutes, so everything goes on once a release runs that can do the work.
+        </p>
+      )}
+      {parts.length === 0 && !stands.some(({ cause }) => anotherRelease.has(cause)) ? null : (
+        <p>
+          To change the release, first stop all engine Workers of the present one. Then start those of the release that fits: the one that this
+          environment was running before, or a repaired one. Never run both at once. An instance that the present release has begun may then fail in its turn.
+        </p>
+      )}
       <p>
-        The engine tries again by itself, at the latest after ten minutes, so everything goes on once the engine is repaired. The log of the
-        engine Worker tells the cause. Where its release could not continue what an earlier one began, run the engine Workers of the earlier release again.
+        {stands.some(({ cause }) => cause === "shardLost") ? "Beyond that, do" : "Do"} not end or reset any of this in Temporal. The engine does not
+        begin it anew, and a Reset loses what was not taken yet and can lose what was.
       </p>
-      <p>
-        Do not end any of this in Temporal: the engine does not begin it anew. Nobody has tried yet whether a Reset in Temporal helps,
-        and it may lose a Message that was not taken yet.
-      </p>
-      <DataTable
-        aria-label={heading}
-        columns={columns}
-        responsiveMode={DataTableResponsiveMode.Cards}
-        rowId={({ part, reason }) => `${part} ${reason}`}
-        rows={parts}
-      />
+      {parts.length === 0 ? null : (
+        <DataTable
+          aria-label={heading}
+          columns={columns}
+          responsiveMode={DataTableResponsiveMode.Cards}
+          rowId={({ part, reason }) => `${part} ${reason}`}
+          rows={parts}
+        />
+      )}
       {more ? <p role="status">There are more than these.</p> : null}
+      {unanswered}
     </section>
   );
 }

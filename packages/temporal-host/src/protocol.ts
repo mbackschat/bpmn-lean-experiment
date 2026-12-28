@@ -24,6 +24,7 @@ import type {
   EmitOffer,
   EmitVerdict,
   EmitWake,
+  IngressStanding,
   PopulationActivities,
   PopulationCommandOutcome,
   PopulationCommandRequest,
@@ -116,6 +117,8 @@ export const populationEmitUpdate = defineUpdate<Exclude<EmitVerdict, { readonly
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string, digest: string | null]>("populationResult");
 /** The deploy ordinals of the registered deployments, in deploy order; `null` of an ingress not opened. */
 export const populationDeploymentsQuery = defineQuery<readonly number[] | null>("deployments");
+/** Whether the ingress stands, for a reader that waits for no command; `null` of an ingress not opened. */
+export const populationStandingQuery = defineQuery<IngressStanding | null>("populationStanding");
 /** How many commands and hand-offs the ingress has queued or in flight; `null` of an ingress not opened. */
 export const populationBacklogQuery = defineQuery<number | null>("populationBacklog");
 

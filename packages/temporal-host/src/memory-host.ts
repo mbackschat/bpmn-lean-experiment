@@ -312,6 +312,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       result: async (commandId): Promise<PopulationResult> => {
         return held().driver.result(commandId);
       },
+      // It waits for nothing: a step that fails here throws to its caller.
+      standing: async () => [],
       backlog: async () => held().driver.backlog(),
     };
   }

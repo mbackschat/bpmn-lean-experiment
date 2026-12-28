@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { EnginePart, FailingInstanceReason, type PublicFailingInstances, type PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
+import { EnginePart, EngineStandCause, FailingInstanceReason, type PublicEngineStand, type PublicFailingInstances, type PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -16,14 +16,17 @@ const { StandingEngineSection, tellsStandingEngine } = await loadSection();
 
 const part = (over: Partial<PublicStandingEnginePart> = {}): PublicStandingEnginePart =>
   ({ part: "ingress", reason: "failed", count: 1, since: "2026-12-28T00:00:00.000Z", ...over });
-const standing = (parts: readonly PublicStandingEnginePart[], more = false): View => ({ instances: [], unnamed: 0, more: false, engine: { parts, more } });
+type Ingress = PublicFailingInstances["engine"]["ingress"];
+const standing = (parts: readonly PublicStandingEnginePart[], more = false, ingress: Ingress = { known: true, stands: [] }): View =>
+  ({ instances: [], unnamed: 0, more: false, engine: { parts, more, ingress } });
+const saying = (...stands: readonly PublicEngineStand[]): View => standing([], false, { known: true, stands });
 const render = (view: View): string => renderToStaticMarkup(createElement(StandingEngineSection, { view })).replaceAll("<!-- -->", "");
 
 test("a standing ingress is told in plain words, with the reason, since when, and what an operator can and must not do", () => {
   const html = render(standing([part()]));
-  for (const text of ["Messages and new starts stand still", "The entrance for Messages, Signals, Timer starts and new deployments", "None of these is taken.",
+  for (const text of ["Messages and new starts stand still", "The entrance for Messages, Signals, Timer starts and new deployments", "Every Message, Signal, Timer start and new deployment.",
     "The engine failed at this step at least five times in a row.", "2026-12-28T00:00:00.000Z", "tries again by itself", "The log of the engine Worker tells the cause",
-    "run the engine Workers of the earlier release again", "Do not end any of this in Temporal", "Nobody has tried yet whether a Reset in Temporal helps"]) {
+    "first stop all engine Workers of the present one. Then start", "Never run both at once", "Do not end or reset any of this in Temporal", "loses what was not taken yet"]) {
     assert.ok(html.replaceAll(/\s+/gu, " ").includes(text), text);
   }
   assert.doesNotMatch(html, /There are more|of its kind|<button/u);
@@ -40,13 +43,33 @@ test("each part has its own words for what waits for it, and many of a kind are 
   assert.match(html, /There are more than these/u);
 });
 
-test("an engine that goes on shows nothing, and a question without an answer is no such answer", () => {
-  for (const view of [null, standing([])]) {
+test("an engine that goes on shows nothing, and of a question without an answer the section of the instances tells", () => {
+  for (const view of [null, "unknown" as const, standing([])]) {
     assert.equal(render(view), "");
     assert.equal(tellsStandingEngine(view), false);
   }
-  assert.match(render("unknown"), /Whether they stand still is not known: the engine could not be asked/u);
-  assert.equal(tellsStandingEngine("unknown"), false);
+});
+
+test("an engine that fails at no step and stands all the same says why, since when where it knows it, and what helps", () => {
+  const read = (view: View) => render(view).replaceAll(/\s+/gu, " ");
+  const step = read(saying({ cause: "stepWaits", since: "2026-12-28T00:00:00.000Z" }));
+  assert.match(step, /Messages and new starts stand still.*has taken more than 15 minutes\.<\/strong> It began at <time dateTime="2026-12-28T00:00:00\.000Z">.*first stop all engine Workers/u);
+  assert.doesNotMatch(step, /<table|own steps below|not known/u);
+  const lost = read(saying({ cause: "shardLost", since: null }));
+  assert.match(lost, /Reset that one alone, to its last Workflow Task and without leaving out Updates.*Beyond that, do not end or reset/u);
+  assert.doesNotMatch(lost, /first stop all engine Workers|It began/u);
+  assert.equal(new Set(Object.values(EngineStandCause).map((cause) => read(saying({ cause, since: null })))).size, Object.values(EngineStandCause).length);
+  assert.equal(tellsStandingEngine(saying({ cause: "gone", since: null })), true);
+});
+
+test("an engine that did not answer is not said to go on, unless its failing entrance says why it cannot", () => {
+  const silent = { known: false, stands: [] };
+  const html = render(standing([], false, silent));
+  assert.match(html, /Whether Messages and new starts go on is not known/u);
+  assert.doesNotMatch(html, /stand still/u);
+  assert.equal(tellsStandingEngine(standing([], false, silent)), false);
+  assert.match(render(standing([part({ part: "keyShard" })], false, silent)), /stand still.*is not known/su);
+  assert.doesNotMatch(render(standing([part()], false, silent)), /go on is not known/u);
 });
 
 async function loadSection(): Promise<Readonly<{ StandingEngineSection: ComponentType<Readonly<{ view: View }>>; tellsStandingEngine: (view: View) => boolean }>> {

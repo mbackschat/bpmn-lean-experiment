@@ -1,18 +1,19 @@
 /**
  * The instances and the population's own Workflows whose Workflow Task fails again and again: a Worker takes the step each time
  * and never completes it. Nothing in the engine knows of them, since a Workflow cannot tell that its own step fails, and such a
- * Run answers no Query from its third failure on. The server knows: from five failures in a row on it sets a mark on the Run, and it takes the mark back with the
- * next success (Server 1.31.2, `service/history/workflow/workflow_task_state_machine.go`, `failWorkflowTask`; the number is
- * `system.numConsecutiveWorkflowTaskProblemsToTriggerSearchAttribute`, and 0 turns the mark off). The attempt a description
- * names is no such count: it begins at 1 again with every Event that arrives meanwhile.
+ * Run answers no Query from its third failure on. The server knows: from five failures in a row on it sets a mark on the Run,
+ * and it takes the mark back with the next success (Server 1.31.2, `service/history/workflow/workflow_task_state_machine.go`,
+ * `failWorkflowTask`; the number is `system.numConsecutiveWorkflowTaskProblemsToTriggerSearchAttribute`, and 0 turns the mark
+ * off). The attempt a description names is no such count: it begins at 1 again with every Event that arrives meanwhile.
  *
- * A step that waits for a Worker is never told here: only a task that a Worker took can fail or run out.
+ * A step that waits for a Worker is never told here: only a task that a Worker took can fail or run out. Nor is a Workflow that
+ * is only asked by Query, as a deployment always and a shard before it is written to: a failed Query is no failed task.
  */
 import type { Client, WorkflowExecutionInfo } from "@temporalio/client";
 
 import { FailingReason, PopulationPart, failingChainsShown, type FailingChains } from "./failing-step.js";
 import { workflowType } from "./host-contract.js";
-import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType } from "./population-contract.js";
+import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType, timerFiringWorkflowType } from "./population-contract.js";
 import { runHistoryBackwards } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 
@@ -41,12 +42,13 @@ export function failingReason(searchAttributes: Readonly<Record<string, unknown>
   return problems.includes(nonDeterministic) ? FailingReason.OtherRelease : FailingReason.Failed;
 }
 
-/** The Workflow types of the population that never close by themselves. Its others end in their first Workflow Task or fire one Timer start. */
-const partOf: Readonly<Record<string, PopulationPart>> = {
+/** The population's Workflow types that are told. Its two kinds of record are not: whoever needs one reads its first Event, which takes no Worker. */
+export const partOf: Readonly<Record<string, PopulationPart>> = {
   [populationIngressWorkflowType]: PopulationPart.Ingress,
   [registryShardWorkflowType]: PopulationPart.RegistryShard,
   [keyShardWorkflowType]: PopulationPart.KeyShard,
   [deploymentWorkflowType]: PopulationPart.Deployment,
+  [timerFiringWorkflowType]: PopulationPart.TimerStart,
 };
 
 /**

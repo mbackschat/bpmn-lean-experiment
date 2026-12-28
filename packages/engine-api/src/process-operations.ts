@@ -9,10 +9,10 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationStand, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
-import { engineProcessWorkflowId, type EngineHost } from "./host.js";
+import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import {
   ObservedKind,
   closed,
@@ -94,29 +94,48 @@ export type EngineFailingInstance = Readonly<{ processInstanceId: string; reason
 /** One of the engine's own Workflows whose step fails so, by what it is for (`PopulationPart`). */
 export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: FailingReason; sinceEpochMs: number | null }>;
 
+/**
+ * Why the engine takes no Message, Signal or new start although none of its steps fails (`PopulationHost.standing`): nothing
+ * while it goes on, and `known` is false where it gave no answer.
+ */
+export type EngineIngressReading = Readonly<{
+  known: boolean;
+  stands: readonly Readonly<{ cause: PopulationStand["cause"]; sinceEpochMs: number | null }>[];
+}>;
+
 export type EngineFailing = Readonly<{
   instances: readonly EngineFailingInstance[];
   more: boolean;
   /** The engine's own Workflows: while one stands, so does what the instances need of it. */
-  engine: Readonly<{ parts: readonly EngineFailingPart[]; more: boolean }>;
+  engine: Readonly<{ parts: readonly EngineFailingPart[]; more: boolean; ingress: EngineIngressReading }>;
 }>;
 
 /**
  * The instances of the engine whose step fails again and again, at most `failingChainsShown` of them, and whether there are
  * more, and beside them the engine's own Workflows in the same state. The engine repeats such a step by itself, and what
- * stands answers nobody meanwhile. An instance that neither the engine nor its population started is left out. The question
- * takes no Worker; a failure of it is thrown.
+ * stands answers nobody meanwhile. An instance that neither the engine nor its population started is left out. That question
+ * takes no Worker, and a failure of it is thrown. The population's ingress is asked beside it, which takes one, and its
+ * silence takes nothing from the rest.
  */
 export async function failingEngineInstances(host: EngineHost): Promise<EngineFailing> {
-  const { chains, more, population } = await host.processes.failing(host.taskQueue);
+  const [{ chains, more, population }, ingress] = await Promise.all([host.processes.failing(host.taskQueue), ingressReading(host)]);
   return {
     more,
     instances: chains.flatMap(({ memo, reason, sinceMs }) => {
       const processInstanceId = retainedInstanceId(memo);
       return processInstanceId === null ? [] : [{ processInstanceId, reason, sinceEpochMs: sinceMs }];
     }),
-    engine: { more: population.more, parts: population.parts.map(({ part, reason, sinceMs }) => ({ part, reason, sinceEpochMs: sinceMs })) },
+    engine: { more: population.more, parts: population.parts.map(({ part, reason, sinceMs }) => ({ part, reason, sinceEpochMs: sinceMs })), ingress },
   };
+}
+
+async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
+  try {
+    return { known: true, stands: (await host.population.standing()).map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })) };
+  } catch (error) {
+    reportUnanswered(host, error);
+    return { known: false, stands: [] };
+  }
 }
 
 /** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */
