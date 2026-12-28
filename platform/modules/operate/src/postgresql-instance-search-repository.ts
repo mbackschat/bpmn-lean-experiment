@@ -112,6 +112,11 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
     return rows.map((row) => readDefinition(row.definition_json));
   }
 
+  async hasUnrecorded(): ReturnType<InstanceSearchRepository["hasUnrecorded"]> {
+    const { rowCount } = await this.runtime.query({ text: `SELECT 1 ${told} AND start_state <> 'undecided' LIMIT 1` });
+    return rowCount === 1;
+  }
+
   async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
     const { rows: [counts] } = await this.runtime.query({
       text: `

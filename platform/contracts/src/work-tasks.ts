@@ -85,11 +85,14 @@ export type PublicWorkTask = DeepReadonly<{
  * `unsupportedTasks` is present exactly when the reader belongs to the operations group and an open task cannot be
  * presented; `tasks` never holds such a task, and nobody else is told of one. `unread` is present exactly when an open
  * instance could not be read, so its tasks are missing here; only the operations group is told which instances.
+ * `unrecordedInstances` is present exactly when the platform found instances in the engine that it has not taken up, whose
+ * tasks are missing here too; the instance search tells the operations group more of them.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: PublicWorkTask[];
   unsupportedTasks?: [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
   unread?: PublicUnreadInstances;
+  unrecordedInstances?: true;
 }>;
 
 /**

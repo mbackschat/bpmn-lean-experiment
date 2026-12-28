@@ -112,6 +112,8 @@ export interface InstanceSearchRepository {
   }>[]>;
   /** The versions of the instances whose start committed and that are due only after `nowEpochMs`. */
   waiting(nowEpochMs: number): Promise<readonly PublicationDefinitionIdentity[]>;
+  /** Whether an instance is there that `tell` tells of, other than one whose start is undecided. */
+  hasUnrecorded(): Promise<boolean>;
   /** The instances found, without those that Operate holds by now other than from a taking up, which ends only with the start's record. */
   tell(unaskedSinceEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
 }
@@ -238,6 +240,17 @@ export class InstanceSearchService {
       })),
       moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided: undecided + leftOut, takenUp, foreign,
     };
+  }
+
+  /**
+   * Whether the platform found instances that it has not taken up. Those not asked yet count, since they may run; one whose start
+   * is undecided does not. It is asked with every reading of the task list, so the common answer takes one query.
+   */
+  async hasUnrecorded(): Promise<boolean> {
+    const { repository, population } = this.options;
+    if (!await repository.hasUnrecorded()) return false;
+    const { state } = await repository.read();
+    return state !== null && state.firstRunId === ((await population.known())?.firstRunId ?? null);
   }
 
   /** What the platform has of the version, and the version itself where it is that one. */

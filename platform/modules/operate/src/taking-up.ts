@@ -15,7 +15,7 @@ type TakingUpOptions = Readonly<{
 /**
  * How the instance search takes up one instance. The start's record comes last, because it alone tells the search that the instance
  * is recorded: after a crash before it everything is done again. One whose chain has ended is closed in both lists at once, or each
- * would be unavailable until the engine was asked for it.
+ * would lack it as not read yet until the engine was asked for it.
  */
 export function takingUp({ operate, work, starts, locators }: TakingUpOptions): (found: InstanceToTakeUp) => Promise<boolean> {
   return async ({ instance, directIntent, ended }) => {

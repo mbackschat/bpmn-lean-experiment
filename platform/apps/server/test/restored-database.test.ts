@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  decodeProcessInstanceSearchPage, decodePublicInstanceSearch, definitionVersionStartPath, instanceSearchPath, messageStartPublicationPath, executionPublicationExportPath,
+  decodeProcessInstanceSearchPage, decodePublicInstanceSearch, decodeWorkTaskSnapshot, definitionVersionStartPath, instanceSearchPath, messageStartPublicationPath, executionPublicationExportPath,
   processInstancesPath,
 } from "@bpmn-lean/platform-contracts";
-import type { ProcessInstanceSearchPage, PublicInstanceSearch } from "@bpmn-lean/platform-contracts";
+import type { ProcessInstanceSearchPage, PublicInstanceSearch, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
@@ -51,6 +51,7 @@ test("instances that are newer than the backup are taken up, those of a newer ve
     await withPlatform(memory, backup, clock, async (platform) => {
       assert.deepEqual(await told(platform), [[[2, "missing", 1]], 1]);
       assert.deepEqual(await marked(platform), [[1, false], [1, true]]);
+      assert.equal((await platform.tasks()).unrecordedInstances, true, "the inbox lacks the tasks of the instance whose version is missing");
       await platform.deploy(changed);
       assert.deepEqual(await told(platform), [[[2, "present", 1]], 1]);
     });
@@ -58,6 +59,7 @@ test("instances that are newer than the backup are taken up, those of a newer ve
     await withPlatform(memory, backup, clock, async (platform) => {
       assert.deepEqual(await told(platform), [[], 2]);
       assert.deepEqual(await marked(platform), [[1, false], [1, true], [2, true]]);
+      assert.equal((await platform.tasks()).unrecordedInstances, undefined);
       const { instances } = await platform.listed();
       assert.deepEqual(await Promise.all(instances.map(async ({ processInstanceId }) => await platform.execution(processInstanceId))), [200, 200, 200]);
       assert.deepEqual(answer(await platform.start(2, "since", "one")), started(200));
@@ -176,6 +178,7 @@ type Platform = Readonly<{
   /** The answer once the search at the start came through. */
   searched: () => Promise<PublicInstanceSearch>;
   listed: () => Promise<ProcessInstanceSearchPage>;
+  tasks: () => Promise<WorkTaskSnapshot>;
   /** The status of the answer that the page of the instance reads. */
   execution: (processInstanceId: string) => Promise<number>;
 }>;
@@ -211,6 +214,7 @@ async function withPlatform(memory: ReturnType<typeof createMemoryEngineHostRunt
       publish: async (publicationId, { processId, version, startCapabilities }) => await put(messageStartPublicationPath(publicationId),
         { definition: { processId, version }, messageStart: startCapabilities.messageStarts[0] }),
       listed: async () => decodeProcessInstanceSearchPage((await send("GET", processInstancesPath({}))).body),
+      tasks: async () => decodeWorkTaskSnapshot((await send("GET", "/api/v1/work-tasks")).body),
       execution: async (processInstanceId) => (await send("GET", executionPublicationExportPath(processInstanceId))).status,
       searched: async () => {
         for (let asked = 0; asked < 200; asked += 1) {

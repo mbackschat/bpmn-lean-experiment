@@ -140,10 +140,14 @@ type PublicWorkTask = DeepReadonly<{
 type WorkTaskSnapshot = DeepReadonly<{
   tasks: readonly PublicWorkTask[];
   unsupportedTasks?: readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
+  unread?: PublicUnreadInstances;
+  unrecordedInstances?: true;
 }>;
 ```
 
 `task.id.processInstanceId` is the semantic owner of the task occurrence. `hostingInstance.processInstanceId` is the root Process whose private locator addresses the Workflow. They may differ for a called Process and are never collapsed.
+
+`unread` and `unrecordedInstances` say that the list lacks tasks: those of [instances it could not read](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet).
 
 The snapshot is sorted by exact Unicode scalar order of hosting Process identity, task Process identity, BPMN element identity, then numeric activation. No locale collation, normalization, host order, database row order, or Workflow identity enters ordering.
 

@@ -31,6 +31,11 @@ test("the note of a list counts each cause from its earliest failed reading and 
   assert.equal(publicUnreadInstances([]), null);
 });
 
+test("the task list says that it lacks instances without a record, or nothing of them", () => {
+  assert.deepEqual(decodeWorkTaskSnapshot({ tasks: [], unrecordedInstances: true }), { tasks: [], unrecordedInstances: true });
+  for (const unrecordedInstances of [false, undefined, null, 1]) assert.throws(() => decodeWorkTaskSnapshot({ tasks: [], unrecordedInstances }), TypeError);
+});
+
 test("both lists carry the note, with or without the instances, and refuse every other shape", () => {
   assert.ok(note?.instances);
   const [cause] = note.causes;

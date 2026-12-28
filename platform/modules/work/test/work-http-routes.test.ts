@@ -45,6 +45,23 @@ test("serves the strict task snapshot and refuses a GET body before service entr
   assert.equal(reconciliations, 2);
 });
 
+test("the task list says that instances without a record exist, asks for them before it is read, and is not given where nobody knows", async () => {
+  const order: string[] = [];
+  const list = async (hasUnrecordedInstances: () => Promise<boolean>, reporter = unexpectedInternalFailure) => {
+    const routes = createRoutes({ listTasks: async () => {
+      order.push("list");
+      return { value: { tasks: [] }, freshness: { observedAfterEpochMs: 1, maxAgeMs: 5_000 } };
+    } }, undefined, reporter, hasUnrecordedInstances);
+    return await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
+  };
+  const some = await list(async () => { order.push("asked"); return true; });
+  assert.deepEqual([await some?.json(), some?.headers.get("Bpmn-Projection-Max-Age-Ms"), order], [{ tasks: [], unrecordedInstances: true }, "5000", ["asked", "list"]]);
+  assert.deepEqual(await (await list(async () => false))?.json(), { tasks: [] });
+  const recorded = recordingInternalFailures();
+  const failed = await list(async () => { throw new Error("private store failure"); }, recorded.reporter);
+  assert.deepEqual([failed?.status, recorded.reports.length], [500, 1], "a list that may lack tasks is never told as a whole one");
+});
+
 test("adds exact freshness headers only to a shared Work list success", async () => {
   const routes = createRoutes({
     listTasks: async () => ({
@@ -479,6 +496,7 @@ function createRoutes(
   overrides: Record<string, unknown>,
   reconcileAll: () => Promise<void> = async () => undefined,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
+  hasUnrecordedInstances: () => Promise<boolean> = async () => false,
 ): WorkHttpRoutes {
   return new WorkHttpRoutes({
     tasks: {
@@ -487,6 +505,7 @@ function createRoutes(
     } as never,
     audit: { search: async () => ({ events: [], nextCursor: null }) },
     outbox: { reconcileAll },
+    hasUnrecordedInstances,
     reportInternalFailure,
   });
 }

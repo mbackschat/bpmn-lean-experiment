@@ -81,6 +81,8 @@ type WorkHttpRoutesOptions = Readonly<{
   tasks: WorkTaskOperations;
   audit: WorkAuditOperations;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
+  /** Whether the platform found instances in the engine that it has not taken up, so that the list lacks their tasks. */
+  hasUnrecordedInstances(): Promise<boolean>;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
@@ -165,7 +167,7 @@ export class WorkHttpRoutes {
       case RouteKind.Tasks:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return taskSnapshotResponse(await this.options.tasks.listTasks());
+        return await this.#tasks();
       case RouteKind.Detail:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
@@ -188,6 +190,13 @@ export class WorkHttpRoutes {
         await requireEmptyBody(request);
         return jsonResponse(200, await this.options.audit.search(route.request));
     }
+  }
+
+  async #tasks(): Promise<Response> {
+    // Asked first: an instance taken up between the two reads is then told once too often, and never left out unnoticed.
+    const unrecorded = await this.options.hasUnrecordedInstances();
+    const { value, freshness } = await this.options.tasks.listTasks();
+    return taskSnapshotResponse({ value: unrecorded ? { ...value, unrecordedInstances: true } : value, freshness });
   }
 
   async #detail(taskId: PublicWorkTaskId): Promise<Response> {

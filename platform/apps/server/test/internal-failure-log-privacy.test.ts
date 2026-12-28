@@ -54,6 +54,7 @@ test("a stored SQLite value never reaches the log line of the request it fails",
           tasks: {} as never,
           audit: { search: async (request) => await service.search({ ...request, actorId: "actor-1" } as never) },
           outbox: { reconcileAll: async () => undefined },
+          hasUnrecordedInstances: async () => false,
           reportInternalFailure,
         }).handle(new Request("http://platform.test/api/v1/work-audit"));
         assert.equal(response?.status, 500);
