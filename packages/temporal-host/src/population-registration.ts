@@ -37,7 +37,7 @@ export type DeploymentCandidate =
   | { readonly refused: string };
 
 /** The candidate a program admission accepted registers as. */
-export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): DeploymentCandidate {
+export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): Exclude<DeploymentCandidate, { readonly refused: string }> {
   return { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program), identityBytes: port.identityBytes(program) };
 }
 
@@ -71,8 +71,8 @@ export interface DeploymentRegistration<M> {
 /**
  * Register a deployment `candidate` (its kernel summary) under the caller's request identifier at `atMs`, over `read`,
  * the key shards' records of what the registration reads (`registryAskNext`): the next deploy ordinal and each key's
- * version, or the kernel's refusal, which also takes its ordinal, as does a candidate admission already refused
- * (population contract §2.3). The request's shard decides it then (`requestAnswered`). A registered deployment
+ * version, or the kernel's refusal, which also takes its ordinal, as does a candidate that the memory host's admission
+ * refused before (population contract §2.3); the ingress admits none. The request's shard decides it then (`requestAnswered`). A registered deployment
  * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
  * the ledger.
  */

@@ -16,7 +16,9 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 // guard-exception(16): harness: counts the calls inside the built kernel and asserts no kernel answer.
-import { admitAll, decodeProgram, type Program } from "@bpmn-lean/kernel";
+import { decodeProgram, type Program } from "@bpmn-lean/kernel";
+// guard-exception(16): harness: counts the calls inside the built kernel and asserts no kernel answer.
+import { admitAll } from "@bpmn-lean/kernel/admission";
 
 import { catalogProfiles, catalogProfile, cibCumulativeProfile } from "./kernel-program.ts";
 

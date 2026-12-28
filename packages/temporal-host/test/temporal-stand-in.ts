@@ -68,8 +68,11 @@ import {
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
 
+import { admittingPort } from "@bpmn-lean/temporal-host/memory-host";
 import { currentTransmissions, runIsClosing } from "@bpmn-lean/temporal-host/transmissions";
 
+import type { ProgramVerdict } from "../src/host-contract.ts";
+import type { JsonValue } from "../src/port.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 export * from "@temporalio/workflow";
@@ -79,6 +82,15 @@ registerHooks({
   resolve: (specifier, context, next) => specifier === "@temporalio/workflow" && compiledHost.test(context.parentURL ?? "")
     ? { url: import.meta.url, format: "module-typescript", shortCircuit: true } : next(specifier, context),
 });
+
+/** What the engine's Worker hands an instance's Run beside its argument (`EngineWorker`), found at once. */
+function verdictOf(args: unknown): ProgramVerdict {
+  try {
+    return { refused: admittingPort.admit(admittingPort.decodeProgram((args as { readonly program: JsonValue }).program)) };
+  } catch {
+    return { refused: null };
+  }
+}
 
 /** The server's default `history.maxInFlightUpdates`. */
 export const serverPlaces = 10;
@@ -138,7 +150,7 @@ type Definition = Readonly<{ type: string; name: string }>;
 type Named = Definition | string;
 const nameOf = (named: Named): string => typeof named === "string" ? named : named.name;
 type Activities = Readonly<Record<string, (request: never) => Promise<unknown>>>;
-type WorkflowFunction = (args: never) => Promise<unknown>;
+type WorkflowFunction = (args: never, ...given: never[]) => Promise<unknown>;
 type Settled = Readonly<{ value: unknown } | { error: unknown }>;
 /** What applying a request brought: the answer, or the promise of an Update's. */
 type Applied<T> = Readonly<{ outcome: T | Promise<unknown> }>;
@@ -302,6 +314,8 @@ export interface StandInOptions {
   /** The Workflow functions by type. */
   readonly workflows: Readonly<Record<string, WorkflowFunction>>;
   readonly activities: Activities;
+  /** The verdict of the Worker on an instance's program, the kernel's own without it. */
+  readonly verdict?: () => ProgramVerdict;
   readonly scheduler?: Scheduler;
   /** A short name for a Workflow ID in labels; its type and arguments tell one from another. */
   readonly nameOf?: (type: string, workflowId: string, args: unknown) => string | null;
@@ -907,7 +921,8 @@ export class TemporalStandIn {
   private main(run: Run): void {
     const workflow = this.options.workflows[run.type];
     if (workflow === undefined) throw new Error(`no Workflow of type ${run.type}`);
-    void (async () => workflow(copy(run.args) as never))().then((value) => { run.closed = { value: copy(value) }; }, (error: unknown) => {
+    const verdict = run.type === "runProcess" ? [this.options.verdict?.() ?? verdictOf(run.args)] : [];
+    void (async () => workflow(copy(run.args) as never, ...verdict as never[]))().then((value) => { run.closed = { value: copy(value) }; }, (error: unknown) => {
       if (error instanceof ContinuedAsNew) run.end.continued = error;
       else if (error instanceof TemporalFailure) run.closed = { error };
       else run.taskFailure = error;

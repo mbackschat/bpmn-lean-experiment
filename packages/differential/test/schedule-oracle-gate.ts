@@ -8,7 +8,8 @@
  * order commits what no order of the relation does fails the lane: the orders it was judged by leave out the one a host runs. So does
  * one of either kind a state of which breaks the rule every excuse of the check rests on (`schedule-oracle-places.ts`).
  */
-import type { AdmissionRefusal, Program } from "@bpmn-lean/kernel";
+import type { Program } from "@bpmn-lean/kernel";
+import type { AdmissionRefusal } from "@bpmn-lean/kernel/admission";
 
 import { admitAll } from "../../kernel/test/lean-paired.ts";
 import { namesRead, RaceTier, type ModelVerdict } from "./schedule-oracle.ts";

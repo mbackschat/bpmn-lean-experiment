@@ -196,7 +196,6 @@ type FakeInput = Readonly<{ route: import("../src/port.ts").Route; result: StepR
 /** A kernel whose every state is a host view and whose every input carries its own verdict. */
 const fakePort: KernelPort<null, FakeState, FakeInput> = {
   decodeProgram: () => null,
-  admit: () => null,
   requirements: () => ({ timers: true, messages: true, effects: true, userTasks: true, calls: false, requests: false, maxConcurrentWaits: null }),
   capabilities: () => null,
   decodeStimulus: () => {

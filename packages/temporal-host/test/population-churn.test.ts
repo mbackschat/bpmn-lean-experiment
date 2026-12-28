@@ -32,6 +32,7 @@ const history = await load("population-history") as typeof import("../src/popula
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 const { noShards } = await load("population-shards") as typeof import("../src/population-shards.ts");
 const population = await load("population") as typeof import("../src/population.ts");
+const { admittingPort } = await load("admitting-port") as typeof import("../src/admitting-port.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { MemoryPopulation, heldChains } = await load("population-memory") as typeof import("../src/population-memory.ts");
@@ -325,7 +326,7 @@ async function kernelPopulation(wire: JsonValue) {
   const programs = new Map<number, Program>();
   const deploy = (json: JsonValue): number => {
     const program = kernelPort.decodeProgram(json);
-    assert.equal(kernelPort.admit(program), null);
+    assert.equal(admittingPort.admit(program), null);
     const deployed = memory.deploy(`d${String(programs.size)}`, "digest", program, 1);
     if (!("deploymentId" in deployed)) throw new Error("the deployment was refused");
     programs.set(deployed.deploymentId, program);

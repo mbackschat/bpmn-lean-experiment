@@ -32,10 +32,12 @@ import {
   scopeKindStart,
   SignalPayload,
   throwEffect,
+  throwView,
   triggerMessage,
   triggerTimer,
   triggerView,
   valueSourceLiteral,
+  assertNever,
   workCall,
   workIsService,
   workIsUser,
@@ -46,10 +48,14 @@ import {
   type Element,
   type ElementId,
   type FlowId,
+  type MessageTrigger,
   JobDefinitionKind,
   type JobDefinitionKey,
   JobSubject,
+  type ProfileOptions,
   type Program,
+  SignalNames,
+  type SignalTrigger,
   type Subscription,
   TechnicalFailure,
   type Throw,
@@ -152,6 +158,64 @@ function throws(program: Program): readonly Throw[] {
     const thrown = event === null ? null : eventPayloadThrow(event[1]);
     return thrown === null ? [] : [thrown];
   });
+}
+
+/** Every Message a program waits for: its subscriptions' and its Receive Tasks'. */
+function awaitedMessages(program: Program): readonly MessageTrigger[] {
+  return [
+    ...subscriptions(program).map(([, subscription]) => triggerMessage(subscription.trigger)),
+    ...activityWork(program).map((work) => workReceive(work)?.message ?? null),
+  ].filter((message) => message !== null);
+}
+
+/** Every Signal a program's subscriptions wait for and its Signal throws send. */
+function namedSignals(program: Program): readonly SignalTrigger[] {
+  return [
+    ...subscriptions(program).map(([, subscription]) => triggerView(subscription.trigger).signal),
+    ...throws(program).map((thrown) => throwView(thrown).signal),
+  ].filter((signal) => signal !== null);
+}
+
+/**
+ * Lean's `publishedReferences`: the Message, Interface, Operation and Signal identifiers the program's subscriptions and
+ * Signal throws reference, with repeats: what a host publishes of them beside an occurrence or start waiting on them and
+ * in a throw's broadcast. A Message throw's references reach no runtime output, so they are not listed. A pure query: the
+ * host applies its own bound.
+ */
+export function publishedReferences(program: Program): readonly string[] {
+  return [
+    ...awaitedMessages(program).flatMap(({ messageRef, interfaceRef, operationRef }) => [messageRef, interfaceRef, operationRef]),
+    ...namedSignals(program).map(({ signalRef }) => signalRef?.localName ?? null),
+  ].filter((identifier) => identifier !== null);
+}
+
+/**
+ * Lean's `publishedSignalName?`: what a host publishes of a Signal beside its identifier, which `publishedNameCharacters`
+ * bounds: under `SignalNames.Identifier` its reference's namespace, part of the qualified address; under `Addresses` its
+ * literal name, the address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is
+ * bounded where it is evaluated.
+ */
+function publishedSignalName(options: ProfileOptions, { signalRef, name }: SignalTrigger): string | null {
+  switch (options.signalNames) {
+    case SignalNames.Identifier:
+      return signalRef?.namespace ?? null;
+    case SignalNames.Addresses:
+      return name === null ? null : valueSourceLiteral(name);
+  }
+  return assertNever(options.signalNames);
+}
+
+/**
+ * Lean's `publishedNames`: the literal Message names, and what the profile publishes of each Signal beside its identifier
+ * (`publishedSignalName`), of the program's subscriptions and Signal throws, with repeats; the host bounds each by
+ * `nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name reaches no
+ * runtime output, so it is not listed.
+ */
+export function publishedNames(program: Program): readonly string[] {
+  return [
+    ...awaitedMessages(program).map(({ name }) => name === null ? null : valueSourceLiteral(name)),
+    ...namedSignals(program).map((signal) => publishedSignalName(program.options, signal)),
+  ].filter((name) => name !== null);
 }
 
 /**

@@ -74,6 +74,9 @@
       "@bpmn-lean/kernel": [
         "./packages/kernel/src/index.ts"
       ],
+      "@bpmn-lean/kernel/admission": [
+        "./packages/kernel/src/admission-registry.ts"
+      ],
       "@bpmn-lean/kernel/testing": [
         "./packages/kernel/src/run.ts"
       ],

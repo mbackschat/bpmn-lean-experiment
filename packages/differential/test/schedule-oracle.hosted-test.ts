@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit } from "@bpmn-lean/kernel";
+import { admit } from "@bpmn-lean/kernel/admission";
 import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 
 import { scriptTimeoutMs } from "./pipeline-target-support.ts";

@@ -1,10 +1,8 @@
 /**
  * Admission registry, transcribed from `Kernel/AdmissionRegistry.lean`: the first refusal of any element, in program
- * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
- * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
+ * order. Within the kernel only `run.ts` imports it; the package publishes it as an entry of its own,
+ * `./admission`, which no Workflow may reach (guard 4's admission clause, `scripts/kernel-guards-admission.ts`).
  */
-// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (764 nonblank lines on 2026-12-28, under
-// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,228 nonblank lines.
 import {
   DeploymentErrors,
   DeploymentFactKind,
@@ -93,6 +91,8 @@ import { catchWrites, writes } from "./il/footprint.js";
 // The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
 // imports `Admission.Work` publicly.
 export { isJavascriptFormat } from "./admission/work.js";
+// What the closure's checks compare its walk with (`packages/differential/test`).
+export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 // The accounts admission compares branches by, which the runner answers for (`run.ts#readsAnswer`).
 export { footprint, heldReads, type NameSet } from "./il/footprint.js";
 
@@ -502,51 +502,6 @@ const messages: Picks<MessageTrigger> = {
   caught: (subscription) => triggerMessage(subscription.trigger),
   started: (start) => triggerMessage(start.trigger),
 };
-
-const signalTriggers: Picks<SignalTrigger> = {
-  attached: (boundary) => triggerView(boundary.subscription.trigger).signal,
-  received: () => null,
-  handled: (start) => triggerView(start.trigger).signal,
-  caught: (subscription) => triggerView(subscription.trigger).signal,
-  started: (start) => triggerView(start.trigger).signal,
-};
-
-/**
- * Lean's `publishedReferences`: the Message, Interface, Operation and Signal identifiers the program's subscriptions and
- * Signal throws reference, with repeats: what a host publishes of them beside an occurrence or start waiting on them and
- * in a throw's broadcast. A Message throw's references reach no runtime output, so they are not listed. A pure query: the
- * host applies its own bound.
- */
-export function publishedReferences(program: Program): readonly string[] {
-  const subscribed = program.elements.flatMap((entry) => [
-    ...sites(program, messages, entry).flatMap(({ trigger }) => [trigger.messageRef, trigger.interfaceRef, trigger.operationRef]),
-    ...sites(program, signalTriggers, entry).map(({ trigger }) => trigger.signalRef?.localName ?? null),
-    thrown(entry)?.[1].signal?.signalRef?.localName ?? null,
-  ]);
-  return subscribed.filter((id): id is string => id !== null);
-}
-
-/**
- * Lean's `publishedNames`: the literal Message names, and what the profile publishes of each Signal beside its identifier
- * (`Subscriptions.publishedSignalNames`), of the program's subscriptions and Signal throws, with repeats; the host bounds
- * each by `nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name reaches
- * no runtime output, so it is not listed.
- */
-export function publishedNames(program: Program): readonly string[] {
-  const signalNames = (trigger: SignalTrigger): readonly string[] =>
-    Subscriptions.publishedSignalNames(program.options, trigger.signalRef, trigger.name);
-  return program.elements.flatMap((entry) => {
-    const thrownSignal = thrown(entry)?.[1].signal ?? null;
-    return [
-      ...sites(program, messages, entry).flatMap(({ trigger }) => {
-        const name = trigger.name === null ? null : valueSourceLiteral(trigger.name);
-        return name === null ? [] : [name];
-      }),
-      ...sites(program, signalTriggers, entry).flatMap(({ trigger }) => signalNames(trigger)),
-      ...(thrownSignal === null ? [] : signalNames(thrownSignal)),
-    ];
-  });
-}
 
 /**
  * The Signals admission reads where it admits them: a boundary's and a catch Event's (`caught`), an Event Sub-Process

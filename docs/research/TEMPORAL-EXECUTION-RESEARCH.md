@@ -574,6 +574,8 @@ Sinks default to not running during replay, but that does not provide exactly-on
 
 Interceptors can observe or wrap Client, Worker, Workflow, and Activity operations. They are suitable for telemetry and cross-cutting mechanics but must not hide semantic transitions or mutate the canonical trace.
 
+No interceptor lets a Worker ask something slow before it builds a Workflow: those of a Workflow run inside the Workflow's own 5 s, and those of an Activity see no Workflow Task. The SDK's `Worker` has a protected method for it, `createWorkflow`, which it awaits in its own thread for every Workflow it builds or replays; a throw fails the Workflow Task (SDK 1.27.0; hosted trial 52329806588, 2026-12-28). The engine's Worker overrides it ([verdict before the Workflow](../TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#verdict-before-the-workflow)). It is no published interface, so each SDK update has to pass [`engine-worker.test.ts`](../../packages/temporal-host/test/engine-worker.test.ts).
+
 ## Schedules, Cron, and Start Delay
 
 A Schedule is a durable Service object that starts Workflows according to calendar or interval rules and can apply overlap, catch-up, backfill, jitter, and pause policies.

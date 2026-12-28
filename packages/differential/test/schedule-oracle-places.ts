@@ -18,9 +18,11 @@
  */
 // guard-exception(16): lean-law Kernel.AdmissionRegistry.standingPlaces: holds the states the schedule oracle reaches under every choice, which Lean's runner never runs beyond the default, to the rule both kernels state
 import {
-  ActivationRole, ResumeTag, RunEndTag, elementEnvelope, elementHeader, occurrenceList, orderedEntries, orderedValues, scopeList, scopeParent, standingPlaces,
+  ActivationRole, ResumeTag, RunEndTag, elementEnvelope, elementHeader, occurrenceList, orderedEntries, orderedValues, scopeList, scopeParent,
   type CompensationRun, type Program, type ScopeOccurrenceId, type State,
 } from "@bpmn-lean/kernel";
+// guard-exception(16): lean-law Kernel.AdmissionRegistry.standingPlaces: holds the states the schedule oracle reaches under every choice, which Lean's runner never runs beyond the default, to the rule both kernels state
+import { standingPlaces } from "@bpmn-lean/kernel/admission";
 
 /** For each element whether it is a compensation handler and where its runs stand, `null` at the root process's level or, of a handler, where no claim is made. */
 export type Places = ReadonlyMap<string, Readonly<{ handles: boolean; around: readonly string[] | null }>>;

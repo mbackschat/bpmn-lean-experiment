@@ -77,7 +77,9 @@ import {
   hostRequirements,
   hostView,
   publishedDecisions,
+  publishedNames,
   publishedOpened,
+  publishedReferences,
   publishedWrites,
   refusesSignalVariables,
   rootStarts,
@@ -104,7 +106,7 @@ import { reachOccurrence, signalStartReceivers, type OccurrenceReach } from "./p
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
 import {
-  admit, admitAll, admitLocated, checkSequence, closureCost, footprint, heldReads, publishedNames, publishedReferences, type AdmissionRefusal, type NameSet,
+  admit, admitAll, admitLocated, checkSequence, closureCost, footprint, heldReads, type AdmissionRefusal, type NameSet,
 } from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {

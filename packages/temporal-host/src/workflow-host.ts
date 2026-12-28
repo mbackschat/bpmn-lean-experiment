@@ -205,6 +205,7 @@ import {
   type HostSnapshot,
   type ProcessResult,
   type ReleaseReceipt,
+  type ProgramVerdict,
   type RunProcessArgs,
 } from "./protocol.js";
 import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
@@ -278,15 +279,15 @@ export function createRunProcess<P, S, I, M>(
   port: KernelPort<P, S, I>,
   population: PopulationPort<P, S, M>,
   terms: LoanTerms = loanTerms,
-): (args: RunProcessArgs) => Promise<ProcessResult> {
-  return (args) => hostProcess(port, population, terms, args);
+): (args: RunProcessArgs, verdict: ProgramVerdict) => Promise<ProcessResult> {
+  return (args, verdict) => hostProcess(port, population, terms, args, verdict);
 }
 
-/** The program a Run is given, or the code that refuses it: the codec cannot read it, or admission refuses it. */
-function admittedProgram<P, S, I>(port: KernelPort<P, S, I>, program: JsonValue): ReadOrRefused<P> {
+/** The program a Run is given, or the code that refuses it: the codec cannot read it, or the Worker says that admission refuses it. */
+function judgedProgram<P, S, I>(port: KernelPort<P, S, I>, program: JsonValue, verdict: ProgramVerdict | undefined): ReadOrRefused<P> {
+  if (verdict === undefined) throw new TypeError("the Worker that built this Workflow did not judge its program (`EngineWorker`)");
   const received = readOrRefusal("malformed-program", () => port.decodeProgram(program));
-  const refused = "read" in received ? port.admit(received.read) : null;
-  return refused === null ? received : { refused };
+  return "read" in received && verdict.refused !== null ? { refused: verdict.refused } : received;
 }
 
 /**
@@ -303,7 +304,7 @@ async function programRefused(args: Exclude<RunProcessArgs, { readonly kind: Run
   return { kind: ResultKind.Refused, code, populationStart: outcome };
 }
 
-async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort: PopulationPort<P, S, M>, terms: LoanTerms, args: RunProcessArgs): Promise<ProcessResult> {
+async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort: PopulationPort<P, S, M>, terms: LoanTerms, args: RunProcessArgs, verdict: ProgramVerdict): Promise<ProcessResult> {
   const config: HostConfig = args.config;
   const carried: PopulationCarry | null = args.kind === RunKind.Continue ? args.carry : null;
   /** What the chain holds beside its state, but for the addresses the registry holds and the callers' inputs. */
@@ -313,7 +314,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const delivered = (deliveryId: string): ReachOutcome | undefined => held.deliveries.find(([known]) => known === deliveryId)?.[1];
   // Before anything ends the Run: the client asks every closed chain this, one whose program was refused included.
   setHandler(recordedAnswerQuery, (id, from) => textPage(answerIn({ deliveries: held.deliveries, inputs }, id), from));
-  const received = admittedProgram(port, args.program);
+  const received = judgedProgram(port, args.program, verdict);
   if ("refused" in received) {
     // A continued Run holds a running instance whose program an earlier Run took, so the Worker is what is wrong: a codec
     // or an admission that became stricter. A failing Workflow Task keeps the instance for a Worker that takes the program

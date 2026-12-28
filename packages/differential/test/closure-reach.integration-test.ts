@@ -25,10 +25,6 @@ import { isDeepStrictEqual } from "node:util";
 import {
   OpenKindTag,
   ScopeKindTag,
-  VisitTag,
-  admit,
-  closureReach,
-  conditionalCatches,
   decodeProgram,
   elementActivity,
   elementHeader,
@@ -36,7 +32,6 @@ import {
   firingStimulusFromJson,
   hooks,
   itemList,
-  jobLanding,
   jobPhaseView,
   openItemAttachedTo,
   parkedList,
@@ -45,12 +40,11 @@ import {
   programFramesElement,
   programTarget,
   scopeList,
-  startLanding,
   step,
   type Program,
   type State,
-  type Visit,
 } from "@bpmn-lean/kernel";
+import { VisitTag, admit, closureReach, conditionalCatches, jobLanding, startLanding, type Visit } from "@bpmn-lean/kernel/admission";
 
 import { pipelineTestTimeoutMs } from "../../../scripts/pipeline-budget.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";

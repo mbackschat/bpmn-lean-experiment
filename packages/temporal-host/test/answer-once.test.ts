@@ -251,8 +251,8 @@ test("an input whose repeat the kernel refuses while its first transmission is s
 });
 
 test("a chain that ended before it took any input still answers that it remembers none", async () => {
-  const temporal = new TemporalStandIn({ activities: {},
-    workflows: { runProcess: createRunProcess({ ...kernelPort, admit: () => "refused-here" }, populationPort) } as unknown as typeof workflows });
+  const temporal = new TemporalStandIn({ activities: {}, verdict: () => ({ refused: "refused-here" }),
+    workflows: { runProcess: createRunProcess(kernelPort, populationPort) } as unknown as typeof workflows });
   temporal.begin("runProcess", { workflowId: "W", args: [{ ...waiting, kind: "start", population: null }] }, null);
   await temporal.settle();
   assert.equal(temporal.run("W")!.status, "COMPLETED");

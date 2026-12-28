@@ -16,8 +16,9 @@ import { test } from "node:test";
 
 import { readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  VisitTag, closureChecked, closureReach, elementEnvelope, elementHeader, type Closure, type Program, type Visit,
+  elementEnvelope, elementHeader, type Program,
 } from "@bpmn-lean/kernel";
+import { VisitTag, closureChecked, closureReach, type Closure, type Visit } from "@bpmn-lean/kernel/admission";
 
 import { externalRoot } from "../../../scripts/external-root.ts";
 import { kernelAdmittedProgram, profileKernelOptions } from "./kernel-program.ts";

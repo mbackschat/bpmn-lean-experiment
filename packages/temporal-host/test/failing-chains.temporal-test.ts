@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { DefaultLogger, bundleWorkflowCode } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
 import { loadWorkflowBundle } from "@bpmn-lean/temporal-host/worker";
@@ -19,6 +19,7 @@ import { instanceId } from "./fixtures/capacity-journey.ts";
 import { hasUserTask, servedBy, until } from "./fixtures/live-instance.ts";
 import { flows, model, timer, user } from "./fixtures/service-tasks.ts";
 
+const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 const { RunKind, workflowType } = await import(new URL("../dist/host-contract.js", import.meta.url).href) as typeof import("../src/host-contract.ts");
 
 let environment: TestWorkflowEnvironment;
@@ -61,7 +62,7 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
   assert.equal(await failing(), null, "the Timer has fired, and no Worker is there");
   assert.deepEqual(await processes.failing(queue), { chains: [], more: false, population: { parts: [], more: false } });
 
-  const other = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleWorkflowCode({
+  const other = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleWorkflowCode({
     workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }) });
   const over = other.run();
   try {
@@ -92,7 +93,7 @@ test("a Worker that needs longer than ten seconds for a Workflow Task completes 
   const program = await model(user("U"), flows(["Start", "U"], ["U", "End"]));
   // A long replay in small: reading the first Task's input takes 11 s, past Temporal's own 10 s for a Task.
   let slow = true;
-  const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+  const worker = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
     dataConverter: { payloadCodecs: [{
       encode: async (payloads) => payloads,
       decode: async (payloads) => {

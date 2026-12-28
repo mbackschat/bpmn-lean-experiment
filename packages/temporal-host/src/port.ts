@@ -231,11 +231,9 @@ export interface StepRefusal {
   readonly capacity: boolean;
 }
 
-/** Everything the host asks of the kernel. `decode*` throw `TypeError` on malformed input, a harness error. */
+/** Everything the host asks of the kernel but for admission, which a Workflow never runs (`run-verdict.ts`). `decode*` throw `TypeError` on malformed input, a harness error. */
 export interface KernelPort<P, S, I> {
   readonly decodeProgram: (json: JsonValue) => P;
-  /** The admission registry's refusal code, `null` when admitted. */
-  readonly admit: (program: P) => string | null;
   readonly requirements: (program: P) => Requirements;
   readonly capabilities: (program: P) => JsonValue;
   readonly decodeStimulus: (json: JsonValue) => DecodedStimulus<I>;

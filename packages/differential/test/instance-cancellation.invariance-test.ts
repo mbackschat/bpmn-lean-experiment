@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  admit, decodeProgram, encodeState, firingStimulusFromJson, runStep, type JsonValue, type Program, type State,
+  decodeProgram, encodeState, firingStimulusFromJson, runStep, type JsonValue, type Program, type State,
 } from "@bpmn-lean/kernel";
+import { admit } from "@bpmn-lean/kernel/admission";
 
 import { DiscoveredKind, discoverScenarios, readSourceFor } from "./scenario-discovery.ts";
 

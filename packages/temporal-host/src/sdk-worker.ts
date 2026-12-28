@@ -3,7 +3,7 @@ import { Worker, type NativeConnection, type WorkerOptions } from "@temporalio/w
 
 import type { OpenedWorker } from "./worker-group.js";
 
-class DiscardableWorker extends Worker implements OpenedWorker {
+export class DiscardableWorker extends Worker implements OpenedWorker {
   /**
    * A Worker holds its connection from `create` on and lets go of it only at the end of `run` (`@temporalio/worker` 1.27.0,
    * `src/worker.ts`, `create` and `runInternal`), `shutdown` refuses one that does not run, and `NativeConnection.close`

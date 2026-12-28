@@ -7,7 +7,7 @@
  */
 import { sleep, upsertMemo, workflowInfo } from "@temporalio/workflow";
 
-import { runDeployment as deployment, runPopulationIngress as ingress, runProcess as run, type ProcessResult, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
+import { runDeployment as deployment, runPopulationIngress as ingress, runProcess as run, type ProcessResult, type ProgramVerdict, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
 
 export {
   runCommandRecord, runKeyShard, runRegistryShard, runSettledRecord, runTimerStartFiring,
@@ -26,10 +26,10 @@ export async function runPopulationIngress(args: Parameters<typeof ingress>[0]):
   return ingress(args);
 }
 
-export async function runProcess(args: RunProcessArgs): Promise<ProcessResult> {
+export async function runProcess(args: RunProcessArgs, verdict: ProgramVerdict): Promise<ProcessResult> {
   if (workflowInfo().workflowId.includes("-silent-")) {
     upsertMemo({ unreplayable: true });
     await sleep("1 day");
   }
-  return run(args);
+  return run(args, verdict);
 }

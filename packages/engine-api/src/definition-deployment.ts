@@ -245,7 +245,9 @@ export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest 
  * registration decides afterwards, and a program registers only after a verdict: nothing starts that is not registered
  * with this very program, because each start compares the registration and its digest (`registeredDeployment`,
  * `sendableStart`). A Message to the version's instances starts nothing and needs the registration alone. So no clock
- * decides whether a deployed version runs, and one that cannot run is told by its true cause.
+ * decides whether a deployed version runs, and one that cannot run is told by its true cause. That a registration counts
+ * as an admission holds for this quick answer alone: the Worker has the program of each Run judged again, and its verdict
+ * decides (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "Verdict before the Workflow").
  */
 export async function compileStoredProgram(request: EngineStoredCompilationRequest):
   Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {

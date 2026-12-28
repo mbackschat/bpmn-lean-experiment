@@ -12,7 +12,7 @@ import type {
 } from "./population-contract.js";
 import { createRunDeployment, createRunKeyShard, createRunPopulationIngress, createRunRegistryShard } from "./population-ingress.js";
 import { populationPort } from "./population-port.js";
-import type { ProcessResult, RunProcessArgs } from "./protocol.js";
+import type { ProcessResult, ProgramVerdict, RunProcessArgs } from "./protocol.js";
 import { fireTimerStart } from "./timer-firing.js";
 import { createRunProcess } from "./workflow-host.js";
 
@@ -48,8 +48,9 @@ export async function runTimerStartFiring(args: TimerFiringArgs): Promise<Comman
   return fireTimerStart(args);
 }
 
-export async function runProcess(args: RunProcessArgs): Promise<ProcessResult> {
-  return run(args);
+/** Whoever starts it sends `args` alone: the Worker adds the verdict (`ProgramVerdict`). */
+export async function runProcess(args: RunProcessArgs, verdict: ProgramVerdict): Promise<ProcessResult> {
+  return run(args, verdict);
 }
 
-export type { ProcessResult, RunProcessArgs } from "./protocol.js";
+export type { ProcessResult, ProgramVerdict, RunProcessArgs } from "./protocol.js";

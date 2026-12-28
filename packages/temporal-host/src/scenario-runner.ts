@@ -9,10 +9,11 @@
  * to: before any instance exists the kernel judges it with no state, and after the chain ended it judges it from the
  * chain's final state, so a late input carries the kernel's code and never the host's closed-chain one.
  */
+import type { AdmittingPort } from "./admitting-port.js";
 import type { ProcessClient } from "./client.js";
 import { workflowClosed, workflowUnknown } from "./host-contract.js";
 import { assertNever } from "./host-machine.js";
-import { Route, type JsonValue, type KernelPort } from "./port.js";
+import { Route, type JsonValue } from "./port.js";
 import { Scheduling, type CommandResult, type HostConfig } from "./protocol.js";
 
 /** The client calls a scenario run makes. */
@@ -47,7 +48,7 @@ const command = (commandId: string, result: CommandResult): JsonValue => result.
   : { kind: "command", commandId, outcome: result.outcome, code: result.code };
 
 export async function runScenarioThroughHost<P, S, I>(
-  port: KernelPort<P, S, I>,
+  port: AdmittingPort<P, S, I>,
   host: ScenarioHost,
   programJson: JsonValue,
   scenarioJson: JsonValue,

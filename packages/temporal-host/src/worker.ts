@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   DefaultLogger,
-  Worker,
   bundleWorkflowCode,
   type BundleOptions,
   type NativeConnection,
@@ -15,6 +14,7 @@ import {
 } from "@temporalio/worker";
 
 import { createEngineActivities, createWaitingActivities } from "./activities.js";
+import { EngineWorker, openEngineWorker } from "./engine-worker.js";
 import type { EffectRegistration } from "./handler-contract.js";
 import { waitingQueue } from "./handler-queue.js";
 import { handlerParts, type WorkerPart } from "./handler-worker.js";
@@ -165,12 +165,12 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   };
   const workflowBundle = await loadWorkflowBundle();
   return openWorkers([
-    () => openWorker({ ...shared, ...engine, workflowBundle }),
+    () => openEngineWorker({ ...shared, ...engine, workflowBundle }),
     ...[waiting, ...handlers].map((part) => () => openWorker({ ...shared, ...part })),
   ]);
 }
 
-/** Replays one captured history against this package's bundle; a nondeterminism error rejects. */
+/** Replays one captured history of a closed Run against this package's bundle and admission; a nondeterminism error rejects. */
 export async function replayHistory(history: unknown, workflowId?: string): Promise<void> {
-  await Worker.runReplayHistory({ workflowBundle: await loadWorkflowBundle() }, history, workflowId);
+  await EngineWorker.runReplayHistory({ workflowBundle: await loadWorkflowBundle() }, history, workflowId);
 }

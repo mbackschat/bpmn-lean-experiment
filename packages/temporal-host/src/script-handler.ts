@@ -15,9 +15,11 @@
 // guard-exception(13): a Script Task's source is model content run as an effect, never the model compiled to code.
 import vm from "node:vm";
 
+import { isJavascriptFormat } from "@bpmn-lean/kernel/admission";
+
 import { unsupportedScriptFormat } from "./host-contract.js";
 import type { ScriptRequest } from "./host-machine.js";
-import { defaultBounds, isJavascriptFormat } from "./kernel-port.js";
+import { defaultBounds } from "./kernel-port.js";
 import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
 
 export interface ScriptOptions {

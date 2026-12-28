@@ -14,6 +14,8 @@ import type { ScenarioClient } from "../src/scenario-runner.ts";
 
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
   typeof import("../src/kernel-port.ts");
+const { admittingPort } = await import(new URL("../dist/admitting-port.js", import.meta.url).href) as
+  typeof import("../src/admitting-port.ts");
 const { runScenarioThroughHost } = await import(new URL("../dist/scenario-runner.js", import.meta.url).href) as
   typeof import("../src/scenario-runner.ts");
 const { workflowClosed } = await import(new URL("../dist/host-contract.js", import.meta.url).href) as
@@ -73,7 +75,7 @@ test("an input after the chain ended carries the kernel's verdict, never the hos
   const scenario = {
     stimuli: [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }, complete("complete"), complete("stale")],
   };
-  const result = await runScenarioThroughHost(kernelPort, { client: closingClient(program), workflowIdPrefix: "w" },
+  const result = await runScenarioThroughHost(admittingPort, { client: closingClient(program), workflowIdPrefix: "w" },
     program, scenario);
   const trace = member(result, "trace");
   assert.ok(Array.isArray(trace));
@@ -87,7 +89,7 @@ test("a chain the runner started that the host no longer knows is a harness fail
     command: () => Promise.resolve({ outcome: "rejected" as const, code: "workflow-unknown", revision: null }),
   };
   const scenario = { stimuli: [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }, complete("complete")] };
-  await assert.rejects(runScenarioThroughHost(kernelPort, { client: forgetting, workflowIdPrefix: "w" }, program, scenario),
+  await assert.rejects(runScenarioThroughHost(admittingPort, { client: forgetting, workflowIdPrefix: "w" }, program, scenario),
     /no longer knows chain w-1/u);
 });
 
@@ -102,8 +104,8 @@ test("a run starts its chain under the host's history budget, the program's own 
     },
   });
   const scenario = { stimuli: [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }] };
-  await runScenarioThroughHost(kernelPort, { client: recording(closingClient(program)), workflowIdPrefix: "w" }, program, scenario);
-  await runScenarioThroughHost(kernelPort, { client: recording(closingClient(program)), workflowIdPrefix: "w", historyEventBudget: 12 },
+  await runScenarioThroughHost(admittingPort, { client: recording(closingClient(program)), workflowIdPrefix: "w" }, program, scenario);
+  await runScenarioThroughHost(admittingPort, { client: recording(closingClient(program)), workflowIdPrefix: "w", historyEventBudget: 12 },
     program, scenario);
   assert.deepEqual(budgets, [null, 12]);
 });

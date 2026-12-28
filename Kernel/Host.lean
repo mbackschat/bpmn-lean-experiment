@@ -52,6 +52,41 @@ def activityWork (program : Program) : List Work :=
 def throws (program : Program) : List Throw :=
   program.elements.filterMap fun element => element.event?.bind (·.2.throw?)
 
+/-- Every Message a program waits for: its subscriptions' and its Receive Tasks'. -/
+def awaitedMessages (program : Program) : List MessageTrigger :=
+  (subscriptions program).filterMap (·.2.trigger.message?) ++
+    (activityWork program).filterMap fun work => work.receive?.map (·.message)
+
+/-- Every Signal a program's subscriptions wait for and its Signal throws send. -/
+def namedSignals (program : Program) : List SignalTrigger :=
+  (subscriptions program).filterMap (fun entry => (triggerView entry.2.trigger).signal) ++
+    (throws program).filterMap fun thrown => (throwView thrown).signal
+
+/-- The Message, Interface, Operation and Signal identifiers the program's subscriptions and Signal throws reference, with
+repeats: what a host publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A
+Message throw's references reach no runtime output, so they are not listed. A pure query: the host applies its own
+bound. -/
+def publishedReferences (program : Program) : List String :=
+  ((awaitedMessages program).flatMap (fun message => [message.messageRef, message.interfaceRef, message.operationRef]) ++
+    (namedSignals program).map (fun signal => signal.signalRef.map (·.localName))).filterMap id
+
+/-- What a host publishes of a Signal beside its identifier, which `publishedNameCharacters` bounds: under
+`SignalNames.identifier` its reference's namespace, part of the qualified address; under `addresses` its literal name, the
+address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is bounded where it is
+evaluated. -/
+def publishedSignalName? (options : ProfileOptions) (signal : SignalTrigger) : Option String :=
+  match options.signalNames with
+  | .identifier => signal.signalRef.bind (·.«namespace»)
+  | .addresses => signal.name.bind ValueSource.literal?
+
+/-- The literal Message names, and what the profile publishes of each Signal beside its identifier
+(`publishedSignalName?`), of the program's subscriptions and Signal throws, with repeats; the host bounds each by
+`nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name reaches no runtime
+output, so it is not listed. -/
+def publishedNames (program : Program) : List String :=
+  (awaitedMessages program).filterMap (fun message => message.name.bind ValueSource.literal?) ++
+    (namedSignals program).filterMap (publishedSignalName? program.options)
+
 /-- Whether the program declares an execution listener anywhere: on its root or a called process, an element, a boundary
 Event or a Sequence Flow. -/
 def declaresListeners (program : Program) : Bool :=
