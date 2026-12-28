@@ -39,7 +39,8 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
  * What is open, and so what is delivered and what both ceilings count, is decided by the registrations as this statement
  * sees them, not as the generation found them: an instance that ended since is neither delivered nor counted. The reverse
  * cannot happen, because closed is final, so an open registration whose item says closed is damage, and so is one without
- * an item. Every registration is counted and every open one looked up, so none is left out unnoticed.
+ * an item that was there when the generation took its target. Every registration is counted and every open one looked up,
+ * so none is left out unnoticed: one that came after the target is delivered as not read yet and counts toward the ceiling.
  */
 export class PostgresqlWorkSnapshotReader {
   readonly #options: PostgresqlWorkSnapshotReaderOptions;
@@ -85,6 +86,16 @@ const workSnapshotReadSql = `
     WHERE control.singleton = true
       AND process.observation IS DISTINCT FROM 'closed'
   ),
+  not_read_yet AS MATERIALIZED (
+    SELECT process.population_ordinal, process.process_instance_id
+    FROM bpmn_platform.work_snapshot_control AS control
+    JOIN bpmn_platform.work_snapshot_generations AS generation
+      ON generation.generation = control.completed_generation
+    JOIN bpmn_platform.work_processes AS process
+      ON process.population_ordinal > generation.target_population_head
+    WHERE control.singleton = true
+      AND process.observation <> 'closed'
+  ),
   context AS MATERIALIZED (
     SELECT
       clock.now_epoch_ms,
@@ -100,11 +111,13 @@ const workSnapshotReadSql = `
       (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation) AS item_count,
       (SELECT count(*) FROM open_items) AS open_item_count,
+      (SELECT count(*) FROM not_read_yet) AS not_read_yet_count,
       (SELECT count(*) FROM bpmn_platform.work_processes) AS registration_count,
       (SELECT count(*) FROM bpmn_platform.work_processes AS process
         WHERE process.observation IN ('active', 'indeterminate')) AS open_registration_count,
       (SELECT count(*) FROM bpmn_platform.work_processes AS process
-        WHERE process.observation IN ('active', 'indeterminate') AND NOT EXISTS (
+        WHERE process.observation IN ('active', 'indeterminate')
+          AND process.population_ordinal <= generation.target_population_head AND NOT EXISTS (
           SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS covering
           WHERE covering.generation = generation.generation
             AND covering.population_ordinal = process.population_ordinal
@@ -135,25 +148,29 @@ const workSnapshotReadSql = `
         AND control.completed_generation IS NOT NULL
         AND generation.state = 'completed'
         AND generation.completed_at <= clock.observed_now
-        AND generation.target_population_head = control.population_head
-        AND generation.materialized_through = control.population_head
-        AND generation.succeeded_count = control.population_head
+        AND generation.target_population_head <= control.population_head
+        AND generation.materialized_through = generation.target_population_head
+        AND generation.succeeded_count = generation.target_population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
-          WHERE counted.generation = generation.generation) + generation.closed_count = control.population_head
+          WHERE counted.generation = generation.generation) + generation.closed_count = generation.target_population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation
-            AND counted.state IN ('succeeded', 'unread')) + generation.closed_count = control.population_head
+            AND counted.state IN ('succeeded', 'unread')) + generation.closed_count = generation.target_population_head
         AND generation.observed_after_at IS NOT DISTINCT FROM (
           SELECT min(counted.observed_at)
           FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation
             AND counted.observed_at IS NOT NULL
         )
-        AND (generation.observed_after_at IS NULL OR (
-          generation.observed_after_at <= clock.observed_now
-          AND clock.observed_now - generation.observed_after_at
-            <= ($1::bigint * interval '1 millisecond')
-        ))
+        AND CASE
+          WHEN generation.observed_after_at IS NOT NULL THEN
+            generation.observed_after_at <= clock.observed_now
+            AND clock.observed_now - generation.observed_after_at <= ($1::bigint * interval '1 millisecond')
+          -- A generation that asked for nobody holds ended instances only, which stay ended: only what came since makes it older.
+          WHEN generation.target_population_head < control.population_head THEN
+            clock.observed_now - generation.completed_at <= ($1::bigint * interval '1 millisecond')
+          ELSE true
+        END
       ) AS sound,
       EXISTS (
         SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS answered
@@ -167,11 +184,17 @@ const workSnapshotReadSql = `
       ON generation.generation = control.completed_generation
   ),
   judged AS MATERIALIZED (
-    SELECT context.*, (context.sound AND context.open_item_count <= $2 AND context.task_count <= $3) AS valid
+    SELECT context.*, (context.sound AND context.open_item_count + context.not_read_yet_count <= $2 AND context.task_count <= $3) AS valid
     FROM context
+  ),
+  told AS MATERIALIZED (
+    SELECT population_ordinal, process_instance_id, false AS not_read_yet FROM open_items
+    UNION ALL
+    SELECT population_ordinal, process_instance_id, true FROM not_read_yet
   )
   SELECT
     judged.*,
+    told.not_read_yet,
     item.population_ordinal AS item_population_ordinal,
     item.process_instance_id AS item_process_instance_id,
     item.expected_public_instance_json,
@@ -196,13 +219,13 @@ const workSnapshotReadSql = `
     claim.claim_generation,
     claim.actor_id
   FROM judged
-  LEFT JOIN open_items
+  LEFT JOIN told
     ON judged.valid
   LEFT JOIN bpmn_platform.work_snapshot_generation_items AS item
     ON item.generation = judged.completed_generation
-      AND item.population_ordinal = open_items.population_ordinal
+      AND item.population_ordinal = told.population_ordinal
   LEFT JOIN bpmn_platform.work_processes AS process
-    ON process.process_instance_id = item.process_instance_id
+    ON process.process_instance_id = told.process_instance_id
   LEFT JOIN bpmn_platform.work_snapshot_tasks AS task
     ON task.generation = judged.completed_generation
       AND task.process_instance_id = item.process_instance_id
@@ -212,7 +235,7 @@ const workSnapshotReadSql = `
       AND claim.element_id = task.element_id
       AND claim.activation = task.activation
   ORDER BY
-    item.population_ordinal ASC,
+    told.population_ordinal ASC,
     task.worklist_priority DESC NULLS LAST,
     task.task_process_instance_id ASC,
     task.element_id ASC,
@@ -229,24 +252,25 @@ function decodeRead(
   if (first.valid !== true) throw new WorkSnapshotUnavailableError(undefined, exceededCeiling(first, maxProcesses, maxTasks));
   const nowEpochMs = safeCount(first.now_epoch_ms, "statement clock");
   const populationHead = safeCount(first.population_head, "population head");
+  const target = safeCount(first.target_population_head, "target population head");
   const completedGeneration = positive(first.completed_generation, "completed generation");
   // Instances already closed when the generation came to them have no item, only their number.
   const closedCount = safeCount(first.closed_count, "closed count");
   if (first.generation_state !== "completed" ||
-      safeCount(first.target_population_head, "target population head") !== populationHead ||
-      safeCount(first.materialized_through, "materialized through") !== populationHead ||
-      safeCount(first.succeeded_count, "succeeded count") !== populationHead ||
-      safeCount(first.item_count, "item count") + closedCount !== populationHead ||
-      safeCount(first.actual_settled_count, "actual settled count") + closedCount !== populationHead ||
+      target > populationHead ||
+      safeCount(first.materialized_through, "materialized through") !== target ||
+      safeCount(first.succeeded_count, "succeeded count") !== target ||
+      safeCount(first.item_count, "item count") + closedCount !== target ||
+      safeCount(first.actual_settled_count, "actual settled count") + closedCount !== target ||
       safeCount(first.registration_count, "registration count") !== populationHead ||
       safeCount(first.uncovered_count, "uncovered count") !== 0) {
     throw new TypeError("snapshot generation is incomplete");
   }
   const taskCount = safeCount(first.task_count, "task count");
   if (taskCount > maxTasks) throw new TypeError("snapshot task ceiling exceeded");
-  const observedAfterEpochMs = first.actual_observed_after_at === null
-    ? nowEpochMs
-    : epochMs(first.actual_observed_after_at, "observed after");
+  const observedAfterEpochMs = first.actual_observed_after_at !== null
+    ? epochMs(first.actual_observed_after_at, "observed after")
+    : target < populationHead ? epochMs(first.completed_at, "completed") : nowEpochMs;
   if (observedAfterEpochMs > nowEpochMs ||
       nowEpochMs - observedAfterEpochMs > maxAgeMs) {
     throw new TypeError("snapshot freshness expired");
@@ -257,7 +281,8 @@ function decodeRead(
   }
   // A registration closed by now contributes no task and is not read: the read costs what is open, not what ever ran.
   const openItems = safeCount(first.open_item_count, "open item count");
-  if (openItems === 0) {
+  const notReadYet = safeCount(first.not_read_yet_count, "not read yet count");
+  if (openItems + notReadYet === 0) {
     if (rows.length !== 1 || first.item_population_ordinal !== null || taskCount !== 0) {
       throw new TypeError("snapshot without open items contains retained rows");
     }
@@ -273,6 +298,16 @@ function decodeRead(
   const unsupportedTasks: PublicUnsupportedTask[] = [];
   const unread: PublicUnreadInstance[] = [];
   for (const row of rows) {
+    if (row.not_read_yet === true) {
+      const current = decodePostgresqlRegistration(row);
+      const ordinal = positive(row.current_population_ordinal, "current population ordinal");
+      if (row.item_state !== null || ordinal <= target || ordinal > populationHead || registrations.has(ordinal) || current.observation === "closed") {
+        throw new TypeError("a registration that is not read yet contradicts the snapshot");
+      }
+      registrations.set(ordinal, JSON.stringify(current));
+      unread.push({ hostingInstance: current.instance, cause: UnreadCause.NotReadYet, sinceEpochMs: observedAfterEpochMs });
+      continue;
+    }
     if (positive(row.completed_generation, "completed generation") !== completedGeneration ||
         (row.item_state !== "succeeded" && row.item_state !== "unread")) {
       throw new TypeError("snapshot row generation drifted");
@@ -349,7 +384,7 @@ function decodeRead(
     taskKeys.add(key);
     tasks.push({ registration: current, task, claim, structuredTask });
   }
-  if (registrations.size !== openItems || taskKeys.size !== taskCount) {
+  if (registrations.size !== openItems + notReadYet || taskKeys.size !== taskCount) {
     throw new TypeError("snapshot row coverage is incomplete");
   }
   if (tasks.length + unsupportedTasks.length > maxTasks) {
@@ -429,6 +464,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   open_registration_count: unknown;
   uncovered_count: unknown;
   open_item_count: unknown;
+  not_read_yet_count: unknown;
   closed_content_count: unknown;
   actual_settled_count: unknown;
   task_count: unknown;
@@ -436,6 +472,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   valid: unknown;
   sound: unknown;
   engine_answers: unknown;
+  not_read_yet: unknown;
   item_population_ordinal: unknown;
   item_process_instance_id: unknown;
   expected_public_instance_json: unknown;

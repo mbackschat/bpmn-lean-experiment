@@ -27,10 +27,13 @@ import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
-import { UnreadInstances } from "./unread-instances.tsx";
+import { awaitsNewInstances, NewInstances, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+
+/** As often as the inbox reads its tasks. */
+const newInstancesReadAgainAfterMs = 5_000;
 
 export type IncidentsPanelProps = Readonly<{
   api: IncidentOperationsApi;
@@ -145,6 +148,23 @@ export function IncidentsPanel({
     };
   }, [isActive, loadCollection, openIncident, routed]);
 
+  // The page reads its list when it is opened. Only while the list lacks new instances is it read again, so that they appear by themselves.
+  useEffect(() => {
+    if (!isActive || loading || detailSelection !== null || (routed && routeIncident !== undefined) || !awaitsNewInstances(unread)) return;
+    const timer = window.setTimeout(() => {
+      const generation = requests.current.begin();
+      void api.listIncidents().then((snapshot) => {
+        if (!requests.current.isCurrent(generation)) return;
+        show(snapshot);
+        setError(null);
+      }, () => {
+        // What is shown stays, and a new value begins the next wait.
+        if (requests.current.isCurrent(generation)) setUnread((shown) => shown && { ...shown });
+      });
+    }, newInstancesReadAgainAfterMs);
+    return () => { window.clearTimeout(timer); };
+  }, [api, detailSelection, isActive, loading, routeIncident, routed, show, unread]);
+
   useEffect(() => {
     if (!routed || !isActive || retainedAction.current) return;
     selectionGeneration.current += 1;
@@ -166,7 +186,7 @@ export function IncidentsPanel({
         if (incident === undefined) {
           throw new Error(snapshot.unread === undefined
             ? "No matching current public incident was found."
-            : "It may belong to a Process instance that could not be read.");
+            : "It may belong to a Process instance that has not been or could not be read. Try again in a moment.");
         }
         await openIncident(incident);
       } catch (cause: unknown) {
@@ -328,6 +348,7 @@ export function IncidentsOverview({
       <StandingEngineSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
+      <NewInstances unread={unread} entries="incidents, held steps or untaken steps" />
       <FailingInstancesSection view={failing} {...opening} />
       {urgent ? null : lossesSection}
       <HeldSteps entries={held} releases={releases} />

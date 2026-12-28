@@ -38,7 +38,7 @@ export type PublicInstanceSearch = DeepReadonly<{
   undecided: number;
   /**
    * Instances without a record that the platform found and took up, over all time; they stand in its lists, and `versions` names those
-   * that are not taken up yet. Its lists may be unavailable for as long as many of them arrive.
+   * that are not taken up yet.
    */
   takenUp: number;
   /** What else stands at the engine's address and is no instance of it, of the last two days that were searched. */

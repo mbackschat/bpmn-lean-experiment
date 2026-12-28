@@ -36,7 +36,7 @@ import type {
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
-import { UnreadInstances } from "./unread-instances.tsx";
+import { NewInstances, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -326,6 +326,7 @@ export function WorkInboxPanel({
           />
         </div>
       )}
+      <NewInstances unread={tasks.data?.unread} entries="open tasks" />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );

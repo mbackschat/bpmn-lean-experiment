@@ -260,7 +260,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("a registration committed after generation H prevents stale one-query success", async () => {
+  test("a registration committed after generation H is told as not read yet, by one query", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication("generation-H"));
@@ -275,11 +275,16 @@ if (baseUrl === undefined) {
 
     await repository.recordConfirmedProcessInstance(publication("generation-H-plus-1"));
     const counted = countingRuntime(runtime);
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(counted.runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    const { value, freshness } = await new PostgresqlWorkSnapshotReader(readerOptions(counted.runtime)).read();
     assert.equal(counted.queries(), 1);
+    assert.deepEqual(value.tasks.map(({ registration }) => registration.instance.processInstanceId), ["generation-H"]);
+    assert.deepEqual(value.unread, [{
+      hostingInstance: publication("generation-H-plus-1").instance, cause: "notReadYet", sinceEpochMs: freshness?.observedAfterEpochMs,
+    }]);
+    await assert.rejects(
+      new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 1 }).read(),
+      exceeding({ counted: "openInstances", limit: 1 }),
+    );
   });
 
   test("a canonical public registration identity change invalidates the completed image", async () => {

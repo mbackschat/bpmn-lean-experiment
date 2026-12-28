@@ -439,6 +439,30 @@ test("an incomplete inbox says so beside its tasks, and never that it is empty; 
   assert.ok(operations.indexOf("This list is incomplete") < operations.indexOf("Current tasks"), "the note stands above the tasks");
 });
 
+test("new instances that were not read yet are told in a line behind the tasks, without alarm, table or time", () => {
+  const sinceEpochMs = Date.UTC(2026, 11, 28, 12);
+  const render = (snapshot: object) => {
+    const client = new QueryClient();
+    client.setQueryData(["work", "tasks"], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
+  };
+  const yet = (processInstances: number) => ({ cause: "notReadYet", processInstances, sinceEpochMs });
+  const one = "1 new Process instance has not been read yet. If it has open tasks, they appear here by themselves.";
+  const some = "2 new Process instances have not been read yet. If they have open tasks, these appear here by themselves.";
+  const empty = render({ tasks: [], unread: { causes: [yet(1)] } });
+  assert.ok(empty.includes(one));
+  assert.doesNotMatch(empty, /No current tasks|incomplete|role="(?:status|alert)"|<time/u);
+  const operations = render({ tasks: [task], unread: { causes: [yet(2)], instances: [{ hostingInstance: task.hostingInstance, cause: "notReadYet", sinceEpochMs }] } });
+  assert.ok(operations.indexOf("Current tasks") < operations.indexOf(some), "the tasks stay in their place when the line comes and goes");
+  assert.doesNotMatch(operations, /incomplete|could not be read/u);
+  const both = render({ tasks: [task], unread: { causes: [yet(1), { cause: "unanswered", processInstances: 1, sinceEpochMs }], instances: [
+    { hostingInstance: { ...task.hostingInstance, processInstanceId: "new-1" }, cause: "notReadYet", sinceEpochMs }, { hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs },
+  ] } });
+  assert.match(both, /This list is incomplete[\s\S]*1 Process instance does not answer/u);
+  assert.ok(both.includes(one));
+  assert.doesNotMatch(both, /new-1/u);
+});
+
 test("falls back to the collection heading when the selected task disappears", () => {
   assert.match(
     workInboxSource,

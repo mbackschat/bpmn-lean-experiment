@@ -26,7 +26,7 @@ const render = (view: View): string => renderToStaticMarkup(createElement(Instan
 test("the instances found are told with the versions they run, and for a missing one which file must become which number", () => {
   const html = render(restored);
   for (const text of ["The platform found 3 instances that it has no record of and cannot show, probably because its database was restored", "9 instances run version 3 of Order_Process and are still to be taken up.",
-    "9 instances that the platform found in the engine are still to be taken up. Until all are taken up, the lists of tasks and incidents and the step statistics can be unavailable",
+    "9 instances that the platform found in the engine are still to be taken up. Until then the lists do not show their tasks and incidents.",
     `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again, together with the DMN files it had, if any; it must become version 4.`,
     "in the order of their numbers, before any other file of the same process", "3 more instances could not be asked yet whether they really began.",
     "The platform has searched for everything that began before", 'dateTime="2026-12-28T10:00:00.000Z"']) assert.ok(html.includes(text), text);
@@ -42,14 +42,14 @@ test("a number that another file took is told as lost, and asks for no deploymen
 
 test("what was taken up is told with what is left of it, and is no alarm", () => {
   const some = render({ ...nothing, versions: [version(3, "present", 40)], takenUp: 160 });
-  assert.match(some, /role="status">The platform found 160 instances in the engine that it had no record of, and has taken them up: the lists show them, and the page of each says so\. 40 more are still to be taken up\. Until all are taken up, the lists[^.]*step statistics can be unavailable/u);
+  assert.match(some, /role="status">The platform found 160 instances in the engine that it had no record of, and has taken them up: the lists show them, and the page of each says so\. 40 more are still to be taken up\. Until then the lists do not show their tasks and incidents\. The step statistics of a version can be unavailable until the history of each instance taken up was read\./u);
   const asking = render({ ...nothing, looking: true, takenUp: 1 });
-  assert.match(asking, /still looking[\s\S]*has taken it up[^.]*\. Until all are taken up, the lists/u);
-  assert.doesNotMatch(asking, /still to be taken up/u);
+  assert.match(asking, /still looking[\s\S]*has taken it up[^.]*\. The step statistics/u);
+  assert.doesNotMatch(asking, /still to be taken up|Until then/u);
   const all = render({ ...nothing, takenUp: 1 });
   assert.match(all, /found one instance in the engine that it had no record of, and has taken it up: the lists show it/u);
-  for (const html of [some, all]) assert.doesNotMatch(html, /role="alert"|do not show/u);
-  assert.doesNotMatch(all, /unavailable|still to be/u);
+  for (const html of [some, all]) assert.doesNotMatch(html, /role="alert"|lists[^.]*unavailable/u);
+  assert.doesNotMatch(all, /still to be/u);
 });
 
 test("a version that the engine has not confirmed yet is told as waiting, and asks for no deployment", () => {

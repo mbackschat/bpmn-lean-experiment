@@ -18,6 +18,7 @@ export enum FixtureIncidentCollectionState {
   Held = "held",
   Untaken = "untaken",
   Incomplete = "incomplete",
+  NewInstance = "newInstance",
   AboveCeiling = "aboveCeiling",
 }
 
@@ -91,6 +92,7 @@ export async function installOperationsApiFixtures(
   await installPublicApiFixtures(page);
   const actions: CapturedIncidentAction[] = [];
   const actionAttempts = new Map<string, number>();
+  let newUntil: number | undefined;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -99,6 +101,7 @@ export async function installOperationsApiFixtures(
       return fulfillIncidentCollection(
         route,
         options.incidents ?? FixtureIncidentCollectionState.Normal,
+        () => Date.now() < (newUntil ??= Date.now() + 3_000),
       );
     }
     if (request.method() === "GET" && path.startsWith("/api/v1/incidents/")) {
@@ -195,8 +198,12 @@ function incident(
 async function fulfillIncidentCollection(
   route: Route,
   state: FixtureIncidentCollectionState,
+  isNew: () => boolean,
 ): Promise<void> {
   switch (state) {
+    case FixtureIncidentCollectionState.NewInstance:
+      return json(route, !isNew() ? { incidents: [primaryIncident, secondaryIncident] }
+        : { incidents: [secondaryIncident], unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
     case FixtureIncidentCollectionState.Normal:
       return json(route, { incidents: [primaryIncident, secondaryIncident] });
     case FixtureIncidentCollectionState.Empty:

@@ -100,8 +100,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     replaced: async () => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
     read: async () => {
-      const { value } = await incidentReader.read();
-      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [] };
+      const { value, freshness } = await incidentReader.read();
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.instances ?? [], from: freshness!.observedAfterEpochMs };
     },
   }, {
     name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
@@ -110,8 +110,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     replaced: async () => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
-      const { value } = await workReader.read();
-      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread };
+      const { value, freshness } = await workReader.read();
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread, from: freshness!.observedAfterEpochMs };
     },
   }] as const;
 }

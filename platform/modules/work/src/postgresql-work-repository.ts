@@ -155,6 +155,7 @@ export class PostgresqlWorkRepository {
       if (changed.rowCount !== 1) {
         throw new WorkRepositoryIntegrityError("Work population head lost its allocation");
       }
+      await beginAgeWithFirstMissing(session, populationHead);
     }
     const retained = await session.query({
       text: `
@@ -536,4 +537,20 @@ function requirePositiveOrZero(value: unknown, label: string): number {
     throw new WorkRepositoryIntegrityError(`${label} is invalid`);
   }
   return numericValue;
+}
+
+/**
+ * A complete generation that asked for nobody holds ended instances only and stays right for good, so its age counts from the
+ * first registration it lacks. That moment replaces the time of its completion, which such a generation has no other use for.
+ */
+async function beginAgeWithFirstMissing(session: PostgresqlSession, populationHead: number): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.work_snapshot_generations
+      SET completed_at = clock_timestamp()
+      WHERE generation = (SELECT completed_generation FROM bpmn_platform.work_snapshot_control WHERE singleton = true)
+        AND target_population_head = $1 AND observed_after_at IS NULL
+    `,
+    values: [populationHead],
+  });
 }
