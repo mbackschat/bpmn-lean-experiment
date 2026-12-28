@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DateUnmetTests" name="DateUnmetTests" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="dateUnmetTests" name="dateUnmetTests">
+    <decisionTable id="DecisionTable_dateUnmetTests" hitPolicy="COLLECT">
+      <input id="Input_dateUnmetTests" label="moment">
+        <inputExpression id="InputExpression_dateUnmetTests" typeRef="date"><text>moment</text></inputExpression>
+      </input>
+      <output id="Output_dateUnmetTests" name="result" typeRef="string" />
+      <rule id="Rule_dateUnmetTests_1">
+        <inputEntry id="InputEntry_dateUnmetTests_1"><text>date and time("1970-01-02T00:00:00Z")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_1"><text>"zonedEqual"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateUnmetTests_2">
+        <inputEntry id="InputEntry_dateUnmetTests_2"><text>&lt; date and time("1970-01-03T00:00:00Z")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_2"><text>"zonedBefore"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateUnmetTests_3">
+        <inputEntry id="InputEntry_dateUnmetTests_3"><text>not(date and time("1970-01-01T00:00:00Z"))</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_3"><text>"zonedNot"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateUnmetTests_4">
+        <inputEntry id="InputEntry_dateUnmetTests_4"><text>date("1970-01-02")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_4"><text>"dayEqual"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateUnmetTests_5">
+        <inputEntry id="InputEntry_dateUnmetTests_5"><text>&lt; date("1970-01-03")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_5"><text>"dayBefore"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateUnmetTests_6">
+        <inputEntry id="InputEntry_dateUnmetTests_6"><text>"1970-01-02T00:00:00"</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_6"><text>"textEqual"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateUnmetTests_7">
+        <inputEntry id="InputEntry_dateUnmetTests_7"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateUnmetTests_7"><text>"always"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

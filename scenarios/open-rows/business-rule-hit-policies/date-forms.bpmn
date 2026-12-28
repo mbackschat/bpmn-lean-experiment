@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateForms" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:date-forms">
+  <process id="Process_DateForms" name="Collect the tests the moment meets" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="tests">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Test" sourceRef="StartEvent_Hold" targetRef="Rule_Test" />
+      <businessRuleTask id="Rule_Test" name="Collect the tests the moment meets" camunda:decisionRef="dateForms"
+                        camunda:mapDecisionResult="collectEntries" camunda:resultVariable="tests" />
+      <sequenceFlow id="Flow_Test_Inspect" sourceRef="Rule_Test" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="fromHere">${tests.contains('fromHere')}</camunda:inputParameter>
+            <camunda:inputParameter name="afterHere">${tests.contains('afterHere')}</camunda:inputParameter>
+            <camunda:inputParameter name="toHere">${tests.contains('toHere')}</camunda:inputParameter>
+            <camunda:inputParameter name="beforeHere">${tests.contains('beforeHere')}</camunda:inputParameter>
+            <camunda:inputParameter name="notHere">${tests.contains('notHere')}</camunda:inputParameter>
+            <camunda:inputParameter name="notMidnight">${tests.contains('notMidnight')}</camunda:inputParameter>
+            <camunda:inputParameter name="notBeforeMidnight">${tests.contains('notBeforeMidnight')}</camunda:inputParameter>
+            <camunda:inputParameter name="listed">${tests.contains('listed')}</camunda:inputParameter>
+            <camunda:inputParameter name="shortFraction">${tests.contains('shortFraction')}</camunda:inputParameter>
+            <camunda:inputParameter name="beforeNextMillisecond">${tests.contains('beforeNextMillisecond')}</camunda:inputParameter>
+            <camunda:inputParameter name="none">${tests.contains('none')}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>
