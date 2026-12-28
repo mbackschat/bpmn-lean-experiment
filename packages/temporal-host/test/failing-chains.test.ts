@@ -31,7 +31,7 @@ const unanswered = () => new Promise<never>((_, reject) => {
 });
 
 /** A server that lists `runs`, instances unless they name another type, and keeps `histories`, each from its last Event back; a `slow` one it does not answer for. */
-function server(runs: readonly Readonly<{ workflowId: string; type?: string; searchAttributes: Record<string, readonly string[]> }>[] | typeof slow,
+function server(runs: readonly Readonly<{ workflowId: string; type?: string; taskQueue?: string; searchAttributes: Record<string, readonly string[]> }>[] | typeof slow,
   histories: Readonly<Record<string, readonly object[] | typeof slow>>) {
   const asked: { queries: string[]; pages: number; open: number; atOnce: number } = { queries: [], pages: 0, open: 0, atOnce: 0 };
   const client = {
@@ -40,7 +40,7 @@ function server(runs: readonly Readonly<{ workflowId: string; type?: string; sea
       list: async function* ({ query }: { query: string }) {
         asked.queries.push(query);
         if (runs === slow) return await unanswered();
-        yield* runs.map((run) => ({ runId: `${run.workflowId}-run`, type: "runProcess", memo: { of: run.workflowId }, ...run }))
+        yield* runs.map((run) => ({ runId: `${run.workflowId}-run`, type: "runProcess", taskQueue: "q", memo: { of: run.workflowId }, ...run }))
           .filter(({ type }) => query.includes(`"${type}"`));
       },
     },
@@ -73,13 +73,17 @@ test("the server's mark tells how the attempts ended, and no mark tells nothing"
 });
 
 test("one question finds the running instances of this engine alone, and each tells since when its step waits", async () => {
-  const { client, asked } = server([{ workflowId: "started", searchAttributes: failed }, { workflowId: "waited", searchAttributes: failed }], {
+  const taskQueue = 'queue "a"';
+  const { client, asked } = server([
+    { workflowId: "started", taskQueue, searchAttributes: failed }, { workflowId: "of another engine", taskQueue: 'queue "b"', searchAttributes: failed },
+    { workflowId: "waited", taskQueue, searchAttributes: failed },
+  ], {
     // It never completed a task: the first one the start scheduled.
     started: [failure(12), other(11), scheduled(10), other(9)],
     // Its first failure was on the Worker's own queue, so the server wrote a second task for the same step.
     waited: [failure(32), other(31), scheduled(30), failure(22), other(21), scheduled(20), other(19), completed(2), other(1), scheduled(0)],
   });
-  assert.deepEqual(await readFailingChains(client, 'queue "a"'), {
+  assert.deepEqual(await readFailingChains(client, taskQueue), {
     chains: [
       { workflowId: "started", memo: { of: "started" }, reason: FailingReason.Failed, sinceMs: 10_005 },
       { workflowId: "waited", memo: { of: "waited" }, reason: FailingReason.Failed, sinceMs: 20_005 },
@@ -88,7 +92,7 @@ test("one question finds the running instances of this engine alone, and each te
     population: { parts: [], more: false },
   });
   assert.deepEqual(asked.queries, ['"runProcess"', '"runPopulationIngress"', '"runRegistryShard","runKeyShard","runDeployment","runTimerStartFiring"'].map((types) =>
-    `TaskQueue = "queue \\"a\\"" AND WorkflowType IN (${types}) AND ExecutionStatus = "Running" AND ` +
+    `TaskQueue STARTS_WITH "queue " AND WorkflowType IN (${types}) AND ExecutionStatus = "Running" AND ` +
     'TemporalReportedProblems IN ("category=WorkflowTaskFailed", "category=WorkflowTaskTimedOut")'));
 });
 

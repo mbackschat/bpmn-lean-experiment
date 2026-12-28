@@ -7,6 +7,7 @@ import { NamespaceNotFoundError, ScheduleNotFoundError, WorkflowNotFoundError, i
 import { timerFiringWorkflowType } from "./population-contract.js";
 import { createEnginePopulation, requireIngress } from "./population-creation.js";
 import { PopulationGoneError, populationAbsentCode } from "./population-gone.js";
+import { onTaskQueue } from "./task-queue-query.js";
 
 /** How long either function goes on: far more than a healthy server takes, and little for the operator who waits. */
 const setupMs = 60_000;
@@ -63,8 +64,7 @@ function notFound(error: unknown): boolean {
 
 /** Refuses a Task Queue on which Temporal knows a Workflow, open or closed, or for which a Schedule of the engine starts one. */
 async function requireFreeName(client: Client, taskQueue: string): Promise<void> {
-  const { count } = await client.workflow.count(`TaskQueue = "${taskQueue.replaceAll(/["\\]/gu, "\\$&")}"`);
-  if (count > 0) throw inUse(taskQueue, `Temporal holds ${String(count)} Workflows on it`);
+  if (await holdsWorkflow(client, taskQueue)) throw inUse(taskQueue, "Temporal holds Workflows on it");
   for await (const { scheduleId, action } of client.schedule.list()) {
     if (action?.workflowType !== timerFiringWorkflowType) continue;
     // Only the description names the queue; a Schedule deleted since it was listed starts nothing.
@@ -73,6 +73,17 @@ async function requireFreeName(client: Client, taskQueue: string): Promise<void>
       throw error;
     });
     if (described?.action.taskQueue === taskQueue) throw inUse(taskQueue, `Schedule ${scheduleId} starts a Workflow on it`);
+  }
+}
+
+/** Whether Temporal lists a Workflow on `taskQueue`; a count would hold those of other names that the question cannot leave out. */
+async function holdsWorkflow(client: Client, taskQueue: string): Promise<boolean> {
+  const query = onTaskQueue(taskQueue);
+  for (let nextPageToken: Uint8Array | null | undefined; ;) {
+    const page = await client.workflowService.listWorkflowExecutions({ namespace: client.options.namespace, query, nextPageToken: nextPageToken ?? null });
+    if ((page.executions ?? []).some((listed) => listed.taskQueue === taskQueue)) return true;
+    nextPageToken = page.nextPageToken;
+    if (nextPageToken == null || nextPageToken.length === 0) return false;
   }
 }
 

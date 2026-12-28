@@ -7,55 +7,73 @@ import { fileURLToPath } from "node:url";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
 
-import { ProcessClient } from "@bpmn-lean/temporal-host/client";
+import { ProcessClient, setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
+import type { ListedChain, ListedChains } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { runProcess } from "./fixtures/listed-workflows.ts";
 
-const taskQueue = 'listed "chains"';
+/** The names whose chains are listed: one the server compares as it is, and those with what it changes in a question. */
+const taskQueues = { "a plain name": "listed-chains", "a name with quotes": 'listed "chains"', "a name with a backslash and a question mark": "listed \\ chains?", "a name between apostrophes": "'listed chains'" };
 let environment: TestWorkflowEnvironment;
-let worker: Worker;
-let polling: Promise<void>;
+let workers: readonly Worker[];
+let polling: Promise<unknown>;
 
 before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "listed-chains", downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)), serverArguments: [] });
-  worker = await Worker.create({
-    connection: environment.nativeConnection, taskQueue,
-    workflowBundle: await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/listed-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }),
-  });
-  polling = worker.run();
+  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/listed-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+  workers = await Promise.all(Object.values(taskQueues).map((taskQueue) => Worker.create({ connection: environment.nativeConnection, taskQueue, workflowBundle })));
+  polling = Promise.all(workers.map((worker) => worker.run()));
 }, { timeout: 60_000 });
 
 after(async () => {
-  worker.shutdown();
+  for (const worker of workers) worker.shutdown();
   await polling;
   await environment.teardown();
 }, { timeout: 60_000 });
 
-test("each chain is listed once by its last Run, with the memo of its start, whether it runs, ended or was ended", { timeout: 40_000 }, async () => {
-  const begin = async (workflowId: string, rolls: number, stays: boolean, queue = taskQueue) =>
-    await environment.client.workflow.start(runProcess, { workflowId, taskQueue: queue, args: [rolls, stays], memo: { definition: { of: workflowId } } });
-  await (await begin("ended", 2, false)).result();
-  await begin("rolled", 2, true);
-  await (await begin("terminated", 0, true)).terminate("by hand");
-  await begin("without a Worker", 0, true, "another queue");
-  const processes = new ProcessClient(environment.client, taskQueue);
-  const stop = Date.now() + 20_000;
-  for (;;) {
-    const { chains, next } = await processes.instancesSince(taskQueue, null, null);
-    const elsewhere = (await processes.instancesSince("another queue", null, null)).chains.map(({ workflowId }) => workflowId);
-    const settled = await Promise.all(chains.map(async ({ workflowId, startedMs }) =>
-      (await environment.client.workflow.getHandle(workflowId).describe()).startTime.getTime() === startedMs));
-    if (chains.length === 3 && settled.every(Boolean) && elsewhere.length > 0 || Date.now() > stop) {
-      assert.deepEqual(chains.map(({ workflowId, memo }) => [workflowId, memo]).sort(), ["ended", "rolled", "terminated"].map((id) => [id, { definition: { of: id } }]));
-      assert.deepEqual([next, settled], [null, [true, true, true]]);
-      assert.deepEqual(elsewhere, ["without a Worker"]);
-      const last = Math.max(...chains.map(({ startedMs }) => startedMs));
-      const since = async (ms: number) => (await processes.instancesSince(taskQueue, ms, null)).chains.map(({ workflowId }) => workflowId).sort();
-      assert.deepEqual(await since(last), chains.filter(({ startedMs }) => startedMs >= last).map(({ workflowId }) => workflowId).sort());
-      assert.deepEqual(await since(last + 60_000), []);
-      break;
+for (const [name, taskQueue] of Object.entries(taskQueues)) {
+  test(`on ${name} each chain is listed once by its last Run, with the memo of its start, whether it runs, ended or was ended`, { timeout: 40_000 }, async () => {
+    // The other queue differs in its last character alone, so a question that cannot name either lists the chains of both.
+    const other = `${taskQueue}2`;
+    const begin = async (kind: string, rolls: number, stays: boolean, queue = taskQueue) => {
+      const workflowId = `${kind} on ${queue}`;
+      return await environment.client.workflow.start(runProcess, { workflowId, taskQueue: queue, args: [rolls, stays], memo: { definition: { of: workflowId } } });
+    };
+    await (await begin("ended", 2, false)).result();
+    await begin("rolled", 2, true);
+    await (await begin("terminated", 0, true)).terminate("by hand");
+    await begin("without a Worker", 0, true, other);
+    const processes = new ProcessClient(environment.client, taskQueue);
+    const listed = async (queue: string, sinceMs: number | null) => {
+      const chains: ListedChain[] = [];
+      let page: string | null = null;
+      do {
+        const answer: ListedChains = await processes.instancesSince(queue, sinceMs, page);
+        chains.push(...answer.chains);
+        page = answer.next;
+      } while (page !== null);
+      return chains;
+    };
+    const stop = Date.now() + 20_000;
+    for (;;) {
+      const chains = await listed(taskQueue, null);
+      const elsewhere = (await listed(other, null)).map(({ workflowId }) => workflowId);
+      const settled = await Promise.all(chains.map(async ({ workflowId, startedMs }) =>
+        (await environment.client.workflow.getHandle(workflowId).describe()).startTime.getTime() === startedMs));
+      if (chains.length === 3 && settled.every(Boolean) && elsewhere.length > 0 || Date.now() > stop) {
+        assert.deepEqual(chains.map(({ workflowId, memo }) => [workflowId, memo]).sort(),
+          ["ended", "rolled", "terminated"].map((kind) => `${kind} on ${taskQueue}`).map((id) => [id, { definition: { of: id } }]));
+        assert.deepEqual(settled, [true, true, true]);
+        assert.deepEqual(elsewhere, [`without a Worker on ${other}`]);
+        const last = Math.max(...chains.map(({ startedMs }) => startedMs));
+        const since = async (ms: number) => (await listed(taskQueue, ms)).map(({ workflowId }) => workflowId).sort();
+        assert.deepEqual(await since(last), chains.filter(({ startedMs }) => startedMs >= last).map(({ workflowId }) => workflowId).sort());
+        assert.deepEqual(await since(last + 60_000), []);
+        break;
+      }
+      await delay(100);
     }
-    await delay(100);
-  }
-});
+    await assert.rejects(setUpEnginePopulation(environment.client, taskQueue), /not free for a new population: Temporal holds Workflows/u);
+  });
+}
