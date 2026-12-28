@@ -17,6 +17,7 @@ import type {
 import {
   ProcessExecutionApiClient,
   ProcessExecutionProtocolError,
+  ProcessExecutionSupersededError,
   ProcessExecutionUnavailableError,
 } from "../src/process-execution-api.ts";
 
@@ -250,7 +251,7 @@ test("a delayed response cannot satisfy a superseded complete-history request", 
   const currentRequest = api.getComplete(instance);
   first.resolve(jsonResponse(page()));
 
-  await assert.rejects(abandoned, ProcessExecutionUnavailableError);
+  await assert.rejects(abandoned, ProcessExecutionSupersededError);
   assert.equal((await currentRequest).headRevision, 2);
 });
 
@@ -297,7 +298,7 @@ for (const kind of ["publication", "export"] as const) {
     const api = new ProcessExecutionApiClient("https://platform.test", async () =>
       ++calls === 1 ? first.promise : response());
     const read = () => kind === "publication" ? api.getComplete(instance) : api.getExport(instance);
-    const rejected = assert.rejects(read(), ProcessExecutionUnavailableError);
+    const rejected = assert.rejects(read(), ProcessExecutionSupersededError);
     const currentRequest = read();
     first.resolve(response());
     await rejected;
@@ -311,8 +312,8 @@ test("invalidating the selected instance supersedes both publication and export 
   const api = new ProcessExecutionApiClient("https://platform.test", async (input) =>
     new URL(String(input)).pathname.endsWith("/export")
       ? downloadResponse.promise : publicationResponse.promise);
-  const publicationRejected = assert.rejects(api.getComplete(instance), ProcessExecutionUnavailableError);
-  const downloadRejected = assert.rejects(api.getExport(instance), ProcessExecutionUnavailableError);
+  const publicationRejected = assert.rejects(api.getComplete(instance), ProcessExecutionSupersededError);
+  const downloadRejected = assert.rejects(api.getExport(instance), ProcessExecutionSupersededError);
   api.invalidate();
   publicationResponse.resolve(jsonResponse(page()));
   downloadResponse.resolve(exportResponse());

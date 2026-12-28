@@ -52,9 +52,17 @@ export class ProcessExecutionApiError extends Error {
 }
 
 export class ProcessExecutionUnavailableError extends Error {
-  constructor(message: string = ExecutionPublicationUnavailableMessage) {
-    super(message);
+  constructor() {
+    super(ExecutionPublicationUnavailableMessage);
     this.name = "ProcessExecutionUnavailableError";
+  }
+}
+
+/** A newer request, or the end of the view, took the place of this one: it says nothing of the publication. */
+export class ProcessExecutionSupersededError extends Error {
+  constructor() {
+    super("The committed execution request was superseded.");
+    this.name = "ProcessExecutionSupersededError";
   }
 }
 
@@ -186,9 +194,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
 
   #requireCurrent(requests: LatestRequest, generation: number): void {
     if (!requests.isCurrent(generation)) {
-      throw new ProcessExecutionUnavailableError(
-        "The committed execution request was superseded.",
-      );
+      throw new ProcessExecutionSupersededError();
     }
   }
 

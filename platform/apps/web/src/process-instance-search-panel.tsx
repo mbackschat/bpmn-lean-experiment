@@ -214,8 +214,8 @@ export function ProcessInstanceSearchPanel({
         operatorAuditApi={operatorAuditApi}
         onBack={backToCollection}
         onUnavailable={(requested, cause) => {
-          executionApi.invalidate();
-          setDetail(failedLoad(requested, cause));
+          detailLoader.current.invalidate(executionApi);
+          setDetail(failedLoad(requested, cause, { asked: true }));
         }}
         state={detail}
         {...(navigation === undefined ? {} : { navigation })}
