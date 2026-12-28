@@ -2,68 +2,35 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-import {
-  incidentSnapshotTables,
-  OperatePostgresqlRecoveryFamily,
-  PostgresqlIncidentSnapshotReader,
-  PostgresqlIncidentSnapshotRecoveryStep,
-  PostgresqlOperateRecoveryCandidateSource,
-  PostgresqlProcessInstanceRepository,
-  unansweredGraceMs,
-} from "@bpmn-lean/platform-operate";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { unansweredGraceMs } from "@bpmn-lean/platform-operate";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import {
   deleteReplacedSnapshots,
   PostgresqlRecoveryLeaseStore,
   RecoveryLoop,
   replacedSnapshotRows,
 } from "@bpmn-lean/platform-recovery-runtime";
-import {
-  PostgresqlWorkRecoveryCandidateSource,
-  PostgresqlWorkRepository,
-  PostgresqlWorkSnapshotReader,
-  PostgresqlWorkSnapshotRecoveryStep,
-  WorkPostgresqlRecoveryFamily,
-  workSnapshotTables,
-} from "@bpmn-lean/platform-work";
 
-import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { handleReplacedSnapshots } from "../../dist/family-loops.js";
+import { snapshotDatabase, snapshotLists } from "./support/snapshot-lists.ts";
+import type { SnapshotList as List } from "./support/snapshot-lists.ts";
+
+const { handleReplacedSnapshots } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
+  typeof import("../../src/family-loops.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
-const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
-  .map((owner) => fileURLToPath(new URL(`../../../../${owner}/migrations`, import.meta.url)));
-const maxAgeMs = 60_000;
-const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 if (baseUrl === undefined) {
   test("replaced snapshots require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const databaseName = `bpmn_replaced_snapshots_${randomUUID().replaceAll("-", "")}`;
-  const databaseUrl = new URL(baseUrl);
-  databaseUrl.pathname = `/${databaseName}`;
-  const connectionString = databaseUrl.toString();
-  const connect = (target: string, applicationName: string, maxConnections: number) => createPostgresqlRuntime({
-    connectionString: target, applicationName, maxConnections, connectionTimeoutMs: 2_000, idleTimeoutMs: 2_000, queryTimeoutMs: 5_000,
-    statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000,
-  });
-  const admin = connect(baseUrl, "replaced-snapshots-admin", 1);
-  const runtime = connect(connectionString, "replaced-snapshots", 12);
+  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "replaced-snapshots");
+  const { start, lists, turn, round, rounds } = snapshotLists(runtime);
 
   before(async () => {
-    await admin.query({ text: `CREATE DATABASE "${databaseName}"` });
-    await runPostgresqlMigrations({ connectionString, migrationDirectories });
+    await create();
+    await migrate();
   });
-  after(async () => {
-    try { await runtime.close(); } finally {
-      try { await admin.query({ text: `DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)` }); }
-      finally { await admin.close(); }
-    }
-  });
+  after(drop);
   beforeEach(async () => {
     await runtime.query({
       text: `
@@ -79,86 +46,18 @@ if (baseUrl === undefined) {
   const failures: unknown[] = [];
   afterEach(() => { assert.deepEqual(failures.splice(0), [], "no attempt of a cleaner failed"); });
 
-  const operate = new PostgresqlProcessInstanceRepository(runtime);
-  const work = new PostgresqlWorkRepository(runtime);
-  const start = async (...ids: readonly string[]) => {
-    for (const id of ids) {
-      await operate.recordConfirmed(processPublication(id));
-      await work.recordConfirmedProcessInstance(processPublication(id));
-    }
-  };
-
-  /** Each list as its Workers and its reader have it. The engine answers for every instance but the ones named `silent…`. */
-  function lists() {
-    const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
-      runtime, maxIncidentsPerProcess: 10,
-      gateway: {
-        observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
-          status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] },
-          unsupportedIncidents: [{ processInstanceId: id, elementId: "Timer", reason: "timer" }],
-        },
-      },
-    });
-    const tasks = new PostgresqlWorkRecoveryCandidateSource(runtime);
-    const workStep = new PostgresqlWorkSnapshotRecoveryStep({
-      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
-      gateway: {
-        observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
-          status: "open", unsupportedTasks: [],
-          openUserTasks: [{ id: { processInstanceId: id, elementId: "Review", activation: 1 }, name: "Review", state: "active",
-            metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } } }],
-        },
-      },
-    });
-    const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxIncidentsPerProcess: 10, maxIncidents: 1_000 });
-    const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxTasks: 1_000 });
-    return [{
-      name: "incidents", tables: incidentSnapshotTables, registrations: "bpmn_platform.operate_process_instances",
-      list: async (refreshAfterMs = maxAgeMs) => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, refreshAfterMs),
-      prepare: async (key: Uint8Array) => await incidentStep.prepare(key, attempt),
-      replaced: async () => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
-      end: async (id: string) => { await operate.recordObservation(id, "closed"); },
-      read: async () => {
-        const { value } = await incidentReader.read();
-        return { told: value.unsupportedIncidents?.map(({ hostingInstance }) => hostingInstance.processInstanceId) ?? [], unread: value.unread?.causes ?? [] };
-      },
-    }, {
-      name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
-      list: async (refreshAfterMs = maxAgeMs) => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1_000, refreshAfterMs),
-      prepare: async (key: Uint8Array) => await workStep.prepare(key, attempt),
-      replaced: async () => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
-      end: async (id: string) => { await work.recordObservation(id, "closed"); },
-      read: async () => {
-        const { value } = await workReader.read();
-        return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread };
-      },
-    }];
-  }
-  type List = ReturnType<typeof lists>[number];
-
-  /** Asks every candidate once, in a new round when the last one is older than `refreshAfterMs`. */
-  async function turn({ list, prepare }: List, refreshAfterMs = maxAgeMs): Promise<void> {
-    for (const key of await list(refreshAfterMs)) {
-      const result = await prepare(key);
-      if ("apply" in result && result.apply !== undefined) await runtime.transaction(result.apply);
-    }
-  }
-  /** A round of its own, since the one before is older than a millisecond. */
-  async function round(list: List): Promise<void> {
-    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
-    await turn(list, 1);
-  }
-  const rounds = async ({ tables }: List) => (await runtime.query({
-    text: `
-      SELECT generation::int AS generation, state, closed_count::int AS closed,
-        (SELECT count(*)::int FROM ${tables.items} AS item WHERE item.generation = header.generation) AS items,
-        (SELECT count(*)::int FROM ${tables.contents} AS content WHERE content.generation = header.generation) AS contents
-      FROM ${tables.generations} AS header ORDER BY generation
-    `,
-  })).rows;
   const clean = async ({ tables }: List, rows?: number) =>
     await runtime.transaction(async (session) => await deleteReplacedSnapshots(session, tables, rows));
+  const cleanUp = async (list: List) => {
+    let portions = 0;
+    while (await clean(list) > 0) portions += 1;
+    return portions;
+  };
+  /** The columns of a table but for `others`, as a SELECT lists them. */
+  const columns = async (table: string, others: readonly string[]) => String((await runtime.query({
+    text: "SELECT string_agg(quote_ident(column_name), ', ') AS names FROM information_schema.columns WHERE table_schema || '.' || table_name = $1 AND column_name <> ALL ($2::text[])",
+    values: [table, others],
+  })).rows[0]?.names);
   /** The worker's own loop over the family of one list. */
   const cleaner = (list: List, leaseDurationMs = 30_000) => new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
     family: `${list.name}.replaced`, workerId: Uint8Array.of(1), batchSize: 10, leaseDurationMs, itemDeadlineMs: leaseDurationMs - 1, retryDelayMs: 0,
@@ -172,17 +71,18 @@ if (baseUrl === undefined) {
     for (const list of lists()) {
       for (const id of ["ended-1", "ended-2"]) await list.end(id);
       await turn(list);
-      const contents = list.name === "work" ? 3 : 0;
-      assert.deepEqual(await rounds(list), [{ generation: 1, state: "completed", closed: 2, items: 3, contents }], list.name);
+      assert.deepEqual(await rounds(list), [{ generation: 1, state: "completed", closed: 2, items: 3, contents: 3 }], list.name);
       assert.deepEqual(await list.replaced(), [], "the first round replaced nothing");
       assert.deepEqual((await list.read()).told, ["a", "b", "c"]);
 
       await list.end("b");
       await round(list);
       await round(list);
-      assert.equal((await list.replaced()).length, 1);
-      assert.deepEqual(await cleaner(list).runOnce(), { claimed: 1, completed: 1, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
-      assert.deepEqual(await rounds(list), [{ generation: 3, state: "completed", closed: 3, items: 2, contents: list.name === "work" ? 2 : 0 }], list.name);
+      for (const table of ["contents", "items", "rounds"]) {
+        assert.equal((await list.replaced()).length, 1, table);
+        assert.deepEqual(await cleaner(list).runOnce(), { claimed: 1, completed: 1, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
+      }
+      assert.deepEqual(await rounds(list), [{ generation: 3, state: "completed", closed: 3, items: 2, contents: 2 }], list.name);
       assert.deepEqual(await list.replaced(), []);
       assert.deepEqual((await list.read()).told, ["a", "c"]);
     }
@@ -209,10 +109,36 @@ if (baseUrl === undefined) {
       await runtime.query({ text: "SELECT pg_sleep(0.003)" });
       assert.equal((await list.list(1)).length, 2);
       assert.deepEqual((await rounds(list)).map(({ state }) => state), ["completed", "completed", "building"]);
-      assert.ok(await clean(list) > 0);
+      assert.equal(await cleanUp(list), 3);
       assert.deepEqual((await rounds(list)).map(({ generation, state }) => [generation, state]), [[2, "completed"], [3, "building"]]);
       assert.deepEqual((await since()).map((row) => row.unread_since_at), [first?.unread_since_at, first?.unread_since_at]);
       assert.deepEqual((await list.read()).told, ["good"]);
+    }
+  });
+
+  test("an instance's silence that is noted after its round was replaced writes nothing there", async () => {
+    await start("good", "silent");
+    for (const list of lists()) {
+      const places = async () => (await runtime.query({ text: `SELECT ctid::text AS place FROM ${list.tables.items} WHERE generation = 1 ORDER BY population_ordinal` })).rows;
+      await round(list);
+      await runtime.query({
+        text: `UPDATE ${list.tables.items} SET unread_since_at = unread_since_at - ($1::bigint * interval '1 millisecond')`,
+        values: [unansweredGraceMs + 1],
+      });
+      const asked = await list.list();
+      assert.deepEqual([asked.length, (await rounds(list)).map(({ state }) => state)], [1, ["completed"]], list.name);
+      const late = await list.prepare(asked[0]!);
+      const written = await places();
+
+      await round(list);
+      await list.list();
+      assert.deepEqual((await rounds(list)).map(({ state }) => state), ["completed", "completed"]);
+      assert.ok("apply" in late && late.apply !== undefined);
+      await runtime.transaction(late.apply);
+      assert.deepEqual(await places(), written);
+      await cleanUp(list);
+      assert.deepEqual((await rounds(list)).map(({ generation }) => generation), [2]);
+      assert.equal((await list.read()).unread.length, 1);
     }
   });
 
@@ -263,7 +189,7 @@ if (baseUrl === undefined) {
       }
       for (const reads of await Promise.all(readers)) assert.ok(reads > 0);
       await Promise.all(cleaners);
-      while (await clean(list) > 0);
+      await cleanUp(list);
       assert.equal((await rounds(list)).length, 1);
     }
   });
@@ -274,13 +200,9 @@ if (baseUrl === undefined) {
     for (const list of lists()) {
       await turn(list);
       // The complete round becomes number 252, and 250 copies of it stand before it.
-      const columns = async (table: string) => (await runtime.query({
-        text: "SELECT string_agg(quote_ident(column_name), ', ') AS names FROM information_schema.columns WHERE table_schema || '.' || table_name = $1 AND column_name <> 'generation'",
-        values: [table],
-      })).rows[0]?.names;
       for (const table of [list.tables.generations, list.tables.items, list.tables.contents]) {
-        const names = await columns(table);
-        await runtime.query({ text: `INSERT INTO ${table} (generation, ${String(names)}) SELECT number, ${String(names)} FROM ${table} CROSS JOIN generate_series(2, 252) AS number` });
+        const names = await columns(table, ["generation"]);
+        await runtime.query({ text: `INSERT INTO ${table} (generation, ${names}) SELECT number, ${names} FROM ${table} CROSS JOIN generate_series(2, 252) AS number` });
       }
       await runtime.query({ text: `UPDATE ${list.tables.control} SET completed_generation = 252, next_generation = 253` });
       const startedAt = performance.now();
@@ -292,8 +214,10 @@ if (baseUrl === undefined) {
         slowest = Math.max(slowest, performance.now() - from);
         if (portions % 10 === 0) assert.equal((await list.read()).told.length, 200);
       }
-      const rows = 251 + 251 * 200 * (list.name === "work" ? 2 : 1);
-      assert.equal(portions, Math.ceil(rows / replacedSnapshotRows));
+      // The contents, the items and the rounds go one kind after the other, and no portion holds two.
+      const replaced = [251 * 200, 251 * 200, 251];
+      const rows = replaced.reduce((sum, count) => sum + count, 0);
+      assert.equal(portions, replaced.reduce((sum, count) => sum + Math.ceil(count / replacedSnapshotRows), 0));
       assert.deepEqual((await rounds(list)).map(({ generation, items }) => [generation, items]), [[252, 200]]);
       assert.equal((await list.read()).told.length, 200);
       context.diagnostic(JSON.stringify({
@@ -307,10 +231,10 @@ if (baseUrl === undefined) {
     for (const list of lists()) {
       await list.end("ended");
       await turn(list);
-      const names = String((await runtime.query({
-        text: "SELECT string_agg(quote_ident(column_name), ', ') AS names FROM information_schema.columns WHERE table_schema || '.' || table_name = $1 AND column_name NOT IN ('population_ordinal', 'process_instance_id', 'expected_observation', 'observed_at', 'unsupported_incidents_json', 'held_steps_json', 'untaken_steps_json', 'unsupported_tasks_json')",
-        values: [list.tables.items],
-      })).rows[0]?.names);
+      const names = await columns(list.tables.items, [
+        "population_ordinal", "process_instance_id", "expected_observation", "observed_at",
+        "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "unsupported_tasks_json",
+      ]);
       await runtime.query({
         text: `
           INSERT INTO ${list.tables.items} (population_ordinal, process_instance_id, expected_observation, observed_at, ${names})
@@ -320,9 +244,31 @@ if (baseUrl === undefined) {
       });
       assert.deepEqual((await list.read()).told, ["a"], list.name);
       await round(list);
-      await clean(list);
+      await cleanUp(list);
       assert.deepEqual((await rounds(list)).map(({ items, closed }) => [items, closed]), [[1, 1]]);
       assert.deepEqual((await list.read()).told, ["a"]);
+    }
+  });
+
+  test("a step looks through 50,000 instances at most, and the next one goes on behind them", async () => {
+    await start("first");
+    for (const { registrations, tables } of lists()) {
+      const names = await columns(registrations, ["ordinal", "population_ordinal", "process_instance_id", "observation"]);
+      await runtime.query({
+        text: `
+          INSERT INTO ${registrations} (population_ordinal, process_instance_id, observation, ${names})
+          SELECT number, convert_to('ended-' || number, 'UTF8'), 'closed', ${names} FROM ${registrations} CROSS JOIN generate_series(2, 50001) AS number;
+          UPDATE ${tables.control} SET population_head = 50001
+        `,
+      });
+    }
+    await start("last");
+    for (const list of lists()) {
+      assert.equal((await list.list()).length, 1, list.name);
+      assert.deepEqual(await rounds(list), [{ generation: 1, state: "building", closed: 49_999, items: 1, contents: 0 }], list.name);
+      await turn(list);
+      assert.deepEqual(await rounds(list), [{ generation: 1, state: "completed", closed: 50_000, items: 2, contents: 2 }], list.name);
+      assert.deepEqual((await list.read()).told, ["first", "last"]);
     }
   });
 

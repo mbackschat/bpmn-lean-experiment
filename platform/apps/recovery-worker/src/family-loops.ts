@@ -196,8 +196,8 @@ export async function handleIncidentActionRecovery(
 }
 
 /**
- * Deletes one portion of a list's replaced snapshots; the family's next poll goes on. It is done within the attempt and not as
- * its outcome's write, because an error there ends the whole worker, and no list may stop over its clean-up.
+ * Deletes one portion of a list's replaced snapshots; the family's next poll goes on. It is done within the attempt, where an
+ * error or a lack of time is retried, and not as its outcome's write, whose error ends the whole worker.
  */
 export async function handleReplacedSnapshots(tables: SnapshotTables, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
   await context.applyWhileOwned(async (session) => { await deleteReplacedSnapshots(session, tables); });

@@ -16,7 +16,7 @@ The explicit PostgreSQL 18 witness is separate:
 
 The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which it proactively replaces completed projection generations. Set it below the API's `PLATFORM_PROJECTION_MAX_AGE_MS` so rebuilding starts before readers reach their fail-closed freshness boundary.
 
-The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; each of their runs then says `completed: 1`.
+The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; each of their runs then says `completed: 1`. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
 Standard output has one JSON line for each batch, with counts only. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 

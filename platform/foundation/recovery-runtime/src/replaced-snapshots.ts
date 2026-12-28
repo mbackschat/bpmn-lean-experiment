@@ -24,7 +24,8 @@ export function replacedSnapshotsPending({ control, generations }: SnapshotTable
 }
 
 /**
- * Deletes one portion of the replaced snapshots, at most `rows` rows, and says how many. Run it in a transaction of its own.
+ * Deletes one portion of the replaced snapshots, at most `rows` rows of one table, and says how many. Run it in a transaction
+ * of its own. It ends with the first table that had any, so that one large delete is all it does.
  *
  * Replaced is what is older than the complete snapshot. Readers, writers and the marks taken over from an earlier reading
  * use the complete snapshot or the one being built, whose number is higher, and a statement that began before its snapshot
@@ -47,10 +48,8 @@ export async function deleteReplacedSnapshots(
     `,
   })).rows[0]?.completed_generation;
   if (complete === undefined) return 0;
-  let deleted = 0;
   // A row goes before the one it refers to, so a snapshot of which a part is gone always has its own row still.
   for (const table of [contents, items, generations]) {
-    if (deleted === rows) break;
     const { rowCount } = await session.query({
       text: `
         DELETE FROM ${table}
@@ -58,9 +57,9 @@ export async function deleteReplacedSnapshots(
           SELECT ctid FROM ${table} WHERE generation < $1 ORDER BY generation LIMIT $2
         ))
       `,
-      values: [complete, rows - deleted],
+      values: [complete, rows],
     });
-    deleted += rowCount ?? 0;
+    if (rowCount !== null && rowCount > 0) return rowCount;
   }
-  return deleted;
+  return 0;
 }

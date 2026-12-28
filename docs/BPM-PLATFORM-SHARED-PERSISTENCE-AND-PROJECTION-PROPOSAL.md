@@ -201,11 +201,12 @@ A Worker builds a generation of the Work list and one of the incident list whene
 |---|---|
 | A reader of a list | the complete generation, in one statement; if a deletion commits meanwhile, the statement still sees all it began with |
 | A Worker that writes an answer down | the generation being built, or else the complete one; it compares the number under the control lock and writes nothing when its own was replaced |
+| A Worker that notes that no answer came | the same one; its statement compares the number without a lock |
 | The [mark](#instances-a-snapshot-could-not-read) of an instance that could not be read | the complete generation, from which the next one takes cause and time |
 | The control row's foreign keys | the same two |
 | Leases, actions and audit | none; they name instances and never a generation |
 
-So a generation goes once its number is below that of the complete one. That number only grows, so a stale reading of it deletes too little and never too much. The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete at most 5,000 rows in one transaction and go on at the next poll: entries first, then items, then the generation's own row, as the foreign keys demand. They do not lock the control row, so neither a list nor a start waits for them. One Worker of several cleans a list; if it dies, its portion was not deleted, and another goes on after the lease. A failed deletion is reported and tried again, and it neither ends the Worker nor stops a list.
+So a generation goes once its number is below that of the complete one. That number only grows, so a stale reading of it deletes too little and never too much. The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete at most 5,000 rows of one table in one transaction and go on at the next poll: entries first, then items, then the generation's own row, as the foreign keys demand. They do not lock the control row, so neither a list nor a start waits for them. One Worker of several cleans a list; if it dies, its portion was not deleted, and another goes on after the lease. A failed deletion is reported and tried again, and one that takes longer than its attempt is only taken up again after its lease; neither ends the Worker or stops a list. A generation can still be replaced while a silence is being noted in it. The deletion then waits for that short statement and leaves the item to a later portion.
 
 An installation from before migration 0031 may hold millions of replaced rows. The migration deletes none of them. The Workers clear them afterwards while the lists are served. PostgreSQL reuses the freed space, but its files do not shrink by themselves.
 
