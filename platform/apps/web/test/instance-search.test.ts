@@ -9,7 +9,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
-import { privateFactPaths } from "../../../../showcase/m4-incident-operations/test/private-fact-scan.ts";
+import { privateFactPaths } from "@bpmn-lean/platform-contracts/testing";
 
 type View = PublicInstanceSearch | "unknown" | null;
 
