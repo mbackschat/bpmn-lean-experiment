@@ -44,7 +44,7 @@ const runtimes: EngineHostRuntime[] = [];
 function engine(): EngineHost {
   const runtime = createEngineHostRuntime({
     address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
-    served: servesEverything, taskQueue, reportFailure: () => undefined,
+    served: servesEverything, taskQueue, reportFailure: (error) => { console.log("PROBE reported", error); },
   });
   runtimes.push(runtime);
   return runtime.host;
@@ -159,6 +159,20 @@ test("both observations read a chain of several Runs from revision 0, and a remo
 
   await environment.client.workflowService.deleteWorkflowExecution({
     namespace: environment.namespace ?? "default", workflowExecution: { workflowId, runId } });
+  for (let turn = 0; turn < 12; turn += 1) {
+    const { workflowService } = environment.client;
+    const namespace = environment.namespace ?? "default";
+    const told = async (what: string, ask: () => Promise<unknown>): Promise<void> => {
+      const from = performance.now();
+      const answer = await ask().then((value) => `found ${JSON.stringify(value)?.slice(0, 160) ?? ""}`, (error: unknown) => `failed ${String((error as { code?: unknown }).code)} ${String(error).slice(0, 300)}`);
+      console.log(`PROBE ${String(turn)} ${what} ${(performance.now() - from).toFixed(0)} ms: ${answer}`);
+    };
+    await told("first Event", async () => (await workflowService.getWorkflowExecutionHistory({ namespace, execution: { workflowId, runId }, maximumPageSize: 1 })).history?.events?.length);
+    await told("describe", async () => (await environment.client.workflow.getHandle(workflowId, runId).describe()).status.name);
+    await told("latest", async () => (await environment.client.workflow.getHandle(workflowId).describe()).runId);
+    await delay(1_000);
+  }
+  console.log("PROBE Runs", runId, JSON.stringify(runs.map((run) => Object.keys(run))));
   const removed = await untilNoPage(() => observeEngineProcessExecution({ ...request, host: engine(), afterRevision: 0 }));
   assert.deepEqual(removed, { status: EnginePublicationStatus.Unavailable, paused: true }, "it is looked for again before it counts as gone");
   const later = await read(() => observeEngineProcessExecution({ ...request, host: engine(), afterRevision: firstEnd }));
