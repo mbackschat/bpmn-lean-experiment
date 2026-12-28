@@ -62,10 +62,12 @@ const lastingRegistrationCodes: ReadonlySet<string> = new Set([
  * Whether the unrecorded refusal `code` of a registration holds for every sending of the request. Any other one, a code
  * this list does not know included, judged the settings that one sending named, or what other deployments left in the
  * registry as it came: an earlier sending may be registering at that moment, or still arrive and be taken, so whoever
- * records verdicts records none. The kernel's refusals need no place here, since the request's record keeps them.
+ * records verdicts records none. So it is with a program that the Worker cannot read (`malformed-program`): the server that
+ * sent it compiled it, so the Worker is of another release, and a later one may read it. The kernel's refusals need no place
+ * here, since the request's record keeps them.
  */
 export function registrationRefusedForGood(code: string): boolean {
-  return lastingRegistrationCodes.has(code) || code.startsWith("malformed-program: ");
+  return lastingRegistrationCodes.has(code);
 }
 
 /** `answer`, unless it is `refuser`'s refusal for the moment only, which is thrown. */

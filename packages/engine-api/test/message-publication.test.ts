@@ -387,10 +387,12 @@ test("a registration is refused for good by its content or its record alone, and
     return [result.status, "failure" in result ? result.failure.code : null];
   };
   const conflict = "host.population.configurationConflict";
-  for (const code of [conflict, "host.population.messageStartSubscribersBound", "host.population.registryKeysFull", "host.population.unheardOf"]) {
+  for (const code of [conflict, "host.population.messageStartSubscribersBound", "host.population.registryKeysFull", "host.population.unheardOf",
+    // The server compiled the program itself, so a Worker that cannot read it is of another release, and the next one may.
+    "malformed-program: program: codec.unknownField: $.later"]) {
     assert.deepEqual(await answered({ refused: code }), [EngineDeploymentStatus.Undecided, code]);
   }
-  for (const code of ["host.capacity.program", "host.capacity.elementIdentifier", "malformed-program: no process", "host.population.deploymentCapacity",
+  for (const code of ["host.capacity.program", "host.capacity.elementIdentifier", "host.population.deploymentCapacity",
     "host.population.deploymentRequestIdBound", "host.population.deploymentDigestBound",
     "host.population.processKeyBound", "host.population.messageStartNameBound", "host.population.deploymentKeysBound",
     "host.population.deploymentMessageStartsBound"]) {
