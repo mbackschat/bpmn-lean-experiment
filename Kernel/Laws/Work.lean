@@ -499,6 +499,29 @@ They speak of the effect raise only; a loop instance's completion is `Laws.Step.
 def WritesUnqueued (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) : Prop :=
   ∀ {ctx scope values writer state after}, write ctx scope values writer state = .ok after → after.batchSignals = state.batchSignals
 
+/-- What a raise from an open effect item (`Feature.Work.raiseFrom`) does: its outward write, if it has one, then its
+local writes, then its raise. The laws of a raise read its cases here, so its body is split once. -/
+theorem raiseFrom_cases {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {ctx : Ctx} {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String} {message : Option String}
+    {variables patch : List (String × Value)} {state after : State}
+    (ran : Feature.Work.raiseFrom write ctx item place code message variables patch state = .ok after) :
+    ∃ owner, state.occurrence? item.id.occurrence = some owner ∧
+      ∃ written, (written = state ∨ write ctx (state.ownScope item.id.occurrence item.scope) variables
+          { rule := .outward, source := state.occurrenceSource item.id.occurrence } state = .ok written) ∧
+      ∃ locals placed, Feature.Work.raisedLocals write ctx place (state.occurrenceSource item.id.occurrence) owner.scope
+          locals written = .ok placed ∧ after = placed.raiseCarrying (.error code message)
+        { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
+          patch := patch, activation := owner.activation } := by
+  unfold Feature.Work.raiseFrom at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals (try cases ran)
+  all_goals first
+    | (rename_i wrote _ _ put
+       exact ⟨_, by assumption, _, .inr wrote, _, _, put, rfl⟩)
+    | (rename_i _ _ _ put
+       exact ⟨_, by assumption, _, .inl rfl, _, _, put, rfl⟩)
+
 /-- A raise from an open effect item queues its raise and nothing else (`State.raiseCarrying`). -/
 theorem raiseFrom_queue {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (unqueued : WritesUnqueued write) {ctx : Ctx} {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String}
@@ -510,15 +533,15 @@ theorem raiseFrom_queue {write : Ctx → ScopeOccurrenceId → List (String × V
     unfold Feature.Work.raisedLocals at placed
     repeat' split at placed
     all_goals first | (cases placed; rfl) | exact unqueued placed
-  unfold Feature.Work.raiseFrom at ran
-  simp only [bind, Except.bind] at ran
-  repeat' split at ran
-  all_goals (try cases ran)
-  all_goals first
-    | (rename_i wrote _ _ put
-       exact ⟨_, _, by rw [Laws.State.raiseCarrying_eq, Laws.State.signal_eq]; dsimp only; rw [locals put, unqueued wrote]⟩)
-    | (rename_i _ _ _ put
-       exact ⟨_, _, by rw [Laws.State.raiseCarrying_eq, Laws.State.signal_eq]; dsimp only; rw [locals put]⟩)
+  obtain ⟨_, -, written, raised⟩ := raiseFrom_cases ran
+  obtain ⟨first, _, placed, passed⟩ := raised
+  obtain ⟨put, rfl⟩ := passed
+  have kept : placed.batchSignals = state.batchSignals := by
+    rw [locals put]
+    rcases first with same | wrote
+    · rw [same]
+    · exact unqueued wrote
+  exact ⟨_, _, by rw [Laws.State.raiseCarrying_eq, Laws.State.signal_eq]; dsimp only; rw [kept]⟩
 
 /-- A raise from an open effect item (`Feature.Work.raiseFrom`) keeps `inv`: its outward write and its local writes,
 applied at once through `write`, and its raise each do. -/
@@ -527,20 +550,18 @@ theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv)
     {ctx : Ctx} {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String} {message : Option String} {variables patch : List (String × Value)}
     {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems) (effect : item.kind.view.effect.isSome = true)
     (ran : Feature.Work.raiseFrom write ctx item place code message variables patch state = .ok after) : inv after := by
-  unfold Feature.Work.raiseFrom at ran
-  simp only [bind, Except.bind] at ran
-  repeat' split at ran
-  all_goals (try cases ran)
-  all_goals obtain ⟨present, named⟩ := Laws.State.occurrence?_some (by assumption : state.occurrence? item.id.occurrence = some _)
-  all_goals first
-    | (rename_i wrote _ _ put
-       have first := writes holds (fun same => by cases same) wrote
-       have second := raisedLocals_keeps writes first.1 (first.2.1 ▸ ops.housed _ _ holds present) put
-       exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member (second.2.2.2.trans first.2.2.2).symm) effect
-         (by rw [second.2.2.1, first.2.2.1]; exact present) named)
-    | (rename_i _ _ _ put
-       have second := raisedLocals_keeps writes holds (ops.housed _ _ holds present) put
-       exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member second.2.2.2.symm) effect (by rw [second.2.2.1]; exact present) named)
+  obtain ⟨_, found, written, raised⟩ := raiseFrom_cases ran
+  obtain ⟨first, _, placed, passed⟩ := raised
+  obtain ⟨put, rfl⟩ := passed
+  obtain ⟨present, named⟩ := Laws.State.occurrence?_some found
+  have outward : inv written ∧ written.scopes = state.scopes ∧ written.occurrences = state.occurrences ∧
+      written.openItems = state.openItems := by
+    rcases first with same | wrote
+    · rw [same]; exact ⟨holds, rfl, rfl, rfl⟩
+    · exact writes holds (fun same => by cases same) wrote
+  have second := raisedLocals_keeps writes outward.1 (outward.2.1 ▸ ops.housed _ _ holds present) put
+  exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member (second.2.2.2.trans outward.2.2.2).symm) effect
+    (by rw [second.2.2.1, outward.2.2.1]; exact present) named
 
 /-- What a successful result writes before its locals keeps `inv` and an open item, with an applier and a writer that do. -/
 theorem installResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
