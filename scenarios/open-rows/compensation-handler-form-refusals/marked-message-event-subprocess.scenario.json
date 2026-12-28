@@ -1,0 +1,88 @@
+{
+  "kind": "scenario",
+  "id": "compensation-handler-form-refusals-marked-message-event-subprocess",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-handler-form-refusals-marked-message-event-subprocess",
+    "relativePath": "scenarios/open-rows/compensation-handler-form-refusals/marked-message-event-subprocess.bpmn",
+    "sha256": "4306d4440eb850d53a9b68467352c166253760991efe728611b9c05ef5e9109d",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-StartEvent_Change-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StartEvent_Change",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Change"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-UserTask_Change-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Change",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-UserTask_Work-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-UserTask_After-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.5",
+      "BPMN 2.0.2 §10.7.2",
+      "BPMN 2.0.2 §13.5.4",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/EventSubProcessActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCreateConcurrentExecution.java"
+    ]
+  }
+}
