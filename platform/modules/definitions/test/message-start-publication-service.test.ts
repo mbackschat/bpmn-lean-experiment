@@ -327,6 +327,25 @@ test("a lost response over an undecided Message start stays pending, and the ker
   });
 });
 
+test("a Message start the engine keeps failing at stays pending and is accepted once the engine goes on", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const host = new RecordingHost();
+    host.startBehavior = "throw";
+    host.descriptionStatus = "failing";
+    const sut = service(repository, host, artifacts, definitions);
+    for (const _ of ["first", "repeated"]) {
+      const { publication } = await sut.put("failing", request());
+      assert.deepEqual([publication.status, publication.instance], ["pending", null]);
+      assert.equal((await repository.get("failing"))?.state, MessageStartPublicationState.Starting);
+    }
+    host.descriptionStatus = "matching";
+    assert.equal((await sut.put("failing", request())).publication.status, "accepted");
+    assert.equal(host.starts, 1);
+    repository.close();
+  });
+});
+
 test("a publication of a version that compiles to another program than the registered one reserves nothing", async () => {
   await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
     const repository = new SqliteMessageStartPublicationRepository(databaseFile);

@@ -8,6 +8,7 @@ import {
   createSharedPlatformServer,
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
+import { decodePublicFailingInstances, failingInstancesPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -105,6 +106,40 @@ test("shared composition reports an unexpected request failure through its repor
     assert.equal(reports[0]!.route, "DefinitionHttpRoutes");
     assert.equal(reports[0]!.method, "GET");
     assert.equal(reports[0]!.path, "/api/v1/definitions");
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("shared composition tells the instances the engine keeps failing at, and asks the shared store whose they are", async () => {
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const statements: string[] = [];
+  const readiness = fakeDatabase(statements, []);
+  const engine = { ...fakeEngine([]), processOperations: {
+    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false }),
+  } } as unknown as BpmnEngineGatewayRuntime;
+  const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin }, {
+    createSharedServer: (config) => createSharedPlatformServer(config, {
+      createPostgresqlRuntime: () => ({
+        ...readiness,
+        query: async (asked) => {
+          const answer = await readiness.query(asked);
+          return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
+        },
+      }),
+      createEngineRuntime: () => engine,
+      reportInternalFailure: () => assert.fail("nothing failed"),
+    }),
+  });
+  try {
+    await runtime.listen();
+    statements.length = 0;
+    const response = await fetch(`${origin}${failingInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
+    assert.equal(response.status, 200);
+    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false });
+    assert.equal(statements.length, 1);
+    assert.match(statements[0]!, /confirmed_process_instances/u);
   } finally {
     await runtime.close();
   }

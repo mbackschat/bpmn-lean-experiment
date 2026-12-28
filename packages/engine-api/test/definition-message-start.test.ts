@@ -9,6 +9,7 @@ import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionMessageStartFailureCode,
   EngineDefinitionMessageStartStatus,
+  EngineFailingReason,
   EngineStartDescriptionStatus,
   compileBpmnDefinition,
   describeBpmnDefinitionMessageStart,
@@ -132,6 +133,26 @@ test("a start another constructor's protocol marked is never established by the 
   assert.equal(await describeBpmnDefinitionMessageStart({
     host: { ...host, processes }, workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "message-instance"),
     expectedIntent: older }), EngineStartDescriptionStatus.Missing);
+});
+
+test("a Message start whose step fails again and again is described as failing until the step succeeds", async () => {
+  const host = testHost();
+  const prepared = await prepareBpmnDefinitionMessageStart(await request(host));
+  if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  await startBpmnDefinitionMessageStart({ ...await request(host), expectedIntent: prepared.intent, deployment: await deploymentOf(host) });
+  let failing: EngineFailingReason | null = EngineFailingReason.NotFinished;
+  const processes: EngineHost["processes"] = Object.assign(Object.create(host.processes), {
+    describe: async (workflowId: string) => {
+      const retained = await host.processes.describe(workflowId);
+      return retained === null ? null : { ...retained, failing };
+    },
+    hostView: (workflowId: string) => host.processes.hostView(workflowId),
+  });
+  const described = () => describeBpmnDefinitionMessageStart({ host: { ...host, processes },
+    workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "message-instance"), expectedIntent: prepared.intent });
+  assert.equal(await described(), EngineStartDescriptionStatus.Failing);
+  failing = null;
+  assert.equal(await described(), EngineStartDescriptionStatus.Matching);
 });
 
 for (const verdict of ["commits", "refuses"] as const) {
