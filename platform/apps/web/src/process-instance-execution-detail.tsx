@@ -145,6 +145,15 @@ function ProcessInstanceExecutionDetail({
     }
   }
 
+  /**
+   * Operator history stands selected while it is the only tab, so choosing it changes no selection. Its focus is no
+   * choice: it also gets that when the tab the reader was at goes with a failed read.
+   */
+  function chooseLoneTab(target: EventTarget): void {
+    if (state.kind === ProcessExecutionDetailLoadKind.Current || tab === "operator-history") return;
+    if ((target as HTMLElement).closest('[data-key="operator-history"]') !== null) selectTab("operator-history");
+  }
+
   const semanticTabs = state.kind === ProcessExecutionDetailLoadKind.Current
     ? [{
         id: "overview",
@@ -193,15 +202,8 @@ function ProcessInstanceExecutionDetail({
       data-ui="process-execution-detail"
       data-instance-id={instance.processInstanceId}
       aria-labelledby="process-execution-detail-heading"
-      onFocusCapture={(event) => {
-        const target = event.target as HTMLElement;
-        if (
-          state.kind !== ProcessExecutionDetailLoadKind.Current &&
-          target.closest('[data-key="operator-history"]') !== null
-        ) {
-          if (tab !== "operator-history") selectTab("operator-history");
-        }
-      }}
+      onClickCapture={(event) => { chooseLoneTab(event.target); }}
+      onKeyDownCapture={(event) => { if (event.key === "Enter" || event.key === " ") chooseLoneTab(event.target); }}
     >
       <div className={styles.header}>
         <div>

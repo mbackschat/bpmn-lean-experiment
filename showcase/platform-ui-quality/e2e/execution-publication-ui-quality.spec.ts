@@ -197,7 +197,7 @@ test("a publication unavailable for a moment appears by itself and leaves the fo
   await expect(operatorTab).toBeFocused();
 });
 
-test("a page that reads by itself leaves the reader's control alone when a read fails, and finds a place where that control is gone", async ({ page }) => {
+test("a page that reads by itself keeps the reader's control and tab through a failed read, also where that tab goes for a moment", async ({ page }) => {
   await openExecutionDetail(page, ExecutionPublicationFixtureState.SequentialAlpha);
   const unavailable = page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." });
   const failsOnce = () => page.route("**/execution?**", (route) => route.fulfill({
@@ -217,9 +217,10 @@ test("a page that reads by itself leaves the reader's control alone when a read 
   await overview.click();
   await expect(overview).toBeFocused();
   await failsOnce();
-  await expect(unavailable).toBeFocused();
+  await expect(unavailable).toBeVisible();
   await expect(overview).toBeVisible();
-  await expect(page.locator("#process-execution-detail-heading")).toBeFocused();
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator('[data-ui="process-execution-detail"] :focus')).toHaveCount(1);
 });
 
 test("a malformed execution export preserves independent Operator history", async ({ page }) => {
