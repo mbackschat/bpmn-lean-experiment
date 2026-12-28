@@ -9,33 +9,34 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
+import { privateFactPaths } from "../../../../showcase/m4-incident-operations/test/private-fact-scan.ts";
+
 type View = PublicEnginePopulation | "unknown" | null;
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const { EnginePopulationSection, tellsForeignEngine } = await loadSection();
 
 const known = {
-  firstRunId: "run-1", recordedAt: "2026-12-01T00:00:00.000Z", sameSince: "2026-12-02T00:00:00.000Z", runStartedAt: "2026-12-03T00:00:00.000Z",
-  seenAt: "2026-12-04T00:00:00.000Z", olderSince: null,
+  recordedAt: "2026-12-01T00:00:00.000Z", sameSince: "2026-12-02T00:00:00.000Z", seenAt: "2026-12-04T00:00:00.000Z", olderSince: null,
 };
-const same = { look: "same", namespace: "orders", taskQueue: "bpmn", known } as const;
+const same = { look: "same", known } as const;
 const away = { ...known, sameSince: null };
 const render = (view: View): string => renderToStaticMarkup(createElement(EnginePopulationSection, { view })).replaceAll("<!-- -->", "");
 
-test("the engine that is found is named with its address, its first Run and since when it is known, without an alarm", () => {
+test("the engine that is found is told with the time since when it is known and where to compare it, without an alarm", () => {
   const html = render(same);
-  for (const text of ["Namespace <code>orders</code> at the Task Queue <code>bpmn</code>", "for good with the engine that takes the first deployed version", "It found the engine that it has known since", 'dateTime="2026-12-01T00:00:00.000Z"',
-    "first Run <code>run-1</code>.", 'dateTime="2026-12-03T00:00:00.000Z"']) assert.ok(html.includes(text), text);
+  for (const text of ["The platform found the engine that it has known since", 'dateTime="2026-12-01T00:00:00.000Z"', "for good with the engine that takes the first deployed version",
+    "<code>engineRecorded</code>"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /role="alert"|older state|Product 2/u);
 });
 
 test("another engine, none and an ended one each say to check the address first, and only a known engine that is gone names the backup", () => {
-  assert.match(render({ ...same, look: "other", known: away }), /role="alert"[\s\S]*but another one\. Check the address, the Namespace and the Task Queue\.[\s\S]*The engine that it has known since/u);
+  assert.match(render({ ...same, look: "other", known: away }), /role="alert"[\s\S]*but another one\. Check the address, the Namespace and the Task Queue\.[\s\S]*<code>engineOther<\/code>[\s\S]*The platform has known its engine since/u);
   assert.match(render({ ...same, look: "absent", known: away }), /role="alert"[\s\S]*first\. If they are right, the server was emptied or replaced: stop here, make no new engine, and restore Temporal from its backup\./u);
   assert.match(render({ ...same, look: "ended", known: away }), /role="alert"[\s\S]*has ended in Temporal[\s\S]*check that\s+first\. If it is right, restore Temporal from its backup\./u);
   assert.match(render({ ...same, look: "ended", known: null }), /If nothing was deployed yet, nothing is lost: choose another Task Queue/u);
   const none = render({ ...same, look: "absent", known: null });
-  assert.match(none, /Temporal has no engine at this address yet\.[\s\S]*create-population/u);
+  assert.match(none, /Temporal has no engine at the configured address yet\.[\s\S]*create-population/u);
   assert.doesNotMatch(none, /role="alert"|backup/u);
 });
 
@@ -48,6 +49,12 @@ test("an older Temporal is told with what was seen last, and what gives no answe
     assert.doesNotMatch(html, /role="alert"/u);
   }
   assert.equal(render(null), "");
+});
+
+test("where nothing is wrong the section names nothing of Temporal's own", () => {
+  for (const view of [same, { ...same, look: "absent", known: null }, { ...same, look: "unanswered" }, { ...same, look: "unanswered", known: null }, "unknown"] as const) {
+    assert.deepEqual(privateFactPaths(render(view)), [], JSON.stringify(view));
+  }
 });
 
 test("the page tells it first, and does not call itself empty, only where Temporal shows something else than what is known", () => {

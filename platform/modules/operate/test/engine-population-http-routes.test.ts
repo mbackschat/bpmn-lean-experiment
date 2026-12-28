@@ -8,10 +8,8 @@ import { EnginePopulationHttpRoutes, type EnginePopulationFinding } from "@bpmn-
 import { knownEngine } from "./support/engine-population-repository-contract.ts";
 
 const address = "http://platform.example/api/v1/engine-population";
-const place = { namespace: "default", taskQueue: "bpmn" };
 const shown = {
-  firstRunId: "run-1", recordedAt: "1970-01-01T00:00:01.000Z", sameSince: "1970-01-01T00:00:02.000Z", runStartedAt: "1970-01-01T00:00:00.500Z",
-  seenAt: "1970-01-01T00:00:03.000Z", olderSince: null,
+  recordedAt: "1970-01-01T00:00:01.000Z", sameSince: "1970-01-01T00:00:02.000Z", seenAt: "1970-01-01T00:00:03.000Z", olderSince: null,
 };
 
 async function ask(finding: () => Promise<EnginePopulationFinding>, { permitted = true, url = address, init = {} as RequestInit } = {}) {
@@ -19,20 +17,20 @@ async function ask(finding: () => Promise<EnginePopulationFinding>, { permitted 
   const response = await new EnginePopulationHttpRoutes({
     actors: { resolveActor: () => ({ id: "someone", groups: [] }) },
     authorization: { decide: () => permitted ? OperationsAuthorizationDecision.Permitted : OperationsAuthorizationDecision.Forbidden },
-    population: { look: finding }, address: place, reportInternalFailure: internal.reporter,
+    population: { look: finding }, reportInternalFailure: internal.reporter,
   }).handle(new Request(url, init));
   return response === null ? null : { status: response.status, body: await response.json() as { error?: { code: string } }, reports: internal.reports.length };
 }
 const found = async (): Promise<EnginePopulationFinding> => ({ look: "same", known: knownEngine, failure: null });
 
-test("an operator is told which engine it is, where it is looked for and since when it is known", async () => {
-  assert.deepEqual(await ask(found), { status: 200, body: { look: "same", ...place, known: shown }, reports: 0 });
-  assert.deepEqual(await ask(async () => ({ look: "absent", known: null, failure: null })), { status: 200, body: { look: "absent", ...place, known: null }, reports: 0 });
+test("an operator is told whether the engine is the known one and since when, and nothing of what Temporal calls it", async () => {
+  assert.deepEqual(await ask(found), { status: 200, body: { look: "same", known: shown }, reports: 0 });
+  assert.deepEqual(await ask(async () => ({ look: "absent", known: null, failure: null })), { status: 200, body: { look: "absent", known: null }, reports: 0 });
 });
 
 test("a Temporal that does not answer is an answer, whose cause only the log tells", async () => {
   const answered = await ask(async () => ({ look: "unanswered", known: knownEngine, failure: { error: new Error("private engine detail") } }));
-  assert.deepEqual(answered, { status: 200, body: { look: "unanswered", ...place, known: shown }, reports: 1 });
+  assert.deepEqual(answered, { status: 200, body: { look: "unanswered", known: shown }, reports: 1 });
 });
 
 test("only the operations group is told, by the exact request, and a store that fails is an internal failure", async () => {

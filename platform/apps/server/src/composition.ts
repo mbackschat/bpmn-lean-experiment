@@ -63,7 +63,7 @@ import {
   IncidentAggregationService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
-  recordedEngineLine,
+  enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
@@ -272,7 +272,7 @@ async function createLocalPlatformServer(
       repository: enginePopulationRepository,
       engine: engineRuntime.processOperations,
       hasRegisteredVersion: async () => await repository.hasRegisteredVersion(),
-      recorded: (known) => { writeEngineLine(recordedEngineLine(known, snapshot)); },
+      ...enginePopulationLines(snapshot, writeEngineLine),
     });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
@@ -508,7 +508,6 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       population: enginePopulation,
-      address: { namespace: snapshot.temporalNamespace, taskQueue: snapshot.temporalTaskQueue },
       reportInternalFailure,
     });
     const historyLossRoutes = new HistoryLossesHttpRoutes({

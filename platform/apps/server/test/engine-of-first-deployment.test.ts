@@ -23,7 +23,8 @@ async function withPlatform(shown: Sighting | Error, use: (platform: Readonly<{
   at: { shown: Sighting | Error };
   page: () => Promise<PublicEnginePopulation>;
   deploy: () => Promise<number>;
-  recorded: () => readonly string[];
+  /** The lines of the log, each as its event and the Runs it names. */
+  told: () => readonly (readonly (string | undefined)[])[];
 }>) => Promise<void>): Promise<void> {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-first-deployment-"));
   const port = await allocatePort();
@@ -45,7 +46,10 @@ async function withPlatform(shown: Sighting | Error, use: (platform: Readonly<{
   try {
     await runtime.listen();
     await use({
-      at, recorded: () => lines.map((line) => (JSON.parse(line) as { firstRunId: string }).firstRunId),
+      at, told: () => lines.map((line) => {
+        const { event, firstRunId, knownFirstRunId, metFirstRunId } = JSON.parse(line) as Record<string, string | undefined>;
+        return [event, ...[firstRunId, knownFirstRunId, metFirstRunId].filter((run) => run !== undefined)];
+      }),
       page: async () => decodePublicEnginePopulation(await (await ask(enginePopulationPath())).json()),
       deploy: async () => (await ask(`/api/v1/definitions?sourceId=first.bpmn&semanticProfile=${profile}`,
         { method: "POST", headers: { "content-type": "application/bpmn+xml" }, body: Uint8Array.from(source) })).status,
@@ -57,15 +61,15 @@ async function withPlatform(shown: Sighting | Error, use: (platform: Readonly<{
 }
 
 test("a corrected address followed by the first deployment ties the platform to the engine that took it", async () => {
-  await withPlatform(running("wrong"), async ({ at, page, deploy, recorded }) => {
+  await withPlatform(running("wrong"), async ({ at, page, deploy, told }) => {
     at.shown = running("right");
     assert.equal(await deploy(), 201);
-    const { look, known } = await page();
-    assert.deepEqual([look, known?.firstRunId], ["same", "right"]);
-    assert.deepEqual(recorded(), ["wrong", "right"]);
+    assert.equal((await page()).look, "same");
+    assert.deepEqual(told(), [["engineRecorded", "wrong"], ["engineRecorded", "right"]]);
     at.shown = running("wrong");
     assert.equal(await deploy(), 201);
-    assert.deepEqual([(await page()).look, (await page()).known?.firstRunId], ["other", "right"], "a later deployment decides nothing");
+    assert.deepEqual([(await page()).look, (await page()).look], ["other", "other"], "a later deployment decides nothing");
+    assert.deepEqual(told().slice(2), [["engineOther", "right", "wrong"]]);
   });
 });
 
@@ -76,7 +80,7 @@ test("a first deployment whose engine does not say which one it is goes on, and 
     const { look, known } = await page();
     assert.deepEqual([look, known], ["unanswered", null]);
     at.shown = running("right");
-    assert.deepEqual([(await page()).look, (await page()).known?.firstRunId], ["same", "right"]);
+    assert.equal((await page()).look, "same");
     at.shown = running("wrong");
     assert.equal((await page()).look, "other");
   });
@@ -94,7 +98,8 @@ test("before the first deployment an address without an engine is no lost engine
     at.shown = running("right");
     assert.equal(await deploy(), 201);
     at.shown = { kind: "absent" } as Sighting;
-    assert.equal((await page()).known?.firstRunId, "right");
+    const { look, known } = await page();
+    assert.deepEqual([look, known?.sameSince], ["absent", null]);
   });
 });
 

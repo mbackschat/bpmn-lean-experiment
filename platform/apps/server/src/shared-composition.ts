@@ -58,7 +58,7 @@ import {
   IncidentActionAuditOutboxService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
-  recordedEngineLine,
+  enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
@@ -240,7 +240,7 @@ function composeSharedPlatformServer(
     repository: new PostgresqlEnginePopulationRepository(database),
     engine: engine.processOperations,
     hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
-    recorded: (known) => { writeEngineLine(recordedEngineLine(known, config)); },
+    ...enginePopulationLines(config, writeEngineLine),
   });
   const definitionService = new DefinitionDeploymentService(
     announcingRegistrations(engine.gateway, async () => {
@@ -504,7 +504,6 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     population: dependencies.enginePopulation,
-    address: { namespace: config.temporalNamespace, taskQueue: config.temporalTaskQueue },
     reportInternalFailure,
   });
   const historyLossRoutes = new HistoryLossesHttpRoutes({

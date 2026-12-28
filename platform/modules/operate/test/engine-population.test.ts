@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { EnginePopulationService, SqliteEnginePopulationRepository, recordedEngineLine } from "@bpmn-lean/platform-operate";
+import { EnginePopulationService, SqliteEnginePopulationRepository, enginePopulationLines } from "@bpmn-lean/platform-operate";
 import type { EnginePopulationRepository, EngineSightingReading, KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 
 import { exerciseEnginePopulationRepository } from "./support/engine-population-repository-contract.ts";
@@ -85,9 +85,29 @@ test("the first registered version ties the store to the engine that took it, an
   assert.equal((await store.read()).known?.firstRunId, "right");
 });
 
-test("the line that names a recorded engine tells where it was found", () => {
-  assert.equal(recordedEngineLine({ firstRunId: "run-1", seenRunStartedAtEpochMs: 500 }, { temporalNamespace: "default", temporalTaskQueue: "bpmn" }),
-    '{"event":"engineRecorded","temporalNamespace":"default","temporalTaskQueue":"bpmn","firstRunId":"run-1","runStartedAt":"1970-01-01T00:00:00.500Z"}\n');
+test("the log names the engine that is recorded and, once until the known one is found again, another one that is met", async () => {
+  const lines: string[] = [];
+  const at = { shown: running("run-1", 500) as EngineSightingReading | Error };
+  const service = new EnginePopulationService({
+    repository: new SqliteEnginePopulationRepository(":memory:", () => 1_000), hasRegisteredVersion: async () => true,
+    engine: { sighting: async () => {
+      if (at.shown instanceof Error) throw at.shown;
+      return at.shown;
+    } },
+    ...enginePopulationLines({ temporalNamespace: "default", temporalTaskQueue: "bpmn" }, (line) => { lines.push(line); }),
+  });
+  for (const shown of [
+    running("run-1", 500), running("run-2"), running("run-2"), new Error("unavailable"), { kind: "absent" } as const, running("run-2"),
+    running("run-3"), running("run-1", 500), running("run-3"),
+  ]) {
+    at.shown = shown;
+    await service.look();
+  }
+  const met = (metFirstRunId: string) => `{"event":"engineOther","temporalNamespace":"default","temporalTaskQueue":"bpmn","knownFirstRunId":"run-1","metFirstRunId":"${metFirstRunId}"}\n`;
+  assert.deepEqual(lines, [
+    '{"event":"engineRecorded","temporalNamespace":"default","temporalTaskQueue":"bpmn","firstRunId":"run-1","runStartedAt":"1970-01-01T00:00:00.500Z"}\n',
+    met("run-2"), met("run-3"), met("run-3"),
+  ]);
 });
 
 test("an engine that is absent or has ended breaks the time it was the same, and an answer that did not come breaks nothing", async () => {

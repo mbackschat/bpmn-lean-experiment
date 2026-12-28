@@ -40,7 +40,7 @@ import {
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
   EnginePopulationService,
-  recordedEngineLine,
+  enginePopulationLines,
   PostgresqlEnginePopulationRepository,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
@@ -291,7 +291,7 @@ function createDomainRecoveryBindings(
     repository: new PostgresqlEnginePopulationRepository(database),
     engine: engine.processOperations,
     hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
-    recorded: (known) => { process.stdout.write(recordedEngineLine(known, config)); },
+    ...enginePopulationLines(config, (line) => { process.stdout.write(line); }),
   });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,

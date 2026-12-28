@@ -41,16 +41,27 @@ type EnginePopulationServiceOptions = Readonly<{
   hasRegisteredVersion(): Promise<boolean>;
   /** Told each engine the store comes to belong to. */
   recorded?: (known: KnownEnginePopulation) => void;
+  /** Told the first Run of another engine than the known one, once until the known one or a third one is found. */
+  other?: (known: KnownEnginePopulation, metFirstRunId: string) => void;
 }>;
 
-/** One line that names the engine the store came to belong to and where it was found, so that a wrong address shows in the log. */
-export function recordedEngineLine(
-  { firstRunId, seenRunStartedAtEpochMs }: Pick<KnownEnginePopulation, "firstRunId" | "seenRunStartedAtEpochMs">,
+/**
+ * The lines of the log that name what no page does: where the engine was looked for, the engine the store came to belong to
+ * and another one that is met. An operator compares them where the page says that the address may be wrong.
+ */
+export function enginePopulationLines(
   { temporalNamespace, temporalTaskQueue }: Readonly<{ temporalNamespace: string; temporalTaskQueue: string }>,
-): string {
-  return `${JSON.stringify({
-    event: "engineRecorded", temporalNamespace, temporalTaskQueue, firstRunId, runStartedAt: new Date(seenRunStartedAtEpochMs).toISOString(),
-  })}\n`;
+  write: (line: string) => void,
+): Required<Pick<EnginePopulationServiceOptions, "recorded" | "other">> {
+  const line = (event: string, named: Readonly<Record<string, string>>): void => {
+    write(`${JSON.stringify({ event, temporalNamespace, temporalTaskQueue, ...named })}\n`);
+  };
+  return {
+    recorded: ({ firstRunId, seenRunStartedAtEpochMs }) => {
+      line("engineRecorded", { firstRunId, runStartedAt: new Date(seenRunStartedAtEpochMs).toISOString() });
+    },
+    other: ({ firstRunId }, metFirstRunId) => { line("engineOther", { knownFirstRunId: firstRunId, metFirstRunId }); },
+  };
 }
 
 /** How often one question looks again because another one wrote meanwhile. */
@@ -63,6 +74,9 @@ const looksAtMost = 3;
  * where it is seen to be older.
  */
 export class EnginePopulationService {
+  /** The first Run of the other engine that was told last, `null` once the known one was found again. */
+  #otherTold: string | null = null;
+
   constructor(private readonly options: EnginePopulationServiceOptions) {}
 
   look(): Promise<EnginePopulationFinding> {
@@ -94,6 +108,7 @@ export class EnginePopulationService {
         return { look: EnginePopulationLook.Unanswered, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
       }
       const found = judged(known, sighting, bound, nowEpochMs);
+      this.#tellOther(found, sighting);
       if (await repository.replace(revision, found.known, nowEpochMs)) {
         if (found.known !== null && found.known.firstRunId !== known?.firstRunId) recorded?.(found.known);
         return { ...found, failure: null };
@@ -101,6 +116,13 @@ export class EnginePopulationService {
       // The others wrote what they saw, and this answer is as true as theirs.
       if (looks === looksAtMost) return { ...found, failure: null };
     }
+  }
+
+  #tellOther({ look, known }: Pick<EnginePopulationFinding, "look" | "known">, sighting: EngineSightingReading): void {
+    if (look === EnginePopulationLook.Same) this.#otherTold = null;
+    if (look !== EnginePopulationLook.Other || known === null || sighting.kind !== "running" || sighting.firstRunId === this.#otherTold) return;
+    this.#otherTold = sighting.firstRunId;
+    this.options.other?.(known, sighting.firstRunId);
   }
 }
 

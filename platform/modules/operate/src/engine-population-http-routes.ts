@@ -15,13 +15,11 @@ type EnginePopulationHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
   population: Pick<EnginePopulationService, "look">;
-  /** Where this server looks for the engine, as it is configured. */
-  address: Readonly<{ namespace: string; taskQueue: string }>;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
 /**
- * Tells the operations group which engine the platform's store belongs to and whether Temporal shows it now. Each request
+ * Tells the operations group since when the platform knows its engine and whether Temporal shows it now. Each request
  * looks anew, so that a corrected address shows at once. A Temporal that gives no answer is one of the answers.
  */
 export class EnginePopulationHttpRoutes {
@@ -60,12 +58,11 @@ export class EnginePopulationHttpRoutes {
   async #population(request: Request): Promise<PublicEnginePopulation> {
     const { look, known, failure } = await this.options.population.look();
     if (failure !== null) this.#report(request, failure.error);
-    const { namespace, taskQueue } = this.options.address;
     return decodePublicEnginePopulation({
-      look, namespace, taskQueue,
+      look,
       known: known === null ? null : {
-        firstRunId: known.firstRunId, recordedAt: instant(known.recordedAtEpochMs), sameSince: instantOrNull(known.sameSinceEpochMs),
-        runStartedAt: instant(known.seenRunStartedAtEpochMs), seenAt: instant(known.seenAtEpochMs), olderSince: instantOrNull(known.olderSinceEpochMs),
+        recordedAt: instant(known.recordedAtEpochMs), sameSince: instantOrNull(known.sameSinceEpochMs),
+        seenAt: instant(known.seenAtEpochMs), olderSince: instantOrNull(known.olderSinceEpochMs),
       },
     });
   }

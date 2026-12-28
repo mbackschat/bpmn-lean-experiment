@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { decodeEnginePopulationApiResponse, decodePublicEnginePopulation, enginePopulationPath, matchEnginePopulationPath } from "@bpmn-lean/platform-contracts";
 
 const at = "2026-12-28T00:00:00.000Z";
-const known = { firstRunId: "run-1", recordedAt: at, sameSince: at, runStartedAt: at, seenAt: at, olderSince: null };
-const same = { look: "same", namespace: "default", taskQueue: "bpmn", known };
+const known = { recordedAt: at, sameSince: at, seenAt: at, olderSince: null };
+const same = { look: "same", known };
 const lost = { ...known, sameSince: null };
 
 test("each look is read as it is, with the engine that is known or none", () => {
@@ -19,8 +19,8 @@ test("each look is read as it is, with the engine that is known or none", () => 
 test("an answer that contradicts itself or says something else is refused", () => {
   for (const wrong of [
     { ...same, known: null }, { ...same, known: lost }, { ...same, look: "other" }, { ...same, look: "other", known: null }, { ...same, look: "absent" },
-    { ...same, look: "copy" }, { ...same, namespace: "" }, { ...same, taskQueue: undefined }, { ...same, known: { ...known, seenAt: "yesterday" } },
-    { ...same, known: { ...known, firstRunId: "" } }, { ...same, known: { ...known, historyLength: 1 } }, { ...same, more: true },
+    { ...same, look: "copy" }, { ...same, taskQueue: "bpmn" }, { ...same, known: { ...known, seenAt: "yesterday" } },
+    { ...same, known: { ...known, firstRunId: "run-1" } }, { ...same, more: true },
   ]) assert.throws(() => decodePublicEnginePopulation(wrong), TypeError);
 });
 

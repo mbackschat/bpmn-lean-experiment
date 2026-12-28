@@ -1,6 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { readOwn, requireExactKeys, requireNonemptyString, requireObject } from "./decoder-primitives.js";
+import { readOwn, requireExactKeys, requireObject } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
@@ -21,19 +21,17 @@ export const EnginePopulationLook = {
 
 export type EnginePopulationLook = typeof EnginePopulationLook[keyof typeof EnginePopulationLook];
 
-/** The engine the platform's store belongs to. `known` is `null` while it never met one. */
+/**
+ * Whether the platform finds the engine its store belongs to. `known` is `null` while it has none. What Temporal calls the
+ * engine and where the platform looks for it is told by the log of the servers and the recovery Workers alone.
+ */
 export type PublicEnginePopulation = DeepReadonly<{
   look: EnginePopulationLook;
-  namespace: string;
-  taskQueue: string;
   known: {
-    /** The first Run of the engine's ingress in Temporal, which no other engine has. */
-    firstRunId: string;
     recordedAt: string;
     /** Since when it is found without another finding between, `null` where the last answer was another one. */
     sameSince: string | null;
-    /** The start of the ingress's Run that was the present one when the engine was seen at its furthest, at `seenAt`. */
-    runStartedAt: string;
+    /** When the engine was last seen at its furthest. */
     seenAt: string;
     /** Since when Temporal shows an older state of the engine than that, `null` while it does not. */
     olderSince: string | null;
@@ -66,7 +64,7 @@ const looks: readonly EnginePopulationLook[] = Object.values(EnginePopulationLoo
 export function decodePublicEnginePopulation(value: unknown): PublicEnginePopulation {
   const label = "engine population";
   requireObject(value, label);
-  requireExactKeys(value, label, ["known", "look", "namespace", "taskQueue"]);
+  requireExactKeys(value, label, ["known", "look"]);
   const look = looks.find((one) => one === readOwn(value, "look"));
   if (look === undefined) throw new TypeError(`${label}.look is not public`);
   const known = decodeKnown(readOwn(value, "known"), `${label}.known`);
@@ -75,11 +73,7 @@ export function decodePublicEnginePopulation(value: unknown): PublicEnginePopula
     : look !== EnginePopulationLook.Unanswered && (known.sameSince !== null) !== found) {
     throw new TypeError(`${label}.look contradicts what is known`);
   }
-  return {
-    look, known,
-    namespace: requireNonemptyString(readOwn(value, "namespace"), `${label}.namespace`),
-    taskQueue: requireNonemptyString(readOwn(value, "taskQueue"), `${label}.taskQueue`),
-  };
+  return { look, known };
 }
 
 export function decodeEnginePopulationApiResponse(
@@ -93,12 +87,11 @@ export function decodeEnginePopulationApiResponse(
 function decodeKnown(value: unknown, label: string): PublicEnginePopulation["known"] {
   if (value === null) return null;
   requireObject(value, label);
-  requireExactKeys(value, label, ["firstRunId", "olderSince", "recordedAt", "runStartedAt", "sameSince", "seenAt"]);
+  requireExactKeys(value, label, ["olderSince", "recordedAt", "sameSince", "seenAt"]);
   const instant = (key: string): string => decodeCanonicalUtcInstant(readOwn(value, key), `${label}.${key}`);
   const instantOrNull = (key: string): string | null => readOwn(value, key) === null ? null : instant(key);
   return {
-    firstRunId: requireNonemptyString(readOwn(value, "firstRunId"), `${label}.firstRunId`),
     recordedAt: instant("recordedAt"), sameSince: instantOrNull("sameSince"),
-    runStartedAt: instant("runStartedAt"), seenAt: instant("seenAt"), olderSince: instantOrNull("olderSince"),
+    seenAt: instant("seenAt"), olderSince: instantOrNull("olderSince"),
   };
 }

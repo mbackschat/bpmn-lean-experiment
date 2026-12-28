@@ -54,7 +54,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
     { events: [], nextCursor: null },
     { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } },
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
-    { look: "absent", namespace: "default", taskQueue: "bpmn", known: null },
+    { look: "absent", known: null },
   ];
   const statuses = [200, 200, 202, 200, 200, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {

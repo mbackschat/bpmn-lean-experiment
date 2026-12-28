@@ -13,6 +13,8 @@ import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionV
 import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
+import { privateFactPaths } from "../../../../showcase/m4-incident-operations/test/private-fact-scan.ts";
+
 const root = new URL("../../../../", import.meta.url);
 const source = await readFile(new URL("scenarios/user-task-preserved-notation/process.bpmn", root));
 const processId = "Process_SequentialUserTask";
@@ -83,7 +85,9 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     assert.equal(engineOf.status, 200, JSON.stringify(engineOf.body));
     const { look, known } = decodePublicEnginePopulation(engineOf.body);
     assert.deepEqual([look, known?.olderSince], ["same", null]);
-    assert.match(known?.firstRunId ?? "", /^memory:/u);
+    for (const path of [failingInstancesPath(), historyLossesPath(), enginePopulationPath()]) {
+      assert.deepEqual(privateFactPaths((await send("GET", path)).body), [], path);
+    }
 
     failing = true;
     const open = await start("second");

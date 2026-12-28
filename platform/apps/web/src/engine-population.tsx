@@ -42,7 +42,7 @@ export function EnginePopulationSection({ view }: Readonly<{ view: EnginePopulat
       <h3>{heading}</h3>
       {view === "unknown"
         ? <p role="status">Whether Temporal shows the engine that the platform works with is not known: the platform could not find out. Reload the page to ask again.</p>
-        : <><Finding view={view} /><Address view={view} /></>}
+        : <><Finding view={view} /><Known view={view} /></>}
     </section>
   );
 }
@@ -54,12 +54,13 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
         <p role="alert">
           The Temporal server that the platform is connected to does not show the engine it worked with before, but another one. Check the
           address, the Namespace and the Task Queue. Until this is right, the platform cannot tell which instances are gone, and a new
-          deployment or start goes to the wrong engine.
+          deployment or start goes to the wrong engine. The line <code>engineOther</code> in the log of the platform's server or recovery
+          Worker names what was asked and both engines.
         </p>
       );
     case "absent":
       return known === null
-        ? <p role="status">Temporal has no engine at this address yet. Check the address, the Namespace and the Task Queue. The engine Worker's command create-population makes a new one.</p>
+        ? <p role="status">Temporal has no engine at the configured address yet. Check the address in the configuration of the platform and of its engine Worker. The engine Worker's command create-population makes a new one.</p>
         : (
           <p role="alert">
             This Temporal server does not have the engine that the platform worked with before. Check the address, the Namespace and the Task
@@ -85,20 +86,16 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
   }
 }
 
-function Address({ view: { look, namespace, taskQueue, known } }: Readonly<{ view: PublicEnginePopulation }>) {
+function Known({ view: { look, known } }: Readonly<{ view: PublicEnginePopulation }>) {
   return (
     <>
-      <p>
-        The platform looks for its engine in the Namespace <code>{namespace}</code> at the Task Queue <code>{taskQueue}</code>. It stays for
-        good with the engine that takes the first deployed version.
-      </p>
       {known === null ? null : (
-        <p>
-          {look === "same" ? "It found the engine that it has known since" : "The engine that it has known since"} <Moment at={known.recordedAt} />, whose
-          Workflow runPopulationIngress has the first Run <code>{known.firstRunId}</code>{look === "same" ? "." : ", is the one it works with."}
-          {" "}When the platform saw it last at its furthest, the present Run of that Workflow had begun at <Moment at={known.runStartedAt} />.
-        </p>
+        <p>{look === "same" ? "The platform found the engine that it has known since" : "The platform has known its engine since"} <Moment at={known.recordedAt} />.</p>
       )}
+      <p>
+        The platform stays for good with the engine that takes the first deployed version. Before that deployment, compare the line{" "}
+        <code>engineRecorded</code> in the log of the platform's server or recovery Worker with the address that you mean.
+      </p>
     </>
   );
 }
