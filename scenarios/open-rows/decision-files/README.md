@@ -24,16 +24,16 @@ Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for wh
 
 ## A single output without a name
 
-[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`. The kernel agrees with the first four predictions and refuses the last two processes (`work.rule.outputName`).
+[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`. CIB answered all six as predicted (2026-12-28). The kernel agrees with the first four answers and refuses the last two processes (`work.rule.outputName`).
 
 | Schedule | Process | Case it separates |
 |---|---|---|
-| [nameless-output-single-entry](nameless-output-single-entry.scenario.json) | [bonus.bpmn](bonus.bpmn) | `singleEntry`. Predicted CIB answer: `bonus` is 5. |
-| [nameless-output-collect-entries](nameless-output-collect-entries.scenario.json) | [bonus-collect-entries.bpmn](bonus-collect-entries.bpmn) | `collectEntries`. Predicted CIB answer: `bonus` is the list of the one value 5. |
-| [nameless-output-collect-policy](nameless-output-collect-policy.scenario.json) | [bonus-collect-entries.bpmn](bonus-collect-entries.bpmn) | `collectEntries` over [nameless-output-collect-policy.dmn](nameless-output-collect-policy.dmn), the same table with the hit policy COLLECT, where both rules match. Predicted CIB answer: `bonus` is the list 5, 1. |
-| [nameless-output-no-variable](nameless-output-no-variable.scenario.json) | [bonus-no-variable.bpmn](bonus-no-variable.bpmn) | Neither a result variable nor a mapping. Predicted CIB answer: the process waits at *Confirm the bonus*, and there is no variable `bonus`. |
-| [nameless-output-single-result](nameless-output-single-result.scenario.json) | [bonus-single-result.bpmn](bonus-single-result.bpmn) | `singleResult`. Predicted CIB answer: `bonusText` is `Bonus: {null=5}`. |
-| [nameless-output-result-list](nameless-output-result-list.scenario.json) | [bonus-result-list.bpmn](bonus-result-list.bpmn) | No `mapDecisionResult`, which means `resultList`. Predicted CIB answer: `bonusText` is `Bonus: [{null=5}]`. |
+| [nameless-output-single-entry](nameless-output-single-entry.scenario.json) | [bonus.bpmn](bonus.bpmn) | `singleEntry`. CIB answer: `bonus` is 5. |
+| [nameless-output-collect-entries](nameless-output-collect-entries.scenario.json) | [bonus-collect-entries.bpmn](bonus-collect-entries.bpmn) | `collectEntries`. CIB answer: `bonus` is the list of the one value 5. |
+| [nameless-output-collect-policy](nameless-output-collect-policy.scenario.json) | [bonus-collect-entries.bpmn](bonus-collect-entries.bpmn) | `collectEntries` over [nameless-output-collect-policy.dmn](nameless-output-collect-policy.dmn), the same table with the hit policy COLLECT, where both rules match. CIB answer: `bonus` is the list 5, 1. |
+| [nameless-output-no-variable](nameless-output-no-variable.scenario.json) | [bonus-no-variable.bpmn](bonus-no-variable.bpmn) | Neither a result variable nor a mapping. CIB answer: the process waits at *Confirm the bonus*, and there is no variable `bonus`. |
+| [nameless-output-single-result](nameless-output-single-result.scenario.json) | [bonus-single-result.bpmn](bonus-single-result.bpmn) | `singleResult`. CIB answer: `bonusText` is `Bonus: {null=5}`. |
+| [nameless-output-result-list](nameless-output-result-list.scenario.json) | [bonus-result-list.bpmn](bonus-result-list.bpmn) | No `mapDecisionResult`, which means `resultList`. CIB answer: `bonusText` is `Bonus: [{null=5}]`. |
 
 No observed value can hold a map whose key is `null`. So in the last two processes the result stays in a variable of the task, which its input parameter `bonus` creates, and an output parameter writes it into the text `bonusText`.
 
