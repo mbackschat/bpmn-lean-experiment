@@ -29,7 +29,7 @@ export const along = (pairs: string): Json[] => pairs.split(" ").map((pair) => {
 });
 const asked = (body: Json): Json => ({ condition: { payload: { condition: { simpleBoolean: { body } }, variableName: null, variableEvents: [] } } });
 export const present = (name: string): Json => asked({ isPresent: { name } });
-const says = (name: string, value: string): Json => asked({ stringEquals: { name, value } });
+export const says = (name: string, value: string): Json => asked({ stringEquals: { name, value } });
 export const user = (id: string, parent: string | null = null, env: Json = {}): Json => activity(id, userWork(), env, parent);
 const given = (name: string, value = "yes"): Json => ({ name, value: { kind: "string", value } });
 export const modelOf = (elements: Json[], flows: Json[], variables: string[], processes: Json[] = []): Json =>

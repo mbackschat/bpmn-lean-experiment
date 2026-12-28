@@ -165,8 +165,7 @@ the level its entry opens, or for a root start Event the root's own. -/
 inductive Armed (program : Program) (element : Element) : Visit → Prop where
   | boundary {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
       boundary ∈ envelope.boundaries → Conditional boundary.subscription → Armed program element (.fires boundary)
-  | start {level : List Element} {start : Element} {subscription : Subscription} : OpensLevel program element level →
-      start ∈ level → EventSubProcessStart start subscription → Conditional subscription → Armed program element (.enters start)
+  | start {start : Element} : LevelFires program element start → Armed program element (.enters start)
   | root {start : Element} {subscription : Subscription} : RootStart program element → start ∈ program.siblings element.header →
       EventSubProcessStart start subscription → Conditional subscription → Armed program element (.enters start)
 
@@ -406,14 +405,22 @@ def Account.startedBy (taken : Thing → Prop) (account : Account) : Account :=
     uses := fun used => ∃ was, account.uses was ∧ used.thing = was.thing ∧ used.named = was.named ∧
       (used.takes = true ↔ was.takes = true ∧ ¬ taken was.thing) }
 
+/-- Every throw the unit makes that compensates lies in the element `holder`. A completed holder hands its records up (BPMN
+2.0.2 §13.5.5), so a throw behind it finds those of every occurrence. -/
+def Account.CompensatesWithin (program : Program) (holder : ElementId) (account : Account) : Prop :=
+  ∀ id thrower, account.exposed id → program.element? id = some thrower → Compensates program thrower →
+    Encompasses program holder id
+
 /-- `account` of a unit against a second occurrence of the same work that the elements `held` hold apart: a removal reaches
 the other only through one of them, and its uses meet the other's work only where an element of `held` that is `apart` is
-open twice, but for the records inside that element, each occurrence's own. -/
+open twice, but for the records inside that element, each occurrence's own while the unit compensates in it only
+(`Account.CompensatesWithin`). -/
 def Account.twin (program : Program) (held apart : ElementId → Prop) (account : Account) : Account :=
   { account with
     exposed := held
     uses := fun used => account.uses used ∧ ∃ holder, held holder ∧ apart holder ∧
-      ∀ subject, used.thing = .records subject → ¬ Encompasses program holder subject }
+      ∀ subject, used.thing = .records subject → account.CompensatesWithin program holder →
+        ¬ Encompasses program holder subject }
 
 /-- What a token leaving `element` runs next, ascending: a token that ends its Scope goes on with the Scope's
 completion, since `Step.settle` completes an idle scope only after every signal and token. -/
@@ -487,7 +494,16 @@ def pathOf (program : Program) (visit : Visit) (other : ElementId → Prop) : Wo
   held program { walk := stoppingAt none fun id => Around program visit id ∧ other id, start := (· = visit)
                  lasts := fun id => ∃ anchor, AnchorOf program visit anchor ∧ Lasts program anchor.header.id id }
 
-/-- What an occurrence of the Scope `scope` begins on entry, no further than the Scope's own completion. -/
+/-- What one instance of the loop whose body is `element` begins on entry (`LevelEntry`), no further than the body's own
+completion. -/
+def instanceEntry (program : Program) (element : Element) : WorkUnit :=
+  { walk := stoppingAt none (AtOrAbove program element.header.id)
+    start := LevelEntry program element
+    lasts := Lasts program element.header.id }
+
+/-- What begins with an occurrence of the Scope `scope`, no further than the Scope's own completion. Less than its entry
+begins (`LevelEntry`), without the Event Sub-Processes the entry fires: `WritePair.inside` alone reads it, and every wake of a
+write is paired with those as two Conditional resumptions (`WritePair.rivals`, `WritePair.itself`). -/
 def enteredFrom (program : Program) (scope : ElementId) : WorkUnit :=
   { walk := stoppingAt none (AtOrAbove program scope)
     start := fun visit => ∃ child, EnteredChildren program scope child ∧ visit = .enters child
@@ -625,9 +641,8 @@ one Signal or write resumes what waits inside each. -/
 def CompletesTwice (program : Program) (subject : ElementId) : Prop :=
   ∃ element, program.element? subject = some element ∧ ¬ EndsAlone element ∧
     (¬ RunsOnce program element ∨ ComesAgain program element ∨ (LoopingScope element ∧
-      ((∃ header payload, element.scope? = some (header, payload) ∧
-        (Ends program (held program (enteredFrom program header.id)) ∨
-          ∃ signal, Ends program (wake program (enteredFrom program header.id) signal))) ∨
+      ((Ends program (held program (instanceEntry program element)) ∨
+          ∃ signal, Ends program (wake program (instanceEntry program element) signal)) ∨
         ∃ inner ∈ program.elements, ResumesTogether program inner ∧ Encompasses program element.header.id inner.header.id)))
 
 /-- `group` is a Multi-Instance Scope around `subject` and not around `thrower`: it keeps `subject`'s records in a group,
@@ -663,7 +678,7 @@ def OrderedSubjects (program : Program) (thrower : Element) (first second : Elem
 def Ordered (program : Program) (thrower left right : Element) : Prop :=
   ∀ first second, SubjectOf program left first → SubjectOf program right second → OrderedSubjects program thrower first second
 
-/-- A parallel Sub-Process body's instance against another: what it runs from its entered children, or from what one
+/-- A parallel Sub-Process body's instance against another: what it runs from what its entry begins, or from what one
 broadcast resumes, its completion under a completion condition removing the body, which alone holds them apart. -/
 def instances (program : Program) (body : Element) (loop : MultiInstance) (ends : Prop) (account : Account) : Account :=
   ({ account with
@@ -675,7 +690,7 @@ def instances (program : Program) (body : Element) (loop : MultiInstance) (ends 
 Call's entry begins in its called instance. -/
 def taskInstances (program : Program) (body : Element) (loop : MultiInstance) : Account :=
   let beside := (held program { walk := stoppingAt none (AtOrAbove program body.header.id), lasts := Lasts program body.header.id
-                                start := fun visit => CalledEntry program body visit ∨ Beyond program body visit }).account program
+                                start := fun visit => LevelEntry program body visit ∨ Beyond program body visit }).account program
   instances program body loop True
     { beside with
       footprint := (· = runFootprint program body)
@@ -922,12 +937,12 @@ inductive PathPair (program : Program) (own other : WorkUnit) : Account → Acco
 /-- A parallel body's instance against another, in the closure that begins them and in the one where a broadcast
 resumes them. -/
 inductive InstancePair (program : Program) (body : Element) (loop : MultiInstance) : Account → Account → Prop where
-  | entered {header : Header} {payload : ScopePayload} {account : Account} : body.scope? = some (header, payload) →
-      account = instances program body loop (Ends program (held program (enteredFrom program header.id)))
-        ((held program (enteredFrom program header.id)).account program) →
+  | entered {account : Account} : body.scope?.isSome = true →
+      account = instances program body loop (Ends program (held program (instanceEntry program body)))
+        ((held program (instanceEntry program body)).account program) →
       InstancePair program body loop account account
-  | woken {header : Header} {payload : ScopePayload} {signal : SignalTrigger} {unit : WorkUnit} {account : Account} :
-      body.scope? = some (header, payload) → unit = wake program (enteredFrom program header.id) signal →
+  | woken {signal : SignalTrigger} {unit : WorkUnit} {account : Account} :
+      body.scope?.isSome = true → unit = wake program (instanceEntry program body) signal →
       account = instances program body loop (Ends program unit) ((unit.account program).startedBy (Taken program signal)) →
       InstancePair program body loop account account
   | task : body.scope? = none → ¬ AwaitsStimulus body →
@@ -1076,18 +1091,14 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
       WritePair program writer ((pathBeside program visit (AlwaysAround program other) join).account program)
         ((pathBeside program other (AlwaysAround program visit) join).account program)
 
-/-- What the entry of `element` begins beside its arming: a Scope's entered children, a called none start, a root start
-Event itself. -/
+/-- What the entry of `element` begins beside its arming: what begins with the level it opens, a root start Event itself. -/
 inductive Opening (program : Program) (element : Element) : Element → Prop where
-  | child {header : Header} {payload : ScopePayload} {child : Element} : element.scope? = some (header, payload) →
-      EnteredChildren program header.id child → Opening program element child
-  | called {level : List Element} {child : Element} {header : Header} {payload : StartPayload} :
-      OpensLevel program element level → child ∈ level → child.start? = some (header, payload) →
-      payload.subscription = none → Opening program element child
+  | level {child : Element} : LevelBegins program element child → Opening program element child
   | root : RootStart program element → Opening program element element
 
 /-- An arming's firing whose first visit removes everything the entry begins, or the element when it begins nothing,
-before any of its tokens moves. -/
+before any of its tokens moves. Of the one entry that armed it: another instance of a loop keeps its own children, which
+`InstancePair` pairs with the firing. -/
 def Clears (program : Program) (element : Element) (visit : Visit) : Prop :=
   ∃ region, FirstWithdrawal program visit region ∧
     (∀ begun, Opening program element begun → Removes program region begun.header.id) ∧

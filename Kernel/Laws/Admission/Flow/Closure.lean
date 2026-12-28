@@ -1018,6 +1018,94 @@ theorem onwardVisits_mem {reading : Reading} {program : Program} (faithful : Fai
       Bool.and_self, ite_true, parentless, processed, Option.map_some, Option.getD_some]
     exact List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨calls_callers member calls, into⟩, rfl⟩
 
+theorem calledLevel_mem {program : Program} {element : Element} {level : List Element}
+    (called : Laws.Flow.CalledLevel program element level) {child : Element} (inside : child ∈ level) :
+    child ∈ calledLevel program element := by
+  obtain ⟨work, call, ⟨process, bound, rfl⟩⟩ := called
+  simp only [Kernel.Admission.Flow.calledLevel, call, Option.map_some, Option.getD_some]
+  exact List.mem_flatMap.mpr ⟨process, bound, inside⟩
+
+/-- The none starts of the level a Call opens, as the law states its entry begins them. -/
+theorem calledStarts_iff {program : Program} {element child : Element} :
+    child ∈ Kernel.Admission.Flow.calledStarts program element ↔ ∃ level, Laws.Flow.CalledLevel program element level ∧
+      child ∈ level ∧ ∃ header payload, child.start? = some (header, payload) ∧ payload.subscription = none := by
+  unfold Kernel.Admission.Flow.calledStarts
+  rw [List.mem_filter]
+  constructor
+  · rintro ⟨inside, starts⟩
+    obtain ⟨⟨header, payload⟩, has, plain⟩ := (Option.any_eq_true _ _).mp starts
+    unfold Kernel.Admission.Flow.calledLevel at inside
+    cases called : element.activity?.bind fun (_, payload) => payload.work.call? with
+    | none => simp only [called, Option.map_none, Option.getD_none, List.not_mem_nil] at inside
+    | some work =>
+      simp only [called, Option.map_some, Option.getD_some] at inside
+      obtain ⟨process, bound, held⟩ := List.mem_flatMap.mp inside
+      exact ⟨_, ⟨work, called, process, bound, rfl⟩, held, header, payload, has, Option.isNone_iff_eq_none.mp plain⟩
+  · rintro ⟨level, called, inside, ⟨header, payload, has, plain⟩⟩
+    exact ⟨calledLevel_mem called inside, by simp only [has, Option.any_some, plain, Option.isNone_none]⟩
+
+/-- A Call is no Scope, so `levelEntry` reads the level it opens. -/
+theorem calledLevel_alone {program : Program} {element : Element} {level : List Element}
+    (called : Laws.Flow.CalledLevel program element level) : element.scope? = none := by
+  obtain ⟨_, call, _⟩ := called
+  obtain ⟨_, has, _⟩ := Option.bind_eq_some_iff.mp call
+  exact Laws.Step.activity?_scope? (Option.isSome_iff_exists.mpr ⟨_, has⟩)
+
+theorem levelEntry_scope {program : Program} {element : Element} {header : Header} {payload : ScopePayload}
+    (has : element.scope? = some (header, payload)) :
+    (Kernel.Admission.Flow.levelEntry program element).begun = program.enteredChildren header.id ∧
+      (Kernel.Admission.Flow.levelEntry program element).fired =
+        startingSubProcesses (program.children (some header.id)) conditional :=
+  ⟨by simp only [Kernel.Admission.Flow.levelEntry, has], by simp only [Kernel.Admission.Flow.levelEntry, has]⟩
+
+theorem levelEntry_call {program : Program} {element : Element} (none : element.scope? = none) :
+    (Kernel.Admission.Flow.levelEntry program element).begun = Kernel.Admission.Flow.calledStarts program element ∧
+      (Kernel.Admission.Flow.levelEntry program element).fired = startingSubProcesses (calledLevel program element) conditional :=
+  ⟨by simp only [Kernel.Admission.Flow.levelEntry, none], by simp only [Kernel.Admission.Flow.levelEntry, none]⟩
+
+/-- `levelEntry` lists what the law says begins with the level, and nothing else. -/
+theorem levelBegins_iff {program : Program} {element child : Element} : Laws.Flow.LevelBegins program element child ↔
+    child ∈ (Kernel.Admission.Flow.levelEntry program element).begun := by
+  constructor
+  · intro begins
+    cases begins with
+    | child has entered =>
+      rw [(levelEntry_scope has).1]
+      exact enteredChildren_iff.mpr entered
+    | called level inside starts plain =>
+      rw [(levelEntry_call (calledLevel_alone level)).1]
+      exact calledStarts_iff.mpr ⟨_, level, inside, _, _, starts, plain⟩
+  · intro inside
+    cases has : element.scope? with
+    | some pair =>
+      obtain ⟨header, payload⟩ := pair
+      rw [(levelEntry_scope has).1] at inside
+      exact .child has (enteredChildren_iff.mp inside)
+    | none =>
+      rw [(levelEntry_call has).1] at inside
+      obtain ⟨_, called, held, ⟨_, _, starts, plain⟩⟩ := calledStarts_iff.mp inside
+      exact .called called held starts plain
+
+/-- An Event Sub-Process the law says the entry fires, `levelEntry` lists. -/
+theorem levelFires_mem {program : Program} {element start : Element} (fires : Laws.Flow.LevelFires program element start) :
+    start ∈ (Kernel.Admission.Flow.levelEntry program element).fired := by
+  obtain ⟨level, subscription, opens, ⟨inside, starting, picked⟩⟩ := fires
+  have picked : subscription.trigger.condition?.isSome = true := picked
+  rcases opens with ⟨header, payload, has, rfl⟩ | ⟨header, payload, work, ⟨process, has, call, ⟨bound, rfl⟩⟩⟩
+  · rw [(levelEntry_scope has).2]
+    exact startingSubProcesses_mem inside starting picked
+  · have called : Laws.Flow.CalledLevel program element (program.processChildren process) :=
+      ⟨work, by simp only [has, Option.bind_some, call], process, bound, rfl⟩
+    rw [(levelEntry_call (calledLevel_alone called)).2]
+    exact startingSubProcesses_mem (calledLevel_mem called inside) starting picked
+
+/-- What the law says an entry begins in the level it opens, `enteredVisits` lists. -/
+theorem levelEntry_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
+    (entered : Laws.Flow.LevelEntry program element visit) : ofLaw visit ∈ Kernel.Admission.Flow.enteredVisits program element := by
+  obtain ⟨child, begins, rfl⟩ := entered
+  unfold Kernel.Admission.Flow.enteredVisits
+  exact List.mem_map.mpr ⟨child, List.mem_append.mpr (begins.imp levelBegins_iff.mp levelFires_mem), rfl⟩
+
 /-- A visit the law's walk makes as it begins `element` is among `entering`, given that an Event-Based Gateway waits
 (`Kernel.Laws.Admission.Flow.routing_waits`) and what `flowTargets` reads (`Kernel.Laws.Admission.Flow.targets_mem`). -/
 theorem entering_mem {reading : Reading} {program : Program} (faithful : Faithful reading program) {element : Element}
@@ -1039,37 +1127,19 @@ theorem entering_mem {reading : Reading} {program : Program} (faithful : Faithfu
     refine List.mem_flatMap.mpr ⟨_, leads outgoing targets, ?_⟩
     simp only [has, Option.bind_some, caught, Option.any_some, Kernel.Admission.Flow.conditional, picked, ite_true,
       List.mem_singleton, ofLaw]
-  | child has entered =>
-    obtain ⟨member, begins⟩ := entered
+  | level scoped entered =>
     refine List.mem_append_left _ (List.mem_append_right _ ?_)
-    simp only [begunInside_eq, has, Option.map_some, Option.getD_some]
-    exact List.mem_append_left _ (List.mem_map.mpr ⟨_, mem_enteredChildren member begins, rfl⟩)
-  | start has child starting picked =>
-    refine List.mem_append_left _ (List.mem_append_right _ ?_)
-    simp only [has, Option.map_some, Option.getD_some]
-    exact List.mem_append_right _ (List.mem_map.mpr ⟨_, startingSubProcesses_mem child starting picked, rfl⟩)
+    rw [if_pos scoped]
+    exact levelEntry_mem entered
   | empty runsNone =>
     refine List.mem_append_right _ ?_
     simp only [faithful.mayRunNone _ runsNone, ite_true, List.mem_singleton, ofLaw]
 
-theorem calledLevel_mem {program : Program} {element : Element} {level : List Element}
-    (called : Laws.Flow.CalledLevel program element level) {child : Element} (inside : child ∈ level) :
-    child ∈ calledLevel program element := by
-  obtain ⟨work, call, ⟨process, bound, rfl⟩⟩ := called
-  simp only [Kernel.Admission.Flow.calledLevel, call, Option.map_some, Option.getD_some]
-  exact List.mem_flatMap.mpr ⟨process, bound, inside⟩
-
 theorem calledEntry_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
     (entered : Laws.Flow.CalledEntry program element visit) : ofLaw visit ∈ calledEntry program element := by
-  simp only [Kernel.Admission.Flow.calledEntry]
-  cases entered with
-  | start level child has none =>
-    refine List.mem_append_left _ (List.mem_map.mpr ⟨_, ?_, rfl⟩)
-    simp only [Kernel.Admission.Flow.calledStarts]
-    exact List.mem_filter.mpr ⟨calledLevel_mem level child, by simp only [has, Option.any_some, none, Option.isNone_none]⟩
-  | conditional level start starting picked =>
-    exact List.mem_append_right _
-      (List.mem_map.mpr ⟨_, startingSubProcesses_mem (calledLevel_mem level start) starting picked, rfl⟩)
+  obtain ⟨none, entered⟩ := entered
+  simp only [Kernel.Admission.Flow.calledEntry, none, Option.isSome_none, Bool.false_eq_true, ite_false]
+  exact levelEntry_mem entered
 
 /-! ## The instances around a visit
 
@@ -1788,15 +1858,29 @@ theorem firedVisits_own {program : Program} {boundary : Boundary} :
   obtain ⟨target, held, rfl⟩ := List.mem_map.mp inside
   exact .enters (flowTargets_own target held)
 
+theorem enteredVisits_own {program : Program} {element : Element} :
+    ∀ visit ∈ Kernel.Admission.Flow.enteredVisits program element, Owned program visit := fun visit inside => by
+  unfold Kernel.Admission.Flow.enteredVisits at inside
+  obtain ⟨child, held, rfl⟩ := List.mem_map.mp inside
+  refine .enters ?_
+  cases has : element.scope? with
+  | some pair =>
+    obtain ⟨header, payload⟩ := pair
+    rw [(levelEntry_scope has).1, (levelEntry_scope has).2, enteredChildren_eq] at held
+    exact (List.mem_append.mp held).elim (fun begun => mem_children (List.mem_filter.mp begun).1)
+      fun fired => mem_children (starting_own child fired)
+  | none =>
+    rw [(levelEntry_call has).1, (levelEntry_call has).2] at held
+    unfold Kernel.Admission.Flow.calledStarts at held
+    exact (List.mem_append.mp held).elim (fun begun => calledLevel_own child (List.mem_filter.mp begun).1)
+      fun fired => calledLevel_own child (starting_own child fired)
+
 theorem calledEntry_own {program : Program} {element : Element} :
     ∀ visit ∈ Kernel.Admission.Flow.calledEntry program element, Owned program visit := fun visit inside => by
   unfold Kernel.Admission.Flow.calledEntry at inside
-  rcases List.mem_append.mp inside with starts | conditions
-  · obtain ⟨child, held, rfl⟩ := List.mem_map.mp starts
-    unfold Kernel.Admission.Flow.calledStarts at held
-    exact .enters (calledLevel_own child (List.mem_filter.mp held).1)
-  · obtain ⟨child, held, rfl⟩ := List.mem_map.mp conditions
-    exact .enters (calledLevel_own child (starting_own child held))
+  split at inside
+  · cases inside
+  · exact enteredVisits_own visit inside
 
 theorem entering_own {reading : Reading} {program : Program} {element : Element} (member : element ∈ program.elements) :
     ∀ visit ∈ Kernel.Admission.Flow.entering reading program element, Owned program visit := fun visit inside => by
@@ -1812,17 +1896,9 @@ theorem entering_own {reading : Reading} {program : Program} {element : Element}
           · exact List.mem_singleton.mp made ▸ .completes (flowTargets_own arm held)
           · cases made
         · cases arms
-    · cases has : element.scope? with
-      | none => simp only [begunInside_eq, has, Option.map_none, Option.getD_none, List.map_nil, List.append_nil, List.not_mem_nil] at nested
-      | some pair =>
-        obtain ⟨header, _⟩ := pair
-        simp only [begunInside_eq, has, Option.map_some, Option.getD_some] at nested
-        rcases List.mem_append.mp nested with children | starts
-        · obtain ⟨child, held, rfl⟩ := List.mem_map.mp children
-          rw [enteredChildren_eq] at held
-          exact .enters (mem_children (List.mem_filter.mp held).1)
-        · obtain ⟨child, held, rfl⟩ := List.mem_map.mp starts
-          exact .enters (mem_children (starting_own child held))
+    · split at nested
+      · exact enteredVisits_own visit nested
+      · cases nested
   · split at empty
     · exact List.mem_singleton.mp empty ▸ .completes member
     · cases empty
@@ -2232,25 +2308,6 @@ theorem conditional_of {subscription : Subscription} (picked : Laws.Flow.Conditi
     Kernel.Admission.Flow.conditional subscription = true := by
   unfold Kernel.Admission.Flow.conditional
   exact picked
-
-/-- The none starts of the level a Call opens, as the law states its entry begins them. -/
-theorem calledStarts_iff {program : Program} {element child : Element} :
-    child ∈ Kernel.Admission.Flow.calledStarts program element ↔ ∃ level, Laws.Flow.CalledLevel program element level ∧
-      child ∈ level ∧ ∃ header payload, child.start? = some (header, payload) ∧ payload.subscription = none := by
-  unfold Kernel.Admission.Flow.calledStarts
-  rw [List.mem_filter]
-  constructor
-  · rintro ⟨inside, starts⟩
-    obtain ⟨⟨header, payload⟩, has, plain⟩ := (Option.any_eq_true _ _).mp starts
-    unfold Kernel.Admission.Flow.calledLevel at inside
-    cases called : element.activity?.bind fun (_, payload) => payload.work.call? with
-    | none => simp only [called, Option.map_none, Option.getD_none, List.not_mem_nil] at inside
-    | some work =>
-      simp only [called, Option.map_some, Option.getD_some] at inside
-      obtain ⟨process, bound, held⟩ := List.mem_flatMap.mp inside
-      exact ⟨_, ⟨work, called, process, bound, rfl⟩, held, header, payload, has, Option.isNone_iff_eq_none.mp plain⟩
-  · rintro ⟨level, called, inside, ⟨header, payload, has, plain⟩⟩
-    exact ⟨calledLevel_mem called inside, by simp only [has, Option.any_some, plain, Option.isNone_none]⟩
 
 /-! ## Parent chains that end -/
 

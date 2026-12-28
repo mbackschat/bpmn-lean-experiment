@@ -78,6 +78,14 @@ const releasing: OccurrenceWitness = {
   stimuli: [begun, done("A"), done("U2"), done("VU")], refused: race,
 };
 
+const releasingInside: OccurrenceWitness = {
+  name: "a split behind a Sub-Process beside an Activity held in its handler",
+  program: modelled([...declaring({}, [user("A", "P")], [scope("H", "embedded", {}, awaitsD, "V"), start("Hs", null, [], "H"), end("He", "none", "H"), throwing("T", throws("Go"), "V"), user("VX", "V"), end("Ve", "none", "V")]),
+    user("XU"), gateway("G", "parallel"), end("De"), user("K", null, { boundaries: [boundary("Kb", hears("Go"), { interrupting: false })] }), end("Ke"), user("KU"), end("Kz")],
+  "F>P P>XU XU>G G>D D>De G>K K>Ke Kb>KU KU>Kz Ps>A A>Pe VU>H Hs>He H>T T>VX VX>Ve", [writer("D", "d", "d")]),
+  stimuli: [begun, done("A"), done("U2"), done("VU"), done("XU")], refused: interference,
+};
+
 const joining: OccurrenceWitness = {
   name: "a join in a handler beside a join behind its Sub-Process",
   program: modelled([gateway("G", "parallel"), ...declaring({}, [user("A", "P")],
@@ -127,5 +135,22 @@ const heardByNobodyAndDone: OccurrenceWitness = {
   stimuli: [begun, done("A"), done("U2"), done("VU")], refused: interference, races: false,
 };
 
+/**
+ * `Go` completes both occurrences of `P`, and each path throws behind `P`, where the records of both lie: one throw finds
+ * both, or each its own. `compensation.implicit` refuses the model before the order check is asked, which refuses it as well
+ * (`meetsSibling`) and must, once a Sub-Process without a handler may hand its records on: `Account.twin` is the law that holds it to that.
+ */
+const behindHolder: OccurrenceWitness = {
+  name: "a throw behind a Sub-Process that two tokens enter, which finds the records of both",
+  program: wired({
+    ...base(), variables: [],
+    elements: [start("S"), gateway("F", "parallel"), user("U1"), user("U2"), user("U3"), throwing("T", throws("Go")), end("Te"),
+      scope("P", "embedded"), start("Ps", null, [], "P"), user("A", "P", { compensationHandlers: ["V"] }), catchEvent("K", hears("Go"), [], "P"), end("Pe", "none", "P"),
+      activity("V", userWork(), { incoming: [], outgoing: [], forCompensation: true }, "P"), throwing("Q", compensateAll), end("Qe")],
+    flows: along("S>F F>U1 F>U2 F>U3 U1>P U2>P U3>T T>Te Ps>A A>K K>Pe P>Q Q>Qe"),
+  }),
+  stimuli: [begun, done("U1"), done("U2"), done("A"), done("A", 2), done("U3")], refused: "compensation.implicit",
+};
+
 export const handlerPlaceWitnesses: readonly OccurrenceWitness[] =
-  [interrupted, completing, contesting, releasing, joining, holding, throwInside, heardByNobody, heardByNobodyAndDone];
+  [interrupted, completing, contesting, releasing, releasingInside, joining, holding, behindHolder, throwInside, heardByNobody, heardByNobodyAndDone];

@@ -534,7 +534,7 @@ export function calledLevel(program: Program, element: Element): Element[] {
  * The none starts of the level a Call's entry opens. The entry begins only the first of the bound process's
  * (`feature/work/call.ts` `invoke`); every one is taken, since the selector may bind any process of the level.
  */
-export function calledStarts(program: Program, element: Element): Element[] {
+function calledStarts(program: Program, element: Element): Element[] {
   return calledLevel(program, element).filter((child) => {
     const start = elementStart(child);
     return start !== null && start[1].subscription === null;
@@ -542,19 +542,39 @@ export function calledStarts(program: Program, element: Element): Element[] {
 }
 
 /**
- * What a Call's entry begins in the called instance it starts, in the same closure, as a Scope's entry begins its
- * interior (`entering`): the none starts of the level it opens and the Conditional Event Sub-Process starts that may fire
- * as it arms them (issue #219).
+ * What the entry of `element` begins in the level it opens, a Scope's children or the instance a Call starts: `begun`, its
+ * start Events or, without one, the children no flow leads to (`feature/scopes.ts` `behaveSubProcess`), at a Call the called
+ * none starts (`feature/work/call.ts` `invoke`); and `fired`, the Event Sub-Processes whose Conditional start may hold already,
+ * which the entry evaluates as it opens the level (`step/begin.ts` `afterEntry`, `openInstance`), before anything begun
+ * there runs. Nothing for any other element. The one list of what an entry begins, which every check of an entry reads: what
+ * hangs on the element itself, a boundary or an Event-Based Gateway's arm, lies outside the level, so an instance of a loop
+ * begins it no more than a token there does.
  */
-export function calledEntry(program: Program, element: Element): Visit[] {
-  return [...calledStarts(program, element).map(toEnter), ...startingSubProcesses(calledLevel(program, element), conditional).map(toEnter)];
+export type LevelEntry = Readonly<{ begun: readonly Element[]; fired: readonly Element[] }>;
+export function levelEntry(program: Program, element: Element): LevelEntry {
+  const scope = elementScope(element);
+  return scope === null
+    ? { begun: calledStarts(program, element), fired: startingSubProcesses(calledLevel(program, element), conditional) }
+    : { begun: begunInside(program, element), fired: startingSubProcesses(programChildren(program, scope[0].id), conditional) };
+}
+
+/** The visits of `levelEntry`. */
+export function enteredVisits(program: Program, element: Element): Visit[] {
+  const { begun, fired } = levelEntry(program, element);
+  return [...begun, ...fired].map(toEnter);
 }
 
 /**
- * The visits beginning `element` makes in its own process: a Scope's entered children and, as before it completes, its
- * flows; a loop that may run no instance completes at once; a Conditional boundary, an Event Sub-Process Conditional
- * start and an Event-Based Gateway's Conditional arm may fire on entry. A Call's entry into its called instance is
- * `calledEntry`.
+ * What a Call's entry begins in the called instance it starts, in the same closure (`levelEntry`, issue #219). Apart from
+ * `entering`, since these visits lie in that instance and carry the Call.
+ */
+export const calledEntry = (program: Program, element: Element): Visit[] =>
+  elementScope(element) === null ? enteredVisits(program, element) : [];
+
+/**
+ * The visits beginning `element` makes in its own process: what a Scope's entry begins in it (`levelEntry`) and, as before it
+ * completes, its flows; a loop that may run no instance completes at once; a Conditional boundary and an Event-Based
+ * Gateway's Conditional arm may fire on entry. A Call's entry into its called instance is `calledEntry`.
  */
 export function entering(reading: Reading, program: Program, element: Element): Visit[] {
   const conditions = (elementEnvelope(element)?.boundaries ?? []).filter((attached) => conditional(attached.subscription)).map(toFire);
@@ -566,11 +586,7 @@ export function entering(reading: Reading, program: Program, element: Element): 
       return caught !== null && conditional(caught) ? [toComplete(arm)] : [];
     })
     : [];
-  const scope = elementScope(element);
-  const nested = [
-    ...begunInside(program, element).map(toEnter),
-    ...(scope === null ? [] : startingSubProcesses(programChildren(program, scope[0].id), conditional).map(toEnter)),
-  ];
+  const nested = elementScope(element) === null ? [] : enteredVisits(program, element);
   return [...conditions, ...arms, ...nested, ...(reading.mayRunNone(element) ? [toComplete(element)] : [])];
 }
 
