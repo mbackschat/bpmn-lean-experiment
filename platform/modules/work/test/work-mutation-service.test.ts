@@ -22,6 +22,7 @@ import {
   WorkService,
   WorkTaskDetailService,
 } from "@bpmn-lean/platform-work";
+import type { EngineInputVariable } from "@bpmn-lean/platform-work";
 
 const definition = {
   processId: "Review_Process",
@@ -558,7 +559,7 @@ type CompletionResult =
   | Readonly<{ kind: "notTaken"; commandId: string }>;
 
 type HarnessOptions = Readonly<{
-  detailVariables?: readonly unknown[];
+  detailVariables?: readonly EngineInputVariable[];
   complete?: (commandId: string) => Promise<CompletionResult>;
 }>;
 

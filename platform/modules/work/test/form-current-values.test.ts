@@ -55,7 +55,7 @@ const published: ReadonlyArray<readonly [value: EngineValue, shown: Tagged, fiel
 ];
 
 const damaged: readonly unknown[] = [
-  1, null, {}, { kind: 1 }, { kind: "string" }, { kind: "string", value: 5 }, { kind: "boolean", value: "true" },
+  1, null, {}, { kind: 1 }, { kind: "duration" }, { kind: "duration", value: "P1D" }, { kind: "string" }, { kind: "string", value: 5 }, { kind: "boolean", value: "true" },
   { kind: "integer", value: "5" }, { kind: "integer", value: 1.5 }, { kind: "integer", value: 2 ** 53 },
   { kind: "stringList", value: "high" }, { kind: "stringList", value: ["high", 1] },
 ];

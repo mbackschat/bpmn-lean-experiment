@@ -88,7 +88,7 @@ test("a repeat of a lost cancellation that finds the instance over tells the end
   await openRunning(page, ["lost", "conflict"], FailedProcessFixtureStatus.Completed);
   await cancelProcess(page);
   await page.getByRole("button", { name: "Ask again how the cancellation stands", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "The instance has ended." })).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: "The instance is over." })).toBeFocused();
   await expect(page.getByRole("button", { name: "Ask again how the cancellation stands", exact: true })).toHaveCount(0);
   await expect(page.locator('[data-ui="execution-overview"]')).toContainText("completed");
 });
@@ -110,6 +110,22 @@ test("the readings rest at another tab and go on with the same note at the retur
   await expect(open).toBeVisible();
   // One for the return itself and one of those that go on.
   await expect.poll(readings, { timeout: 15_000 }).toBeGreaterThan(before + 1);
+});
+
+test("a dialog closes when the browser leads to another tab, and is not there at the return", async ({ page }) => {
+  await openRunning(page, []);
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Action history", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await expect(tabs.getByRole("tab", { name: "Action history", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog).toHaveCount(0);
+  await page.goForward();
+  await expect(page.getByRole("button", { name: "Cancel Process", exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
 });
 
 test("the end of an instance leaves the reader where they are when no dialog or open note went with it", async ({ page }) => {

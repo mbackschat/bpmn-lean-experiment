@@ -35,7 +35,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
     // so this one can do nothing any more. Whether it ended the instance is left open, since its first request may have
     // been recorded between the server's two looks.
     if (cause instanceof IncidentOperationsApiError && cause.status === 409 && cause.code === "conflict") {
-      return known("The instance has ended.", "status", "known");
+      return known("The instance is over.", "status", "known");
     }
     const reason = cause instanceof IncidentOperationsApiError ? "The server answered without an outcome." : "No usable answer arrived.";
     return uncertain(`${reason} If the cancellation was recorded, the platform goes on sending it by itself`);
@@ -50,7 +50,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
     case "refused":
       // The page or list the button stood on was older than the end of the instance, so this is an answer and no failure.
       return cancellation.code === "conflict"
-        ? known("The instance had already ended.", "status", "known")
+        ? known("The instance is over.", "status", "known")
         : known(`The cancellation was refused, and this submission sent nothing to the Process. ${refusalAdvice(cancellation.code)}`, "error", "none");
     case "rejected":
       return rejected(cancellation.engineResult);
