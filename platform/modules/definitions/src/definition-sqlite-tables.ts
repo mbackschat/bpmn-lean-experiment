@@ -47,6 +47,20 @@ export const definitionEngineRegistrationsTableSql = `
     ) STRICT
   `;
 
+/** The DMN files of the stored versions; a version without a row has none. */
+export const definitionDecisionFilesTableSql = `
+    CREATE TABLE IF NOT EXISTS definition_decision_files (
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version > 0),
+      name TEXT NOT NULL CHECK (length(name) > 0),
+      sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+      byte_length INTEGER NOT NULL CHECK (byte_length > 0),
+      decisions_json TEXT NOT NULL CHECK (json_type(decisions_json) = 'array'),
+      PRIMARY KEY (process_id, version, name),
+      FOREIGN KEY (process_id, version) REFERENCES definition_versions (process_id, version)
+    ) STRICT
+  `;
+
 export const definitionSchedulesTableSql = `
     CREATE TABLE IF NOT EXISTS definition_schedules (
       process_id TEXT NOT NULL,

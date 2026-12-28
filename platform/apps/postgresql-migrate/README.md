@@ -46,6 +46,8 @@ Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-IN
 - The answer of `GET /api/v1/instance-search` has the new required field `takenUp` with their number.
 - `contentCompared` can now be `false`, where a taken-up start is repeated and the engine compiles its version to another program than before.
 
+Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A local data directory of the version before is brought there at its first start.
+
 ## Tests
 
 The ordinary package loop is database-free:

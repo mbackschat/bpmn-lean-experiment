@@ -286,7 +286,7 @@ for (const [state, description, kind, written] of [
         commandId: (id) => `command:${id}`,
         workflowId: () => "workflow:described-publication",
       },
-      definitions: { get: async () => describedDefinition },
+      definitions: { decisionFiles: async () => [], get: async () => describedDefinition },
       host: {
         ready: async () => assert.fail("a dispatched start is described, never dispatched again"),
         describe: async () => ({ status: description }),

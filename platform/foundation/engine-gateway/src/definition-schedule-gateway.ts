@@ -19,6 +19,7 @@ import {
   serializeEngineProcessLocator,
   type EngineDefinitionScheduleResult,
   type EngineReservedDefinitionScheduleRequest,
+  type EngineResourceSelection,
   type EngineSourceOverlayIdentity,
   type EngineSourceOverlaySelection,
   type EngineTimerStartDefinitionRequest,
@@ -41,6 +42,8 @@ export type DefinitionScheduleValidationRequest = Readonly<{
   semanticProfile: string;
   expectedProcessId: string;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The version's DMN files. */
+  resources: readonly EngineResourceSelection[];
 }>;
 
 export type DefinitionScheduleValidationResult =
@@ -71,6 +74,8 @@ export type DefinitionScheduleHostRequest = DefinitionTimerStartRequest & Readon
 }>;
 
 export type DefinitionTimerOccurrencesRequest = DefinitionTimerStartRequest & Readonly<{
+  /** The version's DMN files. */
+  resources: readonly EngineResourceSelection[];
   /** The first canonical UTC instant a listed occurrence may be due at. */
   from: string;
   /** At most `engineTimerOccurrenceListLimit`. */
@@ -145,6 +150,7 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
       expectedSha256: request.expectedSha256,
       profile,
       sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
       limits: this.#context.limits,
     });
     if (result.status === EngineDefinitionCompilationStatus.Rejected) {
@@ -229,9 +235,9 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   }
 
   /** The engine request for the stored version and its selected Timer start, after the stored bytes recompile. */
-  async #selected(request: DefinitionTimerStartRequest): Promise<EngineTimerStartDefinitionRequest | Readonly<{ evidence: string }>> {
+  async #selected(request: DefinitionTimerOccurrencesRequest): Promise<EngineTimerStartDefinitionRequest | Readonly<{ evidence: string }>> {
     const overlay = request.sourceOverlay ?? null;
-    const resolved = await recompileStoredDefinition(this.#context, request.bytes, overlay, request.definition);
+    const resolved = await recompileStoredDefinition(this.#context, request.bytes, overlay, request.resources, request.definition);
     if (resolved.kind === "integrityFailure") return { evidence: resolved.evidence };
     const definition = request.definition;
     const timer = engineTimerSchedule(resolved.compilation.capabilities, request.timerStart.startEventId);
@@ -240,6 +246,7 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
       host: this.#context.host,
       bytes: request.bytes,
       sourceOverlay: overlay,
+      resources: request.resources,
       sourceId: definition.source.id,
       expectedSha256: definition.source.sha256,
       expectedByteLength: definition.source.byteLength,

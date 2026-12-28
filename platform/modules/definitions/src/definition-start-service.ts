@@ -119,7 +119,7 @@ export class DefinitionStartService {
     if (held !== null && !uncompared && answersByItself(held, startCommandBytes)) {
       return await this.#repeat(held, startCommandBytes, definition, selectedReference);
     }
-    const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
+    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
 
     const request = {
       bytes: Uint8Array.from(bytes),
@@ -131,6 +131,7 @@ export class DefinitionStartService {
       processInstanceId,
       initialVariables: capturedCommand.initialVariables,
       ...(sourceOverlay === null ? {} : { sourceOverlay }),
+      resources,
     } satisfies DefinitionVersionStartRequest;
     const prepared = await this.#starter.prepareDefinitionVersion(request);
     requireExactDefinitionBinding(
@@ -373,16 +374,17 @@ export class DefinitionStartService {
         );
         let retained: RetainedDefinitionArtifacts;
         try {
-          retained = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
+          retained = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
         } catch (error: unknown) {
           if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
           // BPD-RETAIN-01: a known artifact fault precedes the dispatch and cannot become uncertain delivery.
           return { status: "integrityFailure", evidence: error.message };
         }
-        const { bytes, sourceOverlay } = retained;
+        const { bytes, sourceOverlay, resources } = retained;
         const readiness = await this.#starter.readyDefinitionVersionStart({
           bytes,
           ...(sourceOverlay === null ? {} : { sourceOverlay }),
+          resources,
           sourceId: definition.source.id,
           expectedSha256: definition.source.sha256,
           semanticProfile: definition.semanticProfile,

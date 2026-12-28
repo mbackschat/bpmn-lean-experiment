@@ -34,7 +34,7 @@ import type {
 import { judgedIn } from "./judged-row.ts";
 
 export type MessageStartRowReader = Readonly<{
-  definitions: Pick<DefinitionRepository, "get">;
+  definitions: Pick<DefinitionRepository, "decisionFiles" | "get">;
   host: MessageStartPublicationHost;
   identities: MessageStartPublicationIdentityPolicy;
 }>;
@@ -119,7 +119,7 @@ class ScriptedHost implements MessageStartPublicationHost {
 
 /** A process whose catalog holds the definition under every number. */
 function anyVersion({ reader, store }: Fixture): MessageStartRowReader {
-  return reader({ definitions: { get: async ({ version }) => ({ ...store.definition, version }) } });
+  return reader({ definitions: { decisionFiles: async () => [], get: async ({ version }) => ({ ...store.definition, version }) } });
 }
 
 function refusedStart(
@@ -157,8 +157,8 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
   };
 
   const readings: ReadonlyArray<readonly [string, (fixture: Fixture) => MessageStartRowReader]> = [
-    ["the catalog cannot be read", ({ reader }) => reader({ definitions: { get: async () => { throw new Error("temporary read failure"); } } })],
-    ["the catalog no longer holds the version", ({ reader }) => reader({ definitions: { get: async () => null } })],
+    ["the catalog cannot be read", ({ reader }) => reader({ definitions: { decisionFiles: async () => [], get: async () => { throw new Error("temporary read failure"); } } })],
+    ["the catalog no longer holds the version", ({ reader }) => reader({ definitions: { decisionFiles: async () => [], get: async () => null } })],
     ["the engine compiles the version differently", ({ reader, host }) => { host.digest = "2"; return reader(); }],
     ["the engine refuses the version", ({ reader, host }) => {
       host.answers.prepare = async () => ({ status: "rejected", evidence: "the compiler changed" });
@@ -422,7 +422,7 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
       await fixture.leaveIn(Starting);
       const { definition } = fixture.store;
       const reader = fixture.reader({
-        definitions: { get: async () => ({ ...definition, source: { ...definition.source, sha256: "e".repeat(64) } }) },
+        definitions: { decisionFiles: async () => [], get: async () => ({ ...definition, source: { ...definition.source, sha256: "e".repeat(64) } }) },
       });
       await fixture[judge](reader).catch(() => undefined);
       assert.equal(await fixture.state(), IntegrityFailure);
@@ -484,5 +484,5 @@ function fixtureOver(store: MessageStartRowStore): Fixture {
 const unusedCatalog: Omit<DefinitionRepository, "get"> = {
   allocateNext: async () => { throw new Error("deployment is outside this contract"); },
   listLatest: async () => [],
-  listVersions: async () => [],
+  decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
 };

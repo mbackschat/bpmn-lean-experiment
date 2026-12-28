@@ -13,9 +13,9 @@ export const maximumUnrecordedVersions = 50;
 export const UnrecordedVersionState = {
   /** It has the version, so it takes these instances up, in portions while there are many. */
   Present: "present",
-  /** It has no version of this number: the file with the checksum is to be deployed again and must become this version. */
+  /** It has no version of this number: the file with the checksum is to be deployed again, with the DMN files it had, and must become this version. */
   Missing: "missing",
-  /** It has another file, semantic profile or overlay under this number, so it can never show these instances. */
+  /** It has another file, semantic profile, overlay or other DMN files under this number, so it can never show these instances. */
   Replaced: "replaced",
 } as const;
 

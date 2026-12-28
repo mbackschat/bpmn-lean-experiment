@@ -96,6 +96,7 @@ export function createCrossReplicaEngineRuntime(
         source: source("compile", request),
         diagnostics: [],
         notices: [],
+        resources: [],
         definition: {
           processId: sharedDefinitionProcessId,
           semanticProfile: request.semanticProfile,

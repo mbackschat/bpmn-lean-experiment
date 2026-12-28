@@ -161,7 +161,7 @@ async function gatewaysOver(changes: object) {
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const version = {
-    bytes, sourceId: "s", expectedSha256: await sha256(bytes), semanticProfile: standardProfile,
+    bytes, resources: [], sourceId: "s", expectedSha256: await sha256(bytes), semanticProfile: standardProfile,
     expectedProcessId: "Process_SequentialUserTask", version: 1,
   };
   await register(gateway, version);

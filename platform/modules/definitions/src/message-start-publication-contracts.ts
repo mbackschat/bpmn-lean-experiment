@@ -1,4 +1,4 @@
-import type { DefinitionSourceOverlaySelection, HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionResourceSelection, DefinitionSourceOverlaySelection, HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   MessageStartPublication,
@@ -97,6 +97,7 @@ export type MessageStartPublicationIdentityPolicy = Readonly<{
 export type MessageStartPublicationHostRequest = Readonly<{
   bytes: Uint8Array;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  resources: ReadonlyArray<DefinitionResourceSelection>;
   definition: Readonly<{
     processId: string;
     version: number;
@@ -238,12 +239,12 @@ export class MessageStartPublicationUnregisteredError extends Error {
 }
 
 /**
- * The engine compiles the version to another program than the registered one, so nothing was reserved: only a new
- * version of the same document can start.
+ * The program sent for the version is not the registered one, so nothing was reserved: only a new version can start. The
+ * message is the engine's, which alone knows whether it compiles otherwise since or was sent other DMN files.
  */
 export class MessageStartPublicationProgramChangedError extends Error {
-  constructor() {
-    super("The engine compiles the definition version to another program than the registered one.");
+  constructor(evidence: string) {
+    super(evidence);
     this.name = "MessageStartPublicationProgramChangedError";
   }
 }

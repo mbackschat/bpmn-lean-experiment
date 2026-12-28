@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
-import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
+import { readRetainedDefinitionSource } from "./definition-artifacts.js";
+import type { RetainedDefinitionSource } from "./definition-artifacts.js";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
@@ -165,9 +165,9 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
   async #request(
     record: DefinitionScheduleRecord,
   ): Promise<DefinitionScheduleHostRequest | PostgresqlDefinitionsRecoveryStepResult> {
-    let retained: RetainedDefinitionArtifacts;
+    let retained: RetainedDefinitionSource;
     try {
-      retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, record.definition);
+      retained = await readRetainedDefinitionSource(this.#options.artifacts, record.definition);
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
       return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });

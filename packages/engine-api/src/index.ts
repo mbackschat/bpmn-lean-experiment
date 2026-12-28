@@ -31,6 +31,7 @@ export {
   engineHostRefusalCodes,
   engineRequestLoopCode,
   type EngineAcceptedDefinitionCompilation,
+  type EngineDecisionFile,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
   type EngineDefinitionNotice,

@@ -7,7 +7,9 @@ import type { DatabaseSync } from "node:sqlite";
 const legacyDefinitionDatabaseSchemaEpoch = 3;
 const addressTakenFreeDefinitionDatabaseSchemaEpoch = 6;
 const commandBoundIntentDefinitionDatabaseSchemaEpoch = 7;
-const currentDefinitionDatabaseSchemaEpoch = 8;
+/** Before versions had DMN files; its tables are the current ones without `definition_decision_files`, which the repository creates. */
+const decisionFileFreeDefinitionDatabaseSchemaEpoch = 8;
+const currentDefinitionDatabaseSchemaEpoch = 9;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -75,6 +77,7 @@ export const definitionSqliteStore = Object.freeze({
     overlayFreeDefinitionDatabaseSchemaEpoch,
     addressTakenFreeDefinitionDatabaseSchemaEpoch,
     commandBoundIntentDefinitionDatabaseSchemaEpoch,
+    decisionFileFreeDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -99,7 +102,7 @@ export function requireDefinitionDatabaseSchemaEpoch(
     if (typeof epoch === "number" && epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
-      rebuildStarts(database);
+      if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildStarts(database);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );

@@ -16,6 +16,7 @@ import {
   publishEngineMessage,
   type EngineDefinitionCapabilities,
   type EnginePopulationCommandAnswer,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
@@ -48,6 +49,8 @@ export type DefinitionCorrelatedMessagePayload = Readonly<{
 export type DefinitionCorrelatedMessageDescribeRequest = Readonly<{
   bytes: Uint8Array;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  /** The version's DMN files. */
+  resources: readonly EngineResourceSelection[];
   definition: DefinitionCorrelationIdentity;
 }>;
 
@@ -272,7 +275,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
 
   async describe(request: DefinitionCorrelatedMessageDescribeRequest): Promise<DefinitionCorrelatedMessageCapabilityResult> {
     const resolved = await recompileStoredDefinition(
-      this.#context, request.bytes, request.sourceOverlay ?? null, request.definition);
+      this.#context, request.bytes, request.sourceOverlay ?? null, request.resources, request.definition);
     if (resolved.kind === "integrityFailure") {
       return { status: DefinitionCorrelatedMessageCapabilityStatus.IntegrityFailure, evidence: resolved.evidence };
     }
@@ -289,7 +292,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
 
   async publish(request: DefinitionCorrelatedMessagePublishRequest): Promise<DefinitionCorrelatedMessagePublicationResult> {
     const resolved = await recompileStoredDefinition(
-      this.#context, request.bytes, request.sourceOverlay ?? null, request.definition);
+      this.#context, request.bytes, request.sourceOverlay ?? null, request.resources, request.definition);
     if (resolved.kind === "integrityFailure") {
       return { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: resolved.evidence };
     }

@@ -47,6 +47,8 @@ export const sourceBytes = new TextEncoder().encode("<exact-definition/>");
 export const sourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
 export const overlayBytes = new TextEncoder().encode('{"selection":"original"}');
 export const laterOverlayBytes = new TextEncoder().encode('{"selection":"later"}');
+const decisionFileBytes = new TextEncoder().encode("<definitions/>");
+const laterDecisionFileBytes = new TextEncoder().encode("<definitions />");
 export const overlayIdentity = { id: "overlay-🚀\u0000", sha256: digest(overlayBytes) };
 export const laterOverlayIdentity = { id: overlayIdentity.id, sha256: digest(laterOverlayBytes) };
 
@@ -58,6 +60,30 @@ export function registerDefinitionsRepositoryContract(
   label: string,
   createFixture: DefinitionsRepositoryContractFactory,
 ): void {
+  test(`${label}: a version keeps its DMN files in the order of their names, and a version without any has none`, async () => {
+    const fixture = await createFixture();
+    try {
+      const { definitions } = fixture;
+      const file = (name: string, content: string, ...decisions: string[]) => ({ name, sha256: digest(new TextEncoder().encode(content)), byteLength: content.length, decisions });
+      const first = [file("b \u{1f680}.dmn", "b", "rate", "second"), file("B.dmn", "B"), file("a.dmn", "a", "discount")];
+      const metadataOf = metadata("Decision_Files");
+      await definitions.allocateNext(metadataOf, null, first);
+      await definitions.allocateNext(metadataOf, null, [file("a.dmn", "changed", "discount")]);
+      await definitions.allocateNext(metadataOf);
+      const held = async (version: number) => await definitions.decisionFiles({ processId: metadataOf.processId, version });
+      assert.deepEqual(await held(1), [first[1], first[2], first[0]]);
+      assert.deepEqual(await held(2), [file("a.dmn", "changed", "discount")]);
+      assert.deepEqual([await held(3), await held(4)], [[], []]);
+      await assert.rejects(definitions.allocateNext(metadataOf, null, [file("a.dmn", "a"), file("a.dmn", "a")]));
+      assert.equal((await definitions.listVersions(metadataOf.processId)).length, 3, "a refused file takes its version with it");
+      const holder = { ...metadataOf, processId: "Other_Holder" };
+      await definitions.allocateNext(holder, null, [file("x.dmn", "x", "second", "rate"), file("a.dmn", "a", "discount")]);
+      const elsewhere = async (version: number) => await definitions.decisionsElsewhere({ processId: metadataOf.processId, version });
+      assert.deepEqual(await elsewhere(1), ["rate", "second"].map((decision) => ({ decision, processId: "Other_Holder", version: 1 })));
+      await definitions.recordEngineRegistration({ processId: "Other_Holder", version: 1 }, { state: "refused", code: "x" });
+      assert.deepEqual(await elsewhere(1), [], "a refused version holds nothing");
+    } finally { await fixture.dispose(); }
+  });
   test(`${label}: nonnull overlay identities remain detached and distinct across exact versions and snapshots`, async () => {
     await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
       const candidate = { ...metadata("Overlay_Process"), sourceOverlay: { ...overlayIdentity } };
@@ -469,10 +495,12 @@ export function registerRetainedOverlayRecoveryContract(
     await fixture.artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     await fixture.artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
     await fixture.artifacts.put({ ...laterOverlayIdentity, bytes: laterOverlayBytes });
-    const definition = await fixture.definitions.allocateNext({ ...metadata("Retained_Overlay"), sourceOverlay: { ...overlayIdentity } });
+    for (const bytes of [decisionFileBytes, laterDecisionFileBytes]) await fixture.artifacts.put({ sha256: digest(bytes), bytes });
+    const table = (bytes: Uint8Array) => [{ name: "rate.dmn", sha256: digest(bytes), byteLength: bytes.byteLength, decisions: ["rate"] }];
+    const definition = await fixture.definitions.allocateNext({ ...metadata("Retained_Overlay"), sourceOverlay: { ...overlayIdentity } }, null, table(decisionFileBytes));
     const instance = { processInstanceId: "reserved-🚀\u0000", definition };
     await fixture.confirmed.reserveDirect({ instance, locator: "opaque", intent, startCommandBytes: new TextEncoder().encode(command) });
-    await fixture.definitions.allocateNext({ ...metadata(definition.processId), sourceOverlay: { ...laterOverlayIdentity } });
+    await fixture.definitions.allocateNext({ ...metadata(definition.processId), sourceOverlay: { ...laterOverlayIdentity } }, null, table(laterDecisionFileBytes));
     await fixture.reopen();
     assert.deepEqual((await fixture.definitions.get(definition))?.sourceOverlay, overlayIdentity);
     assert.deepEqual((await fixture.definitions.listLatest())[0]?.sourceOverlay, laterOverlayIdentity);
@@ -502,6 +530,7 @@ export function registerRetainedOverlayRecoveryContract(
       assert.equal(calls.length, 1);
       assert.deepEqual(calls[0]?.bytes, sourceBytes);
       assert.deepEqual(calls[0]?.sourceOverlay, { ...overlayIdentity, bytes: overlayBytes });
+      assert.deepEqual(calls[0]?.resources, [{ name: "rate.dmn", sha256: digest(decisionFileBytes), bytes: decisionFileBytes }]);
       assert.deepEqual(calls[0]?.initialVariables, JSON.parse(command).initialVariables);
       assert.deepEqual(calls[0]?.expectedIntent, intent);
       assert.deepEqual((await fixture.confirmed.get(instance.processInstanceId))?.instance, instance);
@@ -510,13 +539,15 @@ export function registerRetainedOverlayRecoveryContract(
       assert.equal(calls.length, 1);
     });
   });
-  for (const mutation of ["missing", "corrupt", "wrongDigest", "storeRejectsCorruption"] as const) {
+  for (const mutation of ["missing", "corrupt", "wrongDigest", "storeRejectsCorruption", "decision file missing", "decision file corrupt"] as const) {
     test(`${label}: reserved overlay ${mutation} refuses before SDK dispatch or describe`, async () => {
       await reserved(async ({ fixture, instance, calls, descriptions, host }) => {
         switch (mutation) {
           case "missing": await fixture.removeArtifact(overlayIdentity.sha256); break;
           case "corrupt": await fixture.corruptArtifact(overlayIdentity.sha256, new TextEncoder().encode("corrupt")); break;
           case "wrongDigest": await fixture.corruptArtifact(overlayIdentity.sha256, laterOverlayBytes); break;
+          case "decision file missing": await fixture.removeArtifact(digest(decisionFileBytes)); break;
+          case "decision file corrupt": await fixture.corruptArtifact(digest(decisionFileBytes), laterDecisionFileBytes); break;
           case "storeRejectsCorruption": fixture.artifacts.get = async () => { throw new ArtifactConflictError(overlayIdentity.sha256); }; break;
         }
         try { await fixture.recover(host, instance.processInstanceId); } catch (error) {

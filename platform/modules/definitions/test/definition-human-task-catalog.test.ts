@@ -201,6 +201,7 @@ function acceptedCompiler(): DefinitionCompiler & DefinitionVersionRegistrar {
         },
         diagnostics: [],
         notices: [],
+        resources: [],
         definition: {
         sourceOverlay: null,
           processId: catalog.processId,

@@ -32,9 +32,9 @@ async function stored(host: MemoryEngineHost, path: string) {
   const bytes = await scenarioBytes(path);
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const compiled = await gateway.compileDefinition({
-    bytes, sourceId: "stored", semanticProfile: standardProfile, expectedSha256: await sha256(bytes) });
+    bytes, resources: [], sourceId: "stored", semanticProfile: standardProfile, expectedSha256: await sha256(bytes) });
   if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error("not accepted");
-  await register(gateway, { bytes, sourceId: "stored", expectedSha256: compiled.source.sha256, semanticProfile: standardProfile,
+  await register(gateway, { bytes, resources: [], sourceId: "stored", expectedSha256: compiled.source.sha256, semanticProfile: standardProfile,
     expectedProcessId: compiled.definition.processId, version: 1 });
   return {
     bytes,
@@ -55,6 +55,7 @@ async function messageStart(host: MemoryEngineHost): Promise<DefinitionMessageSt
   const processInstanceId = messageStartPublicationProcessInstanceId("publication-1");
   return {
     bytes,
+    resources: [],
     definition,
     messageStart: start,
     processInstanceId,
@@ -80,7 +81,7 @@ test("a Message start is prepared, started at most once, and described as matchi
     { status: DefinitionMessageStartDescriptionStatus.Matching });
 
   const { source } = request.definition;
-  await register(new BpmnEngineGateway({ ...limits, host, profileRelations }), { bytes: request.bytes, sourceId: source.id, expectedSha256: source.sha256,
+  await register(new BpmnEngineGateway({ ...limits, host, profileRelations }), { bytes: request.bytes, resources: [], sourceId: source.id, expectedSha256: source.sha256,
     semanticProfile: standardProfile, expectedProcessId: request.definition.processId, version: 2 });
   const other = { ...request, definition: { ...request.definition, version: 2 } };
   const otherPrepared = await gateway.prepare(other);
@@ -126,7 +127,7 @@ async function scheduleRequest(host: MemoryEngineHost): Promise<DefinitionSchedu
   const [timerStart] = definition.startCapabilities.timerStarts;
   if (timerStart === undefined) throw new Error("no Timer start");
   const listed = await new BpmnDefinitionScheduleGateway(testContext(host))
-    .occurrences({ bytes, definition, timerStart, from: dueAt, limit: 1 });
+    .occurrences({ bytes, resources: [], definition, timerStart, from: dueAt, limit: 1 });
   if (listed.kind !== "listed" || listed.occurrences[0]?.dueAt !== dueAt) throw new Error("no occurrence at the due instant");
   return {
     bytes,
@@ -145,6 +146,7 @@ test("a stored Timer start validates and its Schedule is created pending, then d
   const request = await scheduleRequest(host);
   const validated = await gateway.validateDefinition({
     bytes: request.bytes,
+    resources: [],
     sourceId: "stored",
     expectedSha256: request.definition.source.sha256,
     semanticProfile: standardProfile,
@@ -163,7 +165,7 @@ test("occurrences carry the engine's instance identity; another instant is refus
   const request = await scheduleRequest(host);
   // The kernel's `timerInstanceId` of deployment 1, start TimerStart_PT1S and the occurrence due at 2,000 ms.
   assert.equal(request.processInstanceId, "timer:1:1:15:TimerStart_PT1S:2000");
-  assert.deepEqual(await gateway.occurrences({ ...request, from: new Date(2_001).toISOString(), limit: 5 }),
+  assert.deepEqual(await gateway.occurrences({ ...request, resources: [], from: new Date(2_001).toISOString(), limit: 5 }),
     { kind: "listed", occurrences: [] });
   const other = await gateway.createOrCompare({ ...request, dueAt: new Date(2_500).toISOString() });
   assert.equal(other.phase, DefinitionScheduleHostPhase.IntegrityFailure);

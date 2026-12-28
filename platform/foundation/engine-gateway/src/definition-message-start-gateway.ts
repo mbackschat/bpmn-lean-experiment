@@ -11,6 +11,7 @@ import {
   type EngineDefinitionMessageStartPreparationResult,
   type EngineDefinitionMessageStartResult,
   type EngineIntent,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
   type EngineStartReadiness,
 } from "@bpmn-lean/engine-api";
@@ -24,6 +25,8 @@ export type DefinitionMessageStartIntent = EngineIntent;
 export type DefinitionMessageStartRequest = Readonly<{
   bytes: Uint8Array;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The version's DMN files. */
+  resources: readonly EngineResourceSelection[];
   definition: StoredDefinitionVersion;
   messageStart: DefinitionMessageStartCapability;
   processInstanceId: string;
@@ -82,7 +85,8 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
   }
 
   async prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult> {
-    const resolved = await recompileStoredDefinition(this.#context, request.bytes, request.sourceOverlay ?? null, request.definition);
+    const resolved = await recompileStoredDefinition(
+      this.#context, request.bytes, request.sourceOverlay ?? null, request.resources, request.definition);
     if (resolved.kind === "integrityFailure") {
       return { status: DefinitionMessageStartStatus.IntegrityFailure, evidence: resolved.evidence };
     }
@@ -110,6 +114,7 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
       host: this.#context.host,
       bytes: request.bytes,
       sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
       sourceId: definition.source.id,
       expectedSha256: definition.source.sha256,
       expectedByteLength: definition.source.byteLength,

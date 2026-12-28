@@ -1,4 +1,5 @@
-import { definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
+import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
+import { definitionDecisionFilesTableSql, definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
@@ -11,6 +12,7 @@ import {
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 
 import type {
+  DecisionElsewhere,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
@@ -19,6 +21,7 @@ import type {
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
   PendingDefinitionReference,
+  StoredDecisionFile,
 } from "./contracts.js";
 import {
   decodeDefinitionStartCapabilities,
@@ -88,7 +91,9 @@ export class SqliteDefinitionRepository implements
   async allocateNext(
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile> = [],
   ): Promise<DefinitionMetadata> {
+    const files = decisionFiles.map(decisionFileSqlValues);
     const humanTaskCatalogJson = humanTaskCatalog === null
       ? null
       : encodeBoundCatalog(metadata, humanTaskCatalog);
@@ -128,6 +133,10 @@ export class SqliteDefinitionRepository implements
         encodeDefinitionStartCapabilities(metadata.startCapabilities),
         humanTaskCatalogJson,
       );
+      for (const file of files) {
+        this.#database.prepare(`INSERT INTO definition_decision_files (process_id, version, ${decisionFileSqlColumns}) VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(metadata.processId, version, ...file);
+      }
       this.#database.exec("COMMIT");
       return {
         ...metadata,
@@ -144,6 +153,28 @@ export class SqliteDefinitionRepository implements
       }
       throw error;
     }
+  }
+
+  async decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>> {
+    return decodeDecisionFiles(this.#database.prepare(
+      `SELECT ${decisionFileSqlColumns} FROM definition_decision_files WHERE process_id = ? AND version = ?`,
+    ).all(reference.processId, reference.version));
+  }
+
+  async decisionsElsewhere({ processId, version }: DefinitionReference): Promise<ReadonlyArray<DecisionElsewhere>> {
+    return this.#database.prepare(`
+      WITH own AS (
+        SELECT key.value AS decision, file.sha256 FROM definition_decision_files AS file, json_each(file.decisions_json) AS key
+        WHERE file.process_id = ?1 AND file.version = ?2
+      ), newest AS (
+        SELECT process_id, MAX(version) AS version FROM (${listedDefinitionsSql}) AS listed_version GROUP BY process_id
+      )
+      SELECT DISTINCT own.decision, file.process_id, file.version
+      FROM newest INNER JOIN definition_decision_files AS file ON file.process_id = newest.process_id AND file.version = newest.version, json_each(file.decisions_json) AS key, own
+      WHERE own.decision = key.value AND own.sha256 <> file.sha256 AND file.process_id <> ?1
+    `).all(processId, version).map((row) => ({
+      decision: String(row.decision), processId: String(row.process_id), version: Number(row.version),
+    })).sort(byDecisionThenProcess);
   }
 
   async listLatest(): Promise<ReadonlyArray<DefinitionMetadata>> {
@@ -280,6 +311,7 @@ function initializeSchema(database: DatabaseSync): void {
       database.exec(definitionVersionsTableSql);
     }
     database.exec(definitionEngineRegistrationsTableSql);
+    database.exec(definitionDecisionFilesTableSql);
     database.exec("COMMIT");
   } catch (error: unknown) {
     if (database.isTransaction) {

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
-import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
+import { readRetainedDefinitionArtifacts, readRetainedDefinitionSource } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type {
   DefinitionMetadata,
@@ -52,11 +52,7 @@ import type {
   PutDefinitionScheduleResult,
 } from "./definition-schedule-contracts.js";
 
-type LoadedDefinition = Readonly<{
-  definition: DefinitionMetadata;
-  bytes: Uint8Array;
-  sourceOverlay: RetainedDefinitionArtifacts["sourceOverlay"];
-}>;
+type LoadedDefinition = RetainedDefinitionArtifacts & Readonly<{ definition: DefinitionMetadata }>;
 
 /** Coordinates durable definition schedules without exposing host identities. */
 export class DefinitionScheduleService {
@@ -255,6 +251,7 @@ export class DefinitionScheduleService {
     const result = await this.#dependencies.host.occurrences({
       bytes: Uint8Array.from(loaded.bytes),
       sourceOverlay: loaded.sourceOverlay,
+      resources: loaded.resources,
       definition: cloneDefinitionMetadata(loaded.definition),
       timerStart: { ...timerStart },
       from,
@@ -288,7 +285,7 @@ export class DefinitionScheduleService {
         "definition repository did not preserve the exact version binding",
       );
     }
-    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
+    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, definition);
     return { definition, ...retained };
   }
 
@@ -298,6 +295,7 @@ export class DefinitionScheduleService {
     const result = await this.#dependencies.host.validateDefinition({
       bytes: Uint8Array.from(loaded.bytes),
       sourceOverlay: loaded.sourceOverlay,
+      resources: loaded.resources,
       sourceId: loaded.definition.source.id,
       expectedSha256: loaded.definition.source.sha256,
       semanticProfile: loaded.definition.semanticProfile,
@@ -594,7 +592,7 @@ export class DefinitionScheduleService {
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleHostRequest> {
     const retained = knownBytes === undefined || record.definition.sourceOverlay !== null
-      ? await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, record.definition)
+      ? await readRetainedDefinitionSource(this.#dependencies.artifacts, record.definition)
       : { bytes: Uint8Array.from(knownBytes), sourceOverlay: null };
     return {
       ...retained,

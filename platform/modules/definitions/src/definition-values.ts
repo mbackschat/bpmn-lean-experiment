@@ -3,7 +3,9 @@ import type { HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 
 import { HeldStartAddress } from "./contracts.js";
 import type {
+  DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  DefinitionRepository,
   DefinitionSourceIdentity,
   DefinitionStartCapabilities,
   PendingDefinitionReference,
@@ -69,6 +71,21 @@ export function equalDefinitionMetadata(
       left.startCapabilities,
       right.startCapabilities,
     );
+}
+
+/**
+ * A stored version with the engine's answer to its registration, `null` for one not stored. The engine refuses a version whose
+ * number it holds with another program, as after a restore, so none of its instances is one of a version refused or pending.
+ */
+export async function storedVersionRegistration(
+  definitions: Pick<DefinitionRepository, "get" | "listVersions"> & Pick<DefinitionEngineRegistrationRepository, "listPendingEngineRegistrations">,
+  processId: string, version: number,
+): Promise<Readonly<{ definition: DefinitionMetadata; registration: "registered" | "refused" | "pending" }> | null> {
+  const definition = await definitions.get({ processId, version });
+  if (definition === null) return null;
+  const isIt = (candidate: Readonly<{ version: number | null }>): boolean => candidate.version === version;
+  if ((await definitions.listPendingEngineRegistrations(processId)).some(isIt)) return { definition, registration: "pending" };
+  return { definition, registration: (await definitions.listVersions(processId)).some(isIt) ? "registered" : "refused" };
 }
 
 /** Whether the start that holds an address runs another definition under the number of `definition`. */

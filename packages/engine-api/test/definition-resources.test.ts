@@ -80,7 +80,7 @@ test("a process deploys with a file as the modeller saves it, and its decision t
   const compiled = await compileDefinitionForDeployment({ host, bytes, sourceId: "bonus", profile, resources: [saved], limits });
   assert.equal(compiled.status, EngineDefinitionCompilationStatus.Accepted, JSON.stringify(compiled));
   if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) return;
-  assert.deepEqual(compiled.resources, [{ name: saved.name, sha256: saved.sha256 }]);
+  assert.deepEqual(compiled.resources, [{ name: saved.name, sha256: saved.sha256, decisions: ["customerBonus"] }]);
   const request = await deployed(await stored(host, bytes, "Process_Bonus", [saved]));
   for (const [instance, customerClass, bonus] of [["gold", "gold", 5], ["other", "silver", 1]] as const) {
     assert.equal((await start(request, instance, customerClass)).status, EngineDefinitionStartStatus.Started);

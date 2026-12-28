@@ -56,6 +56,7 @@ export async function registerRetainedDefinitionVersion(
     expectedProcessId: definition.processId,
     version: definition.version,
     sourceOverlay: retained.sourceOverlay,
+    resources: retained.resources,
   });
   switch (result.status) {
     case DefinitionRegistrationStatus.Registered:

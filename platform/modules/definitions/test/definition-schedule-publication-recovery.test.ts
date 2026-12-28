@@ -59,7 +59,7 @@ test("restart republishes a stored started Schedule after confirmation persisten
         definitions: {
           allocateNext: async () => record.definition,
           listLatest: async () => [record.definition],
-          listVersions: async () => [record.definition],
+          decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [record.definition],
           get: async () => record.definition,
         },
         schedules: reopened,

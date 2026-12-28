@@ -23,7 +23,7 @@ test("an accepted Message start definition carries Product 2's identity and its 
   const bytes = await scenarioBytes("message-start-event/process.bpmn");
   const digest = await sha256(bytes);
   const result = await gateway().compileDefinition({
-    bytes, sourceId: "approval", semanticProfile: standardProfile, expectedSha256: digest });
+    bytes, resources: [], sourceId: "approval", semanticProfile: standardProfile, expectedSha256: digest });
   assert.equal(result.status, DefinitionCompilationStatus.Accepted);
   if (result.status !== DefinitionCompilationStatus.Accepted) return;
   assert.deepEqual(result.source, {
@@ -73,7 +73,7 @@ test("an accepted compilation carries the engine's notices, in order and unchang
 test("a Timer start is published with the delay the kernel resolves from its schedule", async () => {
   const bytes = await scenarioBytes("timer-start-event/process.bpmn");
   const result = await gateway().compileDefinition({
-    bytes, sourceId: "timer", semanticProfile: standardProfile, expectedSha256: undefined });
+    bytes, resources: [], sourceId: "timer", semanticProfile: standardProfile, expectedSha256: undefined });
   assert.equal(result.status, DefinitionCompilationStatus.Accepted);
   if (result.status !== DefinitionCompilationStatus.Accepted) return;
   assert.deepEqual(result.startCapabilities.timerStarts, [{ startEventId: "TimerStart_PT1S", durationMs: 1_000 }]);
@@ -82,7 +82,7 @@ test("a Timer start is published with the delay the kernel resolves from its sch
 test("a profile outside the deployment's catalog is a rejected compilation with a stable code", async () => {
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const result = await gateway().compileDefinition({
-    bytes, sourceId: "approval", semanticProfile: "absent", expectedSha256: undefined });
+    bytes, resources: [], sourceId: "approval", semanticProfile: "absent", expectedSha256: undefined });
   assert.equal(result.status, DefinitionCompilationStatus.Rejected);
   assert.equal(result.diagnostics[0]?.code, unknownProfileCode);
   assert.equal(result.source.decodedAs, null);
@@ -92,7 +92,7 @@ test("a stored version whose profile the catalog does not hold is not registered
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const host = testHost();
   const result = await new BpmnEngineGateway({ ...limits, host, profileRelations }).registerDefinitionVersion({
-    bytes, sourceId: "approval", semanticProfile: "absent", expectedSha256: await sha256(bytes), expectedProcessId: "Process", version: 1 });
+    bytes, resources: [], sourceId: "approval", semanticProfile: "absent", expectedSha256: await sha256(bytes), expectedProcessId: "Process", version: 1 });
   assert.equal(result.status === DefinitionRegistrationStatus.Undecided && result.failure.code, unknownProfileCode);
   assert.deepEqual(await host.population.deployments(), []);
 });
@@ -100,7 +100,7 @@ test("a stored version whose profile the catalog does not hold is not registered
 test("bytes that differ from the expected digest are rejected", async () => {
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const result = await gateway().compileDefinition({
-    bytes, sourceId: "approval", semanticProfile: standardProfile, expectedSha256: "0".repeat(64) });
+    bytes, resources: [], sourceId: "approval", semanticProfile: standardProfile, expectedSha256: "0".repeat(64) });
   assert.equal(result.status, DefinitionCompilationStatus.Rejected);
 });
 
@@ -117,10 +117,10 @@ test("a Call only an earlier deployment's process answers is the host's restrict
   const callee = callsDefinitions(`<bpmn:process id="Callee" isExecutable="true">
     <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
   </bpmn:process>`);
-  await register(deployer, { bytes: callee, sourceId: "callee", expectedSha256: await sha256(callee), semanticProfile: standardProfile,
+  await register(deployer, { bytes: callee, resources: [], sourceId: "callee", expectedSha256: await sha256(callee), semanticProfile: standardProfile,
     expectedProcessId: "Callee", version: 1 });
   const codeOf = async (bytes: Uint8Array): Promise<string | undefined> => (await deployer.compileDefinition({
-    bytes, sourceId: "caller", semanticProfile: standardProfile, expectedSha256: undefined })).diagnostics[0]?.code;
+    bytes, resources: [], sourceId: "caller", semanticProfile: standardProfile, expectedSha256: undefined })).diagnostics[0]?.code;
   assert.equal(await codeOf(caller("Callee")), "host.call.crossDeployment");
   assert.equal(await codeOf(caller("Nowhere")), "work.call.calledProcessMissing");
 });

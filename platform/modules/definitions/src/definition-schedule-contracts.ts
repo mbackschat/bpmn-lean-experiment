@@ -1,4 +1,4 @@
-import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionResourceSelection, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
 import type {
@@ -133,6 +133,7 @@ export type DefinitionScheduleValidationRequest = Readonly<{
   semanticProfile: string;
   expectedProcessId: string;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  resources: ReadonlyArray<DefinitionResourceSelection>;
 }>;
 
 export type AcceptedDefinitionScheduleValidation = Readonly<{
@@ -167,6 +168,7 @@ export type DefinitionScheduleHostRequest = DefinitionTimerStartHostRequest & Re
 }>;
 
 export type DefinitionTimerOccurrencesHostRequest = DefinitionTimerStartHostRequest & Readonly<{
+  resources: ReadonlyArray<DefinitionResourceSelection>;
   from: string;
   limit: number;
 }>;

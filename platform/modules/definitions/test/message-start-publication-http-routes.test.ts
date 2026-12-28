@@ -208,7 +208,7 @@ test("maps changed-target conflict and all private failures without evidence lea
       code: PublicApiErrorCode.InvalidRequest,
     },
     {
-      error: new MessageStartPublicationProgramChangedError(),
+      error: new MessageStartPublicationProgramChangedError("The version is registered with other files."),
       status: 422,
       code: PublicApiErrorCode.InvalidRequest,
     },
@@ -243,7 +243,7 @@ test("maps changed-target conflict and all private failures without evidence lea
     assert.equal(response?.status, status);
     const body = await response!.text();
     assert.equal((JSON.parse(body) as { error: { code: string } }).error.code, code);
-    assert.equal(/host\.deployment\.programChanged.*Deploy the document again/u.test(body), error instanceof MessageStartPublicationProgramChangedError);
+    assert.equal(/host\.deployment\.programChanged.*registered with other files/u.test(body), error instanceof MessageStartPublicationProgramChangedError);
     assert.doesNotMatch(body, /Temporal|Workflow|admission evidence|identity drift/u);
     assert.deepEqual(
       recorded.reports.map((report) => report.error),

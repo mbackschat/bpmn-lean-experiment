@@ -20,6 +20,7 @@ import {
   PostgresqlDefinitionsRecoveryCandidateSource,
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
+  storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
   createBpmnEngineGatewayRuntime,
@@ -302,7 +303,7 @@ function createDomainRecoveryBindings(
     engine: engine.processOperations,
     population: enginePopulation,
     recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
-    version: async (processId, version) => await definitions.get({ processId, version }),
+    version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
     takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({

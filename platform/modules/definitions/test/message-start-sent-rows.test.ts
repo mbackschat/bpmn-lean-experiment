@@ -29,7 +29,7 @@ const store = (
   definitions: {
     allocateNext: async () => ({ ...definition, version: definition.version + 1 }),
     listLatest: async () => [definition],
-    listVersions: async () => [definition],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [definition],
     get: async () => structuredClone(definition),
   },
   artifacts: { put: async () => ({ status: ArtifactPutStatus.Stored }), get: async () => new Uint8Array(definition.source.byteLength) },

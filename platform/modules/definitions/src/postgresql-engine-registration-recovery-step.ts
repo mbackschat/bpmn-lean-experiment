@@ -58,7 +58,7 @@ export class PostgresqlEngineRegistrationRecoveryStep {
       const definition = await readPendingVersion(this.#definitions, reference);
       let retained;
       try {
-        retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, definition);
+        retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, this.#definitions, definition);
       } catch (error: unknown) {
         if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
         return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });

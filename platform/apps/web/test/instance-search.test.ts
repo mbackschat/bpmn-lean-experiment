@@ -27,7 +27,7 @@ test("the instances found are told with the versions they run, and for a missing
   const html = render(restored);
   for (const text of ["The platform found 3 instances that it has no record of and cannot show, probably because its database was restored", "9 instances run version 3 of Order_Process and are being taken up.",
     "It is taking up 9 instances, and goes on with them at the latest within ten minutes. Until it is through, the lists of tasks and incidents can be unavailable for minutes",
-    `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again; it must become version 4.`,
+    `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again, together with the DMN files it had, if any; it must become version 4.`,
     "in the order of their numbers, before any other file of the same process", "3 more instances could not be asked yet whether they really began.",
     "The platform has searched for everything that began before", 'dateTime="2026-12-28T10:00:00.000Z"']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /still looking/u);

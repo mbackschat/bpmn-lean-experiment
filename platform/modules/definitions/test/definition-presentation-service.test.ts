@@ -304,7 +304,7 @@ function fixtureFor(
   const definitions: DefinitionRepository = {
     allocateNext: async () => metadata,
     listLatest: async () => [metadata],
-    listVersions: async () => [metadata],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [metadata],
     get: async (reference) => reference.processId === metadata.processId &&
       reference.version === metadata.version ? structuredClone(metadata) : null,
   };

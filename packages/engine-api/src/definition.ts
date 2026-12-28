@@ -70,12 +70,15 @@ export type EngineDefinitionCompilationRequest = Readonly<{
   limits: EngineLimits;
 }>;
 
+/** A DMN file of an accepted compilation with the ids of its decisions, by which Business Rule Tasks name them, in the file's order. */
+export type EngineDecisionFile = EngineResourceIdentity & Readonly<{ decisions: readonly string[] }>;
+
 export type EngineAcceptedDefinitionCompilation = Readonly<{
   status: EngineDefinitionCompilationStatus.Accepted;
   source: EngineSourceIdentity;
   definition: EngineDefinitionIdentity;
   /** The DMN files read with the source, in the order of their names; a caller stores them with the version, since `definition` does not name them. */
-  resources: readonly EngineResourceIdentity[];
+  resources: readonly EngineDecisionFile[];
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
   /** Empty when the engine executes everything it accepted. */
@@ -250,7 +253,8 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
         profile: profile.id,
         sourceOverlay: overlayIdentity(overlay),
       },
-      resources: [...resources].sort((left, right) => ordinal(left.name, right.name)),
+      resources: decoded.decisionResources.map(({ decisions }, index) => ({ ...resources[index]!, decisions: decisions.map(({ id }) => id) }))
+        .sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
       notices,

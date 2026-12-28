@@ -37,6 +37,7 @@ async function fixture() {
   const compiler: DefinitionCompiler & DefinitionVersionRegistrar = { ...registeringEngine(), compileDefinition: async (request) => ({
     status: DefinitionCompilationStatus.Accepted, source: { ...source, id: request.sourceId, sha256: digest(request.bytes), byteLength: request.bytes.length }, diagnostics: [], notices: [],
     definition: { processId: "Process", semanticProfile: request.semanticProfile, sourceOverlay: request.sourceOverlay === undefined || request.sourceOverlay === null ? null : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256 } }, startCapabilities: capabilities,
+    resources: request.resources.map(({ name, sha256 }) => ({ name, sha256, decisions: ["rate"] })),
   }) };
   const calls: DefinitionVersionStartRequest[] = [];
   const engineIdentity = (request: DefinitionVersionStartRequest) => ({

@@ -539,6 +539,7 @@ function createFixture(
         source,
         diagnostics: [],
         notices: [ignoredArrow],
+        resources: [],
         definition: { sourceOverlay: null, processId, semanticProfile: request.semanticProfile },
         startCapabilities: { messageStarts: [], timerStarts: [] },
       } as const satisfies DefinitionCompilationResult;
@@ -578,7 +579,7 @@ function createFixture(
       definitions.forEach((definition) => latest.set(definition.processId, definition));
       return [...latest.values()];
     },
-    listVersions: async (requestedProcessId) => {
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async (requestedProcessId) => {
       versionListProcessIds.push(requestedProcessId);
       return definitions.filter(
         (definition) => definition.processId === requestedProcessId,

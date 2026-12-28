@@ -1,8 +1,8 @@
-import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionMessageStartCapability,
   DefinitionMetadata,
 } from "./contracts.js";
+import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { cloneDefinitionMetadata } from "./definition-values.js";
 import type {
   MessageStartPublicationHostRequest,
@@ -12,15 +12,15 @@ import { cloneMessageStart } from "./message-start-publication-values.js";
 
 /** Reconstructs the exact retained host request without repeating preparation. */
 export function messageStartPublicationHostRequest(
-  bytes: Uint8Array,
+  { bytes, sourceOverlay, resources }: RetainedDefinitionArtifacts,
   definition: DefinitionMetadata,
   messageStart: DefinitionMessageStartCapability,
   identity: MessageStartPublicationPrivateIdentity,
-  sourceOverlay: DefinitionSourceOverlaySelection | null,
 ): MessageStartPublicationHostRequest {
   return {
     bytes: Uint8Array.from(bytes),
     sourceOverlay: sourceOverlay === null ? null : { ...sourceOverlay, bytes: Uint8Array.from(sourceOverlay.bytes) },
+    resources: resources.map((resource) => ({ ...resource, bytes: Uint8Array.from(resource.bytes) })),
     definition: {
       processId: definition.processId,
       version: definition.version,

@@ -258,7 +258,7 @@ function createFixture(options: FixtureOptions = {}) {
   const repository = {
     allocateNext: async () => structuredClone(definition),
     listLatest: async () => [],
-    listVersions: async () => [],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
     get: async () => structuredClone(
       options.storedDefinition === undefined ? definition : options.storedDefinition,
     ),

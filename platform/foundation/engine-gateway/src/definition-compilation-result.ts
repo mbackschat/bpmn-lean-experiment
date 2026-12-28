@@ -25,6 +25,7 @@ export function platformCompilationResult(result: EngineDefinitionCompilationRes
         notices: result.notices,
         definition: platformIdentity(result.definition),
         startCapabilities: mapped.capabilities,
+        resources: result.resources,
       };
     }
     case EngineDefinitionCompilationStatus.Rejected:

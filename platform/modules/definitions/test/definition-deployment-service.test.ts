@@ -119,6 +119,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
       },
       diagnostics: [],
       notices: [ignoredArrow],
+      resources: [],
       definition: {
       sourceOverlay: null,
         processId: this.#processId,
@@ -343,6 +344,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
     });
     const rejectedCompilation = await runtime.gateway.compileDefinition({
       bytes: encoder.encode("<not-bpmn>"),
+      resources: [],
       sourceId: "rejected-source",
       semanticProfile: "test-profile",
       expectedSha256: undefined,

@@ -453,7 +453,7 @@ function createFixture(
     listLatest: async () => definitions.length === 0
       ? []
       : [definitions[definitions.length - 1]!],
-    listVersions: async (processId) => definitions.filter(
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async (processId) => definitions.filter(
       (candidate) => candidate.processId === processId,
     ),
     get: async (reference) => {
