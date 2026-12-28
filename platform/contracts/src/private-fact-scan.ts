@@ -16,6 +16,7 @@ const privateFactKeys = new Set([
   "workflowid",
 ]);
 
+/** Where `value` holds what only the engine's host may know: Temporal's names, Runs, Task Queues and histories. */
 export function privateFactPaths(value: unknown): string[] {
   const findings: string[] = [];
   inspect(value, "$", findings, new Set<object>());

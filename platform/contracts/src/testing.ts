@@ -1,8 +1,10 @@
-/** Test doubles for the platform's shared runtime types; never imported by production code. */
+/** Test doubles for the platform's shared runtime types and the scan of public answers; never imported by production code. */
 import type {
   InternalFailureReport,
   InternalFailureReporter,
 } from "./index.js";
+
+export { privateFactPaths } from "./private-fact-scan.js";
 
 /** For tests that exercise no failure: a report is a test failure, and its throw surfaces at the awaited `handle`. */
 export const unexpectedInternalFailure: InternalFailureReporter = (report) => {
