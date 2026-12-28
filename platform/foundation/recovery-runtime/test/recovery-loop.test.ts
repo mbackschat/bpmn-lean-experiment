@@ -560,7 +560,7 @@ test("a settlement that lost a wait for another transaction is reported once and
     })).runOnce();
     assert.equal(run.claimed, 1);
     assert.deepEqual(reported, errors);
-    return [run.completed, run.permanentlyFailed, run.retried, run.errors, store.outcomeTransactions];
+    return [run.completed, run.permanentlyFailed, run.retried, run.errors, store.outcomeWrites];
   };
   for (const code of ["55P03", "40P01"]) {
     for (const kind of ["complete", "retry", "undecided", "fail"] as const) {
@@ -666,7 +666,9 @@ function lease(id: number): RecoveryLease {
 class FakeLeaseStore implements RecoveryLeaseStore {
   readonly #leases: RecoveryLease[];
   claimOpen = false;
+  /** The transactions of outcomes under way, and how many were begun in all. */
   outcomeTransactions = 0;
+  outcomeWrites = 0;
   maximumOutcomeTransactions = 0;
   readonly intermediateLeaseTokens: string[] = [];
   readonly retryDelaysMs: number[] = [];
@@ -724,13 +726,14 @@ class FakeLeaseStore implements RecoveryLeaseStore {
 
   async #inOutcomeTransaction(run: () => Promise<void>): Promise<LeaseMutationResult> {
     this.outcomeTransactions += 1;
-    const refused = this.outcomeErrors.shift();
-    if (refused !== undefined) throw refused;
+    this.outcomeWrites += 1;
     this.maximumOutcomeTransactions = Math.max(
       this.maximumOutcomeTransactions,
       this.outcomeTransactions,
     );
     try {
+      const refused = this.outcomeErrors.shift();
+      if (refused !== undefined) throw refused;
       await run();
       return LeaseMutationResult.Applied;
     } finally {
