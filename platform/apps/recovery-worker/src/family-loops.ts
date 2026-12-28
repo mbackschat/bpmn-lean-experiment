@@ -244,10 +244,13 @@ export async function handleEnginePopulation(population: Pick<EnginePopulationSe
   return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };
 }
 
-/** Takes the search for instances without a record one step further. The family's next poll goes on while more of it is due. */
+/**
+ * Takes the search for instances without a record one step further. The family's next poll goes on while more of it is due, also after a
+ * failure, which else would hold up what has nothing to do with it.
+ */
 export async function handleInstanceSearch(search: Pick<InstanceSearchService, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
-  const { failure: unanswered } = await search.step(context.deadlineEpochMs);
-  return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };
+  const { again, failure: cause } = await search.step(context.deadlineEpochMs);
+  return cause === null || again ? { ...completeWithoutChange(), cause } : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
 }
 
 export function mapOperateRecoveryStep(
