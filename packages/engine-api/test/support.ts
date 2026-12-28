@@ -93,6 +93,7 @@ export function heldStart(host: TestHost): Readonly<{
       return hidden() ? { ...snapshot, view: null } : snapshot;
     },
     publication: (workflowId, afterRevision, limit) => host.processes.publication(workflowId, afterRevision, limit),
+    failing: (taskQueue) => host.processes.failing(taskQueue),
     describe: async (workflowId) => {
       const described = await host.processes.describe(workflowId);
       return described === null || !hidden() ? described : { ...described, chain: phase === "inFlight" ? ChainState.Running : ChainState.Ended };

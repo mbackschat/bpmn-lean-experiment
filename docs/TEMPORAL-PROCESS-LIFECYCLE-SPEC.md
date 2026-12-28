@@ -325,6 +325,18 @@ A step is untaken when its Activity has stood in its queue for five minutes or l
 
 The incident list of Product 2 [tells the operations group](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken) of them.
 
+## Steps the engine fails to carry out
+
+A Workflow cannot tell that its own Workflow Task fails: the Run stands still, and from the third attempt on the server refuses its Queries and Updates. The server counts the failures since the last success, and from five on it sets the search attribute `TemporalReportedProblems` on the Run, which the next success removes. [`failing-chains.ts`](../packages/temporal-host/src/failing-chains.ts) reads this mark, in the description of one chain and, over the server's list, for all running chains of one engine with one request.
+
+- **No missing Worker.** A task that waits in its queue is not counted, on the engine's queue as on a Worker's own; only one that a Worker took can fail or run out. If the Workers stop after the fifth failure, the mark stays, and it stays true: no attempt succeeded since.
+- **Not the attempt.** The description also names the attempt of the pending Workflow Task, but it begins at 1 again whenever an Event arrives meanwhile.
+- **Three reasons.** The mark holds the cause of the first failure, since a Worker reports only that one and lets the later attempts run out: a step that failed, one that a Worker took and did not finish in time, or one that this release cannot replay (`NonDeterministicError`). The second is no proof of a fault: a Worker with too much to do looks the same.
+- **Since when.** The description does not tell it. The history does, as the first Workflow Task scheduled after the last completed one. It is read from its end, 40 Events at most, and without an answer the time is not known.
+- **Limits.** The list follows the server's store for lists, so a mark may show some seconds late. A server whose `system.numConsecutiveWorkflowTaskProblemsToTriggerSearchAttribute` is 0 sets no mark, and nothing is told there. The engine's own Workflows, the population ingress and its shards, are not told.
+
+A start that is described while its chain carries the mark is `failing`, not `unavailable`, and stays undecided. Product 2 [tells the operations group and the starter](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out).
+
 ## Message and Signal ingress
 
 An addressed Message delivery is a `deliver` Update to one chain, judged by the kernel in the validator like any other input. Message publication by channel or name, Signal broadcast, Conditional evaluation and population starts are population commands: the engine API submits them to the population ingress, which [its creation](kernel/ARCHITECTURE-SPEC.md#population-ingress) started, as an Update under the content-bound Update ID, and reads a command's settled answer from the `populationResult` Query when the Update answered `pending`, as every command beyond the four that may wait for their answers does ([places for Updates](kernel/ARCHITECTURE-SPEC.md#places-for-updates)) ([`population-client.ts`](../packages/temporal-host/src/population-client.ts), [`population-command.ts`](../packages/engine-api/src/population-command.ts)). The call waits with it: while an instance that the command must ask or reach does not answer, the command has no result and is `pending`, never one that passes that instance by. The ingress reaches a receiver through its chain's `populationDeliver` or `populationStart` Update, and a chain hands the Signals a committed input threw to the ingress through `emit` ([population ingress](kernel/ARCHITECTURE-SPEC.md#population-ingress)). No Temporal Signal carries a BPMN input.

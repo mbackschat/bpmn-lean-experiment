@@ -37,7 +37,7 @@ function clientDescribing(description: Description): Client {
     getUpdateHandle: () => ({ result: () => Promise.reject(notFound(workflowId)) }),
     describe: () => description === "not found" ? Promise.reject(notFound(workflowId))
       : description instanceof Error ? Promise.reject(description)
-      : Promise.resolve({ workflowId, type: "process", taskQueue: "queue", memo: undefined, runId: "W-run", raw: {}, ...description }),
+      : Promise.resolve({ workflowId, type: "process", taskQueue: "queue", memo: undefined, searchAttributes: {}, runId: "W-run", raw: {}, ...description }),
   });
   return { workflow: { getHandle: handle } } as unknown as Client;
 }

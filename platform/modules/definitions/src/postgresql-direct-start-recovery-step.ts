@@ -151,6 +151,7 @@ export class PostgresqlDirectStartRecoveryStep {
       case "matching":
         return transition(record, ConfirmedProcessInstanceState.Confirmed);
       case "pending":
+      case "failing":
         return retryStartPending();
       case "notCommitted":
         return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);

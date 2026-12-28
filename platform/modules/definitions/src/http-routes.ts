@@ -17,6 +17,7 @@ import type {
 
 import {
   DefinitionDeploymentStatus,
+  DefinitionStartFailingError,
   DefinitionVersionStartStatus,
 } from "./contracts.js";
 import type {
@@ -144,7 +145,9 @@ export class DefinitionHttpRoutes {
       return errorResponse(
         500,
         PublicApiErrorCode.InternalFailure,
-        "The definition request could not be completed.",
+        error instanceof DefinitionStartFailingError
+          ? "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself. Tell the operations group."
+          : "The definition request could not be completed.",
       );
     }
   }

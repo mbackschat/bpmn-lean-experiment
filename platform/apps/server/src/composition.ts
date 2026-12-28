@@ -59,6 +59,7 @@ import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
   IncidentAggregationService,
+  FailingInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationService,
   OperatorAuditExportHttpRoutes,
@@ -460,6 +461,16 @@ async function createLocalPlatformServer(
       aggregation: flowNodeMetrics,
       reportInternalFailure,
     });
+    const failingInstanceRoutes = new FailingInstancesHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      engine: engineRuntime.processOperations,
+      find: async (processInstanceId) => {
+        const record = await confirmedRepository.get(processInstanceId);
+        return record === null ? null : { instance: record.instance, confirmed: record.state === ConfirmedProcessInstanceState.Confirmed };
+      },
+      reportInternalFailure,
+    });
     const incidentRoutes = new IncidentHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -573,6 +584,7 @@ async function createLocalPlatformServer(
       routes: [
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),
+        (request) => failingInstanceRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),

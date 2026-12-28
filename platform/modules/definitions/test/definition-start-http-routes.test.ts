@@ -22,6 +22,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   DefinitionDeploymentService,
   DefinitionHttpRoutes,
+  DefinitionStartFailingError,
   DefinitionStartService,
   InMemoryConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
@@ -107,6 +108,26 @@ test("maps pre-start rejection to 422 with the exact definition and opaque failu
       evidence: "bounded opaque evidence",
     },
   });
+});
+
+test("a start the engine fails to carry on is told as such, and the cause goes to the internal report alone", async () => {
+  const internal = recordingInternalFailures();
+  const failing = new DefinitionStartFailingError(storedDefinition, { cause: new Error("private engine detail") });
+  const refused = async (): Promise<never> => { throw failing; };
+  const routes = new DefinitionHttpRoutes(
+    {} as DefinitionDeploymentService,
+    { start: refused } as unknown as DefinitionStartService,
+    { maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
+  );
+
+  const response = await routes.handle(startRequest({ initialVariables: [] }));
+
+  assert.equal(response?.status, 500, "the outcome is open, so the same start may be sent again");
+  assert.deepEqual(await responseJson(response), { error: {
+    code: PublicApiErrorCode.InternalFailure,
+    message: "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself. Tell the operations group.",
+  } });
+  assert.equal(internal.reports[0]?.error, failing);
 });
 
 test("returns 404 for an unknown exact version without entering engine start", async () => {

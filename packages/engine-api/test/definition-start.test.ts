@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   EngineDefinitionStartIntegrityCode,
   EngineDefinitionStartStatus,
+  EngineFailingReason,
   EngineStartDescriptionStatus,
   describeBpmnDefinitionVersionStart,
   engineDefinitionMessageStartWorkflowId,
@@ -88,6 +89,22 @@ for (const verdict of ["commits", "refuses"] as const) {
       verdict === "commits" ? EngineStartDescriptionStatus.Matching : EngineStartDescriptionStatus.NotCommitted);
   });
 }
+
+// Such a chain answers no Query, so without the server's count it would read like one without a Worker.
+test("a start whose step fails again and again is described as failing, and one of another intent as divergent all the same", async () => {
+  const host = testHost();
+  const prepared = await prepareBpmnDefinitionVersionStart(await request(host));
+  if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
+  await startPreparedBpmnDefinitionVersion({ ...await request(host), expectedIntent: prepared.intent, deployment: prepared.deployment });
+  const processes = {
+    describe: async (id: string) => { const described = await host.processes.describe(id); return described && { ...described, failing: EngineFailingReason.Failed }; },
+    hostView: async () => { throw new Error("the chain answers no Query while its step fails"); },
+  } as unknown as EngineHost["processes"];
+  const described = (intentSha256: string) => describeBpmnDefinitionVersionStart({
+    host: { ...host, processes }, processInstanceId: "instance-1", expectedIntent: { ...prepared.intent, intentSha256 } });
+  assert.equal(await described(prepared.intent.intentSha256), EngineStartDescriptionStatus.Failing);
+  assert.equal(await described("0".repeat(64)), EngineStartDescriptionStatus.Divergent);
+});
 
 test("a direct start the kernel refuses is retained yet described notCommitted, and its retry answers that refusal", async () => {
   const host = testHost();

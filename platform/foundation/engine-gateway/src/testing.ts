@@ -8,7 +8,7 @@ import { createMemoryEngineHost, type MemoryEngineHost, type MemoryEngineHostOpt
 
 import type { EngineHostRuntime } from "@bpmn-lean/engine-api";
 
-export { ChainState, EndedUnreadableError } from "@bpmn-lean/engine-api/testing";
+export { ChainState, EndedUnreadableError, EngineFailingReason } from "@bpmn-lean/engine-api/testing";
 export { FactUse, formFieldFacts, incidentEffectFacts, incidentFacts, userTaskFacts } from "./entry-facts.js";
 
 /** An in-process engine host runtime; it opens no connection, so `ensureConnected` and `close` do nothing. */

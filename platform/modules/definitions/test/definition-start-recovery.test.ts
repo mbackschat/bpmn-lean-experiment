@@ -20,10 +20,11 @@ import type {
   DefinitionVersionStarter,
   EngineHostRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
-import { ChainState, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { ChainState, EngineFailingReason, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
+  DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionStartService,
   DefinitionVersionStartStatus,
@@ -409,6 +410,27 @@ test("an engine start its chain has not answered for is confirmed by neither the
   assert.equal(await state(), ConfirmedProcessInstanceState.Confirmed);
 });
 
+// Its chain answers nobody meanwhile, so a start without an answer would otherwise read like a server without a Worker.
+test("a start whose engine step fails again and again says so, stays open, and is confirmed once the step succeeds", async () => {
+  const engine = await engineStartFixture();
+  const held = failingStart(engine.processes);
+  const service = engine.service(held.processes, () => "failing-engine-start");
+  const step = new PostgresqlDirectStartRecoveryStep({ runtime: recoveryRuntime(engine.repository), host: service.directStartRecoveryHost() });
+  const start = () => service.start(engine.reference, { initialVariables: [] });
+  const state = async () => (await engine.repository.get("failing-engine-start"))?.state;
+
+  await assert.rejects(start(), (error: unknown) => error instanceof DefinitionStartFailingError &&
+    error.cause instanceof Error && error.cause.message === "the start's response was lost");
+  await assert.rejects(start(), DefinitionStartFailingError);
+  await runRecoveryStep(step, engine.repository, "failing-engine-start", PostgresqlDefinitionsRecoveryStepKind.Retry);
+  assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
+
+  held.repair();
+  const started = await start();
+  assert.ok(started.status === DefinitionVersionStartStatus.Started && !started.created);
+  assert.equal(await state(), ConfirmedProcessInstanceState.Confirmed);
+});
+
 test("a lost response over an engine start the kernel refused is an integrity failure, never a confirmed start", async () => {
   const engine = await engineStartFixture();
   const held = undecidedStart(engine.processes);
@@ -685,6 +707,7 @@ function holdStart(processes: EngineProcesses, hold: "beforeHostStart" | "afterH
     observation: (workflowId) => processes.observation(workflowId),
     hostView: (workflowId) => processes.hostView(workflowId),
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
+    failing: (taskQueue) => processes.failing(taskQueue),
     describe: (workflowId) => processes.describe(workflowId),
   };
   return { processes: held, reached, release };
@@ -727,6 +750,7 @@ function undecidedStart(processes: EngineProcesses) {
       return hidden() ? { ...snapshot, view: null } : snapshot;
     },
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
+    failing: (taskQueue) => processes.failing(taskQueue),
     describe: async (workflowId) => {
       const described = await processes.describe(workflowId);
       return described === null || !hidden() ? described : { ...described, chain: phase === "inFlight" ? ChainState.Running : ChainState.Ended };
@@ -755,8 +779,27 @@ function unansweredStart(processes: EngineProcesses) {
     hostView: async (workflowId) => ({ ...await processes.hostView(workflowId), startAnswered }),
     publication: (...given) => processes.publication(...given),
     describe: (workflowId) => processes.describe(workflowId),
+    failing: (taskQueue) => processes.failing(taskQueue),
   };
   return { processes: held, answer: () => { startAnswered = true; } };
+}
+
+/** A start whose answer is lost and whose chain fails at its step, answering no Query, until `repair` lets it succeed. */
+function failingStart(processes: EngineProcesses) {
+  const { processes: unanswered, answer } = unansweredStart(processes);
+  let failing = true;
+  const held: EngineProcesses = {
+    ...unanswered,
+    hostView: async (workflowId) => {
+      if (failing) throw new Error("the chain answers no Query while its step fails");
+      return await unanswered.hostView(workflowId);
+    },
+    describe: async (workflowId) => {
+      const described = await processes.describe(workflowId);
+      return described && { ...described, failing: failing ? EngineFailingReason.Failed : null };
+    },
+  };
+  return { processes: held, repair: () => { failing = false; answer(); } };
 }
 
 function createFixture(initialDescription: "missing" | "matching") {

@@ -235,11 +235,14 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
 /**
  * What the host retains of a start under its Workflow ID. A retained start with the expected intent is `matching` only
  * once it committed and its chain answered for it (`HostSnapshot.startAnswered`); before that it is `pending`, for good if
- * its Workflow failed or was terminated in between, and `notCommitted` once its chain ended without committing.
+ * its Workflow failed or was terminated in between, and `notCommitted` once its chain ended without committing. It is
+ * `failing` while the engine fails to carry the instance on, five times in a row or more, which hides whether it committed:
+ * the chain answers nobody then. That ends with the first attempt that succeeds.
  */
 export enum EngineStartDescriptionStatus {
   Matching = "matching",
   Pending = "pending",
+  Failing = "failing",
   NotCommitted = "notCommitted",
   Missing = "missing",
   Divergent = "divergent",
@@ -285,6 +288,7 @@ export async function describeStart(
   }
   if (described === null) return EngineStartDescriptionStatus.Missing;
   if (!holdsStart(host, described, expected)) return EngineStartDescriptionStatus.Divergent;
+  if (described.failing !== null) return EngineStartDescriptionStatus.Failing;
   try {
     return await retainedStartVerdict(host, described);
   } catch (error) {
