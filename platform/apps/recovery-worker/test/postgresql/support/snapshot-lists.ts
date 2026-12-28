@@ -66,7 +66,61 @@ export function snapshotDatabase(baseUrl: string, name: string) {
   };
 }
 
-/** The engine answers with one incident and one task for every instance but the ones named `silent…`. */
+/**
+ * Each list as its Workers and its reader have it. The engine answers with one incident and one task for every instance but the
+ * ones named `silent…`.
+ */
+function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository) {
+  const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
+  const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
+    runtime, maxIncidentsPerProcess: 10,
+    gateway: {
+      observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
+        status: "observed", incidents: [failedEffect(id)], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
+      },
+    },
+  });
+  const tasks = new PostgresqlWorkRecoveryCandidateSource(runtime);
+  const workStep = new PostgresqlWorkSnapshotRecoveryStep({
+    runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
+    gateway: {
+      observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
+        status: "open", unsupportedTasks: [],
+        openUserTasks: [{ id: { processInstanceId: id, elementId: "Review", activation: 1 }, name: "Review", state: "active",
+          metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } } }],
+      },
+    },
+  });
+  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxIncidentsPerProcess: 10, maxIncidents: 1_000 });
+  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxTasks: 1_000 });
+  return [{
+    name: "incidents", tables: incidentSnapshotTables, registrations: "bpmn_platform.operate_process_instances",
+    list: async (refreshAfterMs = maxAgeMs) => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, refreshAfterMs),
+    prepare: async (key: Uint8Array) => await incidentStep.prepare(key, attempt),
+    replaced: async () => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
+    end: async (id: string) => { await operate.recordObservation(id, "closed"); },
+    read: async () => {
+      const { value } = await incidentReader.read();
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [] };
+    },
+  }, {
+    name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
+    list: async (refreshAfterMs = maxAgeMs) => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1_000, refreshAfterMs),
+    prepare: async (key: Uint8Array) => await workStep.prepare(key, attempt),
+    replaced: async () => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
+    end: async (id: string) => { await work.recordObservation(id, "closed"); },
+    read: async () => {
+      const { value } = await workReader.read();
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread };
+    },
+  }] as const;
+}
+
+export type SnapshotList = ReturnType<typeof listsOver>[number];
+
+type Round = Readonly<{ generation: number; state: string; closed: number; items: number; contents: number }>;
+
+/** Both lists over `runtime`, with what fills them and what goes through a round. */
 export function snapshotLists(runtime: PostgresqlRuntime) {
   const operate = new PostgresqlProcessInstanceRepository(runtime);
   const work = new PostgresqlWorkRepository(runtime);
@@ -77,52 +131,7 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
     }
   };
 
-  /** Each list as its Workers and its reader have it. */
-  function lists() {
-    const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
-      runtime, maxIncidentsPerProcess: 10,
-      gateway: {
-        observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
-          status: "observed", incidents: [failedEffect(id)], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
-        },
-      },
-    });
-    const tasks = new PostgresqlWorkRecoveryCandidateSource(runtime);
-    const workStep = new PostgresqlWorkSnapshotRecoveryStep({
-      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
-      gateway: {
-        observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
-          status: "open", unsupportedTasks: [],
-          openUserTasks: [{ id: { processInstanceId: id, elementId: "Review", activation: 1 }, name: "Review", state: "active",
-            metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } } }],
-        },
-      },
-    });
-    const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxIncidentsPerProcess: 10, maxIncidents: 1_000 });
-    const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxTasks: 1_000 });
-    return [{
-      name: "incidents", tables: incidentSnapshotTables, registrations: "bpmn_platform.operate_process_instances",
-      list: async (refreshAfterMs = maxAgeMs) => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, refreshAfterMs),
-      prepare: async (key: Uint8Array) => await incidentStep.prepare(key, attempt),
-      replaced: async () => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
-      end: async (id: string) => { await operate.recordObservation(id, "closed"); },
-      read: async () => {
-        const { value } = await incidentReader.read();
-        return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [] };
-      },
-    }, {
-      name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
-      list: async (refreshAfterMs = maxAgeMs) => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1_000, refreshAfterMs),
-      prepare: async (key: Uint8Array) => await workStep.prepare(key, attempt),
-      replaced: async () => await tasks.listCandidateKeys(WorkPostgresqlRecoveryFamily.ReplacedSnapshots, 1_000),
-      end: async (id: string) => { await work.recordObservation(id, "closed"); },
-      read: async () => {
-        const { value } = await workReader.read();
-        return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread };
-      },
-    }] as const;
-  }
+  const lists = () => listsOver(runtime, operate, work);
 
   /** Asks every candidate once, in a new round when the last one is older than `refreshAfterMs`. */
   async function turn({ list, prepare }: SnapshotList, refreshAfterMs = maxAgeMs): Promise<void> {
@@ -136,7 +145,7 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
     await runtime.query({ text: "SELECT pg_sleep(0.003)" });
     await turn(list, 1);
   }
-  const rounds = async ({ tables }: SnapshotList) => (await runtime.query({
+  const rounds = async ({ tables }: SnapshotList) => (await runtime.query<Round>({
     text: `
       SELECT generation::int AS generation, state, closed_count::int AS closed,
         (SELECT count(*)::int FROM ${tables.items} AS item WHERE item.generation = header.generation) AS items,
@@ -146,8 +155,6 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
   })).rows;
   return { start, lists, turn, round, rounds };
 }
-
-export type SnapshotList = ReturnType<ReturnType<typeof snapshotLists>["lists"]>[number];
 
 function failedEffect(processInstanceId: string) {
   const effectId = { processInstanceId, elementId: "Pay", activation: 1 } as const;
