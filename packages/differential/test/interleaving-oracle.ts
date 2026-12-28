@@ -118,6 +118,15 @@ function asTold(expected: JsonValue, actual: JsonValue | undefined, unstamped = 
 const sameValue = (left: JsonValue, right: JsonValue): boolean => firstValueDisagreement(left, right, "value") === null;
 const resolutionOf = (answer: JsonValue): Json | null => (answer as Json | null)?.["resolution"] as Json | undefined ?? null;
 
+/**
+ * `source` under a profile that takes a Signal delivered to one occurrence (`SignalDelivery`). Admission grants that only
+ * beside the declared branch order, which is one of the orders `orderInvariant` leaves open.
+ */
+const targeted = (source: unknown): unknown => {
+  const { options, ...program } = source as { readonly options: Json };
+  return { ...program, options: { ...options, signalDelivery: "occurrenceTargeted", branchSchedule: "declarationDepthFirst" } };
+};
+
 /** The kernel runner over the steps of a workload in any order, each order's prefixes run once. */
 export class Kernel {
   private readonly results = new Map<string, Result>();
@@ -142,7 +151,10 @@ export class Kernel {
     // The runner deploys every definition no step names before the first step, so one not deployed yet leaves the document.
     const deployed = order.filter(({ step }) => step["kind"] === "deploy");
     const present = new Set(deployed.map(({ step }) => step["definitionRef"]));
-    const result = JSON.parse(JSON.stringify(runPopulation(deployed.map((operation) => sources[this.deployments.findIndex((known) => known.step === operation.step)]),
+    // A turn of a split broadcast is a delivery to one occurrence, which some profiles refuse a caller.
+    const targets = order.some(({ index }) => !Number.isInteger(index));
+    const programs = deployed.map((operation) => sources[this.deployments.findIndex((known) => known.step === operation.step)]);
+    const result = JSON.parse(JSON.stringify(runPopulation(targets ? programs.map(targeted) : programs,
       { ...document, definitions: document.definitions.filter(({ definitionRef }) => present.has(definitionRef)), steps },
       populationStepDigests(steps)))) as Result;
     this.results.set(key, result);
