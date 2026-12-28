@@ -161,33 +161,6 @@ test("the ends of a hundred unknown instances are asked for at the same time", {
   assert.equal(asked, 100);
 });
 
-test("a question for an end that nobody answers neither hides the open tasks nor stops a list above its ceiling", { timeout: 5_000 }, async () => {
-  const observations: Record<string, WorkObservation> = {
-    "host-a": { status: "unknown" }, "host-b": { status: "closed" }, "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] },
-  };
-  const hasKnownEnd = async () => await new Promise<never>(() => undefined);
-  const { tasks, unread } = await createService({ ...observations, "host-b": observations["host-c"]! }, { reported: [], hasKnownEnd, registrations: ["host-a", "host-b"].map((id) => registration(id)) }).listTasks();
-  assert.deepEqual([tasks.length, unread?.causes.map(({ cause }) => cause)], [1, ["unknown"]]);
-  await withRepository(async (repository) => {
-    for (const id of Object.keys(observations)) {
-      const { instance, locator } = registration(id);
-      await repository.recordConfirmedProcessInstance({ instance, locator });
-    }
-    const service = createService(observations, { repository, reported: [], hasKnownEnd, limits: { maxProcesses: 2, maxTasks: 20 } });
-    assert.equal((await service.listTasks()).tasks.length, 1);
-  });
-
-  const lost = Array.from({ length: 4 }, (_, index) => registration(`lost-${index}`));
-  const reported: Error[] = [];
-  let asked = 0;
-  const crowded = createService({}, {
-    registrations: lost, reported, limits: { maxProcesses: 3, maxTasks: 20 }, observe: async () => ({ status: "unknown" }),
-    hasKnownEnd: async () => { asked += 1; return await hasKnownEnd(); },
-  });
-  for (let read = 0; read < 2; read += 1) await assert.rejects(crowded.listTasks(), WorkSnapshotUnavailableError);
-  assert.deepEqual([asked, reported.length], [1, 1], "a list that asks one instance after another waits for one silence, not for each");
-});
-
 test("known ends bring a list below its ceiling again", async () => {
   await withRepository(async (repository) => {
     for (const id of ["host-a", "host-b", "host-c"]) {

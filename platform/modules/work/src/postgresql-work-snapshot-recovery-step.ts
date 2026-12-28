@@ -8,7 +8,6 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 
-import { askForKnownEnd } from "./known-instance-end.js";
 import type { HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
 import { readBoundHumanTaskDefinition } from "./human-task-catalog-reader.js";
 import {
@@ -162,8 +161,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
   ): Promise<PostgresqlWorkSnapshotStepResult> {
     const { processInstanceId } = prepared.currentRegistration.instance;
     try {
-      // Half of what the engine left of the attempt, so that a slow answer still leaves the time to store "undecided".
-      if (!await askForKnownEnd(this.#options.ends, processInstanceId, (attempt.deadlineEpochMs - Date.now()) / 2)) {
+      if (!await answerWithinAttempt(async () => await this.#options.ends.hasKnownEnd(processInstanceId), attempt)) {
         return unanswered(prepared, UnreadCause.Unknown, null);
       }
     } catch (error: unknown) {

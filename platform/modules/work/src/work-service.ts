@@ -28,7 +28,6 @@ import {
   readBoundHumanTaskDefinition,
   readBoundHumanTaskDefinitionByIdentity,
 } from "./human-task-catalog-reader.js";
-import { askForKnownEnd, KnownEndSilenceError } from "./known-instance-end.js";
 import type {
   KnownInstanceEnds,
   WorkClaimSnapshot,
@@ -40,12 +39,6 @@ import {
   projectVisibleSystemWorkTask,
   projectWorkTaskSnapshot,
 } from "./work-task-projection.js";
-
-/** Well below the silence after which a list gives the engine up, so that a slow question is never taken for a silent engine. */
-const knownEndLimitMs = 1_000;
-
-/** A list above its ceiling asks one instance after another, and must not wait for each of them on a port that is silent. */
-const restAfterSilenceMs = 30_000;
 
 /** `cause` is set only when a caught failure made the snapshot unavailable, which the HTTP boundary then reports. */
 export class WorkSnapshotUnavailableError extends Error {
@@ -132,8 +125,10 @@ type WorkServiceOptions = Readonly<{
   operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
   limits: Readonly<{ maxProcesses: number; maxTasks: number }>;
   catalogs: HumanTaskCatalogReader;
-  /** Told once when an instance begins to be missing from the list by a failure, because the list itself goes on. */
-  /** Gets a `DiagnosedFailure` for an instance whose tasks cannot be read, and another error where `ends` gave no answer. */
+  /**
+   * Told once when an instance begins to be missing from the list by a failure, because the list itself goes on. Gets a
+   * `DiagnosedFailure` for an instance whose tasks cannot be read, and another error where `ends` failed.
+   */
   reportUnread(failure: Error): void;
 }>;
 
@@ -146,7 +141,6 @@ export class WorkService {
   readonly #options: WorkServiceOptions;
   readonly #open: OpenRegistrations<WorkProcessRegistration, WorkObservation>;
   readonly #endFailures = new Set<string>();
-  #endsSilentSinceEpochMs: number | null = null;
 
   constructor(options: WorkServiceOptions) {
     requirePositive(options.limits.maxProcesses, "maxProcesses");
@@ -180,20 +174,15 @@ export class WorkService {
 
   /** A failure leaves the instance unknown, as it was without the question, and is told once while it lasts. */
   async #hasKnownEnd(processInstanceId: string): Promise<boolean> {
-    if (this.#endsSilentSinceEpochMs !== null && Date.now() < this.#endsSilentSinceEpochMs + restAfterSilenceMs) return false;
     try {
-      const known = await askForKnownEnd(this.#options.ends, processInstanceId, knownEndLimitMs);
-      this.#endsSilentSinceEpochMs = null;
+      const known = await this.#options.ends.hasKnownEnd(processInstanceId);
       this.#endFailures.delete(processInstanceId);
       return known;
     } catch (error: unknown) {
-      const silent = error instanceof KnownEndSilenceError;
-      const told = silent ? this.#endsSilentSinceEpochMs !== null : this.#endFailures.has(processInstanceId);
-      if (silent) this.#endsSilentSinceEpochMs = Date.now();
-      else this.#endFailures.add(processInstanceId);
-      if (!told) {
+      if (!this.#endFailures.has(processInstanceId)) {
         this.#options.reportUnread(new Error("nobody told whether the end of an instance the engine does not know is known", { cause: error }));
       }
+      this.#endFailures.add(processInstanceId);
       return false;
     }
   }
