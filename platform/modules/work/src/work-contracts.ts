@@ -16,6 +16,15 @@ export type ConfirmedProcessWorkPublication = DeepReadonly<{
   locator: string;
 }>;
 
+/**
+ * Asks the rest of the platform about an instance the engine does not know. `true` means that its end or stop is known: the
+ * engine told it while it knew the instance, or its history is retained to that end. No task of it can be open then.
+ * `false` means that nobody knows, which decides nothing; that the engine does not know the instance is never a reason for `true`.
+ */
+export type KnownInstanceEnds = Readonly<{
+  hasKnownEnd(processInstanceId: string): Promise<boolean>;
+}>;
+
 export type WorkProcessObservation = "active" | "closed" | "indeterminate";
 
 export type WorkProcessRegistration = ConfirmedProcessWorkPublication & DeepReadonly<{

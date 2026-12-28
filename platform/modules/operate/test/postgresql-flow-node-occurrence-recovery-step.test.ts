@@ -71,12 +71,12 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
   const caughtUp = storedExecution(firstPage(), secondPage());
   const { result } = await prepare({ execution: caughtUp, occurrence: retained });
   assert.equal(result.kind, "complete");
-  const apply = async (execution: ExecutionPublicationProjectionImage) => {
+  const apply = async (execution: ExecutionPublicationProjectionImage, registered: object = {}) => {
     const written: string[] = [];
     await (result as Extract<typeof result, { kind: "complete" }>).apply({
       query: async ({ text }: PostgresqlQuery) => {
         if (!text.trimStart().startsWith("SELECT")) written.push(text);
-        return { rows: [storedPairRow(execution, retained)], rowCount: 1 };
+        return { rows: [{ ...storedPairRow(execution, retained), ...registered }], rowCount: 1 };
       },
     } as never).catch((error: unknown) => {
       assert.deepEqual(written, []);
@@ -85,13 +85,15 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
     return written.length;
   };
   await assert.rejects(apply({ ...caughtUp, current: null }), PostgresqlOperateRecoveryFenceError);
+  await assert.rejects(apply(caughtUp, { registration_ordinal: "7" }), PostgresqlOperateRecoveryFenceError);
   assert.ok(await apply(caughtUp) > 0);
+  assert.ok(await apply(caughtUp, { observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
   assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
 });
 
 test("the step marks, once, that the steps of an ended instance can be read no more, and goes on asking", async () => {
-  const stopped = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
-  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object) => {
+  const further = storedExecution(firstPage(3), { ...secondPage(), current: { ...secondPage().current!, stopped: "endedOutsideEngine" } });
+  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object, stopped = further, underLock: object = storedPairRow(stopped, occurrence)) => {
     const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
       runtime: { query: async () => ({ rows: [storedPairRow(stopped, occurrence)] }) } as never,
       gateway: { observe: async () => answer },
@@ -100,7 +102,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
     if ("apply" in result && result.apply !== undefined) {
       await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
         if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
-        return { rows: [storedPairRow(stopped, occurrence)], rowCount: 1 };
+        return { rows: [underLock], rowCount: 1 };
       } } as never);
     }
     return [result.kind, written];
@@ -113,4 +115,12 @@ test("the step marks, once, that the steps of an ended instance can be read no m
   assert.deepEqual(await attempt(marked, { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(marked, { kind: "unavailable" }), ["retry", []]);
   assert.deepEqual(await attempt(retained, { kind: "notFound" }), ["fail", []]);
+  // All the steps of an instance that is over are no less whole for an engine that can tell them no more.
+  const over = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
+  assert.deepEqual(await attempt(retained, ended, over), ["undecided", []]);
+  assert.deepEqual(await attempt(retained, { kind: "notFound" }, over), ["undecided", []], "Temporal deleted it since");
+  for (const observation of ["active", "closed"]) {
+    assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation }), ["undecided", []], "the stop was stored while the engine was asked");
+  }
+  assert.deepEqual(await attempt(retained, ended, whole), ["undecided", [["endedOutside", 2]]]);
 });

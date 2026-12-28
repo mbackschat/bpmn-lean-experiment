@@ -71,10 +71,10 @@ export interface IncidentOperationsGateway {
     locator: string;
     hostingProcessInstanceId: string;
   }>): Promise<unknown>;
-  /** Sends nothing any more from `sendBeforeEpochMs` on, when given: somebody else may have settled the action by then. */
-  submitIncidentOperation(request: IncidentOperationSubmission, sendBeforeEpochMs?: number): Promise<unknown>;
-  /** Allows a held step one more attempt; from `sendBeforeEpochMs` on, unless it is `null`, it sends nothing any more. */
-  releaseHeldStep(request: HeldStepRelease, sendBeforeEpochMs: number | null): Promise<unknown>;
+  /** Sends nothing any more from `sendBeforeEpochMs` on: somebody else may have settled the action by then. */
+  submitIncidentOperation(request: IncidentOperationSubmission, sendBeforeEpochMs: number): Promise<unknown>;
+  /** Allows a held step one more attempt, under the same limit. */
+  releaseHeldStep(request: HeldStepRelease, sendBeforeEpochMs: number): Promise<unknown>;
 }
 
 export type HeldStepRelease = Readonly<{

@@ -14,7 +14,7 @@
 
 import { CalledElementResolution, LocalValues, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
-  ExpressionTag, IntClass, NullTypeTag, OpaqueType, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  ExpressionTag, IntClass, NullTypeTag, OpaqueType, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, keptDouble, nullValue, valueNullType, type KeptDouble, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
   type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
   type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
@@ -30,7 +30,7 @@ import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { Connector, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
 import { type FormMetadata, type ListenerImplementation, type RuleWork, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
-export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
+export { candidateSplit, decimalNumeral, integerLexeme, isAscii, javaTrim, numeralExponent, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
 } from "./types/multi-instance.js";
@@ -47,7 +47,7 @@ export {
   defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
-  ExpressionTag, IntClass, NullTypeTag, OpaqueType, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  ExpressionTag, IntClass, NullTypeTag, OpaqueType, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, keptDouble, nullValue, valueNullType, type KeptDouble, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
   type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
   type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,

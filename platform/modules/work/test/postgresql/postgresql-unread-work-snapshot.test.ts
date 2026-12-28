@@ -73,6 +73,7 @@ if (baseUrl === undefined) {
   function worker(answer: (id: string) => unknown, refreshAfterMs: number, itemDeadlineMs = 10_000) {
     const candidates = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const step = new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false },
       runtime,
       maxTasks: 10,
       catalogs: { readHumanTaskCatalog: async () => null },
@@ -158,6 +159,7 @@ if (baseUrl === undefined) {
     for (const id of ["good", "silent"]) await repository.recordConfirmedProcessInstance(publicationOf(id));
     let answer: unknown = silent;
     const step = new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false },
       runtime, maxTasks: 10, catalogs: { readHumanTaskCatalog: async () => null },
       gateway: { observeOpenWork: async ({ hostingProcessInstanceId: id }) => (id === "good" ? readNothing : answer) as never },
     });

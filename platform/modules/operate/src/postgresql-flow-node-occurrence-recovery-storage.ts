@@ -14,6 +14,7 @@ import {
   createEmptyFlowNodeOccurrenceProjection,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
+  isFinalWith,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
 } from "./flow-node-occurrence-projection.js";
@@ -28,7 +29,7 @@ import {
 } from "./flow-node-occurrence-storage.js";
 import type { ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import { lockProjectedInstance, sameCanonicalValue } from "./execution-publication-storage.js";
+import { lockProjectedInstance, sameCanonicalValue, sameRegistration } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
 /** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. */
@@ -42,13 +43,17 @@ export async function applyPreparedFlowNodeOccurrencePage(
   await writeAppliedPostgresqlOccurrences(session, prior, applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead"));
 }
 
-/** Marks that the steps of an instance that was ended outside the engine can be read no more. */
+/**
+ * Marks that the steps of an instance that was ended outside the engine can be read no more. It writes nothing where they are
+ * all of an instance that is over by now: the execution's own recovery may have stored the end while the engine was asked.
+ */
 export async function markFlowNodeOccurrencesEndedOutside(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: FlowNodeOccurrenceProjectionImage | null,
 ): Promise<void> {
-  const { prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
+  const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
+  if (isFinalWith(prior, execution)) return;
   await writePostgresqlOccurrenceHeader(session, { ...prior, status: FlowNodeOccurrenceProjectionStatus.EndedOutside });
 }
 
@@ -63,7 +68,7 @@ async function requirePreparedOccurrences(
   const snapshot = await readPostgresqlOccurrenceSnapshot(session, processInstanceId);
   if (
     snapshot === null ||
-    !sameCanonicalValue(snapshot.registration, expectedRegistration) ||
+    !sameRegistration(snapshot.registration, expectedRegistration) ||
     !sameCanonicalValue(snapshot.occurrence, expectedImage) ||
     !hasReadyExecutionAuthority(snapshot)
   ) {

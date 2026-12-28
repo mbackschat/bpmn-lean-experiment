@@ -59,6 +59,7 @@ import {
   candidateKey,
   observeExecution,
   observeOccurrence,
+  prepareOccurrence,
   readExecution,
   readOccurrences,
 } from "./postgresql-projection-fixture.ts";
@@ -209,6 +210,10 @@ if (baseUrl === undefined) {
       assert.deepEqual([changed.kind, "code" in changed && changed.code], ["fail", PostgresqlOperateRecoveryFailureCode.ChangedOverlap]);
       assert.deepEqual(await readExecution(runtime, processInstanceId), stored);
     });
+  }
+
+  async function observationOf(exact: OperateProcessRegistration): Promise<string | undefined> {
+    return (await new PostgresqlProcessInstanceRepository(runtime).getRegistration(exact.instance.processInstanceId))?.observation;
   }
 
   test("execution stale, closed, retry, and failure results never write classifications", async () => {
@@ -393,6 +398,7 @@ if (baseUrl === undefined) {
     assert.equal(await attempt(execution), true, "nothing was stored of it");
     assert.deepEqual(await counted(), [1, 1, 0]);
     assert.equal(await attempt(execution), false);
+    assert.equal(await observationOf(exact), "active", "nobody read its last state");
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.CommittedExecution), [processInstanceId]);
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
 
@@ -409,11 +415,51 @@ if (baseUrl === undefined) {
     assert.deepEqual([retained?.status, retained?.current], [ExecutionPublicationProjectionStatus.EndedOutside, current(2)]);
 
     await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "endedOutsideEngine" } });
+    assert.equal(await attempt(occurrences), false, "its steps reach the state in which it stopped, so they are whole");
+    assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.Healthy);
+    assert.deepEqual(await counted(), [1, 0, 2]);
+    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
+
+    await observeExecution(runtime, exact, { ...secondPage(), current: { ...current(3), stopped: "endedOutsideEngine" } });
     assert.equal(await attempt(occurrences), true);
     assert.equal(await attempt(occurrences), false);
     assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.EndedOutside);
-    assert.deepEqual(await counted(), [1, 0, 2], "its steps reach the state in which it stopped");
+    assert.deepEqual(await counted(), [1, 1, 0], "its steps do not reach the state in which it stopped");
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), [processInstanceId]);
+  });
+
+  test("the stored end of an instance closes its registration, and its occurrences are read to the end all the same", async () => {
+    await resetOperateDatabase(runtime);
+    const exact = await register(runtime);
+    const { processInstanceId, definition } = registration.instance;
+    const candidates = async () => {
+      const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+      return [
+        textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10)),
+        textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10)),
+      ];
+    };
+    const metrics = async () => (await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(definition)).kind;
+    await observeExecution(runtime, exact, firstPage());
+    const read = await prepareOccurrence(runtime, exact, occurrenceFirstPage());
+    assert.equal(await observationOf(exact), "active");
+
+    await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "stoppedByEngine" } });
+    assert.equal(await observationOf(exact), "closed");
+    assert.deepEqual(await candidates(), [[], [processInstanceId]]);
+    assert.equal(await metrics(), "unavailable");
+    await runtime.transaction(read);
+    assert.deepEqual(await candidates(), [[], []]);
+    assert.equal(await metrics(), "available");
+
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'active'" });
+    assert.deepEqual(await candidates(), [[processInstanceId], [processInstanceId]]);
+    const deleted = await new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async () => ({ kind: "notFound" }) } })
+      .prepare(candidateKey(exact));
+    assertComplete(deleted);
+    await runtime.transaction(deleted.apply);
+    assert.equal(await observationOf(exact), "closed");
+    assert.deepEqual(await candidates(), [[], []]);
   });
 
   test("occurrence preparation makes zero gateway calls until complete healthy E1 exists", async () => {

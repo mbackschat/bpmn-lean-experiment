@@ -392,8 +392,8 @@ export class ProcessClient implements ProcessHost {
     return this.submit(workflowId, effectResultUpdate, stimulus, updateId);
   }
 
-  release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number | null): Promise<ReleaseAnswer> {
-    return submitUpdate(this.client, workflowId, releaseOf(release), inputUpdateId("releaseHold", release as unknown as JsonValue), sendBeforeEpochMs ?? undefined);
+  release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number): Promise<ReleaseAnswer> {
+    return submitUpdate(this.client, workflowId, releaseOf(release), inputUpdateId("releaseHold", release as unknown as JsonValue), sendBeforeEpochMs);
   }
 
   async observation(workflowId: string): Promise<JsonValue> {

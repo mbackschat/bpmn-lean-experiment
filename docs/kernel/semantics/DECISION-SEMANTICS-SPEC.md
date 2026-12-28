@@ -51,6 +51,7 @@ The DMN 1.3 reading copy is not yet in the external corpus ([SOURCES](../../SOUR
 | A `typeRef` name is matched ignoring case, and an unknown one converts nothing. A null value is never converted. A conversion failure is a `DmnEngineException`. | `D/type/DefaultDataTypeTransformerRegistry.java:41-61`, `D/type/DmnTypeDefinitionImpl.java:41-58` |
 | `string` is `String.valueOf` and never fails. `boolean` takes a Boolean, or the String `true` or `false` in any case. `integer` takes an integral Number within `int`, or a String through `Integer.parseInt` (an optional sign, Unicode decimal digits, no whitespace), and gives a Java `Integer` whatever the source's class. | `D/type/StringDataTypeTransformer.java`, `D/type/BooleanDataTypeTransformer.java`, `D/type/IntegerDataTypeTransformer.java:32-39,46-60` |
 | A FEEL number evaluates to a Java `Long` when whole and within `long`, otherwise to a `Double` (feel-scala `1.19.3` `JavaValueMapper.unpackVal`, read as bytecode), so an output without a `typeRef`, or with an unknown one, keeps a whole number as a `Long`. | `engine-dmn/feel-scala/src/main/java/org/cibseven/bpm/dmn/feel/impl/scala/ScalaFeelEngine.java:122-135`, `D/type/DefaultTypeDefinition.java:29-31`, `D/type/IdentityDataTypeTransformer.java:31-33` |
+| A Java `Double` enters FEEL as a number, save a NaN or an infinity, which is null. | feel-scala `1.19.3` `DefaultValueMapper.scala:69-70` |
 | COUNT gives an `Integer`. SUM, MIN and MAX give an `Integer` when every value is an `Integer`, SUM wrapping at 32 bits, and otherwise a `Long` or a `Double`. | `D/hitpolicy/CollectCountHitPolicyHandler.java:42`, `D/hitpolicy/AbstractCollectNumberHitPolicyHandler.java:92-118,129-132`, `D/hitpolicy/CollectSumHitPolicyHandler.java:38-44` |
 | DMN 1.1 to 1.5 namespaces are all accepted, and every resource is validated against its XSD at deployment. | `M/java/org/cibseven/bpm/model/dmn/impl/DmnModelConstants.java:22-37`, `M/java/org/cibseven/bpm/model/dmn/impl/DmnParser.java:56` |
 | A failure reaches `executeWithErrorPropagation`. DMN exceptions are `RuntimeException`s rather than `ProcessEngineException`s, and a mapper failure wraps its DMN cause. An Error catcher whose code names that Java class, or a superclass such as `java.lang.RuntimeException`, catches the failure (CIB-EXT-0029). Otherwise the failure fails the reaching command or job. | `E/bpmn/behavior/DmnBusinessRuleTaskActivityBehavior.java:53-68`, `E/bpmn/helper/BpmnExceptionHandler.java:57-63`, `E/bpmn/parser/ErrorEventDefinition.java:75-97` |
@@ -167,11 +168,20 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 
 | `typeRef` | Converts | Fails | `unsupported` (dynamic) |
 |---|---|---|---|
-| `integer` | to a Java `Integer`, whatever the source's class: an `int` within Java `int`. A `decimal` whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
+| `integer` | to a Java `Integer`, whatever the source's class: an `int` within Java `int`. A `decimal` or a Double whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range finite number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
-An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test.
+An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a Double, save a finite one under `integer`: the retained [double-input](../../../scenarios/open-rows/business-rule-hit-policies/README.md) answer shows that CIB takes a whole one there ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
+
+- `integer`: a whole value within `int` is that `Integer`; a fraction and a number beyond `int` fail.
+- `string`: never fails. A whole value within `long` is the text of that `Long`, so 3.0 is `3`; any other is `String.valueOf` of the Double.
+- `boolean`: fails.
+- `long`: a whole value within `long` is that `Long`; any other fails. Admission refuses the type (`decision.typeRef`).
+- `double`: the Double itself. Admission refuses the type (`decision.typeRef`).
+- `date`: fails. Admission refuses the type (`decision.typeRef`).
+- No type: a whole value within `long` is that `Long`, any other stays a Double. The kernel refuses an input without a type (`decision-input-type`).
+- A NaN or an infinity is null under every type, since feel-scala hands it on as null, so it converts to nothing and fails nothing. No retained answer shows it, so the kernel answers `decision-input-kind` under `integer` too.
 
 ### 8. Failure
 

@@ -11,6 +11,7 @@ import {
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 
 import { firstPage, secondPage } from "./execution-publication-fixture.ts";
@@ -220,6 +221,25 @@ test("waits where another process stored occurrences beyond the execution it has
       behind.close();
     }
     assert.deepEqual(semanticRows(databaseFile), before);
+  });
+});
+
+test("judges a mark by the execution stored when it is written, not by one read before", async () => {
+  await withRepositories(async ({ instances, executions, occurrences, databaseFile }) => {
+    const registration = await recordRegistration(instances);
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    const running = await executions.get(registration.instance.processInstanceId);
+    await executions.applyPage(registration, { ...firstPage(), current: { ...firstPage().current!, stopped: ProcessStop.StoppedByEngine } });
+    const behind = new SqliteFlowNodeOccurrenceRepository(databaseFile, { get: async () => running } as never);
+    try {
+      for (const status of [FlowNodeOccurrenceProjectionStatus.Unavailable, FlowNodeOccurrenceProjectionStatus.Gap] as const) {
+        assert.equal(await behind.mark(registration, status, 2), false, status);
+      }
+    } finally {
+      behind.close();
+    }
+    assert.equal((await occurrences.get(registration.instance.processInstanceId))?.status, "healthy");
   });
 });
 

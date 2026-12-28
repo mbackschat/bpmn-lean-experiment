@@ -77,7 +77,7 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
     action: { kind: "setVariables", values: [{ name: "ready", value: { kind: "boolean", value: true } }] } } as unknown as JsonValue));
   /** Gives `release` as a person does, whose answer comes without time passing. */
   const release = async (given: HoldRelease): Promise<ReleaseAnswer> => {
-    const answer = temporal.as("a client", () => client.release("W", given, null));
+    const answer = temporal.as("a client", () => client.release("W", given, Infinity));
     await quiet();
     return answer;
   };
@@ -417,8 +417,8 @@ for (const [what, made, answer] of [
     const receipts = [];
     for (const [index, { firstRunId }] of (await both()).entries()) {
       const release = { life: firstRunId, number: 1, occurrence: step!.occurrence, commandId: "release" };
-      receipts.push(await (index === 0 ? run.release(release) : host.release("W", release, null)));
-      receipts.push(await (index === 0 ? run.release({ ...release, commandId: "later" }) : host.release("W", { ...release, commandId: "later" }, null)));
+      receipts.push(await (index === 0 ? run.release(release) : host.release("W", release, Infinity)));
+      receipts.push(await (index === 0 ? run.release({ ...release, commandId: "later" }) : host.release("W", { ...release, commandId: "later" }, Infinity)));
     }
     assert.deepEqual(receipts.slice(2), receipts.slice(0, 2));
     assert.deepEqual(receipts.map(({ kind }) => kind), ["released", "over", "released", "over"]);

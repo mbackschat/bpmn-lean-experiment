@@ -232,9 +232,9 @@ export const rows: readonly Row[] = [
     control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "string", value: "K" }) }))(withOptions(program, carrying)),
   },
   {
-    code: "value.double",
-    description: "a Signal throw whose business key is a literal Double",
-    mutate: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "double", bits: "4607182418800017408" }) }))(withOptions(program, carrying)),
+    code: "value.date",
+    description: "a Signal throw whose business key is a literal Date",
+    mutate: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "date", epochMs: "0" }) }))(withOptions(program, carrying)),
     control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "integer", value: 1 }) }))(withOptions(program, carrying)),
   },
   {

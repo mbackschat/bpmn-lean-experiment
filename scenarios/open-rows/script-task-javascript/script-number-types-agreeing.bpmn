@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ScriptNumberTypesAgreeing" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-number-types-agreeing">
+  <process id="Process_ScriptNumberTypesAgreeing" name="Script Tasks whose numbers show the type the kernel stores" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="amount">${2.5}</camunda:inputParameter>
+          <camunda:inputParameter name="exactQuotient">unset</camunda:inputParameter>
+          <camunda:inputParameter name="quotient">unset</camunda:inputParameter>
+          <camunda:inputParameter name="rounded">unset</camunda:inputParameter>
+          <camunda:inputParameter name="chosen">unset</camunda:inputParameter>
+          <camunda:inputParameter name="quadrupled">unset</camunda:inputParameter>
+          <camunda:inputParameter name="halfOfTen">unset</camunda:inputParameter>
+          <camunda:inputParameter name="halfOfNine">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_ExactQuotient" sourceRef="StartEvent_Hold" targetRef="ScriptTask_ExactQuotient" />
+      <scriptTask id="ScriptTask_ExactQuotient" name="Divide eight by two" scriptFormat="javascript" camunda:resultVariable="exactQuotient">
+        <script>8 / 2</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_ExactQuotient_Quotient" sourceRef="ScriptTask_ExactQuotient" targetRef="ScriptTask_Quotient" />
+      <scriptTask id="ScriptTask_Quotient" name="Divide nine by two" scriptFormat="javascript" camunda:resultVariable="quotient">
+        <script>9 / 2</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Quotient_Rounded" sourceRef="ScriptTask_Quotient" targetRef="ScriptTask_Rounded" />
+      <scriptTask id="ScriptTask_Rounded" name="Round a half" scriptFormat="javascript" camunda:resultVariable="rounded">
+        <script>Math.round(3.5)</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Rounded_Chosen" sourceRef="ScriptTask_Rounded" targetRef="ScriptTask_Chosen" />
+      <scriptTask id="ScriptTask_Chosen" name="Choose by a Double" scriptFormat="javascript" camunda:resultVariable="chosen">
+        <script>amount &gt; 2 ? 3 : 2</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Chosen_Quadrupled" sourceRef="ScriptTask_Chosen" targetRef="ScriptTask_Quadrupled" />
+      <scriptTask id="ScriptTask_Quadrupled" name="Quadruple a Double" scriptFormat="javascript" camunda:resultVariable="quadrupled">
+        <script>amount * 4</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Quadrupled_HalfOfTen" sourceRef="ScriptTask_Quadrupled" targetRef="ScriptTask_HalfOfTen" />
+      <scriptTask id="ScriptTask_HalfOfTen" name="Halve ten" scriptFormat="javascript" camunda:resultVariable="halfOfTen">
+        <script>ten * 0.5</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_HalfOfTen_HalfOfNine" sourceRef="ScriptTask_HalfOfTen" targetRef="ScriptTask_HalfOfNine" />
+      <scriptTask id="ScriptTask_HalfOfNine" name="Halve nine" scriptFormat="javascript" camunda:resultVariable="halfOfNine">
+        <script>nine * 0.5</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_HalfOfNine_Inspect" sourceRef="ScriptTask_HalfOfNine" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="exactQuotientText">v=${exactQuotient}</camunda:inputParameter>
+            <camunda:inputParameter name="exactQuotientTimesOneText">v=${exactQuotient * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="quotientValue">${quotient}</camunda:inputParameter>
+            <camunda:inputParameter name="quotientText">v=${quotient}</camunda:inputParameter>
+            <camunda:inputParameter name="quotientIsInteger">${integers.contains(quotient)}</camunda:inputParameter>
+            <camunda:inputParameter name="quotientTimesOneText">v=${quotient * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="roundedText">v=${rounded}</camunda:inputParameter>
+            <camunda:inputParameter name="roundedTimesOneText">v=${rounded * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="chosenText">v=${chosen}</camunda:inputParameter>
+            <camunda:inputParameter name="chosenTimesOneText">v=${chosen * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="quadrupledTimesOneText">v=${quadrupled * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="halfOfTenTimesOneText">v=${halfOfTen * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="halfOfNineText">v=${halfOfNine}</camunda:inputParameter>
+            <camunda:inputParameter name="halfOfNineIsInteger">${integers.contains(halfOfNine)}</camunda:inputParameter>
+            <camunda:inputParameter name="halfOfNineTimesOneText">v=${halfOfNine * 1.0}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

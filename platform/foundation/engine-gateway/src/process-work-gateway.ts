@@ -142,8 +142,8 @@ export class BpmnProcessWorkGateway {
     return { status: result.status, detail: { task, inputVariables: result.detail.inputVariables } };
   }
 
-  /** A caller that stops waiting names the moment, from which on nothing is sent any more. */
-  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs?: number): Promise<ProcessCommandResult> {
+  /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
+  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs: number): Promise<ProcessCommandResult> {
     return processCommandResult(await completeWork({
       host: this.#host,
       locator: parseEngineProcessLocator(request.locator),

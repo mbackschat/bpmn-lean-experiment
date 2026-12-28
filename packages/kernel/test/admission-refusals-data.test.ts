@@ -27,6 +27,12 @@ const sumOf = (levels: number): Json[] => [one, ...Array.from({ length: levels -
 /** The table of `a.concat(a.concat(…))`, `levels` levels deep on its last side alone. */
 const concatOf = (levels: number): Json[] => [...Array.from({ length: levels }, () => a), ...Array.from({ length: levels - 1 }, (_, at) =>
   ({ call: { payload: { receiver: levels - 2 - at, target: "concat", args: [levels - 1 + at] } } }))];
+/** A composite text of `parts` parts: one node more than it has parts, two levels deep. */
+const partsOf = (parts: number): Json[] => [...Array.from({ length: parts }, () => ({ text: { value: "a" } })),
+  { composite: { parts: Array.from({ length: parts }, (_, at) => at) } }];
+/** `1`, then `levels` sums of the node before with itself: `levels + 1` nodes, which an evaluation visits `2^(levels + 1) - 1` times. */
+const doublingsOf = (levels: number): Json[] => [one, ...Array.from({ length: levels }, (_, at) =>
+  ({ binary: { payload: { op: "add", left: at, right: at } } }))];
 const informal = { unread: { form: { informal: { body: "the order is approved" } } } };
 const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
 const unsourced = { unread: { form: "unsourced" } };
@@ -179,10 +185,10 @@ export const rows: readonly Row[] = [
     control: underJuel(userTaskMapping(admittedJuel)),
   },
   {
-    code: "value.double",
-    description: "a literal Double inside a List",
-    mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
-    control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "decimal", coefficient: "1", scale: 0 }] })),
+    code: "value.date",
+    description: "a literal Date inside a List",
+    mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "date", epochMs: "0" }] })),
+    control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
   },
   {
     code: "value.opaque",
@@ -198,15 +204,15 @@ export const rows: readonly Row[] = [
   },
   {
     code: "expression.juel.floatLiteral",
-    description: "a floating literal",
-    mutate: juelInput({ float: { lexeme: "1.5" } }),
-    control: juelInput(one),
+    description: "a floating literal of more than 4,096 digits",
+    mutate: juelInput({ float: { lexeme: `1.${"0".repeat(4096)}` } }),
+    control: juelInput({ float: { lexeme: `1.${"0".repeat(4095)}` } }),
   },
   {
-    code: "expression.juel.division",
-    description: "a division",
-    mutate: juelInput(a, one, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
-    control: juelInput(a, one, { binary: { payload: { op: "mod", left: 0, right: 1 } } }),
+    code: "expression.juel.malformed",
+    description: "a floating lexeme Java does not read",
+    mutate: juelInput({ float: { lexeme: "1.5x" } }),
+    control: juelInput(a, { float: { lexeme: "1.5" } }, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
   },
   {
     code: "expression.juel.depth",
@@ -228,10 +234,36 @@ export const rows: readonly Row[] = [
     control: underJuel(gatewayWith(juel(...sumOf(200)))),
   },
   {
+    code: "expression.juel.visits",
+    description: "a composite of 1,000 parts, one node more than an evaluation may visit",
+    mutate: juelInput(...partsOf(1000)),
+    control: juelInput(...partsOf(999)),
+  },
+  {
+    // A shared child counts each time it is visited: nine doublings of one node are 1,023 visits by 10 nodes.
+    code: "expression.juel.visits",
+    description: "a sum that doubles itself nine times",
+    mutate: juelInput(...doublingsOf(9)),
+    control: juelInput(...doublingsOf(8)),
+  },
+  {
+    // 2^200 visits: the count stops at the limit and is no work of its own.
+    code: "expression.juel.visits",
+    description: "a condition that doubles itself as deep as an expression may nest",
+    mutate: underJuel(gatewayWith(juel(...doublingsOf(199)))),
+    control: underJuel(gatewayWith(juel(...doublingsOf(8)))),
+  },
+  {
+    // The depth decides before the visits do.
+    code: "expression.juel.depth",
+    description: "a sum that doubles itself one level deeper than an expression may nest",
+    mutate: juelInput(...doublingsOf(200)),
+  },
+  {
     // The first refused node decides before the depth does.
-    code: "expression.juel.division",
-    description: "a division above a sum too deep",
-    mutate: juelInput(...sumOf(5000), { binary: { payload: { op: "div", left: 0, right: 1 } } }),
+    code: "expression.juel.function",
+    description: "a function call above a sum too deep",
+    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "now", args: [] } } }),
   },
   {
     code: "expression.juel.function",

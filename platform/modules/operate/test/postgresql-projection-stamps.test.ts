@@ -82,6 +82,7 @@ test("recovery marks, once, that an instance was ended outside and can be read n
       await step.apply({ query: async ({ text, values }: PostgresqlQuery) => {
         // Status, head, whether it was seen whole, and why it stopped, which only a state that was read can tell.
         if (text.includes("INSERT INTO")) headers.push([values?.[2], values?.[3], values?.[6], values?.[8]]);
+        if (text.includes("SET observation = 'closed'")) headers.push("closed");
         return { rows: stored, rowCount: 1 };
       } } as never);
     }
@@ -92,7 +93,19 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   for (const status of ["healthy", "unavailable"]) {
     assert.deepEqual(await attempt(rows(status), ended), ["undecided", [["endedOutside", 2, false, null]]], status);
   }
-  assert.deepEqual(await attempt(rows("healthy", { ...current, stopped: "stoppedByEngine" }), ended), ["undecided", []], "all of it is retained");
+  for (const over of [{ ...current, stopped: "stoppedByEngine" }, { ...current, state: { ...current!.state, status: "completed", openWaits: [] } }]) {
+    const page = { ...headOnlyPage(2, false), current: over };
+    const { stopped = null } = over as { stopped?: string };
+    for (const answer of [ended, { kind: "notFound" }]) {
+      assert.deepEqual(await attempt(rows("healthy", over), answer), ["complete", ["closed"]], "all of it is retained");
+    }
+    assert.deepEqual(await attempt(rows("healthy", over), { kind: "available", page }), ["complete", [["healthy", 2, true, stopped], "closed"]]);
+    for (const status of ["gap", "unavailable", "endedOutside"]) {
+      assert.ok(!(await attempt(rows(status, over), { kind: "notFound" }))[1]!.includes("closed"), status);
+    }
+  }
+  assert.deepEqual(await attempt(rows("healthy"), { kind: "available", page: { ...headOnlyPage(2, false), current: { ...current, stopped: "stoppedByEngine" } } }),
+    ["complete", [["healthy", 2, true, "stoppedByEngine"], "closed"]], "the end is learned now");
   assert.deepEqual(await attempt(rows("endedOutside"), ended), ["undecided", []]);
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "unavailable" }), ["retry", []]);
@@ -155,6 +168,8 @@ test("the metrics report damage in what is stored, and stay quiet about a projec
     return recorded.reports.length;
   };
   assert.equal(await reported([finished]), 0);
+  const openStep = (finished.occurrence_rows as readonly Row[]).map((row) => (
+    { ...row, occurrence_json: String(row.occurrence_json).replace('"terminal":"cancelled"', '"terminal":null') }));
   const noOccurrences = { occurrence_identity_json: null, occurrence_status: null, occurrence_head_revision: null, occurrence_producer_head_revision: null,
     occurrence_batches: [], occurrence_rows: [], occurrence_observed_at_epoch_ms: null };
   for (const [state, changed] of Object.entries<Row>({
@@ -162,6 +177,10 @@ test("the metrics report damage in what is stored, and stay quiet about a projec
     "observed too long ago": { observation: "active", now_epoch_ms: "100000" },
     "no answer about the instance": { observation: "indeterminate" },
     "no occurrences yet": noOccurrences,
+    "closed, and its occurrences are behind": { occurrence_head_revision: "2", occurrence_producer_head_revision: "2",
+      occurrence_batches: (finished.occurrence_batches as readonly unknown[]).slice(0, 1), occurrence_rows: openStep },
+    "closed, and an occurrence is still open": { occurrence_rows: openStep, occurrence_batches: [(finished.occurrence_batches as readonly unknown[])[0],
+      { ...(finished.occurrence_batches as readonly Row[])[1], batch_json: JSON.stringify({ ...occurrenceSecondPage().batches[0]!, commandId: "command-failure", transitions: [] }) }] },
     "the engine did not answer": { execution_status: "unavailable" },
     "more instances than one aggregate takes": { exact_population_count: "101" },
   })) assert.equal(await reported([{ ...finished, ...changed }]), 0, state);

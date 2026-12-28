@@ -192,6 +192,7 @@ test("projects exact catalog-ordered structured current values without applying 
     observation: "active" as const,
   };
   const work = new WorkService({
+    ends: { hasKnownEnd: async () => false },
     repository: {
       listNonclosed: async () => [registration],
       recordObservation: async () => undefined,
@@ -317,6 +318,7 @@ function createDetailService(
     observation: "active" as const,
   };
   const work = new WorkService({
+    ends: { hasKnownEnd: async () => false },
     repository: {
       listNonclosed: async () => [structuredClone(registration)],
       recordObservation: async () => undefined,

@@ -45,6 +45,13 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
     else match parseJavaInt? text with
       | some n => .ok (.int n .integer)
       | none => .error failed
+  | .integer, .double value =>
+    match Double.decimalOfDouble? value.bits with
+    -- dynamic-only(extension CIB-EXT-0032): feel-scala hands a NaN and an infinity on as null, which no retained CIB answer shows
+    | none => .error (.unsupported "decision-input-kind")
+    -- At its least scale a fraction alone has one; `(int) doubleValue` equals no number beyond `int` (`:54-57`).
+    | some (coefficient, scale) =>
+      if scale == 0 && withinJavaInt coefficient then .ok (.int coefficient .integer) else .error failed
   | .integer, .bool _ => .error failed
   | .boolean, .bool value => .ok (.bool value)
   | .boolean, .string text =>
@@ -65,7 +72,7 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
   | _, .opaque _ => .error (.unsupported "value-opaque")
-  -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
+  -- dynamic-only(extension CIB-EXT-0032): a Double is the run's data and no input carries a Date; no other conversion of a Double is witnessed
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
   -- admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
   | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _

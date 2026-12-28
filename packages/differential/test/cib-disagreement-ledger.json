@@ -1732,6 +1732,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/priority-quotient.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0093"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/human-task-metadata-composition/task-metadata-condition.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -1949,10 +1956,24 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-forms/division.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
+    "evidence": "scenarios/open-rows/juel-core-forms/double-index.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
     "owners": [
-      "CIB-LIM-0009"
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-members.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0014"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-reload.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0014"
     ]
   },
   {
@@ -1991,21 +2012,7 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-table/decimal-against-double.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-core-table/decimal-noncanonical-result.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/juel-core-table/decimal-plus-large-integer.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"
@@ -2152,13 +2159,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-table/text-double-operand.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-evaluation-failures/authenticated-user-name.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2173,10 +2173,17 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-evaluation-failures/division-by-zero.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-property-infinite.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
     "owners": [
-      "CIB-LIM-0009"
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-property-nan.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
     ]
   },
   {
@@ -2789,6 +2796,27 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-fraction.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-nan.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-negative-fraction.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/multi-instance-expression-results/count-whitespace-only.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2936,38 +2964,10 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/multi-instance-sub-process/sequential-computed-malformed.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/multi-instance-sub-process/sequential-computed-negative.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/multi-instance-sub-process/sequential-computed-noninteger.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
+    "firstDifference": "trace[1].outcome",
     "owners": [
-      "CIB-LIM-0009"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/multi-instance-sub-process/sequential-computed-numeric-text.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/multi-instance-sub-process/sequential-computed-two.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
+      "CIB-LIM-0010"
     ]
   },
   {
@@ -3549,6 +3549,14 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/number-types.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0010",
+      "CIB-LIM-0052"
     ]
   },
   {

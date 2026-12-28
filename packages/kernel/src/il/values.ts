@@ -46,7 +46,7 @@ function wireCarrierBytes(name: string | null): number {
 export function valueBytes(value: Value): number | null {
   switch (value.tag) {
     case ValueTag.Null:
-      // A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
+      // A typed null is outside the portable arms (`NullType`), as a Date is until A3.
       return valueNullType(value).tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
     case ValueTag.Bool:
       return shellBytes("{\"kind\":\"boolean\",\"value\":}") + utf8ByteSize(String(value.value));
@@ -59,6 +59,7 @@ export function valueBytes(value: Value): number | null {
     case ValueTag.String:
       return shellBytes("{\"kind\":\"string\",\"value\":}") + stringBytes(value.value);
     case ValueTag.Double:
+      return shellBytes("{\"kind\":\"double\",\"bits\":}") + stringBytes(value.bits.toString());
     case ValueTag.Date:
     case ValueTag.StringList:
       return null;
@@ -122,9 +123,9 @@ export function portableInteger(value: number | bigint): boolean {
 /**
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
- * Integers of any class, and an opaque value's digest within `bounds.textBytes`. A String List is outside the portable arms at every depth, and so are a Double and a Date
- * until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying one is rejected
- * (`value-outside-domain`).
+ * Integers of any class, every Double its type can hold (`KeptDouble`), and an opaque value's digest within
+ * `bounds.textBytes`. A String List is outside the portable arms at every depth, and so are a Date until A3 admits it and
+ * a typed null until Product 2's forms deliver one, so every input carrying one is rejected (`value-outside-domain`).
  */
 function domainNodes(bounds: Bounds, value: Value, depth: number): number | null {
   switch (value.tag) {
@@ -139,6 +140,7 @@ function domainNodes(bounds: Bounds, value: Value, depth: number): number | null
     case ValueTag.String:
       return utf8ByteSize(value.value) <= bounds.textBytes ? 1 : null;
     case ValueTag.Double:
+      return 1;
     case ValueTag.Date:
     case ValueTag.StringList:
       return null;

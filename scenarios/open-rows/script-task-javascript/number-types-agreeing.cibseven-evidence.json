@@ -1,0 +1,339 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "script-task-javascript-number-types-agreeing",
+    "sha256": "dac7732ce7efe5b6371c5345ed332a5193783ce3aabf32799509eefe116b17a0"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "integers",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "integer",
+                  "value": 3
+                },
+                {
+                  "kind": "integer",
+                  "value": 4
+                },
+                {
+                  "kind": "integer",
+                  "value": 5
+                },
+                {
+                  "kind": "integer",
+                  "value": 10
+                }
+              ]
+            }
+          },
+          {
+            "name": "nine",
+            "value": {
+              "kind": "integer",
+              "value": 9
+            }
+          },
+          {
+            "name": "ten",
+            "value": {
+              "kind": "integer",
+              "value": 10
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Inspect",
+            "name": "Inspect results"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      }
+    ],
+    "mappingExecutions": [
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_ExactQuotient",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Quotient",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Rounded",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Chosen",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Quadrupled",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_HalfOfTen",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_HalfOfNine",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "integers",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "integer",
+                  "value": 3
+                },
+                {
+                  "kind": "integer",
+                  "value": 4
+                },
+                {
+                  "kind": "integer",
+                  "value": 5
+                },
+                {
+                  "kind": "integer",
+                  "value": 10
+                }
+              ]
+            }
+          },
+          {
+            "name": "nine",
+            "value": {
+              "kind": "integer",
+              "value": 9
+            }
+          },
+          {
+            "name": "ten",
+            "value": {
+              "kind": "integer",
+              "value": 10
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Inspect",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Inspect results",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "chosenText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=3"
+                  }
+                },
+                {
+                  "name": "chosenTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=3.0"
+                  }
+                },
+                {
+                  "name": "exactQuotientText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4"
+                  }
+                },
+                {
+                  "name": "exactQuotientTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.0"
+                  }
+                },
+                {
+                  "name": "halfOfNineIsInteger",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "halfOfNineText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.5"
+                  }
+                },
+                {
+                  "name": "halfOfNineTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.5"
+                  }
+                },
+                {
+                  "name": "halfOfTenTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=5.0"
+                  }
+                },
+                {
+                  "name": "quadrupledTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=10.0"
+                  }
+                },
+                {
+                  "name": "quotientIsInteger",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "quotientText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.5"
+                  }
+                },
+                {
+                  "name": "quotientTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.5"
+                  }
+                },
+                {
+                  "name": "quotientValue",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4616752568008179712"
+                  }
+                },
+                {
+                  "name": "roundedText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4"
+                  }
+                },
+                {
+                  "name": "roundedTimesOneText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.0"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

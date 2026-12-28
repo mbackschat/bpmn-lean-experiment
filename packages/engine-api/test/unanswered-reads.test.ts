@@ -47,7 +47,7 @@ async function started() {
   if (!("openUserTasks" in open)) throw new Error(open.status);
   const [task] = open.openUserTasks;
   const complete = (at: EngineHost, commandId: string) =>
-    completeWork({ host: at, locator, hostingProcessInstanceId: "read", completion: { commandId, taskId: task!.id, values: [] } });
+    completeWork({ host: at, locator, hostingProcessInstanceId: "read", completion: { commandId, taskId: task!.id, values: [] } }, Infinity);
   const publication = { locator, definition: start.definition, processInstanceId: "read", afterRevision: 0 };
 
   /** What `read` answers at a host whose processes are `differing`, and what that host's reporter was told. */

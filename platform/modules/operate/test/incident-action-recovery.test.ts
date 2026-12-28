@@ -439,7 +439,7 @@ test("a stale terminal candidate is complete without touching another action", a
 function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
-  answer?: (commandId: string, sendBeforeEpochMs?: number) => Promise<unknown>,
+  answer?: (commandId: string, sendBeforeEpochMs: number) => Promise<unknown>,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -451,13 +451,13 @@ function recoveryFixture(
   });
   const gateway = {
     observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] }),
-    submitIncidentOperation: async (request: unknown, sendBeforeEpochMs?: number) => {
+    submitIncidentOperation: async (request: unknown, sendBeforeEpochMs: number) => {
       gatewayCalls.push(structuredClone(request));
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
       if (answer !== undefined) return answer(commandId, sendBeforeEpochMs);
       return { kind: "semantic", commandId, outcome: "committed", code: null };
     },
-    releaseHeldStep: async (request: HeldStepRelease, sendBeforeEpochMs: number | null) => {
+    releaseHeldStep: async (request: HeldStepRelease, sendBeforeEpochMs: number) => {
       gatewayCalls.push({ ...structuredClone(request), sendBeforeEpochMs });
       return { kind: "over", commandId: request.commandId };
     },

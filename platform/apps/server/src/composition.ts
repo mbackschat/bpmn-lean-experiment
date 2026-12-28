@@ -467,6 +467,11 @@ async function createLocalPlatformServer(
     const workService = new WorkService({
       repository: work,
       gateway: engineRuntime.processWork,
+      ends: {
+        // Operate closes a registration only when the engine told the end or when the end is retained.
+        hasKnownEnd: async (processInstanceId) =>
+          (await processInstanceRepository.getRegistration(processInstanceId))?.observation === "closed",
+      },
       actors,
       authorization,
       operationsAuthorization,

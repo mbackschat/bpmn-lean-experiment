@@ -17,14 +17,14 @@ import {
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 import type {
   FlowNodeOccurrenceReconciliationResult,
   OperateProcessRegistration,
 } from "@bpmn-lean/platform-operate";
 
-import { firstPage, headOnlyPage, headPageWithoutCurrent, secondPage } from "./execution-publication-fixture.ts";
+import { current, firstPage, headOnlyPage, headPageWithoutCurrent, secondPage } from "./execution-publication-fixture.ts";
 import {
   occurrenceFirstPage,
   occurrenceRegistration,
@@ -441,6 +441,94 @@ for (const { what, begun, slow, quick, come, cursors, stored } of overtakings) {
     });
   }
 }
+
+test("a late answer takes nothing from the whole occurrences of an instance that stopped at the revision it was asked from", async () => {
+  const lateAnswers: ReadonlyArray<readonly [name: string, answer: unknown]> = [
+    ["a lost connection", new Error("engine connection lost")],
+    ["no instance", { kind: "notFound" }],
+    ["no answer", { kind: "unavailable" }],
+    ["ended outside", { kind: "unavailable", stopped: "endedOutsideEngine" }],
+    ["a gap", { kind: "gap", retainedAfterRevision: 3 }],
+    ["another instance", { kind: "integrityFailure" }],
+    ["nonsense", { kind: "nonsense" }],
+  ];
+  for (const [name, late] of lateAnswers) {
+    await withProjections(async ({ executions, occurrences, registration }) => {
+      await executions.applyPage(registration, firstPage());
+      const whole = await occurrences.applyPage(registration, occurrenceFirstPage());
+      let asked = 0;
+      const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway: { observe: async () => {
+        asked += 1;
+        await executions.applyPage(registration, { ...headOnlyPage(2, true), current: { ...current(2), stopped: ProcessStop.StoppedByEngine } });
+        if (late instanceof Error) throw late;
+        return late;
+      } } });
+      assert.deepEqual(await service.reconcile(registration), { kind: Available, projection: whole }, name);
+      assert.deepEqual(await occurrences.get("Instance_1"), whole, name);
+      assert.deepEqual(await service.reconcile(registration, 2), { kind: Available, projection: whole }, name);
+      assert.equal(asked, 1, `${name}: an engine that has deleted the instance is not needed`);
+    });
+  }
+});
+
+test("a late page that contradicts the whole occurrences of an instance that is over is refused and marks nothing", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage(3));
+    await executions.applyPage(registration, { ...secondPage(), current: { ...current(3), stopped: ProcessStop.StoppedByEngine } });
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway: { observe: async () => {
+      await occurrences.applyPage(registration, occurrenceFirstPage(3));
+      await occurrences.applyPage(registration, occurrenceSecondPage());
+      return available(contradictingFirstPage());
+    } } });
+    const result = await service.reconcile(registration);
+    if (result.kind !== Gap) return assert.fail(result.kind);
+    assert.ok(result.cause instanceof FlowNodeOccurrenceIntegrityError);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "healthy");
+  });
+});
+
+test("whole occurrences marked unavailable before the instance was known to be over are answered without asking, and a gap is not", async () => {
+  await withProjections(async ({ databaseFile, executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    const gateway = new QueueGateway([{ kind: "unavailable" }, { kind: "gap", retainedAfterRevision: 3 }]);
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway });
+    assert.equal((await service.reconcile(registration)).kind, Unavailable);
+    await executions.applyPage(registration, { ...headOnlyPage(2, true), current: { ...current(2), stopped: ProcessStop.StoppedByEngine } });
+    const known = await service.reconcile(registration, 2);
+    if (known.kind !== Available) return assert.fail(known.kind);
+    assert.equal(known.projection.occurrences.length, 2);
+    assert.deepEqual(gateway.cursors, [2]);
+
+    assert.equal((await service.reconcile(registration)).kind, Available, "a gap told now says nothing against them");
+    assert.deepEqual(gateway.cursors, [2, 2]);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "unavailable");
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE flow_node_occurrence_publications SET status = 'gap'");
+    database.close();
+    assert.equal((await service.reconcile(registration, 2)).kind, Gap);
+    assert.deepEqual(gateway.cursors, [2, 2]);
+  });
+});
+
+test("after a late page that adds nothing to the steps of an instance that was ended outside it is asked for again", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage(3));
+    await executions.applyPage(registration, secondPage());
+    const cursors: number[] = [];
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway: { observe: async ({ afterRevision }) => {
+      cursors.push(afterRevision);
+      if (cursors.length > 1) return { kind: "notFound" };
+      await occurrences.applyPage(registration, occurrenceFirstPage(3));
+      await occurrences.applyPage(registration, occurrenceSecondPage());
+      await occurrences.mark(registration, FlowNodeOccurrenceProjectionStatus.EndedOutside);
+      return available(occurrenceFirstPage(3));
+    } } });
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.EndedOutside);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "endedOutside");
+    assert.deepEqual(cursors, [0, 3]);
+  });
+});
 
 test("a rebuild that finds the engine away leaves a gap a gap", async () => {
   await withProjections(async ({ executions, occurrences, registration }) => {

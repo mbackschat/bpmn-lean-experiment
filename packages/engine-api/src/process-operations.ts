@@ -81,7 +81,7 @@ export async function observeEngineProcessIncidents(
 }
 
 /** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */
-export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest, sendBeforeEpochMs?: number):
+export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest, sendBeforeEpochMs: number):
   Promise<EngineCommandResult> {
   const locator = parseEngineProcessLocator(request.locator);
   const commandId = requireWireString(request.operation.commandId, "commandId");
@@ -108,9 +108,9 @@ export type EngineHoldReleaseResult =
  * Permits one more attempt of the held step `request.hold`, and says nothing of what the attempt will do: a step that fails
  * the same way is held again, under another number. Sent again under its command identifier it is one release and told its
  * first receipt, for as long as the chain remembers it (`submitCommand`). A lost answer is thrown and never told as a
- * refusal. From `sendBeforeEpochMs` on nothing is sent any more; `null` says that the caller waits however long it takes.
+ * refusal. From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller nobody takes over from (`submitCommand`).
  */
-export async function releaseEngineHold(request: EngineHoldReleaseRequest, sendBeforeEpochMs: number | null): Promise<EngineHoldReleaseResult> {
+export async function releaseEngineHold(request: EngineHoldReleaseRequest, sendBeforeEpochMs: number): Promise<EngineHoldReleaseResult> {
   const { host, hostingProcessInstanceId: processInstanceId, hold } = request;
   const workflowId = engineProcessLocatorWorkflowId(parseEngineProcessLocator(request.locator));
   const commandId = requireWireString(request.commandId, "commandId");

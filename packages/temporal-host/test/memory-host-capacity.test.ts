@@ -279,7 +279,7 @@ test("effect result: a result of exactly 64 KiB is applied, one byte more holds 
   assert.equal(firstDisagreement([after.state, after.page, after.view.view], [unchanged.state, unchanged.page, unchanged.view.view]), null);
   const { firstRunId, holds: [step], halt } = await over.hostView(workflowId);
   assert.deepEqual([halt, (await over.describe(workflowId))?.chain], [null, ChainState.Running]);
-  await over.release(workflowId, { life: firstRunId, number: step!.number, occurrence: step!.occurrence, commandId: "release" }, null);
+  await over.release(workflowId, { life: firstRunId, number: step!.number, occurrence: step!.occurrence, commandId: "release" }, Infinity);
   assert.equal((await over.arrive(workflowId, sized(0))).outcome, "committed", "its next attempt may answer less");
 });
 
@@ -558,7 +558,7 @@ test("the host's own Timer firing whose Signal throw the deferred hand-offs leav
   assert.ok(held > 10, `the emitter held ${String(held)} deferred hand-offs`);
   const { firstRunId, holds, halt, owed } = await host.hostView(workflowId);
   assert.deepEqual([holds.map(({ number, received, occurrence }) => [number, received, occurrence.activation]), halt, owed], [[[1, "none", held + 1]], null, null]);
-  const release = async (number: number) => host.release(workflowId, { life: firstRunId, number, occurrence: holds[0]!.occurrence, commandId: `release ${String(number)}` }, null);
+  const release = async (number: number) => host.release(workflowId, { life: firstRunId, number, occurrence: holds[0]!.occurrence, commandId: `release ${String(number)}` }, Infinity);
   assert.equal((await release(1)).kind, "released");
   assert.deepEqual((await host.hostView(workflowId)).holds.map(({ number }) => number), [2], "without room its next attempt is held again");
   await fx.freeHandoffRoom(population);

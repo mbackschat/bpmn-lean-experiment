@@ -150,14 +150,15 @@ export type EngineCommandResult =
  * later call sends it, so its refusal is no proof that an earlier submission did not commit. A locator of another instance
  * than `processInstanceId` sends nothing: an instance's address derives from its identity, so no chain need be asked. A
  * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`. From
- * `sendBeforeEpochMs` on nothing is sent any more (`ProcessHost.command`), which every caller names that stops waiting.
+ * `sendBeforeEpochMs` on nothing is sent any more (`ProcessHost.command`), `Infinity` for a caller nobody takes over from
+ * or whose successor reckons with a late arrival; it says at the call which of the two it is.
  */
 export async function submitCommand(
   host: EngineHost,
   locator: EngineProcessLocator,
   processInstanceId: string,
   stimulus: Readonly<{ commandId: string } & Record<string, JsonValue>>,
-  sendBeforeEpochMs?: number,
+  sendBeforeEpochMs: number,
 ): Promise<EngineCommandResult> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
   const unknown = { kind: "processUnknown", commandId: stimulus.commandId, processInstanceId } as const;

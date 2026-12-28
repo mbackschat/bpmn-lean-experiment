@@ -19,6 +19,7 @@ import {
   type EngineLimits,
   type EngineProfile,
 } from "@bpmn-lean/engine-api";
+import { sendLimitEpochMs, sendingBefore } from "@bpmn-lean/temporal-host/host";
 import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
 
 const { Ready, Undecided, IntegrityFailure } = EngineStartReadinessStatus;
@@ -99,5 +100,19 @@ for (const [family, stored] of Object.entries(families)) {
     if (answer.status !== Ready) throw new Error(answer.failure.evidence);
     readable = false;
     assert.equal((await answer.send()).status, "started");
+  });
+
+  test(`${family} is sent to its end though its caller's time is over, since nobody sends it again`, async () => {
+    const memory = testHost();
+    const limits: number[] = [];
+    const host: EngineHost = { ...memory, processes: { ...memory.processes, start: (request) => {
+      limits.push(sendLimitEpochMs());
+      return memory.processes.start(request);
+    } } };
+    const ready = await stored(host);
+    const answer = await ready();
+    if (answer.status !== Ready) throw new Error(answer.failure.evidence);
+    assert.equal((await sendingBefore(Date.now(), async () => await answer.send())).status, "started");
+    assert.deepEqual(limits, [Infinity]);
   });
 }

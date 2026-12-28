@@ -352,11 +352,12 @@ export class IncidentMutationService {
     earlier: EarlierSubmission,
     attempt?: IncidentActionRecoveryAttempt,
   ): Promise<Readonly<{ result: IncidentActionResult; cause: RecoveryCause }>> {
-    const ask = (sendBeforeEpochMs?: number) => "incident" in binding
+    const ask = (sendBeforeEpochMs: number) => "incident" in binding
       ? this.#submit(binding, sendBeforeEpochMs)
-      : this.#release(binding, sendBeforeEpochMs ?? null);
+      : this.#release(binding, sendBeforeEpochMs);
     try {
-      const result = attempt === undefined ? await ask() : await answerWithinAttempt(ask, attempt);
+      // No limit: a user's request has the action for no stated time, and whoever takes it over expects a late one (`EarlierSubmission`).
+      const result = attempt === undefined ? await ask(Infinity) : await answerWithinAttempt(ask, attempt);
       return {
         result: result.state === "rejected" && earlier === EarlierSubmission.Uncertain
           ? { state: "outcomeUnknown", actionId: result.actionId, interaction: result.interaction }
@@ -368,7 +369,7 @@ export class IncidentMutationService {
     }
   }
 
-  async #submit(binding: BoundIncidentAction, sendBeforeEpochMs?: number): Promise<IncidentActionResult> {
+  async #submit(binding: BoundIncidentAction, sendBeforeEpochMs: number): Promise<IncidentActionResult> {
     return classifyEngineResult(await this.#options.gateway.submitIncidentOperation({
       locator: binding.locator,
       hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
@@ -376,7 +377,7 @@ export class IncidentMutationService {
     }, sendBeforeEpochMs), binding);
   }
 
-  async #release(binding: BoundHeldStepRelease, sendBeforeEpochMs: number | null): Promise<IncidentActionResult> {
+  async #release(binding: BoundHeldStepRelease, sendBeforeEpochMs: number): Promise<IncidentActionResult> {
     return classifyReleaseResult(await this.#options.gateway.releaseHeldStep({
       locator: binding.locator,
       hostingProcessInstanceId: binding.hostingInstance.processInstanceId,

@@ -3,19 +3,22 @@
  *
  * One parsed JUEL text evaluates over the portable value domain and Java's carriers for it, as the pinned
  * `cibseven-juel` does ([expression semantics](../../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#evaluation)).
- * Integers are 64-bit `bigint`s carrying their Java class; a rule that would build a Double, or reach a Java surface the
- * kernel does not represent, ends as `unsupported`. Strings are indexed and ordered in UTF-16 code units, as Java does.
+ * Integers are 64-bit `bigint`s carrying their Java class, and a Double is its IEEE 754 bits; a rule that reaches a Java
+ * surface the kernel does not represent ends as `unsupported`. Strings are indexed and ordered in UTF-16 code units, as Java does.
  */
-import { IntClass, assertNever, integerLexeme, isAscii, parseJavaInt, untypedNull, ValueTag, type Value } from "../../il/types.js";
+import { IntClass, assertNever, integerLexeme, isAscii, javaTrim, parseJavaInt, untypedNull, ValueTag, type Value } from "../../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, juelMethodCounts, type JuelCallNode, type JuelNode,
 } from "../../il/types/juel.js";
-import { EvaluationTag, type Evaluation } from "../../hooks.js";
+import {
+  EvaluationTag, addDoubles, decimalBound, digitCount, divideDoubles, doubleNumeral, multiplyDoubles, nearestDouble, negateDouble, orderDoubles, remainderDoubles,
+  subtractDoubles, type Evaluation,
+} from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
   EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, deciding, dotEe, double, elError, equalClass,
-  equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, javaTrim, joinText, lastIndex, long, matchCount, nullValue,
-  numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toLong, toText,
+  equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, joinText, lastIndex, long, matchCount, nullValue,
+  intOfDouble, numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toDouble, toLong, toText,
   unsupported,
   type Decimal, type Eval, type JVal,
 } from "./juel/coercion.js";
@@ -40,12 +43,47 @@ function child(nodes: readonly JuelNode[], parent: number, index: number): boole
   return Number.isInteger(index) && index >= 0 && index < parent && index < nodes.length;
 }
 
-/** Node `at`; every child is an earlier node, so the recursion ends. */
+/** The first number of more digits than a Decimal computed here may have. */
+const decimalDigitsEnd = 10n ** decimalBound;
+
+/**
+ * A node's value, refused where it is a Decimal of more digits or of a scale further from 0 than `decimalBound`. Every
+ * operand is a node's value, so each operation over Decimals, one a later change adds included, starts from numbers within
+ * the bound and owes no check of its own. A text has none here: what can lengthen one asks `computedText`.
+ */
+function boundedDecimal(value: JVal): Eval<JVal> {
+  const decider = orderClass(value);
+  switch (decider.tag) {
+    case OrderClassTag.BigDecimal: {
+      const parts = toDecimal(value);
+      if (!parts.ok) return stopped(parts);
+      const [coefficient, scale] = parts.value;
+      return -decimalDigitsEnd < coefficient && coefficient < decimalDigitsEnd && -decimalBound <= scale && scale <= decimalBound
+        ? ok(value)
+        // dynamic-only(capacity CIB-LIM-0209): the digits and the scale depend on the run's data.
+        : unsupported("juel.decimalRange");
+    }
+    case OrderClassTag.Incomparable:
+    case OrderClassTag.Boolean:
+    case OrderClassTag.Text:
+    case OrderClassTag.Long:
+    case OrderClassTag.Double:
+      return ok(value);
+  }
+  return assertNever(decider);
+}
+
+/** Node `at`, its value bounded once here; every child is an earlier node, so the recursion ends. */
 function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eval<JVal> {
   const current = nodes[at];
   if (current === undefined) return unsupported("expression.juel.malformed");
-  const sub = (index: number): Eval<JVal> =>
-    child(nodes, at, index) ? node(context, nodes, index) : unsupported("expression.juel.malformed");
+  const value = visit(context, (index) =>
+    child(nodes, at, index) ? node(context, nodes, index) : unsupported("expression.juel.malformed"), current);
+  return value.ok ? boundedDecimal(value.value) : value;
+}
+
+/** One node, given `sub`, the evaluation of an earlier node: the one dispatch over `JuelNode`. */
+function visit(context: EvalContext, sub: (index: number) => Eval<JVal>, current: JuelNode): Eval<JVal> {
   switch (current.tag) {
     case JuelNodeTag.Text:
       return ok(text(current.value));
@@ -71,7 +109,7 @@ function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eva
       return value === null ? unsupported("expression.juel.malformed") : ok(long(value));
     }
     case JuelNodeTag.Float:
-      return unsupported("expression.juel.floatLiteral");
+      return floatLiteral(current.lexeme);
     case JuelNodeTag.StringLiteral:
       return ok(text(current.value));
     case JuelNodeTag.Identifier: {
@@ -116,6 +154,13 @@ function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eva
   return assertNever(current);
 }
 
+/** `Double.valueOf` of a floating literal. */
+function floatLiteral(lexeme: string): Eval<JVal> {
+  const numeral = doubleNumeral(lexeme);
+  if (numeral === null) return unsupported("expression.juel.malformed");
+  return digitCount(numeral) > decimalBound ? unsupported("expression.juel.floatLiteral") : ok(double(nearestDouble(numeral)));
+}
+
 // Operators (NumberOperations, BooleanOperations; EL §1.7 to §1.11)
 
 function aligned(left: Decimal, right: Decimal): readonly [bigint, bigint, bigint] {
@@ -140,9 +185,19 @@ function subtractDecimal(left: Decimal, right: Decimal): Decimal {
 
 const multiplyDecimal = (left: Decimal, right: Decimal): Decimal => [left[0] * right[0], left[1] + right[1]];
 
-/** `NumberOperations.add`, `sub` or `mul`, given its rule over BigDecimals and over longs. */
+type OnDoubles = (left: bigint, right: bigint) => bigint;
+
+/** `rule` over both operands as Doubles, the left one converted first. */
+function onDoubles(rule: OnDoubles, left: JVal, right: JVal): Eval<JVal> {
+  const a = toDouble(left);
+  if (!a.ok) return stopped(a);
+  const b = toDouble(right);
+  return b.ok ? ok(double(rule(a.value, b.value))) : stopped(b);
+}
+
+/** `NumberOperations.add`, `sub` or `mul`, given its rule over BigDecimals, over Doubles and over longs. */
 function arithmetic(
-  onDecimal: (left: Decimal, right: Decimal) => Decimal, onLong: (left: bigint, right: bigint) => bigint, left: JVal, right: JVal,
+  onDecimal: (left: Decimal, right: Decimal) => Decimal, onDouble: OnDoubles, onLong: (left: bigint, right: bigint) => bigint, left: JVal, right: JVal,
 ): Eval<JVal> {
   const decider = deciding(numberRank, numberClass(left), numberClass(right));
   switch (decider) {
@@ -157,7 +212,7 @@ function arithmetic(
       return ok({ tag: JValTag.Decimal, coefficient, scale });
     }
     case NumberClass.Double:
-      return double(left, right);
+      return onDoubles(onDouble, left, right);
     case NumberClass.Long: {
       const a = toLong(left);
       if (!a.ok) return stopped(a);
@@ -169,6 +224,39 @@ function arithmetic(
   return assertNever(decider);
 }
 
+/** `BigDecimal.divide(divisor, HALF_UP)` by a divisor that is not zero: at the dividend's scale, a half away from zero. */
+function divideDecimal(left: Decimal, right: Decimal): Decimal {
+  const magnitude = (value: bigint): bigint => (value < 0n ? -value : value);
+  const power = (scale: bigint): bigint => (scale > 0n ? 10n ** scale : 1n);
+  const dividend = magnitude(left[0]) * power(right[1]);
+  const divisor = magnitude(right[0]) * power(-right[1]);
+  const quotient = (2n * dividend + divisor) / (2n * divisor);
+  return [(left[0] < 0n) === (right[0] < 0n) ? quotient : -quotient, left[1]];
+}
+
+/** `NumberOperations.div`: over Doubles unless an operand is a BigDecimal, two Longs included. */
+function quotient(left: JVal, right: JVal): Eval<JVal> {
+  const decider = deciding(numberRank, numberClass(left), numberClass(right));
+  switch (decider) {
+    case NumberClass.Absent:
+      return ok(long(0n));
+    case NumberClass.BigDecimal: {
+      const a = toDecimal(left);
+      if (!a.ok) return stopped(a);
+      const b = toDecimal(right);
+      if (!b.ok) return stopped(b);
+      // `ArithmeticException`, which no EL resolver wraps, as for `%` (`NumberOperations.java:127`).
+      if (b.value[0] === 0n) return fail("juel.arithmetic");
+      const [coefficient, scale] = divideDecimal(a.value, b.value);
+      return ok({ tag: JValTag.Decimal, coefficient, scale });
+    }
+    case NumberClass.Double:
+    case NumberClass.Long:
+      return onDoubles(divideDoubles, left, right);
+  }
+  return assertNever(decider);
+}
+
 function remainder(left: JVal, right: JVal): Eval<JVal> {
   const decider = deciding(numberRank, numberClass(left), numberClass(right));
   switch (decider) {
@@ -176,7 +264,7 @@ function remainder(left: JVal, right: JVal): Eval<JVal> {
       return ok(long(0n));
     case NumberClass.BigDecimal:
     case NumberClass.Double:
-      return double(left, right);
+      return onDoubles(remainderDoubles, left, right);
     case NumberClass.Long: {
       const a = toLong(left);
       if (!a.ok) return stopped(a);
@@ -195,8 +283,13 @@ function negate(value: JVal): Eval<JVal> {
       return ok(long(0n));
     case JValTag.Decimal:
       return ok({ tag: JValTag.Decimal, coefficient: -value.coefficient, scale: value.scale });
+    case JValTag.Double:
+      return ok(double(negateDouble(value.bits)));
     case JValTag.String: {
-      if (dotEe(value)) return double(value, value);
+      if (dotEe(value)) {
+        const read = toDouble(value);
+        return read.ok ? ok(double(negateDouble(read.value))) : stopped(read);
+      }
       const parsed = toLong(value);
       return parsed.ok ? ok(long(-parsed.value)) : stopped(parsed);
     }
@@ -223,6 +316,7 @@ function isEmpty(value: JVal): boolean {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
       return false;
   }
   return assertNever(value);
@@ -242,8 +336,8 @@ function unary(op: JuelUnary, value: JVal): Eval<JVal> {
   return assertNever(op);
 }
 
-/** `BooleanOperations.lt0`'s order of `left` against `right` (−1, 0, 1), both non-null. */
-function order(left: JVal, right: JVal): Eval<number> {
+/** `BooleanOperations.lt0`'s order of `left` against `right` (−1, 0, 1), both non-null; `null` for a NaN on either side. */
+function order(left: JVal, right: JVal): Eval<number | null> {
   const [leftClass, rightClass] = [orderClass(left), orderClass(right)];
   const decider = deciding(orderRank, leftClass, rightClass);
   switch (decider.tag) {
@@ -252,6 +346,12 @@ function order(left: JVal, right: JVal): Eval<number> {
       if (!a.ok) return stopped(a);
       const b = toDecimal(right);
       return b.ok ? ok(decimalCompare(a.value, b.value)) : stopped(b);
+    }
+    case OrderClassTag.Double: {
+      const a = toDouble(left);
+      if (!a.ok) return stopped(a);
+      const b = toDouble(right);
+      return b.ok ? ok(orderDoubles(a.value, b.value)) : stopped(b);
     }
     case OrderClassTag.Long: {
       const a = toLong(left);
@@ -277,8 +377,9 @@ function order(left: JVal, right: JVal): Eval<number> {
   return assertNever(decider);
 }
 
-/** `<`, `>`, `<=` or `>=`: `inclusive` answers two nulls, `holds` reads the order of two non-null operands. */
-function relational(inclusive: boolean, holds: (sign: number) => boolean, left: JVal, right: JVal): Eval<JVal> {
+/** `<`, `>`, `<=` or `>=`: `inclusive` answers two nulls, `holds` reads the order of two non-null operands. `<=` is
+ * “not greater” and `>=` “not less”, as in Java, so both hold for a NaN. */
+function relational(inclusive: boolean, holds: (sign: number | null) => boolean, left: JVal, right: JVal): Eval<JVal> {
   // dynamic-only(capacity CIB-LIM-0010): Java answers two collections by reference identity first, which values do not have.
   if ((isList(left) && isList(right)) || (isMap(left) && isMap(right))) return unsupported("juel.identity");
   if (isNull(left) && isNull(right)) return ok(bool(inclusive));
@@ -299,6 +400,13 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
       if (!a.ok) return stopped(a);
       const b = toDecimal(right);
       return b.ok ? ok(a.value[0] === b.value[0] && a.value[1] === b.value[1]) : stopped(b);
+    }
+    case EqualClassTag.Double: {
+      // `Double.equals` compares the bits, in which every NaN is one: `0.0` differs from `-0.0` and a NaN equals itself.
+      const a = toDouble(left);
+      if (!a.ok) return stopped(a);
+      const b = toDouble(right);
+      return b.ok ? ok(a.value === b.value) : stopped(b);
     }
     case EqualClassTag.Long: {
       const a = toLong(left);
@@ -326,7 +434,7 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
 
 /**
  * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on the class of an
- * Integer one side does not record, on a Double or a Date, which no admitted run holds until A3, or on an opaque value,
+ * Integer one side does not record, on a Date, which no admitted run holds until A3, or on an opaque value,
  * which `fromValue` keeps out of every evaluated value (`value-opaque`). Every comparison
  * the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
  * `equals` Java keeps symmetric; so two equal Integers leave the answer to their classes.
@@ -346,6 +454,8 @@ function javaEquals(left: JVal, value: Value): boolean | null {
       return left.carrier === IntClass.Unknown || right.carrier === IntClass.Unknown ? null : left.carrier === right.carrier;
     case JValTag.Decimal:
       return sameKind(left, right) && left.coefficient === right.coefficient && left.scale === right.scale;
+    case JValTag.Double:
+      return sameKind(left, right) && left.bits === right.bits;
     case JValTag.List: {
       if (!sameKind(left, right) || left.items.length !== right.items.length) return false;
       return every(left.items.map((item, index) => itemEquals(item, right.items[index] as Value)));
@@ -427,7 +537,7 @@ function binary(op: JuelBinary, sub: (index: number) => Eval<JVal>, leftIndex: n
   };
   switch (op) {
     case JuelBinary.Div:
-      return unsupported("expression.juel.division");
+      return both(quotient);
     case JuelBinary.And:
       return logical(false);
     case JuelBinary.Or:
@@ -443,19 +553,19 @@ function binary(op: JuelBinary, sub: (index: number) => Eval<JVal>, leftIndex: n
         return same.ok ? ok(bool(!same.value)) : stopped(same);
       });
     case JuelBinary.Lt:
-      return both((left, right) => relational(false, (sign) => sign < 0, left, right));
+      return both((left, right) => relational(false, (sign) => sign === -1, left, right));
     case JuelBinary.Gt:
-      return both((left, right) => relational(false, (sign) => sign > 0, left, right));
+      return both((left, right) => relational(false, (sign) => sign === 1, left, right));
     case JuelBinary.Le:
-      return both((left, right) => relational(true, (sign) => sign <= 0, left, right));
+      return both((left, right) => relational(true, (sign) => sign !== 1, left, right));
     case JuelBinary.Ge:
-      return both((left, right) => relational(true, (sign) => sign >= 0, left, right));
+      return both((left, right) => relational(true, (sign) => sign !== -1, left, right));
     case JuelBinary.Add:
-      return both((left, right) => arithmetic(addDecimal, (a, b) => a + b, left, right));
+      return both((left, right) => arithmetic(addDecimal, addDoubles, (a, b) => a + b, left, right));
     case JuelBinary.Sub:
-      return both((left, right) => arithmetic(subtractDecimal, (a, b) => a - b, left, right));
+      return both((left, right) => arithmetic(subtractDecimal, subtractDoubles, (a, b) => a - b, left, right));
     case JuelBinary.Mul:
-      return both((left, right) => arithmetic(multiplyDecimal, (a, b) => a * b, left, right));
+      return both((left, right) => arithmetic(multiplyDecimal, multiplyDoubles, (a, b) => a * b, left, right));
     case JuelBinary.Mod:
       return both(remainder);
   }
@@ -490,6 +600,9 @@ function property(base: JVal, name: JVal): Eval<JVal> {
     }
     case JValTag.String:
       return scalarProperty(["class", "empty", "blank", "bytes"], name);
+    case JValTag.Double:
+      // `isNaN` and `isInfinite` are bean properties (`Introspector.decapitalize`).
+      return scalarProperty(["class", "naN", "infinite"], name);
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
@@ -499,7 +612,7 @@ function property(base: JVal, name: JVal): Eval<JVal> {
   return assertNever(base);
 }
 
-/** `ListELResolver`'s index: an Integer narrowed as `intValue`, a String through `Integer.parseInt`. */
+/** `ListELResolver`'s index: an Integer narrowed as `intValue`, a Double by `intOfDouble`, a String through `Integer.parseInt`. */
 function listIndex(name: JVal): Eval<number> {
   switch (name.tag) {
     case JValTag.Int:
@@ -509,6 +622,11 @@ function listIndex(name: JVal): Eval<number> {
       if (!isAscii(name.value)) return unsupported("juel.nonAsciiText");
       const parsed = parseJavaInt(name.value);
       return parsed === null ? fail(elError) : ok(Number(parsed));
+    }
+    case JValTag.Double: {
+      const index = intOfDouble(name.bits);
+      // dynamic-only(interpretation CIB-LIM-0010): CIB reads index 0 for a NaN; no infinity or number beyond `int` was asked
+      return index === null ? unsupported("juel.indexType") : ok(index);
     }
     case JValTag.Null:
     case JValTag.Bool:
@@ -570,6 +688,7 @@ function applyMethod(method: JuelMethod, receiver: JVal, args: readonly JVal[]):
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
       return wrongReceiver();
   }
   return assertNever(receiver);
@@ -584,6 +703,7 @@ function textArgument(value: JVal | undefined): string | null {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.List:
     case JValTag.Map:
       return null;
@@ -596,6 +716,8 @@ function intArgument(value: JVal | undefined): number | null {
   switch (value.tag) {
     case JValTag.Int:
       return Number(BigInt.asIntN(32, value.value));
+    case JValTag.Double:
+      return intOfDouble(value.bits);
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.Decimal:

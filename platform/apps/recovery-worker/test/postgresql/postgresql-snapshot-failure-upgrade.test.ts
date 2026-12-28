@@ -108,6 +108,7 @@ if (baseUrl === undefined) {
     });
     const work = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const workStep = new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false },
       runtime, maxTasks: 10, catalogs: { readHumanTaskCatalog: async () => null },
       gateway: {
         observeOpenWork: async ({ hostingProcessInstanceId }) => hostingProcessInstanceId === damaged ? unreadable

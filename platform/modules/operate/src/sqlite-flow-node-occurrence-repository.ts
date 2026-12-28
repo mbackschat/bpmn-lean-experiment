@@ -23,6 +23,7 @@ import {
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
+  isFinalWith,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
   replayStoredFlowNodeOccurrences,
@@ -33,6 +34,7 @@ import type {
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -160,17 +162,19 @@ export class SqliteFlowNodeOccurrenceRepository
     askedFrom?: number,
   ): Promise<boolean> {
     const processInstanceId = registration.instance.processInstanceId;
-    const execution = this.#hasPositiveHead(processInstanceId)
-      ? await this.#requireExecution(processInstanceId)
-      : null;
     return this.#transaction(() => {
       this.#requireRegistration(registration);
+      // Read here and not before: another call may store meanwhile that the instance is over.
+      const positive = this.#hasPositiveHead(processInstanceId);
+      const execution = positive ? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId) : null;
+      if (positive && execution === null) throw new FlowNodeOccurrenceAuthorityNotReadyError();
       const identity = occurrenceIdentityFromRegistration(registration);
       const prior = this.#read(processInstanceId, execution);
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         return status === FlowNodeOccurrenceProjectionStatus.Gap;
       }
       if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
+      if (execution !== null && isFinalWith(prior, execution)) return false;
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
         return true;
       }

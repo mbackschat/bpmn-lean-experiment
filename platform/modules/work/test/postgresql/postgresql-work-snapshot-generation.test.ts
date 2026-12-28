@@ -102,6 +102,7 @@ if (baseUrl === undefined) {
     const notice = { processInstanceId: "called\u0000process", elementId: "Assigned", reason: "assignee" };
     let gatewayCalls = 0;
     const step = new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false },
       runtime,
       gateway: {
         observeOpenWork: async () => {
@@ -230,6 +231,7 @@ if (baseUrl === undefined) {
         .listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
       assert.ok(key !== undefined);
       const step = await new PostgresqlWorkSnapshotRecoveryStep({
+        ends: { hasKnownEnd: async () => false },
         runtime,
         gateway: { observeOpenWork: async () => ({ status: "open", openUserTasks: tasks, unsupportedTasks: notices }) },
         catalogs: { readHumanTaskCatalog: async () => null },
@@ -331,6 +333,7 @@ if (baseUrl === undefined) {
     );
     assert.ok(key !== undefined);
     const unanswered = await new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false },
       runtime,
       gateway: { observeOpenWork: async () => ({ status: "unknown" }) },
       catalogs: { readHumanTaskCatalog: async () => null },
@@ -338,6 +341,7 @@ if (baseUrl === undefined) {
     }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
     assert.equal(unanswered.kind, PostgresqlWorkSnapshotStepKind.Undecided);
     const damaged = await new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false },
       runtime,
       gateway: { observeOpenWork: async () => ({ status: "unreadable", cause: new TypeError("damaged") }) },
       catalogs: { readHumanTaskCatalog: async () => null },
@@ -526,6 +530,7 @@ async function completeOpenCandidates(
 async function openStep(runtime: PostgresqlRuntime, key: Uint8Array, name: string, unsupportedTasks: readonly unknown[] = []) {
   const processInstanceId = decodeWorkSnapshotCandidateKey(key);
   return await new PostgresqlWorkSnapshotRecoveryStep({
+    ends: { hasKnownEnd: async () => false },
     runtime,
     gateway: {
       observeOpenWork: async () => ({

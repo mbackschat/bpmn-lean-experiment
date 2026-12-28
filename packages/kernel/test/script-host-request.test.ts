@@ -139,10 +139,10 @@ test("the stimulus codec refuses two answers to one request, whatever their repl
 });
 
 test("the stimulus codec refuses an answered value outside the Script value domain", () => {
-  for (const value of [integer(-1), integer(-2147483648), integer(2147483647)]) {
+  for (const value of [integer(-1), integer(-2147483648), integer(2147483647), { kind: "double", bits: "4609434218613702656" }]) {
     assert.equal(stimulusFromJson(startJson([answer(seen, { kind: "value", value })])).ok, true, JSON.stringify(value));
   }
-  for (const value of [integer(-2147483649), integer(2147483648), { kind: "list", value: [] }, { kind: "string", value: "x".repeat(1025) }]) {
+  for (const value of [integer(-2147483649), integer(2147483648), { kind: "double", bits: "9218868437227405312" }, { kind: "list", value: [] }, { kind: "string", value: "x".repeat(1025) }]) {
     assert.deepEqual(stimulusFromJson(startJson([answer(seen, { kind: "value", value })])),
       { ok: false, refusal: "codec.malformed: script answer outside the Script value domain" }, JSON.stringify(value));
   }

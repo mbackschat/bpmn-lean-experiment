@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleArithmetic" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-arithmetic">
+  <process id="Process_DoubleArithmetic" name="Compute with Doubles, Integers and texts" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="own">${1.5}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Observe" sourceRef="StartEvent_Hold" targetRef="UserTask_Observe" />
+      <userTask id="UserTask_Observe" name="Observe the results as text">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="exactQuotient">v=${4 / 2}</camunda:inputParameter>
+            <camunda:inputParameter name="textQuotient">v=${'7' / 2}</camunda:inputParameter>
+            <camunda:inputParameter name="emptyTextQuotient">v=${'' / 2}</camunda:inputParameter>
+            <camunda:inputParameter name="nullQuotient">v=${nothing / 2}</camunda:inputParameter>
+            <camunda:inputParameter name="nullByNull">v=${nothing / nothing}</camunda:inputParameter>
+            <camunda:inputParameter name="oneByZero">v=${1 / 0}</camunda:inputParameter>
+            <camunda:inputParameter name="minusOneByZero">v=${-1 / 0}</camunda:inputParameter>
+            <camunda:inputParameter name="zeroByZero">v=${0 / 0}</camunda:inputParameter>
+            <camunda:inputParameter name="remainder">v=${7.5 % 2}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeRemainder">v=${-7.5 % 2}</camunda:inputParameter>
+            <camunda:inputParameter name="integerRemainder">v=${7 % 2.5}</camunda:inputParameter>
+            <camunda:inputParameter name="remainderByZero">v=${7.0 % 0}</camunda:inputParameter>
+            <camunda:inputParameter name="doublePlusInteger">v=${own + 1}</camunda:inputParameter>
+            <camunda:inputParameter name="textPlusInteger">v=${'1.5' + 1}</camunda:inputParameter>
+            <camunda:inputParameter name="nullPlusDouble">v=${nothing + own}</camunda:inputParameter>
+            <camunda:inputParameter name="sumOfTenths">v=${0.1 + 0.2}</camunda:inputParameter>
+            <camunda:inputParameter name="integerTimesOne">v=${n * 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="negatedDouble">v=${-own}</camunda:inputParameter>
+            <camunda:inputParameter name="negatedText">v=${-'1.5'}</camunda:inputParameter>
+            <camunda:inputParameter name="differenceOfEquals">v=${own - 1.5}</camunda:inputParameter>
+            <camunda:inputParameter name="zeroMinusZero">v=${0 - 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeZeroPlusZero">v=${-0.0 + 0}</camunda:inputParameter>
+            <camunda:inputParameter name="zeroTimesMinusOne">v=${0.0 * -1}</camunda:inputParameter>
+            <camunda:inputParameter name="beyondSafeTimesOne">v=${9007199254740993 * 1.0}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Observe_Held" sourceRef="UserTask_Observe" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

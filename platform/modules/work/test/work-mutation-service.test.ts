@@ -617,6 +617,7 @@ async function createHarness(options: HarnessOptions = {}) {
   function serviceFor(actorId: string, groups: readonly string[]) {
     const actors = new FakeActorResolver({ id: actorId, groups: [...groups] });
     const work = new WorkService({
+      ends: { hasKnownEnd: async () => false },
       repository,
       gateway,
       actors,

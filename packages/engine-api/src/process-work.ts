@@ -113,7 +113,7 @@ export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<
 }
 
 /** Completes the task with the submitted values; the kernel judges the command against the current state (`submitCommand`). */
-export function completeWork(request: EngineCompleteWorkRequest, sendBeforeEpochMs?: number): Promise<EngineCommandResult> {
+export function completeWork(request: EngineCompleteWorkRequest, sendBeforeEpochMs: number): Promise<EngineCommandResult> {
   const taskId = requireOccurrence(request.completion.taskId, "taskId");
   const values = request.completion.values.map((binding) => ({
     name: requireWireString(binding.name, "values.name"),

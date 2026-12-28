@@ -16,9 +16,10 @@ import {
   scriptSourceRefusal,
 } from "../il/types.js";
 import {
-  JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelNode,
+  JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelNode,
 } from "../il/types/juel.js";
 import { expressionReads } from "../il/reads.js";
+import { decimalBound, digitCount, doubleNumeral } from "../il/double.js";
 import { inValueDomain } from "../il/values.js";
 
 /**
@@ -266,33 +267,56 @@ const greatest = (sizes: readonly number[]): number => sizes.reduce((most, size)
 const juelDepthLimit = 200;
 
 /**
+ * The most nodes one evaluation of a table visits, a shared child as often as it is reached (CIB-LIM-0209), so that a
+ * table of few nodes cannot state more work than one that writes each of them. The largest of 2,931 expressions in this
+ * repository's models has 12 (2026-12-28).
+ */
+const juelVisitLimit = 1000;
+
+type JuelMeasure = Readonly<{ levels: number; visits: number }>;
+
+/**
+ * A node's levels and visits from those of its children, by position in the table; every count past `juelVisitLimit` is
+ * the next number, so the measure never computes with a larger one.
+ */
+function juelMeasure(measured: readonly JuelMeasure[], children: readonly number[]): JuelMeasure {
+  let [levels, visits] = [0, 1];
+  for (const index of children) {
+    const child = measured[index] ?? { levels: 0, visits: 0 };
+    levels = Math.max(levels, child.levels);
+    visits = Math.min(juelVisitLimit + 1, visits + child.visits);
+  }
+  return { levels: levels + 1, visits };
+}
+
+/**
  * The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's own
- * refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`.
- * Every site that admits a JUEL text reads its table through this one check.
+ * refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
+ * then where an evaluation may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table
+ * through this one check.
  */
 export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstances): string | null {
   if (nodes.length === 0) return "expression.juel.malformed";
-  const levels: number[] = [];
+  const measured: JuelMeasure[] = [];
   for (const [at, node] of nodes.entries()) {
     const [children, refused] = juelNode(site, node);
     if (!children.every((index) => Number.isInteger(index) && index >= 0 && index < at)) return "expression.juel.malformed";
     if (refused !== null) return refused;
-    levels.push(1 + greatest(children.map((index) => levels[index] ?? 0)));
+    measured.push(juelMeasure(measured, children));
   }
-  return greatest(levels) <= juelDepthLimit ? null : "expression.juel.depth";
+  if (measured.some(({ levels }) => levels > juelDepthLimit)) return "expression.juel.depth";
+  return measured.some(({ visits }) => visits > juelVisitLimit) ? "expression.juel.visits" : null;
 }
 
 /** The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). */
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
 /**
- * The kinds no literal has yet: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an
- * opaque value at any depth always, whose content only its host holds (CIB-LIM-0196).
+ * The kinds no literal has yet: a Date at any depth is refused until A3 gives the kernel its meaning, and an opaque value
+ * at any depth always, whose content only its host holds (CIB-LIM-0196).
  */
 function literalKind(value: Value): string | null {
   switch (value.tag) {
-    case ValueTag.Double:
-      return "value.double";
     case ValueTag.Date:
       return "value.date";
     case ValueTag.Opaque:
@@ -305,6 +329,7 @@ function literalKind(value: Value): string | null {
     case ValueTag.Bool:
     case ValueTag.Int:
     case ValueTag.Decimal:
+    case ValueTag.Double:
     case ValueTag.String:
     case ValueTag.StringList:
       return null;
@@ -374,7 +399,7 @@ function juelNode(site: Site, node: JuelNode): readonly [children: readonly numb
     case JuelNodeTag.Integer:
       return [[], integerLexeme(node.digits) === null ? "expression.juel.malformed" : null];
     case JuelNodeTag.Float:
-      return [[], "expression.juel.floatLiteral"];
+      return [[], floatLexeme(node.lexeme)];
     // A function call is refused whole at every JUEL level, so a date-valued Timer expression (`now()`, `dateTime()`) is
     // refused (CIB-INT-0023's boundary).
     case JuelNodeTag.Function:
@@ -392,33 +417,18 @@ function juelNode(site: Site, node: JuelNode): readonly [children: readonly numb
     case JuelNodeTag.Unary:
       return [[node.operand], null];
     case JuelNodeTag.Binary:
-      return [[node.payload.left, node.payload.right], juelOperator(node.payload.op)];
+      return [[node.payload.left, node.payload.right], null];
     case JuelNodeTag.Choice:
       return [[node.payload.condition, node.payload.whenTrue, node.payload.whenFalse], null];
   }
   return assertNever(node);
 }
 
-/** Division yields a Double over Integers (EL §1.7.2), outside the portable domain; every other operator is admitted. */
-function juelOperator(op: JuelBinary): string | null {
-  switch (op) {
-    case JuelBinary.Div:
-      return "expression.juel.division";
-    case JuelBinary.Or:
-    case JuelBinary.And:
-    case JuelBinary.Eq:
-    case JuelBinary.Ne:
-    case JuelBinary.Lt:
-    case JuelBinary.Gt:
-    case JuelBinary.Le:
-    case JuelBinary.Ge:
-    case JuelBinary.Add:
-    case JuelBinary.Sub:
-    case JuelBinary.Mul:
-    case JuelBinary.Mod:
-      return null;
-  }
-  return assertNever(op);
+/** A floating literal of more digits than a text converted while the instance runs may have (CIB-LIM-0209). */
+function floatLexeme(lexeme: string): string | null {
+  const numeral = doubleNumeral(lexeme);
+  if (numeral === null) return "expression.juel.malformed";
+  return digitCount(numeral) > decimalBound ? "expression.juel.floatLiteral" : null;
 }
 
 /** A method call outside the closed list, by name or by argument count. */

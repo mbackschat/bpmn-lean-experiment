@@ -47,13 +47,6 @@ const timerDueOutsideWire = {
   failure: "java.lang.IllegalArgumentException: dueDateDeltaMs must be a non-negative safe wire integer",
 } as const;
 
-// Issue #89 tracks holding these JUEL results in a model whose answer the canonical result can carry.
-const doubleResult = {
-  kind: "protocol",
-  rule: "runners/cibseven/src/main/java/org/bpmnlean/cibseven/ScenarioVariableValueProjection.java#projectHost",
-  failure: "java.lang.IllegalArgumentException: Process variable snapshot has an unsupported host carrier",
-} as const;
-
 export const declaredCibHarnessFailures: ReadonlyMap<string, DeclaredHarnessFailure> = new Map<string, DeclaredHarnessFailure>([
   ["scenarios/open-rows/business-rule-hit-policies/collect-beyond-members-entries.scenario.json",
     decisionResultOutsideDomain("java.lang.IllegalArgumentException: structured container has at most 32 members")],
@@ -65,13 +58,12 @@ export const declaredCibHarnessFailures: ReadonlyMap<string, DeclaredHarnessFail
   ["scenarios/open-rows/conditional-start-compositions/routed-both.scenario.json", twoConditionalStarts],
   ["scenarios/open-rows/human-task-metadata-composition/group-list-edge-commas.scenario.json", emptyCandidateGroup],
   ["scenarios/open-rows/human-task-metadata-composition/group-list-empty-entry.scenario.json", emptyCandidateGroup],
+  // Issue #89 tracks holding this JUEL result in a model whose answer the canonical result can carry.
   ["scenarios/open-rows/juel-core-table/decimal-plus-huge-exponent.scenario.json", {
     kind: "protocol",
     rule: "runners/cibseven/src/main/java/org/bpmnlean/cibseven/ScenarioVariableValueProjection.java#projectDecimal",
     failure: "java.lang.IllegalArgumentException: decimal coefficient is outside the signed 64-bit range",
   }],
-  ["scenarios/open-rows/juel-core-table/double-plus-empty.scenario.json", doubleResult],
-  ["scenarios/open-rows/juel-core-table/negate-fraction-text.scenario.json", doubleResult],
   // The delivery addresses Instance_1 and its criterion names Instance_2; CIB's correlation takes one instance id.
   ["scenarios/open-rows/message-correlation-criteria/process-instance.scenario.json", {
     kind: "protocol",

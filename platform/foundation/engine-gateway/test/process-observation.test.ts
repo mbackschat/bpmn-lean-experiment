@@ -92,7 +92,7 @@ test("a technical failure shows as an incident that a Retry stimulus resolves", 
   const retried = await operations.submitIncidentOperation({
     locator, hostingProcessInstanceId: processInstanceId,
     stimulus: { kind: "retryIncident", commandId: "retry-1", incidentId: { effectId, generation: 1 } },
-  });
+  }, Infinity);
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
 });
 
@@ -115,7 +115,7 @@ test("a step whose answer the engine could not read shows as held beside no inci
     { id: { life: null, number: 1, occurrence }, heldAt: null, reason: "answerUnreadable", received: "answer" });
   assert.equal(JSON.stringify(observed.heldSteps), JSON.stringify(decodeHeldSteps(observed.heldSteps)));
 
-  const release = async (commandId: string) => await operations.releaseHeldStep({ ...at, commandId, heldStepId: held.id }, null);
+  const release = async (commandId: string) => await operations.releaseHeldStep({ ...at, commandId, heldStepId: held.id }, Infinity);
   const released = await release("allow-1");
   assert.deepEqual([released.kind, "commandId" in released && released.commandId], ["released", "allow-1"]);
   const after = await operations.observeIncidents(at);
@@ -125,9 +125,9 @@ test("a step whose answer the engine could not read shows as held beside no inci
 });
 
 test("a completion, an incident operation and a release hand the engine the moment from which nothing may be sent any more", async () => {
-  const told: (number | null | undefined)[] = [];
+  const told: (number | undefined)[] = [];
   const host = testHost();
-  const notSent = (sendBeforeEpochMs: number | null | undefined) => {
+  const notSent = (sendBeforeEpochMs: number | undefined) => {
     told.push(sendBeforeEpochMs);
     return Promise.reject(new Error("not sent"));
   };

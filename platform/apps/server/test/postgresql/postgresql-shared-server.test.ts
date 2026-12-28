@@ -454,6 +454,7 @@ async function completeStructuredWorkSnapshot(
   assert.deepEqual(keys.map(decodeWorkSnapshotCandidateKey), [processInstanceId]);
   const definitions = new PostgresqlDefinitionRepository(runtime);
   const prepared = await new PostgresqlWorkSnapshotRecoveryStep({
+    ends: { hasKnownEnd: async () => false },
     runtime,
     gateway: {
       observeOpenWork: async () => ({

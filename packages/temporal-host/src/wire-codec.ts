@@ -3,6 +3,7 @@
  * one-key `{"$bigint": "<digits>"}` object. The kernel's state names variables only in tuple positions, never as
  * object keys, so no model content can take the marker's shape. A value JSON cannot carry exactly is refused.
  */
+import { keptDouble } from "@bpmn-lean/kernel";
 import type { JsonValue } from "./port.js";
 
 const marker = "$bigint";
@@ -35,6 +36,19 @@ export function toWire(value: unknown): JsonValue {
   }
 }
 
+/**
+ * A rebuilt object, refused where it is a stored Double no value may hold: a cast to the kernel's types follows, so this
+ * is the one place that reads what the type promises. Only a Double value has both members; a null of type Double has no
+ * `bits`, and no model content is an object's member name.
+ */
+function restored(value: { readonly [key: string]: unknown }): unknown {
+  if (value["tag"] !== "double" || !("bits" in value)) return value;
+  const { bits } = value;
+  if (typeof bits !== "bigint" || keptDouble(bits) === null) throw new TypeError(`state-decode-value: no value holds the double bits ${String(bits)}`);
+  return value;
+}
+
+/** The inverse of `toWire` for stored state, commands and results, whose every Double it checks (`restored`). */
 export function fromWire(json: JsonValue): unknown {
   if (json === null || typeof json !== "object") return json;
   if (Array.isArray(json)) return json.map(fromWire);
@@ -46,7 +60,7 @@ export function fromWire(json: JsonValue): unknown {
     }
     return BigInt(first[1]);
   }
-  return Object.fromEntries(entries.map(([key, entry]) => [key, fromWire(entry)]));
+  return restored(Object.fromEntries(entries.map(([key, entry]) => [key, fromWire(entry)])));
 }
 
 const stringMarker = "$";

@@ -76,6 +76,7 @@ if (baseUrl === undefined) {
       const processInstanceId = decodeWorkSnapshotCandidateKey(candidateKey);
       const task = openTask(processInstanceId);
       const prepared = await new PostgresqlWorkSnapshotRecoveryStep({
+        ends: { hasKnownEnd: async () => false },
         runtime,
         gateway: {
           observeOpenWork: async () => ({

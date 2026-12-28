@@ -146,7 +146,7 @@ export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRe
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
 /** The code of an undecided registration whose settings (`effectStartToCloseMs`) are not those the population runs with. */
-export { engineConfigurationConflictCode as definitionRegistrationSettingsCode } from "@bpmn-lean/engine-api";
+export { engineConfigurationConflictCode as definitionRegistrationSettingsCode, sendingBefore } from "@bpmn-lean/engine-api";
 /** The codes of the starts that end with a registration's arrival, and with another deployment of the document. */
 export {
   engineDefinitionNotDeployedCode as definitionUnregisteredCode, engineProgramChangedCode as definitionProgramChangedCode,

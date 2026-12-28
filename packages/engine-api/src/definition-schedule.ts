@@ -21,6 +21,7 @@ import {
   canonicalJson,
   deploymentLostCode,
   scheduleHold,
+  sendingBefore,
   timerFiringWorkflowId,
   timerFiringWorkflowType,
   type CommandAnswer,
@@ -202,9 +203,14 @@ async function pause(host: EngineHost, stored: PreparedSchedule): Promise<Engine
 /**
  * Deletes a Schedule that is no longer needed, and answers whether it is gone. A stopped Schedule whose action instant the
  * service has not passed is kept: a create of the same reservation may still be under way, and only the taken identifier
- * keeps it from making a Schedule that fires.
+ * keeps it from making a Schedule that fires. It is asked for only once nobody needs the Schedule, perhaps by the caller
+ * whose create ended with its time and which alone knows of it, so it has no time, whatever time its caller has.
  */
 export async function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<boolean> {
+  return await sendingBefore(Infinity, () => deleteSchedule(request));
+}
+
+async function deleteSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<boolean> {
   const { schedules } = request.host;
   const scheduleId = requireWireString(request.scheduleId, "scheduleId");
   const held = async (): Promise<ScheduleHold> => {

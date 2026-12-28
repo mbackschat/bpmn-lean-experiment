@@ -174,7 +174,7 @@ function chainRead({ remembered = () => Promise.reject(new Error("no Worker answ
   } } } as unknown as Client;
   return { sent, command: (updateId?: string, sendBeforeEpochMs?: number) =>
     new ProcessClient(client, "queue").command("W", stimulus, updateId, sendBeforeEpochMs),
-  release: (sendBeforeEpochMs: number | null = null) => new ProcessClient(client, "queue").release("W", held, sendBeforeEpochMs) };
+  release: (sendBeforeEpochMs = Infinity) => new ProcessClient(client, "queue").release("W", held, sendBeforeEpochMs) };
 }
 const held: HoldRelease = { life: "run-0", number: 3, occurrence: { processInstanceId: "I", elementId: "S", activation: 1 }, commandId: "r" };
 const releaseName = inputUpdateId("releaseHold", held as unknown as JsonValue);
@@ -340,7 +340,7 @@ test("a release takes the way of an input: to the Run it names, and on to the ne
 test("a release whose answer is lost is in doubt, never refused, and one its caller no longer waits for is not sent", async () => {
   const lost = chainOf({ status: "RUNNING", sent: () => Promise.reject(new Error("connection refused")) });
   await assert.rejects(lost.release(), /connection refused/u);
-  const refused = (transmitted: (call: Transmissions) => void) => new ProcessClient(refusing("malformed-release", transmitted), "queue").release("W", held, null);
+  const refused = (transmitted: (call: Transmissions) => void) => new ProcessClient(refusing("malformed-release", transmitted), "queue").release("W", held, Infinity);
   await assert.rejects(refused((call) => { call.seen(); call.unanswered(); }), /may still be taken/u);
   assert.deepEqual(await refused((call) => { call.seen(); }), { kind: "refused", code: "malformed-release" });
   const late = chainOf({ status: "RUNNING", sent: answeringRelease(released) });
