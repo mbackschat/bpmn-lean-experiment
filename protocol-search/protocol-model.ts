@@ -12,6 +12,8 @@
 //  7. Under `sends` the shard's own memory of Update IDs, which would only hide a copy, except where `marks` is not "all".
 //  8. A registration the shard refuses for another reason than room, such as an identity another instance holds.
 //  9. Which Run of a Workflow ID a caller asks for its revision, and callers who stop asking.
+// 10. A Workflow ID used again for a second instance, whose names would begin anew.
+// 11. That one Activity both delivers and brings the registration: here these are two steps, and either answer may be lost.
 // Run: node protocol-model.ts <variants> <situations> [seconds] [brief].
 //
 // A state is plain data; `edges` gives every next one. A step of a Workflow that needs nothing from outside is taken at
