@@ -61,7 +61,7 @@ interface Given {
 
 /** Runs a broadcast the ingress cannot carry to its end, as the ingress does, and counts what its Run records. */
 async function run({ population: name, receivers, throws, wide = 0, used, waits = {}, asks = populationCapacity.deployments }: Given) {
-  const frame = { population: name, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 60_000, historyEventBudget: null },
+  const frame = { population: name, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
     rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
   const deployments = Array.from({ length: populationCapacity.deployments }, (_, index) => index + 1);
   const queued = population.enqueueCommand<Machine>(frame, { ...population.emptyIngress, deployments: deployments.length, currentIds: deployments, identityBytes: 1_024,

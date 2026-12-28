@@ -274,8 +274,7 @@ test("evaluation readiness and fresh setup share one explicitly selected Namespa
   assert.match(launcher, /export BPMN_EVALUATION_NAMESPACE/u);
   const prepare = launcher.slice(launcher.indexOf("  prepare)"), launcher.indexOf("  start)"));
   const start = launcher.slice(launcher.indexOf("  start)"), launcher.indexOf("  status)"));
-  // The population refuses every request that names another bound than it was created with.
-  const command = `bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms ${String(showcaseEngineDeployment().effectStartToCloseMs)}`;
+  const command = "bpmn-worker initialize-fresh-namespace --retention-seconds 86400";
   assert.match(prepare, new RegExp(String.raw`compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never ${command}\n\s+compose up --no-build --pull never --wait`, "u"));
   assert.doesNotMatch(start, /initialize-fresh-namespace/u);
   // The hosted job runs what the README prints, on the Namespace a newcomer gets.

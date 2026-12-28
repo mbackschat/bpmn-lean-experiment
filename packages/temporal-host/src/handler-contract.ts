@@ -44,7 +44,7 @@ export interface EffectContext {
   readonly cancellationSignal: AbortSignal;
   /**
    * What the attempt before this one gave `heartbeat` in the same run, `undefined` when there is nothing: the last after an error,
-   * and after a lost Worker or an attempt that ran out of time perhaps one from up to 30 seconds before. Nothing either where no
+   * and after a lost Worker perhaps one from up to 50 seconds before. Nothing either where no
    * Worker took this attempt for so long that the step gave its slot back meanwhile (`effect-slots.ts`). So `undefined` is no sign
    * of a first call, and progress that must not be lost belongs outside, under the `idempotencyKey`.
    */
@@ -52,16 +52,29 @@ export interface EffectContext {
   /**
    * Tells the server that this attempt is alive and keeps `details` for the next one, should this one fail or be lost. They must be a
    * JSON value of at most 64 KiB; any other throws here. Each call replaces what the last one left, by nothing without `details`.
-   * The Worker sends the first at once and then the latest every 30 seconds, and with an error whatever it still holds.
+   * The Worker sends the first at once and then the latest about every 50 seconds, and with an error or at the end of the time whatever
+   * it still holds.
    */
   readonly heartbeat: (details?: unknown) => void;
 }
+
+/** How long one call of a handler may take whose registration does not say, in milliseconds. A trial value of 2026-12-28. */
+export const handlerTimeoutMs = 30_000;
+
+/**
+ * The Worker's own heartbeats while a handler runs (`handler-errors.ts`). Its SDK passes them on at most every 48 s, 0.8 of the
+ * heartbeat timeout (`effectActivityOptions`), and the latest by itself (1.27.0, `sdk-core/crates/sdk-core/src/worker/activities.rs`).
+ */
+export const attemptBeatMs = 20_000;
+
+/** The longest time one attempt of an effect may take, whatever its handler's Worker allows it (`EffectRegistration.timeoutMs`). */
+export const longestAttemptMs = 86_400_000;
 
 /** How many errors of its handler end one run of an effect. A trial value of 2026-12-28, which no measurement chose. */
 export const handlerErrorBudget = 5;
 
 /**
- * Answers one run of an effect; its answer names each output once. An attempt whose time is over (`effectStartToCloseMs`),
+ * Answers one run of an effect; its answer names each output once. An attempt whose time is over (`EffectRegistration.timeoutMs`),
  * or whose effect was withdrawn, is abandoned, not ended: the handler may still run, its answer is dropped, and Temporal's
  * next attempt may call it again beside the first, under the same idempotency key. A handler that can stop early listens to
  * `EffectContext.cancellationSignal`; one that never returns holds what it uses for as long as its Worker lives.
@@ -80,4 +93,10 @@ export type EffectHandler = (request: HandlerRequest, context: EffectContext) =>
 /** A handler and the one protocol and operation it answers. */
 export interface EffectRegistration extends HandlerKey {
   readonly handler: EffectHandler;
+  /**
+   * How long one call may take, in milliseconds: a whole number from 1,000 to 86,400,000, a day, `handlerTimeoutMs` without it. The
+   * Worker that serves the handler keeps this time, so a changed one holds from the next attempt of every step, one that is open
+   * already included. A handler that holds its thread for about a minute is called again before, since its Worker seems lost then.
+   */
+  readonly timeoutMs?: number;
 }

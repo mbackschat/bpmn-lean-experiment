@@ -60,7 +60,7 @@ async function open(program: JsonValue, population = false) {
     } },
   });
   temporal.begin("runProcess", { workflowId: "W", args: [{
-    kind: "start", program, config: { scheduling: "durable", effectStartToCloseMs: 60_000, historyEventBudget: null },
+    kind: "start", program, config: { scheduling: "durable", historyEventBudget: null },
     population: population ? { population: "P", deploymentId: 1 } : null,
     start: { kind: "start", commandId: "start", instanceId: "I", variables: [] },
   } as unknown as RunProcessArgs] }, null);

@@ -286,7 +286,8 @@ Math.random = () => acting.getStore() === undefined ? real.random.call(Math) : 0
 globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
   const context = acting.getStore();
   if (context === undefined || context.run !== null) return real.setTimeout(callback, ms, ...args);
-  return { withdraw: context.temporal.after(ms, context.actor, `${context.actor} waited`, () => { callback(...args); }) };
+  const timer = { withdraw: context.temporal.after(ms, context.actor, `${context.actor} waited`, () => { callback(...args); }), unref: () => timer };
+  return timer;
 }) as unknown as typeof globalThis.setTimeout;
 globalThis.clearTimeout = ((timer: ReturnType<typeof real.setTimeout> | { readonly withdraw: () => void } | undefined) => {
   if (typeof timer === "object" && "withdraw" in timer) timer.withdraw();

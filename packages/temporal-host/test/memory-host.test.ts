@@ -27,7 +27,7 @@ const { registryShardOf } = await import(new URL("../dist/population-registry.js
 const { inputUpdateId, processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
-const durable: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };
+const durable: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 async function userTaskProgram(): Promise<JsonValue> {
   const read = await readKernelProgram({

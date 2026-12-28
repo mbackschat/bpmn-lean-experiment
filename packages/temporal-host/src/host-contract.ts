@@ -22,16 +22,12 @@ export enum Scheduling {
 
 export interface HostConfig {
   readonly scheduling: Scheduling;
-  /** Start-to-close bound of an effect's Activity, a transport limit: a breach is retried and never reaches the kernel. */
-  readonly effectStartToCloseMs: number;
   /** Overrides the history length derived from the program's requirements, so a test can force a rollover. */
   readonly historyEventBudget: number | null;
 }
 
 /** The configuration of every process an engine deployment starts: the host owns timers, effects and time. */
-export function engineConfig(effectStartToCloseMs: number): HostConfig {
-  return { scheduling: Scheduling.Durable, effectStartToCloseMs, historyEventBudget: null };
-}
+export const engineConfig: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 export enum RunKind {
   Start = "start",

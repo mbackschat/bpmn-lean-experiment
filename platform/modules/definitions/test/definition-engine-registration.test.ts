@@ -206,7 +206,7 @@ const undecided = (diagnosis: string) => (error: unknown): boolean =>
 // The engine refused what this sending named and not the version, whose earlier sending may be registering meanwhile.
 test("a version whose registration a setting refuses stays pending, is told to the operator, and registers once the setting is right", async () => {
   await withService(async (service, engine) => {
-    const settings = undecided(FailureDiagnosis.EngineSettings);
+    const settings = undecided(FailureDiagnosis.EngineRegistrationUndecided);
     engine.answer("P/1", "undecide", "undecide", "undecide");
     await assert.rejects(deploy(service, "P", "1"), settings);
     await assert.rejects(deploy(service, "P", "2"), settings, "no later version registers before the pending one");

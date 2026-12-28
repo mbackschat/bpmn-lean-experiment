@@ -29,7 +29,7 @@ const { ChainState } = await load("process-port") as typeof import("../src/proce
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 
-const config = { scheduling: Scheduling.External, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const config = { scheduling: Scheduling.External, historyEventBudget: null };
 
 interface Hosts {
   readonly processes: ProcessHost;

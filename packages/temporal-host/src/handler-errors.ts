@@ -1,8 +1,13 @@
 /**
- * How a handler that keeps throwing comes to an end
- * ([effects and incidents](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#effects-and-incidents)). Temporal repeats a failed
- * attempt without an end and tells nobody. So the Worker counts the handler's own errors within one run of its effect, and the
- * last one the budget has becomes the run's technical failure, which the kernel takes as any other.
+ * How an attempt of a handler ends, and how a handler that keeps throwing comes to an end
+ * ([effects and incidents](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#effects-and-incidents)).
+ *
+ * The Worker keeps the time of a call itself (`EffectRegistration.timeoutMs`), since Temporal keeps an Activity's options for all
+ * its attempts: a limit there would hold for a step already open whatever is changed later. It heartbeats for the handler, by
+ * which the server tells a Worker that was lost from a handler that takes long.
+ *
+ * Temporal repeats a failed attempt without an end and tells nobody. So the Worker counts the handler's own errors within one run
+ * of its effect, and the last one the budget has becomes the run's technical failure, which the kernel takes as any other.
  *
  * Temporal's attempts are no such count: it also raises them for a Worker that crashed and for an attempt that ran out of time.
  * The count therefore travels in the Activity's heartbeat details. A failure carries the last ones to the server, which hands
@@ -12,11 +17,11 @@
  * the count can be too low and never too high.
  */
 // `asyncLocalStorage` is exported and typed, but the SDK documents it nowhere (1.27.0), so an upgrade must look at this use.
-import { ApplicationFailure, CompleteAsyncError, Context, asyncLocalStorage } from "@temporalio/activity";
+import { ApplicationFailure, CancelledFailure, CompleteAsyncError, Context, asyncLocalStorage } from "@temporalio/activity";
 
 import { jsonText } from "./canonical-json.js";
 import { chainCapacity, utf8Bytes } from "./capacity.js";
-import { handlerErrorBudget } from "./handler-contract.js";
+import { attemptBeatMs, handlerErrorBudget } from "./handler-contract.js";
 import { attemptRecord, type AttemptRecord } from "./host-machine.js";
 import { isRecord } from "./population-attempt.js";
 import { EffectResultKind, type EffectResult } from "./port.js";
@@ -44,9 +49,28 @@ function heartbeatDetails(details: unknown): Pick<AttemptRecord, "details"> {
   return { details: JSON.parse(text) as unknown };
 }
 
+/** The reason a stopping Worker cancels its attempts with (`coresdk.activity_task.ActivityCancelReason`). */
+const workerShutdown = "WORKER_SHUTDOWN";
+
 /**
- * What `handle` answers for this attempt, or the technical failure its last permitted error is. `handle` is given the attempt's
- * context as without the count, and the SDK's own functions find the same one in it: a library that heartbeats and resumes through
+ * Fails once nobody waits for the attempt any more. The Worker holds the attempt's slot until its Activity settles
+ * (`@temporalio/core-bridge` 1.27.0, `sdk-core/crates/sdk-core/src/worker/activities.rs`, `complete`), so without this a few
+ * handlers that never return would take every slot. A stopping Worker cancels as
+ * well, but takes the answers of what it has under way, and an attempt abandoned then would only repeat its effect.
+ */
+async function abandoned(context: Context): Promise<never> {
+  try {
+    return await context.cancelled;
+  } catch (error) {
+    if (error instanceof CancelledFailure && error.message === workerShutdown) return new Promise<never>(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * What `handle` answers for this attempt within `timeoutMs`, or the technical failure its last permitted error is. An attempt whose
+ * time is over fails, uncounted, and is abandoned: `handle` may go on, and nothing it does then is heard. `handle` is given the attempt's
+ * context as without the count and with an end that is also its time's, and the SDK's own functions find the same one in it: a library that heartbeats and resumes through
  * Temporal would else read the count's record as its own details. An earlier error fails the
  * attempt as it is. One the handler marked as not retryable does so for good, whatever the count, and one thrown once the
  * attempt is cancelled is not counted, since a stopping Worker or the end of the attempt's time may be its cause.
@@ -57,20 +81,43 @@ function heartbeatDetails(details: unknown): Pick<AttemptRecord, "details"> {
  *
  * `before` is the count that the run's Activities before this one left.
  */
-export async function withinErrorBudget(handle: (context: Context) => Promise<EffectResult>, before: number): Promise<EffectResult> {
+export async function attempted(handle: (context: Context) => Promise<EffectResult>, before: number, timeoutMs: number): Promise<EffectResult> {
   const context = Context.current();
   let state = attemptRecord(context.info.heartbeatDetails) ?? { handlerErrors: before };
+  let settled = false;
+  const over = new AbortController();
+  const timedOut = new Promise<never>((_, reject) => {
+    over.signal.addEventListener("abort", () => { reject(over.signal.reason as Error); }, { once: true });
+  });
+  // The SDK's own word for it, by which its functions end in the handler.
+  const cancelled = Promise.race([context.cancelled, timedOut.catch(() => { throw new CancelledFailure("TIMED_OUT"); })]);
+  cancelled.catch(() => undefined);
+  const cancellationSignal = AbortSignal.any([context.cancellationSignal, over.signal]);
+  // The SDK's `sleep` waits for the end of the very context it was made with (1.27.0), so this one has a context with both ends.
+  const { sleep } = new Context(context.info, cancelled, cancellationSignal, () => undefined, undefined, context.log, context.metricMeter, {});
   // The handler heartbeats and reads its details as without the count, which its own heartbeat would else replace.
   const handlers = Object.create(context, {
     info: { value: { ...context.info, heartbeatDetails: structuredClone(state.details) } },
     heartbeat: { value: (details?: unknown): void => {
       state = { handlerErrors: state.handlerErrors, ...heartbeatDetails(details) };
-      context.heartbeat(state);
+      if (!settled) context.heartbeat(state);
     } },
+    cancelled: { value: cancelled },
+    cancellationSignal: { value: cancellationSignal },
+    sleep: { value: sleep },
   }) as Context;
+  // Neither keeps a process alive that has nothing else to do.
+  const beat = setInterval(() => { context.heartbeat(state); }, attemptBeatMs).unref();
+  const time = setTimeout(() => {
+    // The last details go to the next attempt with the failure.
+    context.heartbeat(state);
+    over.abort(ApplicationFailure.retryable(`the handler did not answer within ${String(timeoutMs)} ms`, "HandlerTimeout"));
+  }, timeoutMs).unref();
   try {
-    return await asyncLocalStorage.run(handlers, async () => handle(handlers));
+    return await Promise.race([asyncLocalStorage.run(handlers, async () => handle(handlers)), abandoned(context), timedOut]);
   } catch (error) {
+    // A handler that throws because it was told of its end may be heard before the end itself.
+    if (over.signal.aborted) throw over.signal.reason;
     if (error instanceof CompleteAsyncError) {
       throw ApplicationFailure.nonRetryable("a handler must return its answer: its Activity is not to be completed from outside", error.name);
     }
@@ -85,5 +132,9 @@ export async function withinErrorBudget(handle: (context: Context) => Promise<Ef
     // Temporal takes a returned failure for a success, so nothing else logs this error.
     context.log.warn("a handler's errors ended one run of its effect", { handlerErrors, error });
     return { kind: EffectResultKind.TechnicalFailure };
+  } finally {
+    settled = true;
+    clearInterval(beat);
+    clearTimeout(time);
   }
 }

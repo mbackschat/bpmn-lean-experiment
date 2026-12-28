@@ -29,7 +29,7 @@ test("every call of a population that nobody created says so", async () => {
 
 test("the platform's own registration of a version with a population that nobody created says so", async () => {
   const runtime = createBpmnEngineGatewayRuntime({
-    ...limits, profileRelations, effectStartToCloseMs: 1_000, reportFailure: () => undefined,
+    ...limits, profileRelations, reportFailure: () => undefined,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,
     engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "gateway-test", created: false }),

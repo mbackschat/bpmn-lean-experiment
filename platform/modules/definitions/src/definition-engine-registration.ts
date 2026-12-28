@@ -1,5 +1,5 @@
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { DefinitionRegistrationStatus, definitionRegistrationSettingsCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionRegistrationStatus, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
@@ -75,8 +75,6 @@ export async function registerRetainedDefinitionVersion(
 
 function undecidedDiagnosis(code: string): FailureDiagnosis {
   switch (code) {
-    case definitionRegistrationSettingsCode:
-      return FailureDiagnosis.EngineSettings;
     case unknownProfileCode:
       return FailureDiagnosis.EngineProfileUnknown;
     default:

@@ -15,6 +15,8 @@ import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
 
 export interface HostActivityOptions {
   readonly effects: EffectHandler;
+  /** `EffectRegistration.timeoutMs` of `effects`. */
+  readonly handlerTimeoutMs?: number;
   /** The bound on one Script's evaluation, lowered where its Activity's time is no longer (`scriptLimit`). */
   readonly scriptTimeoutMs: number;
 }
@@ -58,5 +60,5 @@ export function createEngineActivities(options: Pick<HostActivityOptions, "scrip
 
 /** Every Activity of the host in one, for a server that keeps no Task Queues apart; `effects` answers each effect it gets. */
 export function createHostActivities(options: HostActivityOptions): HostActivities {
-  return { ...createEngineActivities(options), ...createWaitingActivities(), ...createEffectActivities(options.effects) };
+  return { ...createEngineActivities(options), ...createWaitingActivities(), ...createEffectActivities({ handler: options.effects, ...(options.handlerTimeoutMs === undefined ? {} : { timeoutMs: options.handlerTimeoutMs }) }) };
 }
