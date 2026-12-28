@@ -488,7 +488,7 @@ function edges(c: Case, from: State): Edge[] {
     // It remembers one, the oldest, by an Update of its own; every further one, and that one again, is refused without a trace.
     if (noRoom && rules.offer === "fence" && i.noted !== 0) return null;
     if (!i.ids.includes(h)) { i.ids.push(h); i.n += 1; }
-    if (!noRoom) { i.q.push({ t: "e", r: h }); if (i.noted === h) i.noted = 0; return "accepted"; }
+    if (!noRoom) { i.q.push({ t: "e", r: h }); if (i.noted === h) i.noted = 0; if (i.turned === h) delete i.turned; return "accepted"; }
     if (rules.offer === "fence") { i.noted = h; return "noted"; }
     if (!i.wait.includes(h)) i.wait.push(h);
     return "deferred";
@@ -752,7 +752,6 @@ function edges(c: Case, from: State): Edge[] {
           const probe = copy(from), ans = offered(probe, h);
           if (ans !== null) go(`the offer of ${named(h)} arrives: ${ans}`, true, (s) => {
             s.ws[k]!.act!.ans = offered(s, h);
-            if (ans === "accepted" && s.i.turned === h) delete s.i.turned;
             if (ans === "noted" && rules.keepsPlace) s.i.turned = h;
           });
           else if (rules.keepsPlace && i.turned === undefined && i.noted === 0 && takes(from) && full(c, from)) go(`the offer of ${named(h)} is refused for want of room`, true, (s) => { s.i.turned = h; });
@@ -1567,6 +1566,8 @@ const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
   staleTwo: { steps: [x("x"), x("y", { a: 3 })], exact: true, deliveries: 1, dA: 1, stale: 5, drops: 1, commands: false },
   // New commands come while Signals wait for room.
   overtaken: { steps: [x("x", { throws: true }), x("y", { throws: true })], room: 1, plain: 2, commands: false },
+  // The offer that was remembered comes again as a copy and is taken, so nothing waits for its place any more.
+  overtakenCopy: { steps: [x("x", { throws: true }), x("y", { throws: true })], room: 1, plain: 1, late: 1, commands: false },
   // The shard's question runs out.
   runsOut: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], timeouts: 2, commands: false },
   runsOutDelivery: { steps: [x("x")], exact: true, deliveries: 1, timeouts: 2, commands: false },
