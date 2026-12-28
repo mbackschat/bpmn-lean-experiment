@@ -821,32 +821,57 @@ def childrenOf (state : State) (program : Program) (scope : ScopeOccurrenceId) :
     ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []
   | _, _ => program.children (occurrence.bind (·.element))
 
-/-- Whether the frame of `scope` shows its binding of `name`: a Scope's item only in an occurrence of the Scope that
-declares it, any other name in every frame. BPMN references data by element identity (§10.4.1), so another frame's
-binding of an item's identifier neither shadows the item nor stands in for it while it is unset. -/
-def shows (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) : Bool :=
+/-- The nearest occurrence of the Scope `element` from `scope` outward, up to the root of its process instance: the
+occurrence whose frame holds the items `element` declares for a site in `scope`. -/
+def declaring? (state : State) (scope : ScopeOccurrenceId) (element : ElementId) : Option ScopeOccurrenceId :=
+  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
+      Option ScopeOccurrenceId
+    | [], _, _ => if ((state.scopeOf? root).bind (·.element)) == some element then some root else none
+    | _ :: rest, scope, segments =>
+      if ((state.scopeOf? scope).bind (·.element)) == some element then some scope
+      else if state.calledRoot scope then none
+      else if state.stands scope then go rest (scope.up segments) rfl else none
+  go scope.segments scope rfl
+
+/-- Whether the frame of `scope` shows its binding of `name` to a reader in `reader`. A Scope's item is accessible inside an
+occurrence of the Scope alone (BPMN 2.0.2 §10.4.1), so there the name means the item and only an occurrence of that Scope
+shows it: another frame's binding neither shadows the item nor stands in for it while it is unset. Anywhere else the name
+is an ordinary variable's, which every frame shows (CIB-LIM-0213). -/
+def shows (state : State) (program : Program) (reader scope : ScopeOccurrenceId) (name : String) : Bool :=
   match program.itemScope? name with
   | none => true
-  | some declaring => ((state.scopeOf? scope).bind (·.element)) == some declaring
+  | some element =>
+    ((state.scopeOf? scope).bind (·.element)) == some element || (state.declaring? reader element).isNone
 
 /-- The variables `scope` itself holds, without the chain behind it, in name order. -/
 def ownVariables (state : State) (scope : ScopeOccurrenceId) : List (String × Value) :=
   (state.variables.getD scope ∅).toList
 
-/-- The bindings the frame of `scope` shows (`shows`), in name order. -/
-def frame (state : State) (program : Program) (scope : ScopeOccurrenceId) : List (String × Value) :=
-  (state.ownVariables scope).filter (state.shows program scope ·.1)
+/-- The bindings the frame of `scope` shows to a reader in `reader` (`shows`), in name order. -/
+def frame (state : State) (program : Program) (reader scope : ScopeOccurrenceId) : List (String × Value) :=
+  (state.ownVariables scope).filter (state.shows program reader scope ·.1)
 
 /-- Variables visible from `scope`, innermost first, up to the root of its process instance, each frame's as it
 `shows` them. -/
 def visible (state : State) (program : Program) (scope : ScopeOccurrenceId) : List (String × Value) :=
-  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
+  let rec go : (segments : List ScopeSegment) → (current : ScopeOccurrenceId) → current.segments = segments →
       List (String × Value)
-    | [], _, _ => state.frame program root
-    | _ :: rest, scope, segments =>
-      state.frame program scope ++
-        if state.calledRoot scope then [] else if state.stands scope then go rest (scope.up segments) rfl else []
+    | [], _, _ => state.frame program scope root
+    | _ :: rest, current, segments =>
+      state.frame program scope current ++
+        if state.calledRoot current then [] else if state.stands current then go rest (current.up segments) rfl else []
   go scope.segments scope rfl
+
+/-- What encloses the scope occurrence `scope`, read on its own behalf: what its parent sees, without a variable that has
+the name of an item `scope`'s element declares. Inside the Scope that name is the item's, which only `scope`'s own frame
+holds (`shows`), so a value around it never stands in for the item. A site that reads a standing Scope's own variables
+apart from what is around them (its outputs, its Event Sub-Processes' start names) reads the rest here, never through
+`visible` of the parent. Empty where `scope` has no parent. -/
+def visibleAround (state : State) (program : Program) (scope : ScopeOccurrenceId) : List (String × Value) :=
+  let entry := state.scopeOf? scope
+  ((((entry.bind (·.parent)).map (state.visible program)).getD []).filter fun binding =>
+    let item := program.itemScope? binding.1
+    item.isNone || item != entry.bind (·.element))
 
 /-- Whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals and is no level of the
 process: nothing but a compensation run a throw started lies in one. -/

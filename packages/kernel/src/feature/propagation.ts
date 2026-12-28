@@ -63,7 +63,7 @@ import {
   raisedIsCancel,
   root,
   signal,
-  visible,
+  visibleAround,
   type Binding,
   type Compensable,
   type InstanceFailure,
@@ -386,9 +386,7 @@ function interruptedOutputs(ctx: Ctx, occurrence: ScopeOccurrence, parent: Scope
       const frame = occurrence.occurrence === null ? null : localScope(state, occurrence.occurrence);
       const own = called ? (frame === null ? [] : ownVariables(state, frame)) : ownVariables(state, occurrence.id);
       const source = called && occurrence.occurrence !== null ? occurrenceSource(state, occurrence.occurrence) : scopeSource(state, occurrence.id);
-      const above = scopeOccurrenceParent(occurrence);
-      const outer = above === null ? [] : visible(state, ctx.program, above);
-      const reads = ctxOutputReads(ctx, state.logicalTimeMs, own, [], outer);
+      const reads = ctxOutputReads(ctx, state.logicalTimeMs, own, [], visibleAround(state, ctx.program, occurrence.id));
       const outputs = ctxRequireMappingsWith(ctx, reads, mappings);
       if (!outputs.ok) return outputs;
       return committed(signal(state, {

@@ -12,14 +12,14 @@ import {
 } from "../il/types.js";
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
-  continuationBody, instanceOf, instanceRunning, instanceText, localScope, lookupRun, occurrenceOf, ownScope, root, scopeList, scopeOf,
+  continuationBody, declaring, instanceOf, instanceRunning, instanceText, localScope, lookupRun, occurrenceOf, ownScope, root, scopeList, scopeOf,
   semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceId, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, periodMs, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
-import { declaring, owner } from "../state/variables.js";
+import { owner } from "../state/variables.js";
 import { offerBegun } from "./begin.js";
 /**
  * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,

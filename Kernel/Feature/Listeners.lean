@@ -74,26 +74,40 @@ def occurrencePlace (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrenc
     own := fun _ => hooks.ownTarget ctx (some (occurrence.element, occurrence.id)) occurrence.scope state
     source := .occurrence (state.keyOf occurrence) }
 
-/-- Whether the removed `frame` holds `name` for a write or read from inside it, as `State.shows` and `Data.itemOwner?`
-read a standing one: an item a Scope declares only in an occurrence of that Scope, set or unset; any other name where it
-is bound. -/
-def removedHolds (program : Program) (frame : RemovedFrame) (name : String) : Bool :=
-  -- A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
-  if frame.entry.calledInstance.isSome then true else
-  match program.itemScope? name with
-  | some declaring => frame.entry.element == some declaring
-  | none => frame.variables.contains name
+/-- Whether one of the removed frames `chain` is an occurrence of the Scope that declares the item `name`: what stands
+around it is then read from outside that Scope, and no variable there is the item. -/
+def itemRemoved (program : Program) (chain : List RemovedFrame) (name : String) : Bool :=
+  (program.itemScope? name).any fun element => chain.any (·.entry.element == some element)
 
-/-- `chain` with `name` set to `value`, or removed for `none`, in the first frame that holds it (`removedHolds`), `none`
-when none does. -/
-def removedWrite (program : Program) (chain : List RemovedFrame) (name : String) (value : Option Value) :
+/-- Whether an occurrence of the Scope that declares the item `name` encloses a listener that reads through the removed
+frames `chain` and then from the standing `scope` outward, as `State.declaring?` answers for a standing reader. A called
+instance's root in `chain` is the top of that instance's variables: nothing of its caller encloses the listener. -/
+def itemEncloses (program : Program) (state : State) (scope : ScopeOccurrenceId) (chain : List RemovedFrame) (name : String) :
+    Bool :=
+  itemRemoved program chain name ||
+    (!chain.any (·.entry.calledInstance.isSome) &&
+      (program.itemScope? name).any fun element => (state.declaring? scope element).isSome)
+
+/-- Whether `frame`, one of the removed frames `chain` a listener reads through before the variables seen from the standing
+`scope`, holds `name` for its write or read, as `State.shows` and `Data.itemOwner?` read a standing one: a Scope's item,
+set or unset, only in an occurrence of that Scope where one encloses the listener (`itemEncloses`); any other name where
+it is bound. -/
+def removedHolds (program : Program) (state : State) (scope : ScopeOccurrenceId) (chain : List RemovedFrame)
+    (frame : RemovedFrame) (name : String) : Bool :=
+  if itemEncloses program state scope chain name then frame.entry.element == program.itemScope? name
+  -- A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
+  else frame.entry.calledInstance.isSome || frame.variables.contains name
+
+/-- `chain` with `name` set to `value`, or removed for `none`, in the first frame that `holds` it, `none` when none
+does. -/
+def removedWrite (holds : RemovedFrame → Bool) (chain : List RemovedFrame) (name : String) (value : Option Value) :
     Option (List RemovedFrame) :=
   match chain with
   | [] => none
   | frame :: rest =>
-    if removedHolds program frame name then
+    if holds frame then
       some ({ frame with variables := value.elim (frame.variables.erase name) (frame.variables.insert name ·) } :: rest)
-    else (removedWrite program rest name value).map (frame :: ·)
+    else (removedWrite holds rest name value).map (frame :: ·)
 
 /-- The listeners at `place` for `event`, from the `position`th on, each asked of the host in turn and its operations
 applied before the next is asked; none runs after one that raised, whose error it returns. A cancelled occurrence's
@@ -107,8 +121,9 @@ def runAt (hooks : ListenersHooks) (ctx : Ctx) (place : State → ListenerPlace)
   | chain, _, [], state => .ok (state, none, chain)
   | chain, position, _ :: rest, state => do
     let at_ := place state
-    let shown := chain.flatMap fun frame =>
-      frame.variables.toList.filter fun binding => removedHolds ctx.program frame binding.1
+    let holds (carried : List RemovedFrame) (name : String) (frame : RemovedFrame) : Bool :=
+      removedHolds ctx.program state at_.scope carried frame name
+    let shown := chain.flatMap fun frame => frame.variables.toList.filter fun binding => holds chain binding.1 frame
     let request : ListenerRequest :=
       { key := at_.holder.listenerKey event position
         holder := at_.text
@@ -116,9 +131,12 @@ def runAt (hooks : ListenersHooks) (ctx : Ctx) (place : State → ListenerPlace)
         position := position
         -- A chain that reaches a called instance's root reads nothing of the caller that `place` stands in.
         bindings := hooks.bindings (shown ++
-          if chain.any (·.entry.calledInstance.isSome) then [] else state.visible ctx.program at_.scope) }
+          if chain.any (·.entry.calledInstance.isSome) then []
+          else (state.visible ctx.program at_.scope).filter fun binding => !itemRemoved ctx.program chain binding.1) }
     let (operations, raised) ← answer ctx request
-    let (chain, written) ← hooks.apply (removedWrite ctx.program) ctx at_.scope at_.own at_.source operations chain state
+    let write (carried : List RemovedFrame) (name : String) : Option Value → Option (List RemovedFrame) :=
+      removedWrite (holds carried name) carried name
+    let (chain, written) ← hooks.apply write ctx at_.scope at_.own at_.source operations chain state
     match raised with
     | some error => .ok (written, some error, chain)
     | none => runAt hooks ctx place event chain (position + 1) rest written

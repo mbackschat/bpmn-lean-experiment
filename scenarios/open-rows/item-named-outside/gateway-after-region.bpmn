@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_GatewayAfterRegion"
+  targetNamespace="urn:bpmn-lean:scenarios:item-named-outside">
+  <bpmn:process id="Process_Gateway" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:subProcess id="Region">
+      <bpmn:property id="x" name="Region note" />
+      <bpmn:startEvent id="Start_Region" />
+      <bpmn:userTask id="Fill" name="Fill" />
+      <bpmn:endEvent id="End_Region" />
+      <bpmn:sequenceFlow id="Flow_Start_Region_Fill" sourceRef="Start_Region" targetRef="Fill" />
+      <bpmn:sequenceFlow id="Flow_Fill_End_Region" sourceRef="Fill" targetRef="End_Region" />
+    </bpmn:subProcess>
+    <bpmn:exclusiveGateway id="Decide" default="Flow_Decide_Reject" />
+    <bpmn:userTask id="Accept" name="Accept" />
+    <bpmn:userTask id="Reject" name="Reject" />
+    <bpmn:endEvent id="End_Accept" />
+    <bpmn:endEvent id="End_Reject" />
+    <bpmn:sequenceFlow id="Flow_Start_Region" sourceRef="Start" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Decide" sourceRef="Region" targetRef="Decide" />
+    <bpmn:sequenceFlow id="Flow_Decide_Accept" sourceRef="Decide" targetRef="Accept">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${x == 5}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Decide_Reject" sourceRef="Decide" targetRef="Reject" />
+    <bpmn:sequenceFlow id="Flow_Accept_End_Accept" sourceRef="Accept" targetRef="End_Accept" />
+    <bpmn:sequenceFlow id="Flow_Reject_End_Reject" sourceRef="Reject" targetRef="End_Reject" />
+  </bpmn:process>
+</bpmn:definitions>

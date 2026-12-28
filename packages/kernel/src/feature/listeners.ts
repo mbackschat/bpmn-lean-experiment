@@ -12,7 +12,7 @@ import {
 } from "../il/types.js";
 import { Listened, type Ctx, rewriteFrames } from "../hooks.js";
 import {
-  ActivationRole, activationRoleIsBody, activationRoleIsElement, type Binding, calledProcessAt, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
+  ActivationRole, activationRoleIsBody, activationRoleIsElement, type Binding, calledProcessAt, committed, declaring, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
   raiseCarrying, requested, roleMember, root, scopeSource, type State, visible, type WriteSource,
@@ -122,20 +122,51 @@ function takenPlace(
   };
 }
 
-/** Lean's `removedHolds`: whether the removed `frame` holds `name`, as `shows` and Data's `itemOwner` read a standing one. */
-function removedHolds(program: Program, frame: RemovedFrame, name: string): boolean {
-  // A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
-  if (frame.entry.calledInstance !== null) return true;
-  const declaring = programItemScope(program, name);
-  return declaring !== null ? frame.entry.element === declaring : orderedHas(frame.variables, name, compareStrings);
+/**
+ * Lean's `itemRemoved`: whether one of the removed frames `chain` is an occurrence of the Scope that declares the item
+ * `name`: what stands around it is then read from outside that Scope, and no variable there is the item.
+ */
+function itemRemoved(program: Program, chain: readonly RemovedFrame[], name: string): boolean {
+  const element = programItemScope(program, name);
+  return element !== null && chain.some((frame) => frame.entry.element === element);
 }
 
 /**
- * Lean's `removedWrite`: `chain` with `name` set to `value`, or removed for `null`, in the first frame that holds it,
+ * Lean's `itemEncloses`: whether an occurrence of the Scope that declares the item `name` encloses a listener that reads
+ * through the removed frames `chain` and then from the standing `scope` outward, as `declaring` answers for a standing
+ * reader. A called instance's root in `chain` is the top of that instance's variables: nothing of its caller encloses the
+ * listener.
+ */
+function itemEncloses(
+  program: Program, state: State, scope: ScopeOccurrenceId, chain: readonly RemovedFrame[], name: string,
+): boolean {
+  if (itemRemoved(program, chain, name)) return true;
+  const element = programItemScope(program, name);
+  return element !== null && chain.every((frame) => frame.entry.calledInstance === null) && declaring(state, scope, element) !== null;
+}
+
+/**
+ * Lean's `removedHolds`: whether `frame`, one of the removed frames `chain` a listener reads through before the variables
+ * seen from the standing `scope`, holds `name` for its write or read, as `shows` and Data's `itemOwner` read a standing one:
+ * a Scope's item, set or unset, only in an occurrence of that Scope where one encloses the listener; any other name where
+ * it is bound.
+ */
+function removedHolds(
+  program: Program, state: State, scope: ScopeOccurrenceId, chain: readonly RemovedFrame[], frame: RemovedFrame, name: string,
+): boolean {
+  if (itemEncloses(program, state, scope, chain, name)) return frame.entry.element === programItemScope(program, name);
+  // A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
+  return frame.entry.calledInstance !== null || orderedHas(frame.variables, name, compareStrings);
+}
+
+/**
+ * Lean's `removedWrite`: `chain` with `name` set to `value`, or removed for `null`, in the first frame that `holds` it,
  * `null` when none does.
  */
-function removedWrite(program: Program, chain: readonly RemovedFrame[], name: string, value: Value | null): RemovedFrame[] | null {
-  const at = chain.findIndex((frame) => removedHolds(program, frame, name));
+function removedWrite(
+  holds: (frame: RemovedFrame) => boolean, chain: readonly RemovedFrame[], name: string, value: Value | null,
+): RemovedFrame[] | null {
+  const at = chain.findIndex(holds);
   if (at < 0) return null;
   const frame = chain[at]!;
   const variables = value === null
@@ -161,18 +192,23 @@ function runAt(
   for (let at = position; at < position + listeners.length; at += 1) {
     const here = place(current);
     const seen = current;
-    const shown = chain.flatMap((frame) => orderedEntries(frame.variables).filter(([name]) => removedHolds(ctx.program, frame, name)));
+    const holds = (carried: readonly RemovedFrame[], name: string) => (frame: RemovedFrame): boolean =>
+      removedHolds(ctx.program, seen, here.scope, carried, frame, name);
+    const read = chain;
+    const shown = read.flatMap((frame) => orderedEntries(frame.variables).filter(([name]) => holds(read, name)(frame)));
+    // A chain that reaches a called instance's root reads nothing of the caller that `place` stands in.
+    const outward = read.some((frame) => frame.entry.calledInstance !== null) ? []
+      : visible(current, ctx.program, here.scope).filter(([name]) => !itemRemoved(ctx.program, read, name));
     const request: ListenerRequest = {
       key: listenerKey((issue) => positionUnit(seen.issued, issue), here.holder, event, at),
       holder: here.text, event, position: at,
-      // A chain that reaches a called instance's root reads nothing of the caller that `place` stands in.
-      bindings: hooks.bindings([...shown, ...(chain.some((frame) => frame.entry.calledInstance !== null) ? [] : visible(current, ctx.program, here.scope))]),
+      bindings: hooks.bindings([...shown, ...outward]),
     };
     const heard = answer(ctx, request);
     if (!heard.ok) return heard;
     const [operations, raised] = heard.value;
     const written = hooks.apply(
-      (carried, name, value) => removedWrite(ctx.program, carried, name, value), ctx, here.scope, here.own, here.source,
+      (carried, name, value) => removedWrite(holds(carried, name), carried, name, value), ctx, here.scope, here.own, here.source,
       operations, chain, current,
     );
     if (!written.ok) return written;

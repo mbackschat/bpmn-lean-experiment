@@ -38,6 +38,7 @@ import {
   answerTo,
   scriptAnswers,
   committed,
+  declaring,
   instanceRoot,
   semanticFailure,
   type Binding,
@@ -55,7 +56,7 @@ import {
   VariableOpTag,
 } from "../state.js";
 import { admitValues, EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
-import { bindsOwn, declaring, holdTransient, holdsTransient, owner, removeVariable, setVariableAs } from "../state/variables.js";
+import { bindsOwn, holdTransient, holdsTransient, owner, removeVariable, setVariableAs } from "../state/variables.js";
 
 export function lookup(variables: readonly Binding[], name: string): Value | null {
   return variables.find(([key]) => key === name)?.[1] ?? null;

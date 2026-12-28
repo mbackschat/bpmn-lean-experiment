@@ -1179,13 +1179,27 @@ export function ownVariableSet(state: State, scope: ScopeOccurrenceId): Variable
 }
 
 /**
- * Whether the frame of `scope` shows its binding of `name`: a Scope's item only in an occurrence of the Scope that
- * declares it, any other name in every frame. BPMN references data by element identity (§10.4.1), so another frame's
- * binding of an item's identifier neither shadows the item nor stands in for it while it is unset.
+ * The nearest occurrence of the Scope `element` from `scope` outward, up to the root of its process instance: the
+ * occurrence whose frame holds the items `element` declares for a site in `scope`.
  */
-export function shows(state: State, program: Program, scope: ScopeOccurrenceId, name: string): boolean {
-  const declaring = programItemScope(program, name);
-  return declaring === null || scopeOf(state, scope)?.element === declaring;
+export function declaring(state: State, scope: ScopeOccurrenceId, element: ElementId): ScopeOccurrenceId | null {
+  for (let current: ScopeOccurrenceId | null = scope; current !== null; current = scopeParent(current)) {
+    const frame = current;
+    if (scopeOf(state, frame)?.element === element) return frame;
+    if (calledRoot(state, frame) || !stands(state, frame)) return null;
+  }
+  return null;
+}
+
+/**
+ * Whether the frame of `scope` shows its binding of `name` to a reader in `reader`. A Scope's item is accessible inside an
+ * occurrence of the Scope alone (BPMN 2.0.2 §10.4.1), so there the name means the item and only an occurrence of that
+ * Scope shows it: another frame's binding neither shadows the item nor stands in for it while it is unset. Anywhere else
+ * the name is an ordinary variable's, which every frame shows (CIB-LIM-0213).
+ */
+export function shows(state: State, program: Program, reader: ScopeOccurrenceId, scope: ScopeOccurrenceId, name: string): boolean {
+  const element = programItemScope(program, name);
+  return element === null || scopeOf(state, scope)?.element === element || declaring(state, reader, element) === null;
 }
 
 /** Variables visible from `scope`, innermost first, up to the root of its process instance, each frame's as it `shows` them. */
@@ -1193,11 +1207,28 @@ export function visible(state: State, program: Program, scope: ScopeOccurrenceId
   const out: Binding[] = [];
   for (let current: ScopeOccurrenceId | null = scope; current !== null;) {
     const frame = current;
-    out.push(...ownVariables(state, frame).filter(([name]) => shows(state, program, frame, name)));
+    out.push(...ownVariables(state, frame).filter(([name]) => shows(state, program, scope, frame, name)));
     if (frame === root || calledRoot(state, frame) || !stands(state, frame)) break;
     current = scopeParent(frame);
   }
   return out;
+}
+
+/**
+ * What encloses the scope occurrence `scope`, read on its own behalf: what its parent sees, without a variable that has
+ * the name of an item `scope`'s element declares. Inside the Scope that name is the item's, which only `scope`'s own frame
+ * holds (`shows`), so a value around it never stands in for the item. A site that reads a standing Scope's own variables
+ * apart from what is around them (its outputs, its Event Sub-Processes' start names) reads the rest here, never through
+ * `visible` of the parent. Empty where `scope` has no parent.
+ */
+export function visibleAround(state: State, program: Program, scope: ScopeOccurrenceId): readonly Binding[] {
+  const entry = scopeOf(state, scope);
+  const parent = scopeOccurrenceParent(entry);
+  if (entry === null || parent === null) return [];
+  return visible(state, program, parent).filter(([name]) => {
+    const item = programItemScope(program, name);
+    return item === null || item !== entry.element;
+  });
 }
 
 /**
