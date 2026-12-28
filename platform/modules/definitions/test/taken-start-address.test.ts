@@ -113,7 +113,7 @@ test("the right start does not wait for the wrong one that is under way, which t
   await entered.promise;
   assert.deepEqual(await restored.start("a"), started(false));
   gate.resolve();
-  assert.deepEqual(await wrong, conflict("otherValues"));
+  assert.deepEqual(await wrong, conflict("otherStart"));
   assert.deepEqual([await restored.state(), await restored.start("a"), restored.delivered], ["confirmed", started(false), [instanceId]]);
 });
 
@@ -137,7 +137,7 @@ for (const recovery of ["local", "shared"] as const) {
       await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: restored.host }), runtime, instanceId, PostgresqlDefinitionsRecoveryStepKind.Complete);
     }
     assert.equal(await restored.state(), "addressTaken");
-    assert.deepEqual([await restored.start("b"), await restored.start("a"), await restored.start("b")], [conflict("otherValues"), started(false), conflict("otherValues")]);
+    assert.deepEqual([await restored.start("b"), await restored.start("a"), await restored.start("b")], [conflict("otherStart"), started(false), conflict("otherStart")]);
     assert.equal(await chains(one.host), 1);
   });
 }
@@ -146,7 +146,7 @@ test("nothing is sent to an address that was seen with another start, also after
   const one = await engine();
   await platform(one).start("a");
   const restored = platform(one);
-  assert.deepEqual(await restored.start("b"), conflict("otherValues"));
+  assert.deepEqual(await restored.start("b"), conflict("otherStart"));
   const forgetful = await engine();
   const later = platform(forgetful, restored.rows);
   for (const value of ["b", "a", "c"]) assert.deepEqual(await later.start(value), conflict("gone"));
@@ -161,7 +161,7 @@ test("a look without an answer refuses no start, and one that is stored is sent 
   assert.deepEqual(await silent.start("a"), started(true));
 
   const other = platform(one);
-  assert.deepEqual(await other.start("b"), conflict("otherValues"));
+  assert.deepEqual(await other.start("b"), conflict("otherStart"));
   const deaf = platform(one, other.rows, { describeDefinitionVersionStart: async () => ({ status: "unavailable" as Awaited<ReturnType<DefinitionVersionStarter["describeDefinitionVersionStart"]>>["status"] }) });
   await assert.rejects(deaf.start("a"), { name: "DefinitionStartIntegrityError" });
   assert.deepEqual(await other.start("a"), started(false));
@@ -179,7 +179,7 @@ test("a row that failed before its cause was kept heals with the next request", 
     const { record } = await failed.reserveDirect({ instance: row.instance, locator: row.locator, intent: row.intent, startCommandBytes: row.startCommandBytes });
     await failed.compareAndSetState(record, "integrityFailure");
     const later = platform(one, failed);
-    assert.deepEqual(await later.start(first), first === "a" ? started(false) : conflict("otherValues"));
+    assert.deepEqual(await later.start(first), first === "a" ? started(false) : conflict("otherStart"));
     assert.equal(await later.state(), first === "a" ? "confirmed" : "addressTaken");
   }
 });

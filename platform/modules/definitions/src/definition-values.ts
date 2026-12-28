@@ -71,12 +71,12 @@ export function equalDefinitionMetadata(
     );
 }
 
-/** Whether the start that holds an address runs another file under the number of `definition`. */
+/** Whether the start that holds an address runs another definition under the number of `definition`. */
 export function heldStartAddress(held: HeldDefinition | undefined, definition: DefinitionMetadata): HeldStartAddress {
   return held !== undefined && held.processId === definition.processId && held.version === definition.version &&
-      (held.sourceSha256 !== definition.source.sha256 || !equalSourceOverlayIdentity(held.sourceOverlay, definition.sourceOverlay))
-    ? HeldStartAddress.OtherFile
-    : HeldStartAddress.OtherValues;
+      (held.sourceSha256 !== definition.source.sha256 || held.semanticProfile !== definition.semanticProfile || !equalSourceOverlayIdentity(held.sourceOverlay, definition.sourceOverlay))
+    ? HeldStartAddress.OtherDefinition
+    : HeldStartAddress.OtherStart;
 }
 
 export function equalDefinitionSource(

@@ -175,7 +175,7 @@ export class MessageStartPublicationService {
     if (!asksFor(record, request)) return await this.#contest(record, request);
     const settled = await this.#settle(record, fresh);
     // The start that the engine holds may have taken the place of this one meanwhile.
-    if (!asksFor(settled, request)) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherValues);
+    if (!asksFor(settled, request)) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherStart);
     return projectMessageStartPublication(settled);
   }
 
@@ -186,7 +186,7 @@ export class MessageStartPublicationService {
    * again, because the engine forgets an ended instance and would begin a second one.
    */
   async #contest(held: MessageStartPublicationRecord, request: PutMessageStartPublicationRequest): Promise<MessageStartPublication> {
-    if (held.state === MessageStartPublicationState.Accepted) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherValues);
+    if (held.state === MessageStartPublicationState.Accepted) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherStart);
     const { start } = await this.#prepareNew(held.publicationId, request);
     const isOwn = asksFor(held, request);
     const found = await this.#describe(start);
@@ -202,7 +202,7 @@ export class MessageStartPublicationService {
         throw new MessageStartPublicationConflictError(heldStartAddress(found.held, start.definition));
       case "missing":
         if (held.state === MessageStartPublicationState.AddressTaken) throw new MessageStartPublicationConflictError(HeldStartAddress.Gone);
-        throw isOwn ? this.#integrityError() : new MessageStartPublicationConflictError(HeldStartAddress.OtherValues);
+        throw isOwn ? this.#integrityError() : new MessageStartPublicationConflictError(HeldStartAddress.OtherStart);
       case "notCommitted":
         throw this.#integrityError();
       case "pending":

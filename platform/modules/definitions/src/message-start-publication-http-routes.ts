@@ -195,10 +195,10 @@ async function readPublicationRequest(
 
 function heldPublicationMessage(held: HeldStartAddress): string {
   switch (held) {
-    case HeldStartAddress.OtherValues:
-      return "The publication identity conflicts with an existing immutable request.";
-    case HeldStartAddress.OtherFile:
-      return "This publication identity began an instance when the definition version was another file. Nothing was started now. Use a new publication identity to start the present file.";
+    case HeldStartAddress.OtherStart:
+      return "The publication identity already belongs to another start. Nothing was started now.";
+    case HeldStartAddress.OtherDefinition:
+      return "The publication identity belongs to a start made when the definition version had another file, semantic profile or overlay. Nothing was started now. Use a new publication identity to start the present version.";
     case HeldStartAddress.Gone:
       return "The publication identity belongs to an earlier start that the engine no longer keeps. Nothing was started now. Use a new publication identity.";
     default:
