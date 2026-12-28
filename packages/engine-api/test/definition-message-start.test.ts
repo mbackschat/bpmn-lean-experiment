@@ -14,6 +14,7 @@ import {
   compileBpmnDefinition,
   describeBpmnDefinitionMessageStart,
   engineDefinitionMessageStartWorkflowId,
+  engineInstanceIdentityReservedCode,
   engineDeploymentScope,
   observeOpenWork,
   engineProcessLocatorForCanonicalProcess,
@@ -190,4 +191,10 @@ test("a Message start the definition does not publish is refused; changed capabi
   if (drifted.status === EngineDefinitionMessageStartStatus.IntegrityFailure) {
     assert.equal(drifted.failure.code, EngineDefinitionMessageStartFailureCode.CapabilityDrift);
   }
+});
+
+test("a Message start under an identity of the engine's own form is refused", async () => {
+  const refused = await prepareBpmnDefinitionMessageStart({ ...await request(testHost()), processInstanceId: "timer:1:1:1:S:0" });
+  assert.equal(refused.status, EngineDefinitionMessageStartStatus.Rejected);
+  if (refused.status === EngineDefinitionMessageStartStatus.Rejected) assert.equal(refused.failure.code, engineInstanceIdentityReservedCode);
 });

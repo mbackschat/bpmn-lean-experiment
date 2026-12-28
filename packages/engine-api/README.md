@@ -10,6 +10,8 @@ Product 1 compilation and exact-definition direct-start requests accept an optio
 
 Kernel admission never runs in the caller's thread: its cost has no bound that a program's size gives. It gets a thread with 512 MB of heap, which a process started with `--max-old-space-size` overrides, and 10 seconds. A check that takes longer than 2 seconds makes room for the ones behind it, so at most two threads run. One that does not finish, and one whose thread fails, answers `host.admission.noVerdict` with a text for the author, which refuses nothing for good; its cause goes to `EngineHost.reportFailure`. The [service](../temporal-host/src/admission-service.ts), an entry of the host package that the Worker can use as well, owns the limits and the order.
 
+A caller names the instance it starts. An identity that begins with `timer:`, `start:` or `call:` is refused as `process-instance-identity-reserved`: these are the forms of the identities the engine gives to an occurrence of a Timer start, to an instance that a Message, a Signal or a condition starts, and to a called instance, and the caller's instance would stand at the address where the engine looks for its own.
+
 ## Quick start
 
 ```sh

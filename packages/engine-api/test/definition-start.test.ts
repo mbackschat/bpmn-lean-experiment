@@ -13,6 +13,7 @@ import {
   describeBpmnDefinitionVersionStart,
   engineDefinitionMessageStartWorkflowId,
   engineDirectStartProtocol,
+  engineInstanceIdentityReservedCode,
   prepareBpmnDefinitionVersionStart,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
@@ -21,6 +22,7 @@ import {
   type EngineHost,
 } from "@bpmn-lean/engine-api";
 
+import { startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { canonicalBytes, chainCapacity } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, heldStart, limits, scenarioBytes, servesEverything, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
@@ -152,6 +154,27 @@ test("a start whose content differs from its intent is refused, and so is a diff
   assert.equal((await startBpmnDefinitionVersion(await request(host))).status, EngineDefinitionStartStatus.Started);
   const other = await startBpmnDefinitionVersion({ ...await request(host), initialVariables: [] });
   assert.equal(other.status, EngineDefinitionStartStatus.IntegrityFailure);
+});
+
+// The engine would find such an instance where it looks for its own: at the due occurrence, the started or the called one.
+for (const [named, identity] of [
+  ["a Timer start's occurrence", timerInstanceId(1, "S", 0)],
+  ["an instance a command starts", startedInstanceId("publish-1", 1, "S")],
+  ["an instance a Call starts", "call:1:I:1:C:1"],
+  ["no instance, in the engine's form", "timer:"],
+] as const) {
+  test(`a start under the identity the engine gives ${named} is refused before any Workflow starts`, async () => {
+    const host = testHost();
+    const refused = await startBpmnDefinitionVersion(await request(host, identity));
+    assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
+    if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, engineInstanceIdentityReservedCode);
+    assert.equal(await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, identity)), null);
+  });
+}
+
+test("an identity that only holds the engine's form further on is a caller's own", async () => {
+  const started = await startBpmnDefinitionVersion(await request(testHost(), "order timer:1"));
+  assert.equal(started.status, EngineDefinitionStartStatus.Started);
 });
 
 test("a deployment that does not serve the definition's needs refuses it with the host refusal code", async () => {

@@ -64,7 +64,7 @@ export {
   insertScope, scopeList, insertItem, itemList, openItemAttachedTo, OpenKindTag, ResumeTag, RunEndTag, variablesList, orderedInsert, jobPhaseView,
 } from "./state.js";
 export type { Compensable, CompensationRun, Compensations, FeatureSlots, Issue, MultiInstanceRun, Occurrence, Variables } from "./state.js";
-export { ActivationRole, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
+export { ActivationRole, calledInstanceId, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId } from "./state/key.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
 export { decodeState, encodeState, type WireState } from "./state/codec.js";

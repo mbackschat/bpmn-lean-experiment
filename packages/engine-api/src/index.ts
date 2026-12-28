@@ -75,7 +75,9 @@ export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-
 export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailedCode as enginePopulationStandsCode, shardLostCode as engineShardLostCode } from "@bpmn-lean/temporal-host/host";
 /** Bounds what everything an engine operation asks may still send, for a caller that gives up at a known time. */
 export { sendingBefore } from "@bpmn-lean/temporal-host/host";
-export { EngineStartDescriptionStatus, EngineStartReadinessStatus, type EngineStartReadiness } from "./start-dispatch.js";
+export {
+  EngineStartDescriptionStatus, EngineStartReadinessStatus, engineInstanceIdentityReservedCode, type EngineStartReadiness,
+} from "./start-dispatch.js";
 export {
   EngineDefinitionStartIntegrityCode,
   EngineDefinitionStartStatus,
