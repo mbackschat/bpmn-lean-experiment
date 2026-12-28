@@ -82,7 +82,7 @@ type WorkHttpRoutesOptions = Readonly<{
   audit: WorkAuditOperations;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   reportInternalFailure: InternalFailureReporter;
-  /** How many instances found in the engine the platform has yet to record; each new record makes the shared list be built again. */
+  /** How many instances found in the engine the platform has yet to ask for or to record; each new record makes the shared list be built again. */
   instancesLeftToTakeUp?: () => Promise<number>;
 }>;
 
@@ -400,7 +400,7 @@ function forbidden(): Response {
 
 function snapshotUnavailable(leftToTakeUp: number): Response {
   return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, leftToTakeUp === 0 ? "The current Work snapshot is unavailable."
-    : `The task list cannot be shown at the moment. The platform is taking up ${leftToTakeUp === 1 ? "one instance" : `${String(leftToTakeUp)} instances`} that it found in the engine, as after its database was restored from a backup, and the list is back when it has ${leftToTakeUp === 1 ? "it" : "them all"}.`);
+    : `The task list cannot be shown at the moment. The platform found ${leftToTakeUp === 1 ? "one instance" : `${String(leftToTakeUp)} instances`} in the engine that it has not taken up yet, as after its database was restored from a backup. The list is built again once it has looked at ${leftToTakeUp === 1 ? "it" : "them"}.`);
 }
 
 function ceilingExceeded(ceiling: ListCeiling): Response {

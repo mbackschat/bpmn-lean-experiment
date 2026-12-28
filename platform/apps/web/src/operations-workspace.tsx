@@ -26,6 +26,7 @@ export type OperationsWorkspaceProps = Readonly<{
   processExecutionApi: ProcessExecutionApi;
   processInstanceSearchApi: ProcessInstanceSearchApi;
   initialInstance?: PublicProcessInstanceIdentity;
+  initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
 }>;
 
@@ -39,6 +40,7 @@ export function OperationsWorkspace({
   processExecutionApi,
   processInstanceSearchApi,
   initialInstance,
+  initialFound = false,
   navigation,
 }: OperationsWorkspaceProps) {
   const [localTab, setTab] = useState("process-instances");
@@ -70,7 +72,7 @@ export function OperationsWorkspace({
               operatorAuditApi={operatorAuditApi}
               isActive={tab === "process-instances"}
               {...(navigation === undefined ? {} : { navigation })}
-              {...(initialInstance === undefined ? {} : { initialInstance })}
+              {...(initialInstance === undefined ? {} : { initialInstance, initialFound })}
             />
           ),
         }, {

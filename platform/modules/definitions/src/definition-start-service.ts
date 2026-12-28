@@ -186,6 +186,8 @@ export class DefinitionStartService {
           failure: { ...prepared.failure },
         };
       case EngineDefinitionStartStatus.IntegrityFailure:
+        // The engine tells a version that it compiles to no program any more so, too; the instance of the found start runs all the same.
+        if (uncompared) return await this.#repeatUncompared(held);
         throw new DefinitionStartIntegrityError(selectedReference);
       default:
         return assertNever(prepared);

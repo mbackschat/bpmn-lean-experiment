@@ -93,7 +93,7 @@ export type UnrecordedInstancesReading = Readonly<{
   unasked: number;
   undecided: number;
   startedByEngine: number;
-  /** Those that were taken up, over all time. */
+  /** Those that were taken up whole, over all time. */
   takenUp: number;
   /** One more than are told, in the order of process and number. */
   versions: readonly Readonly<{ definition: PublicationDefinitionIdentity; instances: number }>[];
@@ -105,10 +105,14 @@ export interface InstanceSearchRepository {
   /** Writes `change` unless another step wrote since `revision`; says whether it did. */
   write(revision: number, change: InstanceSearchChange): Promise<boolean>;
   /** The instances the engine is to be asked for by `nowEpochMs`, those due longest first. */
-  due(nowEpochMs: number, limit: number): Promise<readonly Readonly<{ processInstanceId: string; committed: boolean; definition: PublicationDefinitionIdentity | null }>[]>;
+  due(nowEpochMs: number, limit: number): Promise<readonly Readonly<{
+    processInstanceId: string; committed: boolean; definition: PublicationDefinitionIdentity | null;
+    /** Whether its taking up began, so that a part of it may be recorded. */
+    begun: boolean;
+  }>[]>;
   /** The versions of the instances whose start committed and that are due only after `nowEpochMs`. */
   waiting(nowEpochMs: number): Promise<readonly PublicationDefinitionIdentity[]>;
-  /** The instances found, without those that Operate holds by now. */
+  /** The instances found, without those that Operate holds by now other than from a taking up, which ends only with the start's record. */
   tell(unaskedSinceEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
 }
 
@@ -213,32 +217,37 @@ export class InstanceSearchService {
 
   /** What the page of the operators tells. */
   async tell(): Promise<PublicInstanceSearch> {
+    return (await this.#tell(maximumUnrecordedVersions)).told;
+  }
+
+  /** How many of the instances found are still to be asked for or to be recorded, without those whose version the platform lacks. */
+  async leftToTakeUp(): Promise<number> {
+    const { told: { versions }, toAsk } = await this.#tell(Number.MAX_SAFE_INTEGER - 1);
+    return versions.reduce((sum, { state, instances }) => sum + (state === UnrecordedVersionState.Present ? instances : 0), toAsk);
+  }
+
+  async #tell(versionsAtMost: number): Promise<Readonly<{ told: PublicInstanceSearch; toAsk: number }>> {
     const { repository, population } = this.options;
     const { state, nowEpochMs } = await repository.read();
     // The store follows another engine before the search does, and what was found at the former one is none of its instances.
     if (state === null || state.firstRunId !== ((await population.known())?.firstRunId ?? null)) {
-      return { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 };
+      return { told: { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 }, toAsk: 0 };
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
-    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, takenUp, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
+    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, takenUp, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, versionsAtMost + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
-    return {
+    return { toAsk: unasked - leftOut, told: {
       looking: away || behind || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
-      versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
+      versions: await Promise.all(versions.slice(0, versionsAtMost).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;
         return { processId, version: number, sourceSha256, state: (await this.#held(definition)).state, instances };
       })),
-      moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided: undecided + leftOut, takenUp, foreign,
-    };
-  }
-
-  /** How many of the instances found are still to be recorded, whose version the platform has. */
-  async leftToTakeUp(): Promise<number> {
-    return (await this.tell()).versions.reduce((sum, { state, instances }) => sum + (state === UnrecordedVersionState.Present ? instances : 0), 0);
+      moreVersions: versions.length > versionsAtMost, startedByEngine, undecided: undecided + leftOut, takenUp, foreign,
+    } };
   }
 
   /** What the platform has of the version, and the version itself where it is that one. */
@@ -302,7 +311,7 @@ export class InstanceSearchService {
     const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId) && !open.has(processInstanceId)).values();
     let left = 0;
     await Promise.all(Array.from({ length: askedAtOnce }, async () => {
-      for (const { processInstanceId, committed, definition } of unasked) {
+      for (const { processInstanceId, committed, definition, begun } of unasked) {
         if (Date.now() >= sendBeforeEpochMs) {
           left += 1;
           continue;
@@ -320,7 +329,14 @@ export class InstanceSearchService {
             break;
           }
           case "undecided": answered.push({ processInstanceId, committed, asksAtEpochMs: nextRound }); break;
-          case "notCommitted": case "missing": settled.push(processInstanceId); break;
+          case "notCommitted": settled.push(processInstanceId); break;
+          case "missing": {
+            // What was begun is brought to its end, or an instance would stay in one list and lack its start's record for good.
+            const held = begun && definition !== null ? await this.#held(definition) : null;
+            if (held?.state === UnrecordedVersionState.Present) toTakeUp.push({ instance: { processInstanceId, definition: held.version }, directIntent: null, ended: true });
+            else settled.push(processInstanceId);
+            break;
+          }
         }
       }
     }));

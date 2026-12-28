@@ -25,8 +25,8 @@ const render = (view: View): string => renderToStaticMarkup(createElement(Instan
 
 test("the instances found are told with the versions they run, and for a missing one which file must become which number", () => {
   const html = render(restored);
-  for (const text of ["The platform found 3 instances that it has no record of and cannot show, probably because its database was restored", "9 instances run version 3 of Order_Process and are being taken up.",
-    "It is taking up 9 instances, and goes on with them at the latest within ten minutes. Until it is through, the lists of tasks and incidents can be unavailable for minutes",
+  for (const text of ["The platform found 3 instances that it has no record of and cannot show, probably because its database was restored", "9 instances run version 3 of Order_Process and are still to be taken up.",
+    "9 instances that the platform found in the engine are still to be taken up. Until all are taken up, the lists of tasks and incidents and the step statistics can be unavailable",
     `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again, together with the DMN files it had, if any; it must become version 4.`,
     "in the order of their numbers, before any other file of the same process", "3 more instances could not be asked yet whether they really began.",
     "The platform has searched for everything that began before", 'dateTime="2026-12-28T10:00:00.000Z"']) assert.ok(html.includes(text), text);
@@ -35,18 +35,21 @@ test("the instances found are told with the versions they run, and for a missing
 
 test("a number that another file took is told as lost, and asks for no deployment", () => {
   const html = render({ ...nothing, versions: [version(4, "replaced", 1)], moreVersions: true });
-  assert.doesNotMatch(html, /taking up|taken/u);
+  assert.doesNotMatch(html, /taken/u);
   assert.match(html, /at least one instance that[\s\S]*One instance runs version 4 of Order_Process, but the platform has something else as version 4[\s\S]*cannot show this instance\.[\s\S]*more versions than are listed/u);
   assert.doesNotMatch(html, /Deploy/u);
 });
 
 test("what was taken up is told with what is left of it, and is no alarm", () => {
   const some = render({ ...nothing, versions: [version(3, "present", 40)], takenUp: 160 });
-  assert.match(some, /role="status">The platform found 160 instances in the engine that it had no record of, and has taken them up: the lists show them, and the page of each says so\. It is taking up 40 more, and goes on/u);
+  assert.match(some, /role="status">The platform found 160 instances in the engine that it had no record of, and has taken them up: the lists show them, and the page of each says so\. 40 more are still to be taken up\. Until all are taken up, the lists[^.]*step statistics can be unavailable/u);
+  const asking = render({ ...nothing, looking: true, takenUp: 1 });
+  assert.match(asking, /still looking[\s\S]*has taken it up[^.]*\. Until all are taken up, the lists/u);
+  assert.doesNotMatch(asking, /still to be taken up/u);
   const all = render({ ...nothing, takenUp: 1 });
   assert.match(all, /found one instance in the engine that it had no record of, and has taken it up: the lists show it/u);
   for (const html of [some, all]) assert.doesNotMatch(html, /role="alert"|do not show/u);
-  assert.doesNotMatch(all, /unavailable|taking up/u);
+  assert.doesNotMatch(all, /unavailable|still to be/u);
 });
 
 test("while the search is not through the page says that instances may be missing, and names no restore where none was found", () => {

@@ -6,10 +6,11 @@ import type { InstanceSearchChange, InstanceSearchRepository } from "./instance-
 import { definitionText, instanceSearchColumns, readDefinition, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
-/** What is told of: each instance without those that were registered since. */
+/** What is told of: each instance without those that were registered since, unless a taking up began to and did not end. */
 const told = `
   FROM unrecorded_instances AS unrecorded
-  WHERE NOT EXISTS (SELECT 1 FROM process_instances WHERE process_instances.process_instance_id = unrecorded.process_instance_id)
+  WHERE (NOT EXISTS (SELECT 1 FROM process_instances WHERE process_instances.process_instance_id = unrecorded.process_instance_id)
+    OR EXISTS (SELECT 1 FROM taken_up_instances AS begun WHERE begun.process_instance_id = unrecorded.process_instance_id))
 `;
 
 /** Local mode's search for instances without a record, in the time of this process. */
@@ -69,11 +70,13 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
   async due(nowEpochMs: number, limit: number): ReturnType<InstanceSearchRepository["due"]> {
     // As a blob, since the driver ends a text at its first NUL.
     return this.#database.prepare(`
-      SELECT CAST(process_instance_id AS BLOB) AS process_instance_id, start_state, definition_json FROM unrecorded_instances
+      SELECT CAST(process_instance_id AS BLOB) AS process_instance_id, start_state, definition_json,
+        EXISTS (SELECT 1 FROM taken_up_instances AS begun WHERE begun.process_instance_id = unrecorded_instances.process_instance_id) AS begun
+      FROM unrecorded_instances
       WHERE asks_at_epoch_ms <= ? ORDER BY asks_at_epoch_ms, process_instance_id LIMIT ?
     `).all(nowEpochMs, limit).map((row) => ({
       processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), committed: row.start_state === "committed",
-      definition: row.definition_json === null ? null : readDefinition(row.definition_json),
+      definition: row.definition_json === null ? null : readDefinition(row.definition_json), begun: row.begun === 1,
     }));
   }
 
@@ -89,7 +92,8 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
         count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= ?) AS unasked,
         count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
         count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine,
-        (SELECT count(*) FROM taken_up_instances) AS taken_up ${told}
+        (SELECT count(*) FROM taken_up_instances AS begun
+          WHERE NOT EXISTS (SELECT 1 FROM unrecorded_instances AS open WHERE open.process_instance_id = begun.process_instance_id)) AS taken_up ${told}
     `).get(unaskedSinceEpochMs);
     const rows = this.#database.prepare(`
       SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL

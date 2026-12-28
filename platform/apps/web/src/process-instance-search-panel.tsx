@@ -36,6 +36,8 @@ export type ProcessInstanceSearchPanelProps = Readonly<{
   operatorAuditApi: OperatorAuditApi;
   isActive: boolean;
   initialInstance?: PublicProcessInstanceIdentity;
+  /** Whether the answer that led to `initialInstance` said that the platform found it in the engine. */
+  initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
 }>;
 
@@ -48,6 +50,7 @@ export function ProcessInstanceSearchPanel({
   operatorAuditApi,
   isActive,
   initialInstance,
+  initialFound = false,
   navigation,
 }: ProcessInstanceSearchPanelProps) {
   const [processInstanceId, setProcessInstanceId] = useState("");
@@ -88,12 +91,6 @@ export function ProcessInstanceSearchPanel({
   const noteTakenUp = useCallback((page: ProcessInstanceSearchPage): void => {
     if (page.takenUp.length > 0) setTakenUp((known) => new Set([...known, ...page.takenUp]));
   }, []);
-
-  // An instance that was given and not found by a search here tells nothing of it, so the search is asked beside the page.
-  useEffect(() => {
-    if (!isActive || initialInstance === undefined) return;
-    void api.search({ processInstanceId: initialInstance.processInstanceId, limit: 2 }).then(noteTakenUp, () => undefined);
-  }, [api, initialInstance, isActive, noteTakenUp]);
 
   const runSearch = useCallback(async (request: ProcessInstanceSearchRequest): Promise<void> => {
     const generation = collectionRequests.current.begin();
@@ -250,7 +247,8 @@ export function ProcessInstanceSearchPanel({
           setDetail(failedLoad(requested, cause, { asked: true }));
         }}
         state={detail}
-        takenUp={detailInstance !== undefined && takenUp.has(detailInstance.processInstanceId)}
+        takenUp={detailInstance !== undefined
+          && (takenUp.has(detailInstance.processInstanceId) || (initialFound && detailInstance.processInstanceId === initialInstance?.processInstanceId))}
         {...(navigation === undefined ? {} : { navigation })}
       />
     );
@@ -316,7 +314,7 @@ export function ProcessInstanceSearchPanel({
         <div>
           <p className={styles.eyebrow}>Find an instance</p>
           <h2 id="process-instance-search-heading" ref={collectionHeading} tabIndex={-1}>Process instances</h2>
-          <p>Instances started through this app, including scheduled and message-triggered starts, and those that it found in the engine after a restore.</p>
+          <p>Instances started through this app, including scheduled and message-triggered starts, and those the platform found in the engine after a restore.</p>
         </div>
       </div>
 

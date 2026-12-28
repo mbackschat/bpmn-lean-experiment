@@ -17,7 +17,7 @@ export function App({ origin, productVersion }: AppProps) {
   const router = useRouter();
   const location = useRouterState({ select: (state) => state.location });
   const workspace = workspaceAt(location.pathname);
-  const [initialInstance, setInitialInstance] = useState<PublicProcessInstanceIdentity>();
+  const [initial, setInitial] = useState<Readonly<{ initialInstance: PublicProcessInstanceIdentity; initialFound: boolean }>>();
   const [retained, setRetained] = useState<Partial<Record<AppWorkspace, string>>>({});
   const retainedRef = useRef(retained);
   const [notice, setNotice] = useState<string | null>(null);
@@ -108,9 +108,9 @@ export function App({ origin, productVersion }: AppProps) {
         onNavigate={(next) => { void router.navigate(destination(next)); }}
         about={<Suspense fallback={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></Suspense>}
         work={<WorkWorkspace origin={origin} navigation={workNavigation} />}
-        operations={<Suspense fallback={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...(initialInstance === undefined ? {} : { initialInstance })} /></Suspense>}
-        definitions={<Suspense fallback={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} navigation={definitionNavigation} onOpenInstance={(instance) => {
-          setInitialInstance(instance);
+        operations={<Suspense fallback={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...initial} /></Suspense>}
+        definitions={<Suspense fallback={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
+          setInitial({ initialInstance: instance, initialFound: found });
           void router.navigate({ to: "/operations", search: { instance: instance.processInstanceId } });
         }} /></Suspense>}
       />
