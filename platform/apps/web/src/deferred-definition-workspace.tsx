@@ -240,9 +240,12 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   if (!(source instanceof File) || source.size === 0) throw new TypeError("Choose a nonempty BPMN XML file.");
   if (typeof semanticProfile !== "string" || semanticProfile.length === 0) throw new TypeError("Enter the exact semantic profile ID.");
   const sourceId = source.name;
+  // A file field without a choice submits one file without a name.
+  const chosen = form.getAll("decisionFiles").filter((file) => file instanceof File && (file.name.length > 0 || file.size > 0)) as File[];
+  if (chosen.some(({ size }) => size === 0)) throw new TypeError("Choose nonempty DMN files.");
   const hasOverlay = overlay instanceof File && (overlay.name.length > 0 || overlay.size > 0);
   if (!hasOverlay && (id === null || id === "") && (sha256 === null || sha256 === "")) {
-    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile };
+    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile, ...await decisionFilesOf(chosen) };
   }
   if (!hasOverlay || !(overlay instanceof File) || typeof id !== "string" || id.length === 0 || typeof sha256 !== "string" || sha256.length === 0) {
     throw new TypeError("Supply the source overlay file, ID and SHA-256 together.");
@@ -254,7 +257,13 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   return {
     bytes: new Uint8Array(bytes), sourceId, semanticProfile,
     sourceOverlay: { id, sha256, bytes: new Uint8Array(overlayBytes) },
+    ...await decisionFilesOf(chosen),
   };
+}
+
+async function decisionFilesOf(chosen: readonly File[]): Promise<Pick<DefinitionDeploymentInput, "decisionFiles">> {
+  if (chosen.length === 0) return {};
+  return { decisionFiles: await Promise.all(chosen.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }))) };
 }
 
 function errorMessage(error: unknown): string {

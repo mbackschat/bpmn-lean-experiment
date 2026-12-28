@@ -1,12 +1,14 @@
 import {
   DefinitionDeployStatus,
   ProcessInstanceStartStatus,
+  decodeDefinitionDecisionFilesResponse,
   decodeDefinitionDeployResult,
   decodeDefinitionListResponse,
   decodeResolvedBpmnDiagramPresentation,
   decodeDefinitionVersionListResponse,
   decodeProcessInstanceStartResult,
   decodePublicApiErrorResponse,
+  definitionDecisionFilesPath,
   definitionsCollectionPath,
   definitionVersionPresentationPath,
   definitionVersionStartPath,
@@ -20,6 +22,7 @@ import {
 import type {
   DefinitionStartApiErrorCode,
   DefinitionVersionStartCommand,
+  DefinitionDecisionFilesResponse,
   DefinitionDeployResult,
   DefinitionListResponse,
   DefinitionVersionListResponse,
@@ -39,6 +42,7 @@ export type DefinitionDeploymentInput = Readonly<{
   sourceId: string;
   semanticProfile: string;
   sourceOverlay?: Readonly<{ id: string; sha256: string; bytes: Uint8Array }>;
+  decisionFiles?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
 }>;
 
 export class DefinitionApiError extends Error {
@@ -88,16 +92,18 @@ export class DefinitionApiClient {
     const sourceOverlay = overlaySelection === undefined ? undefined : {
       ...overlaySelection, bytes: overlaySelection.bytes.slice(),
     };
+    const decisionFiles = (input.decisionFiles ?? []).map((file) => ({ name: file.name, bytes: file.bytes.slice() }));
+    const plain = sourceOverlay === undefined && decisionFiles.length === 0;
     const url = this.#url(definitionsCollectionPath());
     url.searchParams.set("sourceId", sourceId);
     url.searchParams.set("semanticProfile", semanticProfile);
     const response = await this.#fetch(url, {
       method: "POST",
-      headers: sourceOverlay === undefined ? {
+      headers: plain ? {
         accept: "application/json",
         "content-type": "application/bpmn+xml",
       } : { accept: "application/json" },
-      body: sourceOverlay === undefined ? bytes : deploymentMultipart(bytes, sourceOverlay),
+      body: plain ? bytes : deploymentMultipart(bytes, sourceOverlay, decisionFiles),
     });
     if (response.status !== 201 && response.status !== 422) {
       return await this.#throwApiError(response);
@@ -167,6 +173,18 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("definition source ETag does not match its deployed identity");
     }
     return bytes.slice();
+  }
+
+  /** The DMN files of `definition`, which must be the answer for that very version. */
+  async listDecisionFiles(definition: DeployedDefinitionVersion): Promise<DefinitionDecisionFilesResponse> {
+    const { processId, version } = definition;
+    const response = await this.#fetch(this.#url(definitionDecisionFilesPath(processId, version)), { headers: { accept: "application/json" } });
+    if (response.status !== 200) return await this.#throwApiError(response);
+    const files = decodeResponse(await readJson(response), decodeDefinitionDecisionFilesResponse, "decision-files response");
+    if (files.processId !== processId || files.version !== version) {
+      throw new DefinitionProtocolError("decision-files response does not match the requested definition version");
+    }
+    return files;
   }
 
   async getPresentation(
@@ -289,10 +307,15 @@ function requireSourceOverlay(overlay: NonNullable<DefinitionDeploymentInput["so
 
 function deploymentMultipart(
   bytes: Uint8Array,
-  overlay: NonNullable<DefinitionDeploymentInput["sourceOverlay"]>,
+  overlay: DefinitionDeploymentInput["sourceOverlay"],
+  decisionFiles: NonNullable<DefinitionDeploymentInput["decisionFiles"]>,
 ): FormData {
   const form = new FormData();
   form.append("bpmn", new Blob([Uint8Array.from(bytes).buffer], { type: "application/bpmn+xml" }), "definition.bpmn");
+  for (const file of decisionFiles) {
+    form.append("dmn", new Blob([Uint8Array.from(file.bytes).buffer], { type: "application/xml" }), file.name);
+  }
+  if (overlay === undefined) return form;
   form.append("sourceOverlay", new Blob([Uint8Array.from(overlay.bytes).buffer], { type: "application/json" }), "source-overlay.json");
   // HTML §4.10.22.8 normalizes scalar line endings; BPD-CAPTURE-01 requires literal IDs.
   form.append("sourceOverlayId", new Blob([overlay.id], { type: "text/plain" }), "source-overlay-id.txt");

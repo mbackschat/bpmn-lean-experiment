@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { DeploymentNotice } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDecisionFilesResponse, DeploymentNotice } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -36,6 +36,9 @@ async function bundled(source: string): Promise<unknown> {
 const module = await bundled("../src/deferred-definition-workspace.tsx") as Readonly<{
   readDefinitionDeploymentInput: (form: FormData) => Promise<DefinitionDeploymentInput>;
 }>;
+const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx") as Readonly<{
+  DecisionFileList: ComponentType<Readonly<{ answer: DefinitionDecisionFilesResponse }>>;
+}>;
 const { DefinitionWorkspace } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
 }>;
@@ -57,6 +60,21 @@ test("keeps omitted overlay deployment exact and captures metadata before readin
   assert.deepEqual(await pending, {
     bytes: new TextEncoder().encode("<definitions/>"), sourceId: "literal.bpmn", semanticProfile: "literal-profile",
   });
+});
+
+test("takes the chosen DMN files with their names, and none where none is chosen", async () => {
+  const form = deploymentForm();
+  form.set("decisionFiles", new File([], ""));
+  assert.equal("decisionFiles" in await module.readDefinitionDeploymentInput(form), false);
+  form.delete("decisionFiles");
+  form.append("decisionFiles", new File(["<b/>"], "b.dmn"));
+  form.append("decisionFiles", new File(["<a/>"], "a.dmn"));
+  const encoder = new TextEncoder();
+  assert.deepEqual((await module.readDefinitionDeploymentInput(form)).decisionFiles, [
+    { name: "b.dmn", bytes: encoder.encode("<b/>") }, { name: "a.dmn", bytes: encoder.encode("<a/>") },
+  ]);
+  form.append("decisionFiles", new File([], "empty.dmn"));
+  await assert.rejects(module.readDefinitionDeploymentInput(form), /nonempty DMN files/u);
 });
 
 test("reads exact overlay bytes and literal identity without parsing or calculating them", async () => {
@@ -128,15 +146,17 @@ test("lists a deployment's notices as sentences, not as an error", () => {
     { code: "reader.inputArrowIgnored", element: "Task_Charge", detail: "DataObjectReference_2" },
     { code: "reader.outputArrowIgnored", element: "Task_Review", detail: "DataObjectReference_3" },
     { code: "reader.futureNotice", element: "Task_Approve", detail: "Flow_9" },
+    { code: "reader.valueListIgnored", element: "Task_Rate", detail: "Input_1" },
   ]);
 
   assert.match(html, /Admitted and deployed/u);
-  const labelled = /<p id="([^"]+)"><strong>4 notices about this model<\/strong><\/p><ul aria-labelledby="([^"]+)">/u.exec(html);
+  const labelled = /<p id="([^"]+)"><strong>5 notices about this model<\/strong><\/p><ul aria-labelledby="([^"]+)">/u.exec(html);
   assert.ok(labelled !== null && labelled[1] === labelled[2], "the list is named by its visible heading");
-  assert.equal(html.match(/<li>/gu)?.length, 4);
+  assert.equal(html.match(/<li>/gu)?.length, 5);
   assert.match(html, /<li>Task <code>Task_Review<\/code>: the data arrow drawn from <code>DataObjectReference_1<\/code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the task and does not make it wait\. If the task is in a loop, keep the arrow, because removing it can change when the loop ends\.<\/li>/u);
   assert.match(html, /<li>Step <code>Task_Charge<\/code>: the data arrow drawn from <code>DataObjectReference_2<\/code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the step and does not make it wait\.<\/li>/u);
   assert.match(html, /<li>Step <code>Task_Review<\/code>: the data arrow drawn to <code>DataObjectReference_3<\/code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data\.<\/li>/u);
+  assert.match(html, /<li>Task <code>Task_Rate<\/code>: its decision has a list of allowed values, first at <code>Input_1<\/code>\. The list is not checked/u);
   // A code this page does not know is shown with what it names, never dropped and never a crash.
   assert.match(html, /<li>Element <code>Task_Approve<\/code>:[^<]*<code>reader\.futureNotice<\/code>[^<]*<code>Flow_9<\/code>/u);
   assert.doesNotMatch(html, /role="alert"|Not deployed|rejected/u);
@@ -150,6 +170,29 @@ test("a refusal counts its findings, and a check that did not finish passes for 
   assert.match(unfinished, /The engine did not finish checking this model\./u);
   assert.doesNotMatch(unfinished, /finding/u);
   assert.match(unfinished, /Because of host\.admission\.noVerdict\./u);
+});
+
+test("a long refusal shows twenty findings and says how many more there are", () => {
+  const refused = (count: number) => workspaceAfter({ status: "rejected", source: null,
+    diagnostics: Array.from({ length: count }, (_, index) => ({ code: "decision.feel", element: null, evidence: `Cell ${index + 1}.` })) }).replaceAll("<!-- -->", "");
+  assert.match(refused(23), /returned 23 admission findings/u);
+  assert.equal(refused(23).match(/<li>/gu)?.length, 20);
+  assert.match(refused(23), /<p>and 3 more<\/p>/u);
+  assert.equal(refused(20).match(/<li>/gu)?.length, 20);
+  assert.doesNotMatch(refused(20), /more<\/p>/u);
+});
+
+test("a version's page names its DMN files, their decisions and who has the same decision in another file", () => {
+  const list = (files: DefinitionDecisionFilesResponse["files"]) =>
+    renderToStaticMarkup(createElement(DecisionFileList, { answer: { processId: "Process/A", version: 2, files } })).replaceAll("<!-- -->", "");
+  assert.equal(list([]), "");
+  const html = list([{ name: "rate 1.dmn", sha256: "a".repeat(64), byteLength: 5, decisions: [
+    { id: "rate", elsewhere: [{ processId: "Process_B", version: 3 }, { processId: "Process_C", version: 1 }] }, { id: "discount", elsewhere: [] },
+  ] }]);
+  assert.match(html, /href="\/api\/v1\/definitions\/Process%2FA\/versions\/2\/decision-files\/rate%201\.dmn" download="rate 1\.dmn"/u);
+  assert.match(html, /<code>rate<\/code><p[^>]*>The newest version of 2 other processes has this decision in a different file: <span><code>Process_B<\/code>, version 3<\/span><span>; <code>Process_C<\/code>, version 1<\/span>\.<\/p>/u);
+  assert.match(html, /<code>discount<\/code><\/dd>/u);
+  assert.ok(html.includes("a".repeat(64)));
 });
 
 test("reading the definitions again adds only the note that takes no room", () => {
