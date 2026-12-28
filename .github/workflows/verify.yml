@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           # The program ends with 1 on a fault nobody expected, or on an expected one that is missing.
           status=0
-          node protocol-search/protocol-model.ts 'today+loop,v8,d1,d1-*,plantD-*' "$SITUATION" 1800 | tee result.txt || status=$?
+          node protocol-search/protocol-model.ts 'today+loop,today+read,v8,d1,d1-*,plantD-*' "$SITUATION" 1800 | tee result.txt || status=$?
           { echo '```'; grep -E '^[^ ]' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 

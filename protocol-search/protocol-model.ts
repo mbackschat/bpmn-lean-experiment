@@ -101,6 +101,8 @@ interface Rules {
   settlesEarly: boolean;
   /** Planted: W answers the shard's question by its addresses alone; W halts for any refusal it is told of. */
   asksContent: boolean; anyRefusal: boolean;
+  /** Planted: the ingress goes on after a delivery though the registry was refused what it opened. */
+  goesOn: boolean;
 }
 interface Case {
   name: string; rules: Rules; steps: Step[];
@@ -672,7 +674,7 @@ function edges(c: Case, from: State): Edge[] {
           if (by === "W" && w2.act?.t === "reg") Object.assign(w2.act, { r, a, ans: v });
           // W hears its refusal itself; the ingress asks until there is none.
           if (by !== "delivery") return undefined;
-          if (v === "refused") return undefined;
+          if (v === "refused" && !rules.goesOn) return undefined;
           if (c.exact) return delivered(s);
           done(s);
           return undefined;
@@ -1153,7 +1155,7 @@ function components(n: number, starts: Ints, next: Ints): Int32Array {
 // The rules compared.
 const today: Rules = { offer: "defer", end: "all", caller: "hold", own: false, regPasses: false, settle: "update", leaves: false, closedRecord: false, verify: false, withdraws: false, progress: "any", honest: false,
   keepsReach: false, regFirst: false, awaits: "none", anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false,
-  numbers: false, renews: false, settles: false, nested: "inside", arrival: "halts", target: false, shares: false, direct: false, landed: false, firstVerdict: false, lateWrites: false, settlesEarly: false, asksContent: false, anyRefusal: false };
+  numbers: false, renews: false, settles: false, nested: "inside", arrival: "halts", target: false, shares: false, direct: false, landed: false, firstVerdict: false, lateWrites: false, settlesEarly: false, asksContent: false, anyRefusal: false, goesOn: false };
 const v4: Rules = { ...today, offer: "refuse", end: "nothing", caller: "unconfirmed" };
 const v5: Rules = { ...today, offer: "refuse", end: "registration", regPasses: true, progress: "news", honest: true };
 const variants: Record<string, Rules> = {
@@ -1210,6 +1212,9 @@ const lackingD: Record<string, Partial<Rules>> = {
 };
 for (const [name, part] of Object.entries(lackingD)) variants[`d1-${name}`] = { ...d1, ...part };
 variants["plantD-lateWrites"] = { ...d1, lateWrites: true };
+variants["plantD-goesOn"] = { ...d1, goesOn: true };
+// Today's rules with nothing changed but the way to the registry.
+variants["today+read"] = { ...variants["today+loop"]!, direct: true, numbers: true, renews: true, anyReach: true, landed: false };
 variants["plantD-numbers"] = { ...d1, numbers: false };
 const plants8: Record<string, Partial<Rules>> = { lateWrites: { lateWrites: true, verify: true }, settlesEarly: { settlesEarly: true }, firstVerdict: { firstVerdict: true }, asksContent: { asksContent: true }, anyRefusal: { anyRefusal: true } };
 for (const [name, part] of Object.entries(plants8)) variants[`plant8-${name}`] = { ...v8, ...part };
@@ -1334,12 +1339,14 @@ const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
 /** What the rules proposed may still break, by situation; every other fault of theirs, and one of these that is missing, ends the program with 1. */
 const expected: Record<string, Record<string, string>> = {
   d1: { yielded: "4", againYields: "2", noRoom: "8", noRoomFull: "8" },
+  // Without the nested Signal behind older ones, as recommended.
+  "d1-behind": { yielded: "4", againYields: "2", noRoom: "8", noRoomFull: "8", nested: "1", nestedFull: "1" },
   v8: { yielded: "4", againYields: "2", noRoom: "8", noRoomFull: "8", wideMargin: "7" },
 };
 /** Where a part taken away or a fault put back has to show. */
 const planted: Record<string, [situation: string, rule: string]> = {
-  "d1-first": ["offerFirst", "7"], "d1-record": ["killedLate", "2"], "d1-honest": ["lostClosed", "4"], "d1-settles": ["asksClosed", "4"], "d1-behind": ["nested", "1"], "d1-end": ["reopen", "6"],
-  "d1-renews": ["runsOut", "7"], "plantD-numbers": ["reopenBoth", "6"], "plantD-lateWrites": ["runsOut", "6"],
+  "d1-first": ["offerFirst", "7"], "d1-record": ["killedLate", "2"], "d1-honest": ["lostClosed", "4"], "d1-settles": ["asksClosed", "4"], "d1-end": ["reopen", "6"],
+  "d1-renews": ["runsOut", "7"], "plantD-numbers": ["reopenBoth", "6"], "plantD-lateWrites": ["runsOut", "6"], "plantD-goesOn": ["refusedLate", "6"],
 };
 /** Why a result is not the expected one, `null` when it is, or when nothing is expected of it. */
 function surprise(rules: string, situation: string, found: readonly string[], complete: boolean): string | null {
