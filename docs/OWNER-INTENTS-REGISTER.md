@@ -60,6 +60,15 @@ The owner decided the first six on the root's recommendation, and asked for a do
 - **Background work that Product 2 gave up on** is not restarted by a command for now. The owner had first chosen one on the root's advice and reversed that the same day: in the reviews one kind of failure of fifteen remained in which a wrong repair could not pass unnoticed. A release that corrects the fault, or a database backup, brings such work back; a real case that neither solves reopens the question.
 - **Decided by the root** after the owner's "Please consider deciding for yourself. Just double check first": a list that cannot read one instance shows the others with a clear note that it is incomplete, in place of the owner's earlier "No, not now", which had followed older advice of the root against PD6; and the change for repeated repairs asks a local installation for a new, empty data directory instead of upgrading it in place, while the shared PostgreSQL database migrates forward and loses nothing.
 
+## Reliability and lost history (2026-12-28)
+
+- **Reliability is a quality attribute of the product.** Asked whether to postpone the wait of OD12, the owner answered: "I am not sure, this is too involved. Want I require you to ensure, though: best achievable reliability, I am not saying "maximal", but reliability is a quality attribute." So the root chooses the means and measures them against that. OD12's hold of a due rollover is neither dropped nor postponed by this answer: it stays in the plan, after the protections below, which cover more instances.
+- **A very long outage of Product 2** is an exception to OD12: shortly before Temporal's hard limits the instance goes on, its history is marked incomplete, and Operations shows it.
+- **The local mode says openly** that its history is complete only within one Run.
+- **After a restored backup** Product 2 marks the gap of a living instance by itself, once Temporal says that the Run is gone. An operator releases only the instances Temporal no longer knows, one confirmation for a named set, recorded in the audit. This lies beside the entry above on given-up background work, which no command restarts.
+- **A Workflow Task may take 30 seconds** instead of Temporal's 10, an exception to the direction of 2026-10-10 against changed timeouts ([TD-008](TEMPORAL-DEFECTS-LEDGER.md#td-008-a-timed-out-legacy-query-stops-the-worker)): a Run of 13,000 Events took 11.7 seconds to replay on the slowest machine measured and was accepted at the fifth attempt, a minute later.
+- **A text an expression computes** has at most 32,768 characters during its evaluation.
+
 ## Working mode (2026-11-17)
 
 - Decide autonomously in the session, but only after double-checking the premise of the decision (the findings) and the recommendation itself. Record the decision and its rationale, and report it.
