@@ -39,9 +39,12 @@
  * ingress, for nothing would begin another. The ingress stands: it takes nothing, as a Run that is ending, tells a caller
  * why (`actionFailedCode`) and releases the command handlers that wait. What it took keeps its place and is done once. It
  * makes the same call again through options by which Temporal repeats that failure too (`unending`). That call
- * stays pending, and Temporal records no attempt of a pending Activity, so the history does not grow however long the
- * ingress stands. A rollover that is due waits as long, since the main loop or a handler does; the call's success ends the
- * wait, or an operator who fails the pending call and so lets the main loop look at the rollover before it calls again.
+ * stays pending, and Temporal records no attempt of a pending Activity, so the history does not grow by the ingress's
+ * standing, however long. Nor does it by the Updates refused meanwhile, but for one whose Workflow Task is under way as the
+ * server stores the beginning or the end of an attempt: that Task's three Events are then kept, so six for an attempt at
+ * most, which come a minute apart (server 1.31.2, `mutable_state_impl.go`, `closeTransactionHandleSpeculativeWorkflowTask`).
+ * A rollover that is due waits as long, since the main loop or a handler does; the call's success ends the wait, or an
+ * operator who fails the pending call and so lets the main loop look at the rollover before it calls again.
  * That mark is the Run's own: the next Run makes the call at once and finds out itself. A state the ingress cannot carry,
  * which is a defect of ours, an operator who ends or cancels it, and the server, at the limits of an execution's history,
  * still end it. A request beyond the server's `limit.blobSize.error` does not: the SDK fails the Workflow Task instead, again
