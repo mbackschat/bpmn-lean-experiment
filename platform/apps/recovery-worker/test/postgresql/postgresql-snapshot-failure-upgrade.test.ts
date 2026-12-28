@@ -154,8 +154,12 @@ if (baseUrl === undefined) {
     }
     const failedBefore = await leases(snapshotFamilies);
     const otherBefore = await leases(["operate.committed-execution"]);
-    const nothing = { claimed: 0, completed: 0, permanentlyFailed: 0 };
-    assert.deepEqual(await runLoops(), [nothing, nothing], "a failed item is never claimed again, so both generations wait");
+    for (const family of snapshotFamilies) {
+      const claimed = await new PostgresqlRecoveryLeaseStore(runtime).claimCandidates({
+        family, candidateKeys: [Buffer.from(shown), Buffer.from(damaged)], batchSize: 10, leaseDurationMs: 30_000, workerId: Uint8Array.of(1), createLeaseToken: randomUUID,
+      });
+      assert.deepEqual(claimed, [], "a failed item is never claimed again");
+    }
 
     // A worker that still holds a snapshot item could fail it by its earlier rules after the migration.
     await runtime.query({
@@ -170,13 +174,14 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 30 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 31 }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-26`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-26` }));
     assert.deepEqual(await leases(setAside), diagnoses);
 
     const both = { claimed: 2, completed: 2, permanentlyFailed: 0 };
+    const nothing = { claimed: 0, completed: 0, permanentlyFailed: 0 };
     assert.deepEqual(await runLoops(), [both, both]);
     assert.deepEqual(await runLoops(), [nothing, nothing], "both lists are complete");
     assert.deepEqual(await leases(snapshotFamilies), []);
