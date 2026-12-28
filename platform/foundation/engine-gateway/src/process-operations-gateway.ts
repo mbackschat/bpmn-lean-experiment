@@ -111,8 +111,8 @@ export class BpmnProcessOperationsGateway {
     return { status: result.status, incidents, unsupportedIncidents };
   }
 
-  /** A caller that stops waiting names the moment, from which on nothing is sent any more. */
-  async submitIncidentOperation(request: ProcessIncidentOperationRequest, sendBeforeEpochMs?: number): Promise<ProcessIncidentOperationResult> {
+  /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
+  async submitIncidentOperation(request: ProcessIncidentOperationRequest, sendBeforeEpochMs: number): Promise<ProcessIncidentOperationResult> {
     const stimulus = request.stimulus;
     return processCommandResult(await submitEngineIncidentOperation({
       host: this.#host,

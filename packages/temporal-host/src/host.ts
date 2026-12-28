@@ -42,6 +42,7 @@ export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "
 export {
   ChainState, EndedUnreadableError, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type StartRequest,
 } from "./process-port.js";
+export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {
   ScheduleCreation,

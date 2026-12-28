@@ -90,6 +90,11 @@ export type SupervisedRecoveryLoop = Readonly<{
 export type CreateRecoveryLoopsOptions = Readonly<{
   store: RecoveryLeaseStore;
   bindings: readonly RecoveryFamilyBinding[];
+  /**
+   * Runs work that sends the engine nothing from `epochMs` on. Every attempt runs in it until its own deadline: the item is
+   * then free for another attempt, which may settle it, and what the ended one still has under way must not go on beside it.
+   */
+  sendingBefore: <T>(epochMs: number, work: () => Promise<T>) => Promise<T>;
   workerId: Uint8Array;
   batchSize: number;
   leaseDurationMs: number;
@@ -119,7 +124,7 @@ export function createRecoveryLoops(
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
-      handle: binding.handle,
+      handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       reportFailure: (error) => { options.reportFailure(family, error); },
     });
     return {

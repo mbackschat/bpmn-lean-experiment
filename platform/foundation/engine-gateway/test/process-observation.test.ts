@@ -91,7 +91,7 @@ test("a technical failure shows as an incident that a Retry stimulus resolves", 
   const retried = await operations.submitIncidentOperation({
     locator, hostingProcessInstanceId: processInstanceId,
     stimulus: { kind: "retryIncident", commandId: "retry-1", incidentId: { effectId, generation: 1 } },
-  });
+  }, Infinity);
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
 });
 

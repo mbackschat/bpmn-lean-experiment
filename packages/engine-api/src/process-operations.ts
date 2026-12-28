@@ -74,7 +74,7 @@ export async function observeEngineProcessIncidents(
 }
 
 /** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */
-export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest, sendBeforeEpochMs?: number):
+export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest, sendBeforeEpochMs: number):
   Promise<EngineCommandResult> {
   const locator = parseEngineProcessLocator(request.locator);
   const commandId = requireWireString(request.operation.commandId, "commandId");

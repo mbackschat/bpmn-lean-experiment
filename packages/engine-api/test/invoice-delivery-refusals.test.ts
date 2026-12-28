@@ -99,7 +99,7 @@ async function complete(host: TestHost, elementId: string, activation: number, v
   const result = await completeWork({
     host, locator, hostingProcessInstanceId: instance,
     completion: { commandId: `${elementId}-${String(activation)}-${String(++commands)}`, taskId: at(elementId, activation), values },
-  });
+  }, Infinity);
   return result.kind === "semantic" ? `${result.outcome}${result.code === null ? "" : ` ${result.code}`}` : result.kind;
 }
 
@@ -206,7 +206,7 @@ test("a technical failure of Validate is an incident its business Error boundary
   const retried = await submitEngineIncidentOperation({
     host, locator, hostingProcessInstanceId: instance,
     operation: { kind: EngineIncidentOperationKind.RetryIncident, commandId: "retry-validate", incident: { occurrence: at("Validate", 1), generation: 1 } },
-  });
+  }, Infinity);
   assert.deepEqual(retried.kind === "semantic" ? retried.outcome : retried.kind, "committed");
   // The business failure of the same, restored occurrence is the one the boundary catches.
   assert.equal(await effect(host, "Validate", 1, reviewRequired), "committed");

@@ -240,7 +240,7 @@ async function startPlatform(directory: string) {
 
   const engine = new BpmnProcessOperationsGateway(host);
   const submitted: string[] = [];
-  const submit: Submit = (request) => engine.submitIncidentOperation(request);
+  const submit: Submit = (request) => engine.submitIncidentOperation(request, Infinity);
   let intercepted: (request: IncidentOperationSubmission, submit: Submit) => Promise<unknown> = (request) => submit(request);
   const gateway = {
     observeIncidents: (request: Parameters<typeof engine.observeIncidents>[0]) => engine.observeIncidents(request),

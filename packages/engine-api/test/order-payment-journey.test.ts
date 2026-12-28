@@ -99,7 +99,7 @@ async function complete(host: TestHost, instance: string, elementId: string, act
       taskId: { processInstanceId: instance, elementId, activation },
       values: [],
     },
-  });
+  }, Infinity);
   assert.equal(result.kind === "semantic" ? result.outcome : result.kind, "committed");
 }
 

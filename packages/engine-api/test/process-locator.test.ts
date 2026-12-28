@@ -46,10 +46,10 @@ test("every operation on an instance refuses a definition's identity in place of
       parse: () => parseEngineProcessLocator(identity as string),
       work: () => observeOpenWork(instance),
       detail: () => readWorkDetail({ ...instance, taskId: occurrence, inputVariableNames: [] }),
-      completion: () => completeWork({ ...instance, completion: { commandId: "completion", taskId: occurrence, values: [] } }),
+      completion: () => completeWork({ ...instance, completion: { commandId: "completion", taskId: occurrence, values: [] } }, Infinity),
       incidents: () => observeEngineProcessIncidents(instance),
       operation: () => submitEngineIncidentOperation({ ...instance, operation: {
-        kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } }),
+        kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } }, Infinity),
       execution: () => observeEngineProcessExecution(page),
       occurrences: () => observeEngineProcessFlowNodeOccurrences(page),
     };

@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
 import { saysExhausted } from "./exhaustion-detail.js";
+import { sendLimitEpochMs } from "./send-limit.js";
 
 type Interceptor = NonNullable<ConnectionOptions["interceptors"]>[number];
 type Status = Parameters<GrpcRetryOptions["delayFunction"]>[1];
@@ -39,7 +40,7 @@ export class Transmissions {
 
   /** Throws once the call's time is over. It is wall-clock time, which goes on while the computer sleeps. */
   requireTime(): void {
-    if (Date.now() >= this.sendBeforeEpochMs) throw new Error("nothing is sent any more: the caller no longer waits for it");
+    requireTimeBefore(this.sendBeforeEpochMs);
   }
 
   /** A request of the call goes out over a connection that records its transmissions. */
@@ -60,6 +61,10 @@ export class Transmissions {
     if (!this.#seen) throw new TypeError(`the connection records no transmissions (recordingRetries of @bpmn-lean/temporal-host/transmissions), so a refusal says nothing for good (${code})`);
     if (this.#unanswered) throw new Error(`a repeat of the request was refused (${code}), and an earlier transmission of it may still be taken`);
   }
+}
+
+function requireTimeBefore(epochMs: number): void {
+  if (Date.now() >= epochMs) throw new Error("nothing is sent any more: the caller no longer waits for it");
 }
 
 /** The record of the call that is being made, for whoever carries its requests. */
@@ -101,8 +106,8 @@ export function runIsClosing(error: unknown): boolean {
 
 /**
  * The SDK's default interceptor, which repeats a request, telling the call's record of each transmission it repeats. A
- * request of a call that has a time ends with it: it is not begun later, no repeat is waited for that would be, and gRPC
- * cancels the one that is not answered by then, which still waits for its connection perhaps.
+ * request of a call or of work (`send-limit.ts`) that has a time ends with it: it is not begun later, no repeat is waited
+ * for that would be, and gRPC cancels the one that is not answered by then, which still waits for its connection perhaps.
  *
  * A recorded call names its Run, so one that is told the Run is closing decides itself where to go on: the SDK would ask
  * a closed Run ten times over about forty seconds. A call without a record names a chain, whose next Run takes the repeat.
@@ -110,8 +115,8 @@ export function runIsClosing(error: unknown): boolean {
 export const recordingRetries: Interceptor = (options, nextCall) => {
   const transmissions = calls.getStore();
   transmissions?.seen();
-  transmissions?.requireTime();
-  const end = transmissions?.sendBeforeEpochMs ?? Infinity;
+  const end = Math.min(transmissions?.sendBeforeEpochMs ?? Infinity, sendLimitEpochMs());
+  requireTimeBefore(end);
   const defaults = defaultGrpcRetryOptions();
   let delayMs = 0;
   return makeGrpcRetryInterceptor({
