@@ -6,7 +6,7 @@ import type { EffectHandler } from "../src/handler-contract.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createHandlerWorker, handlerParts } = await load("handler-worker") as typeof import("../src/handler-worker.ts");
-const { workerParts } = await load("worker") as typeof import("../src/worker.ts");
+const { createHostActivities, workerParts } = await load("worker") as typeof import("../src/worker.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 
 const handler: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
@@ -34,4 +34,6 @@ test("a handler's time that is no whole number of milliseconds from a second to 
     assert.throws(() => handlerParts("q", [ship, { ...ship, operation: "pay", timeoutMs }]),
       { name: "TypeError", message: `timeoutMs of the handler ["p","pay"] must be a whole number from 1000 to 86400000, not ${String(timeoutMs)}` });
   }
+  assert.throws(() => createHostActivities({ effects: handler, handlerTimeoutMs: 999, scriptTimeoutMs: 1_000 }),
+    { name: "TypeError", message: "handlerTimeoutMs must be a whole number from 1000 to 86400000, not 999" }, "nor by who serves all Activities in one");
 });

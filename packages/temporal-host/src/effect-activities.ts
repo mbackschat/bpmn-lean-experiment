@@ -9,7 +9,7 @@ import { ApplicationFailure, activityInfo, type Context } from "@temporalio/acti
 
 import { canonicalJson, jsonText } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
-import { handlerTimeoutMs, type EffectContext, type EffectRegistration } from "./handler-contract.js";
+import { handlerTimeoutMs, longestAttemptMs, type EffectContext, type EffectRegistration } from "./handler-contract.js";
 import { attempted } from "./handler-errors.js";
 import { malformedEffectResult } from "./host-contract.js";
 import type { EffectRequest } from "./host-machine.js";
@@ -38,6 +38,12 @@ function idempotencyKey(key: string): string {
   const { namespace, workflowExecution } = activityInfo();
   if (workflowExecution === undefined) throw new TypeError("an effect is called by its instance's Workflow");
   return `effect-sha256:${createHash("sha256").update(canonicalJson([namespace, workflowExecution.workflowId, key])).digest("hex")}`;
+}
+
+/** Why a Worker cannot keep `timeoutMs` as a handler's time, `null` when it can. Temporal ends an attempt at the longest time itself. */
+export function timeRefusal(name: string, timeoutMs: EffectRegistration["timeoutMs"]): string | null {
+  return timeoutMs === undefined || (Number.isInteger(timeoutMs) && timeoutMs >= 1_000 && timeoutMs <= longestAttemptMs) ? null
+    : `${name} must be a whole number from 1000 to ${String(longestAttemptMs)}, not ${String(timeoutMs)}`;
 }
 
 /** The one Activity a handler's own Worker serves. */

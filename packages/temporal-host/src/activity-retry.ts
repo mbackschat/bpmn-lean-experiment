@@ -35,3 +35,9 @@ export const effectActivityOptions = {
 
 /** A Script's Activity. A Script holds the thread of its Worker, which cannot heartbeat meanwhile, so a lost one is noticed only by this time. */
 export const scriptActivityOptions = { startToCloseTimeout: 60_000, retry: transportRetry } satisfies ActivityOptions;
+
+/** What an attempt of a Script keeps of that time to begin it and to report its result. */
+export const scriptReportMs = 5_000;
+
+/** The longest limit a Worker may be given for one Script: a longer one could not be kept, since the attempt would end before it. */
+export const longestScriptMs = scriptActivityOptions.startToCloseTimeout - scriptReportMs;
