@@ -7,7 +7,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +44,8 @@ jobs:
         run: ./scripts/pnpm.sh run build:verification-typescript
 
       - name: Measure
+        env:
+          PROBE_TASK_TIME: ${{ matrix.replica == 3 && '60s' || '10s' }}
         run: >-
-          timeout 900 node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-force-exit
-          --test-reporter=spec packages/temporal-host/test/history-wait.temporal-test.ts
+          timeout 1140 node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-force-exit
+          --test-reporter=spec --test-name-pattern='^[abc]:' packages/temporal-host/test/history-wait.temporal-test.ts

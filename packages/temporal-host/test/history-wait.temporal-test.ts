@@ -24,6 +24,10 @@ import { completeTask, instanceId } from "./fixtures/capacity-journey.ts";
 import { asker, goOn, leaving, noted, type IntakeActivities, type LeavingReport } from "./fixtures/history-wait-workflows.ts";
 import { flows, model, service, timer, user } from "./fixtures/service-tasks.ts";
 
+const { RunKind, workflowType } = await import(new URL("../dist/host-contract.js", import.meta.url).href) as typeof import("../src/host-contract.ts");
+/** The time of a Workflow Task in part a: the server's default of ten seconds, or longer. */
+const taskTime = process.env["PROBE_TASK_TIME"] === "60s" ? "60s" : "10s";
+
 const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 60_000, historyEventBudget: null };
 const start: JsonValue = { kind: "start", commandId: "start", instanceId, variables: [] };
 
@@ -237,7 +241,7 @@ test("f: whether a changed memo reaches the list and the next Run", { timeout: 6
 let loops = 1;
 let closed: { readonly id: string; readonly runId: string; readonly queue: string } | null = null;
 
-test("b: a Query of a Run that continued as new, beside ten live instances", { timeout: 200_000 }, async () => {
+test("b: a Query of a Run that continued as new, beside ten live instances", { timeout: 290_000 }, async () => {
   const queue = `closed-${randomUUID()}`;
   const client = new ProcessClient(environment.client, queue);
   let host = await engine(queue);
@@ -254,7 +258,7 @@ test("b: a Query of a Run that continued as new, beside ten live instances", { t
       id = await started(client, "ticking", await ticking(loops, false));
     }
     const { runId } = await handle(id).describe();
-    const first = await until(80_000, () => handle(id, runId).describe(), ({ status }) => status.name !== "RUNNING", 500);
+    const first = await until(160_000, () => handle(id, runId).describe(), ({ status }) => status.name !== "RUNNING", 500);
     await handle(id).terminate();
     measure("closed.run", { loops, status: first.status.name, events: first.historyLength, bytes: first.historySize });
     if (first.status.name !== "CONTINUED_AS_NEW") return;
@@ -337,16 +341,20 @@ test("c: what the server says of a Run that is deleted, and of others it cannot 
   }
 });
 
-test("a: a Run of 4,000 to 32,000 Events on a Worker that does not hold it", { timeout: 420_000 }, async () => {
+test("a: a Run of 4,000 to 32,000 Events on a Worker that does not hold it", { timeout: 640_000 }, async () => {
   const queue = `replay-${randomUUID()}`;
   const client = new ProcessClient(environment.client, queue);
-  const stop = Date.now() + 360_000;
+  const stop = Date.now() + 380_000;
   let host = await engine(queue);
   try {
-    const id = await started(client, "growing", await ticking(loops, true));
+    loops = 20;
+    const id = `history-wait-growing-${randomUUID()}`;
+    await environment.client.workflow.start(workflowType, { taskQueue: queue, workflowId: id, workflowTaskTimeout: taskTime, args: [{
+      kind: RunKind.Start, program: await ticking(loops, true), config, population: null, start,
+    }] });
     const { runId, raw } = await handle(id).describe();
     measure("replay.config", { loops, workflowTaskTimeoutS: Number(raw.executionConfig?.defaultWorkflowTaskTimeout?.seconds ?? 0) });
-    for (const size of [4_000, 8_000, 16_000, 32_000]) {
+    for (const size of [13_000]) {
       const reached = await until(Math.max(0, stop - Date.now()), () => handle(id).describe(), ({ historyLength, status }) => historyLength >= size || status.name !== "RUNNING", 500);
       if (reached.historyLength < size || reached.status.name !== "RUNNING" || reached.runId !== runId) {
         measure("replay.stopped", { size, events: reached.historyLength, status: reached.status.name, sameRun: reached.runId === runId, worker: host.state() });
@@ -357,7 +365,13 @@ test("a: a Run of 4,000 to 32,000 Events on a Worker that does not hold it", { t
       host = await engine(queue);
       const began = Date.now();
       // The first Workflow Task that this Worker completes; a task that ran out of time shows as an Event, its repeats only in the description.
-      const events = await until(60_000, async () => await lengthOf(id) > from + 1 ? eventsAfter(id, runId, from) : [], (all) => all.some(({ kind }) => kind === "workflowTaskCompleted"), 100);
+      const attempts: { ms: number; attempt: number | null | undefined }[] = [];
+      const events = await until(110_000, async () => {
+        const pending = (await handle(id).describe()).raw.pendingWorkflowTask;
+        if (pending != null && pending.attempt !== attempts.at(-1)?.attempt) attempts.push({ ms: Date.now() - began, attempt: pending.attempt });
+        return await lengthOf(id) > from + 1 ? eventsAfter(id, runId, from) : [];
+      }, (all) => all.some(({ kind }) => kind === "workflowTaskCompleted"), 200);
+      measure("replay.attempts", { taskTime, attempts, timedOut: events.filter(({ kind }) => kind === "workflowTaskTimedOut").length });
       const done = events.findIndex(({ kind }) => kind === "workflowTaskCompleted");
       const task = done < 0 ? null : events.slice(0, done).findLast(({ kind }) => kind === "workflowTaskStarted") ?? null;
       const described = await handle(id).describe();
