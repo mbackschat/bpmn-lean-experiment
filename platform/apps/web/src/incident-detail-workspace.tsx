@@ -9,7 +9,6 @@ import type {
 import {
   Button,
   ButtonVariant,
-  ConfirmationDialog,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
 
@@ -24,6 +23,7 @@ import {
   unknownIncidentActionMessage,
 } from "./incident-action-operation.ts";
 import type { EndedIncidentActionNotice, IncidentActionRefusal } from "./incident-action-operation.ts";
+import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import { incidentDetailPresentation } from "./incident-workspace-presentation.ts";
 import { IncidentAuditPanel } from "./incident-audit-panel.tsx";
 import { InteractionLabels } from "./incident-collection.tsx";
@@ -154,16 +154,16 @@ export function IncidentDetailWorkspace({
   async function handleRejection(
     result: Extract<IncidentActionResult, { state: "rejected" }>,
   ): Promise<void> {
-    if (result.engineResult.kind === "processClosed") {
+    const { engineResult } = result;
+    if (engineResult.kind === "processClosed" || engineResult.kind === "processStopped") {
       setActionNotice({
-        message: `Rejected, no longer current. The root Process is ${result.engineResult.status}.`,
+        message: `Rejected, no longer current. The root Process ${engineResult.kind === "processClosed" ? `is ${engineResult.status}` : "has stopped"}.`,
         retryable: false,
         checking: false,
         view: incidentActionView(result, false),
       });
       return;
     }
-    const { engineResult } = result;
     await showCurrentIncident(
       `${incidentActionLabel(result.interaction.kind)} rejected with ${engineResult.kind === "semantic" ? engineResult.outcome : engineResult.kind}.`,
       incidentActionView(result, true),
@@ -194,6 +194,11 @@ export function IncidentDetailWorkspace({
         incident={current}
         onBack={onBack}
         onCancel={() => { setConfirmationOpen(true); }}
+        {...(navigation === undefined ? {} : {
+          onOpenInstance: () => {
+            navigation.navigate({ tab: "process-instances", instance: current.hostingInstance.processInstanceId, view: "overview" });
+          },
+        })}
         onRetry={() => {
           if (retry !== undefined) start(retry);
         }}
@@ -211,20 +216,14 @@ export function IncidentDetailWorkspace({
         tab={tab}
       />
 
-      <ConfirmationDialog
-        cancelLabel="Keep Process running"
-        confirmLabel="Cancel root Process"
+      <CancelProcessDialog
         isOpen={confirmationOpen}
-        title="Cancel root Process?"
         onCancel={() => { setConfirmationOpen(false); }}
         onConfirm={() => {
           setConfirmationOpen(false);
           if (cancel !== undefined) start(cancel);
         }}
-      >
-        <p>Cancelling stops the root Process and removes all remaining live work in that Process tree.</p>
-        <p>Already committed data is preserved. This operation does not roll committed work back.</p>
-      </ConfirmationDialog>
+      />
     </>
   );
 }
@@ -238,6 +237,8 @@ export type IncidentDetailPageProps = Readonly<{
   incident: PublicIncident;
   onBack: () => void;
   onCancel: () => void;
+  /** Opens the page of the hosting instance, where one without a Cancel here can be cancelled. */
+  onOpenInstance?: () => void;
   onResubmit: () => void;
   onRetry: () => void;
   onTabChange: (tab: string) => void;
@@ -256,6 +257,7 @@ export function IncidentDetailPage({
   incident,
   onBack,
   onCancel,
+  onOpenInstance,
   onResubmit,
   onRetry,
   onTabChange,
@@ -314,6 +316,7 @@ export function IncidentDetailPage({
               noLongerCurrent={noLongerCurrent}
               overviewLabel={presentation.overviewLabel}
               onCancel={onCancel}
+              onOpenInstance={onOpenInstance}
               onRetry={onRetry}
             />
           ),
@@ -370,6 +373,7 @@ type IncidentOverviewProps = Readonly<{
   noLongerCurrent: boolean;
   overviewLabel: string;
   onCancel: () => void;
+  onOpenInstance: (() => void) | undefined;
   onRetry: () => void;
 }>;
 
@@ -381,6 +385,7 @@ function IncidentOverview({
   noLongerCurrent,
   overviewLabel,
   onCancel,
+  onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
   const { effectId, generation } = incident.incident.id;
@@ -413,6 +418,8 @@ function IncidentOverview({
             ) : null}
             {offers("cancelIncidentProcess") ? (
               <Button isDisabled={busy} variant={ButtonVariant.Danger} onPress={onCancel}>Cancel Process</Button>
+            ) : actionsOffered && !checking && onOpenInstance !== undefined ? (
+              <Button isDisabled={busy} variant={ButtonVariant.Secondary} onPress={onOpenInstance}>Open the instance to cancel it</Button>
             ) : null}
           </div>
         </>

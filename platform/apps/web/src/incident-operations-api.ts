@@ -238,7 +238,13 @@ function requireInteraction(
     }
     return;
   }
-  if (actual.kind !== expected.kind || actual.kind === "releaseHeldStep" || expected.kind === "releaseHeldStep") {
+  if (actual.kind === "cancelInstance" && expected.kind === "cancelInstance") {
+    if (actual.processInstanceId !== expected.processInstanceId) {
+      throw new IncidentOperationsProtocolError("Incident action response Process identity drifted");
+    }
+    return;
+  }
+  if (actual.kind !== expected.kind || !("incidentId" in actual) || !("incidentId" in expected)) {
     throw new IncidentOperationsProtocolError("Incident action response interaction drifted");
   }
   requireIncidentIdentity(actual.incidentId, expected.incidentId, "Incident action response");

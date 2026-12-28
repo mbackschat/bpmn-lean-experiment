@@ -188,7 +188,7 @@ test("operates both graduated current incidents through the production boundary"
   const cancelButton = page.getByRole("button", { name: "Cancel Process", exact: true });
   await cancelButton.click();
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await expect(dialog).toContainText("removes all remaining live work");
+  await expect(dialog).toContainText("This ends the instance and every instance it called.");
   await expect(dialog.getByRole("button", { name: "Keep Process running" }))
     .toBeFocused();
   await stopWorker();
@@ -204,7 +204,7 @@ test("operates both graduated current incidents through the production boundary"
   await expect(actionHistory).toBeVisible();
   await actionHistory.getByLabel("Activity type", { exact: true }).selectOption("incidents");
   await actionHistory.getByRole("button", { name: "Apply filters", exact: true }).click();
-  const topAudit = actionHistory.getByRole("table", { name: "Incident actions", exact: true });
+  const topAudit = actionHistory.getByRole("table", { name: "Operator actions", exact: true });
   await expect(topAudit).toContainText("Retry service");
   await expect(topAudit).toContainText("Cancel process");
   await expect(topAudit).toContainText("demo-user");
@@ -229,7 +229,10 @@ test("operates both graduated current incidents through the production boundary"
   })).toContainText(retryProfile);
 
   const audit = capture(publicCaptures, await readIncidentAudit(apiOrigin)).value;
-  expect(audit.events.map((event) => [event.actionKind, incidentAuditSubjectParts(event).generation, event.outcome]))
+  expect(audit.events.map((event) => {
+    const subject = incidentAuditSubjectParts(event);
+    return [event.actionKind, subject.kind === "incident" ? subject.generation : subject.kind, event.outcome];
+  }))
     .toEqual([
       ["retryIncident", 1, "reserved"],
       ["retryIncident", 1, "committed"],

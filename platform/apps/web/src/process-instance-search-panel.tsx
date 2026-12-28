@@ -22,6 +22,7 @@ import type {
   ProcessExecutionDetailSelection,
 } from "./process-instance-execution-detail.tsx";
 import styles from "./process-instance-search-panel.module.css";
+import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
@@ -30,6 +31,7 @@ export type ProcessInstanceSearchPanelProps = Readonly<{
   api: ProcessInstanceSearchApi;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
   executionApi: ProcessExecutionApi;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   operatorAuditApi: OperatorAuditApi;
   isActive: boolean;
   initialInstance?: PublicProcessInstanceIdentity;
@@ -41,6 +43,7 @@ export function ProcessInstanceSearchPanel({
   api,
   definitionApi,
   executionApi,
+  incidentApi,
   operatorAuditApi,
   isActive,
   initialInstance,
@@ -211,11 +214,15 @@ export function ProcessInstanceSearchPanel({
       <ProcessInstanceExecutionDetailBoundary
         api={executionApi}
         definitionApi={definitionApi}
+        incidentApi={incidentApi}
         operatorAuditApi={operatorAuditApi}
         onBack={backToCollection}
+        onReadAgain={(shown) => {
+          if (shown.kind !== ProcessExecutionDetailLoadKind.Pending) void detailLoader.current.refresh(shown, executionApi, setDetail);
+        }}
         onUnavailable={(requested, cause) => {
-          executionApi.invalidate();
-          setDetail(failedLoad(requested, cause));
+          detailLoader.current.invalidate(executionApi);
+          setDetail(failedLoad(requested, cause, { asked: true }));
         }}
         state={detail}
         {...(navigation === undefined ? {} : { navigation })}

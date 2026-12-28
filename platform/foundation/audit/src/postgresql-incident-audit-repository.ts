@@ -1,7 +1,7 @@
 import {
   decodeIncidentAuditEvent,
   decodePublicEffectIncidentId,
-  incidentAuditSubjectParts,
+  incidentAuditSubjectColumns,
 } from "@bpmn-lean/platform-contracts";
 import type { IncidentAuditEvent } from "@bpmn-lean/platform-contracts";
 import type {
@@ -126,7 +126,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
     if (collision.rows.length !== 0) {
       throw new IncidentAuditEventIntegrityError(exact.event.eventId);
     }
-    const subject = incidentAuditSubjectParts(exact.event);
+    const subject = incidentAuditSubjectColumns(exact.event);
     const inserted = await session.query({
       text: `
           INSERT INTO bpmn_platform.audit_incident_events (
@@ -141,12 +141,12 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
         exact.eventId,
         encodeAuditText(exact.event.actorId, "actorId"),
         encodeAuditText(exact.event.hostingProcessInstanceId, "hostingProcessInstanceId"),
-        encodeAuditText(subject.occurrence.processInstanceId, "incident processInstanceId"),
-        encodeAuditText(subject.occurrence.elementId, "incident elementId"),
-        subject.occurrence.activation,
-        subject.generation,
-        subject.life === null ? null : encodeAuditText(subject.life, "held step life"),
-        subject.number,
+        nullable(subject.incident_process_instance_id, (value) => encodeAuditText(value, "incident processInstanceId")),
+        nullable(subject.incident_element_id, (value) => encodeAuditText(value, "incident elementId")),
+        subject.incident_activation,
+        subject.incident_generation,
+        nullable(subject.held_step_life, (value) => encodeAuditText(value, "held step life")),
+        subject.held_step_number,
         exact.event.actionKind,
         exact.actionId,
         exact.event.outcome,
@@ -348,18 +348,18 @@ function decodeRow(row: IncidentRow): StoredIncidentAuditEvent {
   try {
     const encoded = requireString(row.event_json, "event_json");
     const event = decodeIncidentAuditEvent(JSON.parse(encoded));
-    const subject = incidentAuditSubjectParts(event);
+    const subject = incidentAuditSubjectColumns(event);
     if (
       JSON.stringify(event) !== encoded ||
       event.eventId !== decodeAuditText(row.event_id, "event_id") ||
       event.actorId !== decodeAuditText(row.actor_id, "actor_id") ||
       event.hostingProcessInstanceId !== decodeAuditText(row.hosting_process_instance_id, "hosting_process_instance_id") ||
-      subject.occurrence.processInstanceId !== decodeAuditText(row.incident_process_instance_id, "incident_process_instance_id") ||
-      subject.occurrence.elementId !== decodeAuditText(row.incident_element_id, "incident_element_id") ||
-      subject.occurrence.activation !== requireAuditOrdinal(row.incident_activation, "incident_activation") ||
-      subject.generation !== nullable(row.incident_generation, (value) => requireAuditOrdinal(value, "incident_generation")) ||
-      subject.life !== nullable(row.held_step_life, (value) => decodeAuditText(value, "held_step_life")) ||
-      subject.number !== nullable(row.held_step_number, (value) => requireAuditOrdinal(value, "held_step_number")) ||
+      subject.incident_process_instance_id !== nullable(row.incident_process_instance_id, (value) => decodeAuditText(value, "incident_process_instance_id")) ||
+      subject.incident_element_id !== nullable(row.incident_element_id, (value) => decodeAuditText(value, "incident_element_id")) ||
+      subject.incident_activation !== nullable(row.incident_activation, (value) => requireAuditOrdinal(value, "incident_activation")) ||
+      subject.incident_generation !== nullable(row.incident_generation, (value) => requireAuditOrdinal(value, "incident_generation")) ||
+      subject.held_step_life !== nullable(row.held_step_life, (value) => decodeAuditText(value, "held_step_life")) ||
+      subject.held_step_number !== nullable(row.held_step_number, (value) => requireAuditOrdinal(value, "held_step_number")) ||
       event.actionKind !== row.action_kind ||
       event.actionId !== decodeAuditText(row.action_id, "action_id") ||
       event.outcome !== row.outcome
@@ -410,6 +410,7 @@ function requireQuery(query: IncidentAuditRepositoryQuery): void {
     case undefined:
     case "retryIncident":
     case "cancelIncidentProcess":
+    case "cancelInstance":
     case "releaseHeldStep":
       break;
     default:
@@ -436,7 +437,7 @@ function numbered(values: unknown[]): (value: string | number, column: string | 
   };
 }
 
-function nullable<Value>(value: unknown, decode: (value: unknown) => Value): Value | null {
+function nullable<Stored, Value>(value: Stored | null, decode: (value: Stored) => Value): Value | null {
   return value === null ? null : decode(value);
 }
 

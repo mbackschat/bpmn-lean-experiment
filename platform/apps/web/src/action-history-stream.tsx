@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
-import type { IncidentAuditEvent, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import type { IncidentAuditEvent, IncidentAuditSubject, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { Button, DataTable, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
-import { unknownIncidentOutcomeText } from "./incident-action-operation.ts";
+import { auditedSubjectLabel, unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { recordedEventCountText } from "./recorded-event-count.ts";
 import styles from "./action-history.module.css";
@@ -31,7 +31,8 @@ export function ActionHistoryStream({ kind, read }: Props) {
   const busy = useRef(false);
   const cursors = useRef(new Set<string>());
   const status = useRef<HTMLParagraphElement>(null);
-  const title = kind === "task" ? "Your task actions" : "Incident actions";
+  const title = kind === "task" ? "Your task actions" : "Operator actions";
+  const family = kind === "task" ? "task" : "operator";
   const headingId = `${kind}-action-history-heading`;
 
   async function load(next?: string, focus = false) {
@@ -73,21 +74,21 @@ export function ActionHistoryStream({ kind, read }: Props) {
   return <section className={styles.stream} aria-labelledby={headingId}>
     <h3 id={headingId}>{title}</h3>
     <p>{kind === "task" ? "Only your task actions are shown here. Open a process to inspect its full action history."
-      : "Recorded incident actions do not indicate whether an incident is still current."}</p>
-    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${kind} actions…` : recordedEventCountText(events.length)}</p>
+      : "Recorded operator actions do not indicate whether an incident is still current."}</p>
+    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${family} actions…` : recordedEventCountText(events.length)}</p>
     {error === null ? null : <div className={styles.error}>
-      <p role="alert">{kind === "task" ? "Task" : "Incident"} history unavailable. {error}</p>
-      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Retry {kind} history</Button>
+      <p role="alert">{kind === "task" ? "Task" : "Operator"} history unavailable. {error}</p>
+      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Retry {family} history</Button>
     </div>}
     {loaded && events.length > 0 ? <DataTable aria-label={title} columns={columns}
       rows={events} rowId={(event) => event.eventId} responsiveMode={DataTableResponsiveMode.Cards}
       rowDetails={{ title: "details", content: (row) => <ActionDetails event={row.technical} /> }} /> : null}
     {loaded && !loading && error === null && events.length === 0 ? <div>
-      <p>No {kind} actions match these filters.</p>
+      <p>No {family} actions match these filters.</p>
       {kind === "task" ? <p>Claim, release or complete a task, then refresh this history. <Link className={styles.link} to="/work" search={{}}>Open task inbox</Link></p>
-        : <p>Incident actions appear after someone retries a failed service, cancels a process through its incident or allows a held step one more attempt.</p>}
+        : <p>Operator actions appear after someone retries a failed service, cancels a process or allows a held step one more attempt.</p>}
     </div> : null}
-    {cursor === null || error !== null ? null : <Button isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {kind} actions</Button>}
+    {cursor === null || error !== null ? null : <Button isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {family} actions</Button>}
   </section>;
 }
 
@@ -103,17 +104,38 @@ const columns: readonly DataTableColumn<HistoryRow>[] = [
 ];
 
 function ActionDetails({ event }: Readonly<{ event: WorkAuditEvent | IncidentAuditEvent }>) {
-  const occurrence = "taskId" in event ? event.taskId : incidentAuditSubjectParts(event).occurrence;
   return <>
     <dl className={styles.facts}>
-      <div><dt>{"taskId" in event ? "Task" : "heldStepId" in event ? "Held step" : "Service task"}</dt><dd>{occurrence.elementId}</dd></div>
-      <div><dt>Occurrence</dt><dd>{occurrence.activation}</dd></div>
-      {"incidentId" in event ? <div><dt>Generation</dt><dd>{event.incidentId.generation}</dd></div> : null}
-      {"heldStepId" in event ? <div><dt>Hold</dt><dd>{event.heldStepId.number}</dd></div> : null}
+      {"taskId" in event ? <OccurrenceFacts label="Task" occurrence={event.taskId} /> : <SubjectFacts subject={event} />}
       <div><dt>Action ID</dt><dd>{"action" in event ? event.action.actionId : event.actionId}</dd></div>
       <div><dt>Event ID</dt><dd>{event.eventId}</dd></div>
     </dl>
     <InlineDisclosure title="raw record"><pre>{JSON.stringify(event, null, 2)}</pre></InlineDisclosure>
+  </>;
+}
+
+function SubjectFacts({ subject }: Readonly<{ subject: IncidentAuditSubject }>) {
+  const parts = incidentAuditSubjectParts(subject);
+  switch (parts.kind) {
+    case "incident":
+      return <>
+        <OccurrenceFacts label="Service task" occurrence={parts.occurrence} />
+        <div><dt>Generation</dt><dd>{parts.generation}</dd></div>
+      </>;
+    case "heldStep":
+      return <>
+        <OccurrenceFacts label="Held step" occurrence={parts.occurrence} />
+        <div><dt>Hold</dt><dd>{parts.number}</dd></div>
+      </>;
+    case "instance":
+      return <div><dt>Subject</dt><dd>{auditedSubjectLabel(subject)}</dd></div>;
+  }
+}
+
+function OccurrenceFacts({ label, occurrence }: Readonly<{ label: string; occurrence: Readonly<{ elementId: string; activation: number }> }>) {
+  return <>
+    <div><dt>{label}</dt><dd>{occurrence.elementId}</dd></div>
+    <div><dt>Occurrence</dt><dd>{occurrence.activation}</dd></div>
   </>;
 }
 
@@ -131,14 +153,16 @@ export function incidentHistoryRow(event: IncidentAuditEvent): HistoryRow {
   let action: string;
   switch (event.actionKind) {
     case "retryIncident": action = "Retry service"; break;
-    case "cancelIncidentProcess": action = "Cancel process"; break;
+    case "cancelIncidentProcess":
+    case "cancelInstance": action = "Cancel process"; break;
     case "releaseHeldStep": action = "Allow one more attempt"; break;
   }
   return { ...event, action,
-    outcome: outcomeLabel(event.outcome), technical: event };
+    outcome: event.outcome === "outcomeUnknown" ? `Outcome unknown. ${unknownIncidentOutcomeText(event.actionKind)}` : outcomeLabel(event.outcome),
+    technical: event };
 }
 
-function outcomeLabel(outcome: WorkAuditEvent["action"]["outcome"] | IncidentAuditEvent["outcome"]): string {
+function outcomeLabel(outcome: WorkAuditEvent["action"]["outcome"] | Exclude<IncidentAuditEvent["outcome"], "outcomeUnknown">): string {
   switch (outcome) {
     case "claimed": return "Claimed";
     case "released": return "Released";
@@ -148,6 +172,5 @@ function outcomeLabel(outcome: WorkAuditEvent["action"]["outcome"] | IncidentAud
     case "committed": return "Completed successfully";
     case "rejected": return "Not applied";
     case "indeterminate": return "Outcome not yet confirmed";
-    case "outcomeUnknown": return `Outcome unknown. ${unknownIncidentOutcomeText}`;
   }
 }

@@ -1,6 +1,7 @@
 import type {
   IncidentAuditPage,
   IncidentAuditRequest,
+  IncidentAuditSubjectParts,
 } from "../src/incident-audit.js";
 import type { PublicReleaseHeldStepInteraction } from "../src/held-steps.js";
 import type {
@@ -19,6 +20,7 @@ declare const anyAction: IncidentActionRequest;
 declare const result: IncidentActionResult;
 declare const auditRequest: IncidentAuditRequest;
 declare const auditPage: IncidentAuditPage;
+declare const subject: IncidentAuditSubjectParts;
 
 // @ts-expect-error nested effect occurrence identity is immutable
 incident.incident.effect.id.activation = 2;
@@ -51,3 +53,5 @@ result.interaction.kind = "retryIncident";
 auditRequest.actorId = "changed";
 // @ts-expect-error audit pages are deeply immutable
 auditPage.events[0].outcome = "committed";
+// @ts-expect-error a cancelled instance is about no step, so a reader has to ask for the kind before it names one
+subject.occurrence;

@@ -117,14 +117,18 @@ export function failedProcessExportBytes(
   return new TextEncoder().encode(canonicalJson(publication(message, status)));
 }
 
+/** The one page of the publication in the given status. */
+export function failedProcessExecutionPage(message: string | null, status: FailedProcessFixtureStatus) {
+  const { format: _format, ...body } = publication(message, status);
+  return { ...body, requestedAfterRevision: 0, pageThroughRevision: 2 };
+}
+
 export async function installFailedProcessFixtures(
   page: Page,
   message: string | null = failedProcessLabels.message,
   status = FailedProcessFixtureStatus.Failed,
 ): Promise<void> {
   await installPublicApiFixtures(page);
-  const value = publication(message, status);
-  const { format: _format, ...body } = value;
   const executionPath = `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -134,7 +138,7 @@ export async function installFailedProcessFixtures(
       case "/api/v1/process-instances":
         return json(route, { instances: [instance], nextCursor: null });
       case executionPath:
-        return json(route, { ...body, requestedAfterRevision: 0, pageThroughRevision: 2 });
+        return json(route, failedProcessExecutionPage(message, status));
       case `${executionPath}/export`:
         return attachment(route, failedProcessExportBytes(message, status), "execution-failed-process.json");
       case `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/operator-audit/export`:

@@ -10,7 +10,7 @@ import {
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import type { StoredIncidentAuditEvent } from "@bpmn-lean/platform-audit";
-import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
+import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -529,7 +529,8 @@ async function publishIncident(
 ): Promise<void> {
   await runtime.transaction(async (session) => {
     const event = item.event;
-    const { occurrence, generation, life, number } = incidentAuditSubjectParts(event);
+    const subject = incidentAuditSubjectColumns(event);
+    const bytes = (value: string | null) => value === null ? null : Buffer.from(value);
     const control = await session.query({
       text: `
         SELECT population_head
@@ -583,12 +584,12 @@ async function publishIncident(
         Buffer.from(event.actionId),
         Buffer.from(event.actorId),
         Buffer.from(event.hostingProcessInstanceId),
-        Buffer.from(occurrence.processInstanceId),
-        Buffer.from(occurrence.elementId),
-        occurrence.activation,
-        generation,
-        life === null ? null : Buffer.from(life),
-        number,
+        bytes(subject.incident_process_instance_id),
+        bytes(subject.incident_element_id),
+        subject.incident_activation,
+        subject.incident_generation,
+        bytes(subject.held_step_life),
+        subject.held_step_number,
         event.actionKind,
       ],
     });

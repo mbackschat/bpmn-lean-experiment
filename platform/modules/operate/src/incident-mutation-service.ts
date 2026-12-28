@@ -2,6 +2,8 @@ import type {
   AuthorizedIncidentActor,
   BoundHeldStepRelease,
   BoundIncidentAction,
+  BoundInstanceCancellation,
+  CancelInstanceInteraction,
   IncidentActionBinding,
   IncidentActionRecoveryRepository,
   IncidentActionRepository,
@@ -45,7 +47,7 @@ export type IncidentMutationDeliveryMode =
 export type IncidentMutationServiceOptions = Readonly<{
   aggregation: IncidentMutationAggregation;
   repository: IncidentActionRepository;
-  gateway: Pick<IncidentOperationsGateway, "submitIncidentOperation" | "releaseHeldStep">;
+  gateway: Pick<IncidentOperationsGateway, "submitIncidentOperation" | "releaseHeldStep" | "cancelInstance">;
   outbox: IncidentActionAuditOutboxService;
   auditEvents: IncidentAuditEventFactory;
   recovery?: IncidentActionRecoveryRepository;
@@ -113,30 +115,11 @@ export class IncidentMutationService {
       return this.#requestedResult(retained);
     }
 
-    const snapshot = await this.#options.aggregation.currentSnapshot();
-    const matches = currentSubjects(snapshot, interaction);
-    if (matches.length === 0) {
-      // Its subject may belong to an instance that is missing from the snapshot, so that it is gone is not known.
-      if (snapshot.unread !== undefined) throw new IncidentSnapshotUnavailableError();
-      return { kind: "conflict" };
-    }
-    if (matches.length !== 1) {
-      throw new OperateIncidentIntegrityError("published interaction is not unique");
-    }
-    const current = matches[0]!;
-    const registration = await this.#options.aggregation.registration(
-      current.hostingInstance.processInstanceId,
-    );
-    if (registration === null || !sameJson(registration.instance, current.hostingInstance)) {
-      throw new OperateIncidentIntegrityError("the subject of the action has no exact registration");
-    }
-    const binding: IncidentActionBinding = {
-      actionId,
-      actorId,
-      hostingInstance: structuredClone(current.hostingInstance),
-      locator: registration.locator,
-      ...current.subject,
-    };
+    const subject = interaction.kind === "cancelInstance"
+      ? await this.#instanceSubject(interaction)
+      : await this.#publishedSubject(interaction);
+    if (subject === null) return { kind: "conflict" };
+    const binding: IncidentActionBinding = { actionId, actorId, ...subject };
     const reservation = await this.#options.repository.reserve(
       binding,
       this.#audit(binding, "reserved"),
@@ -150,6 +133,38 @@ export class IncidentMutationService {
         await this.#deliverImmediately();
         return this.#requestedResult(reservation.action);
     }
+  }
+
+  /** The incident or held step that `interaction` names, `null` where none such stands. */
+  async #publishedSubject(interaction: Exclude<IncidentActionRequest, CancelInstanceInteraction>) {
+    const snapshot = await this.#options.aggregation.currentSnapshot();
+    const matches = currentSubjects(snapshot, interaction);
+    if (matches.length === 0) {
+      // Its subject may belong to an instance that is missing from the snapshot, so that it is gone is not known.
+      if (snapshot.unread !== undefined) throw new IncidentSnapshotUnavailableError();
+      return null;
+    }
+    if (matches.length !== 1) {
+      throw new OperateIncidentIntegrityError("published interaction is not unique");
+    }
+    const current = matches[0]!;
+    const registration = await this.#options.aggregation.registration(
+      current.hostingInstance.processInstanceId,
+    );
+    if (registration === null || !sameJson(registration.instance, current.hostingInstance)) {
+      throw new OperateIncidentIntegrityError("the subject of the action has no exact registration");
+    }
+    return { hostingInstance: structuredClone(current.hostingInstance), locator: registration.locator, ...current.subject };
+  }
+
+  /**
+   * The registered instance itself, `null` where it is known to be over. No snapshot is read, so an instance whose
+   * incidents cannot be read is cancelled too; one that ended unnoticed is answered by the engine.
+   */
+  async #instanceSubject(interaction: CancelInstanceInteraction) {
+    const registration = await this.#options.aggregation.registration(interaction.processInstanceId);
+    if (registration === null || registration.observation === "closed") return null;
+    return { hostingInstance: registration.instance, locator: registration.locator, interaction };
   }
 
   async #requestedResult(
@@ -352,9 +367,10 @@ export class IncidentMutationService {
     earlier: EarlierSubmission,
     attempt?: IncidentActionRecoveryAttempt,
   ): Promise<Readonly<{ result: IncidentActionResult; cause: RecoveryCause }>> {
-    const ask = (sendBeforeEpochMs: number) => "incident" in binding
-      ? this.#submit(binding, sendBeforeEpochMs)
-      : this.#release(binding, sendBeforeEpochMs);
+    const ask = (sendBeforeEpochMs: number) => {
+      if ("incident" in binding) return this.#submit(binding, sendBeforeEpochMs);
+      return isCancellation(binding) ? this.#cancel(binding, sendBeforeEpochMs) : this.#release(binding, sendBeforeEpochMs);
+    };
     try {
       // No limit: a user's request has the action for no stated time, and whoever takes it over expects a late one (`EarlierSubmission`).
       const result = attempt === undefined ? await ask(Infinity) : await answerWithinAttempt(ask, attempt);
@@ -386,6 +402,14 @@ export class IncidentMutationService {
     }, sendBeforeEpochMs), binding);
   }
 
+  async #cancel(binding: BoundInstanceCancellation, sendBeforeEpochMs: number): Promise<IncidentActionResult> {
+    return classifyEngineResult(await this.#options.gateway.cancelInstance({
+      locator: binding.locator,
+      hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
+      commandId: binding.actionId,
+    }, sendBeforeEpochMs), binding);
+  }
+
   #requireRecovery(): IncidentActionRecoveryRepository {
     if (this.#options.recovery === undefined) {
       throw new OperateIncidentIntegrityError(
@@ -414,7 +438,7 @@ function completeWithoutMutation(): IncidentActionRecoveryResult {
 }
 
 /** What of the snapshot `interaction` names exactly, with the instance that hosts it. */
-function currentSubjects(snapshot: IncidentSnapshot, interaction: IncidentActionRequest) {
+function currentSubjects(snapshot: IncidentSnapshot, interaction: Exclude<IncidentActionRequest, CancelInstanceInteraction>) {
   if (interaction.kind === "releaseHeldStep") {
     return (snapshot.heldSteps ?? [])
       .filter(({ heldStep }) => sameJson(heldStep.id, interaction.heldStepId))
@@ -425,6 +449,10 @@ function currentSubjects(snapshot: IncidentSnapshot, interaction: IncidentAction
       .filter((candidate) => sameJson(candidate, interaction))
       .map(() => ({ hostingInstance, subject: { incident: structuredClone(incident), interaction } }))
   );
+}
+
+function isCancellation(binding: BoundHeldStepRelease | BoundInstanceCancellation): binding is BoundInstanceCancellation {
+  return binding.interaction.kind === "cancelInstance";
 }
 
 function stimulusFor(binding: BoundIncidentAction): IncidentOperationStimulus {
@@ -454,7 +482,7 @@ function classifyEngineResult(
   }
   switch (value.kind) {
     case "semantic":
-      // The engine's refusal `code` is accepted and not recorded: the public result names only the outcome class.
+      // The public result names the outcome class and not the engine's refusal code.
       if (!hasOnlyKeys(value, ["kind", "commandId", "outcome", "code"]) ||
           (value.code !== null && typeof value.code !== "string")) {
         return indeterminateResult(binding);
@@ -479,6 +507,15 @@ function classifyEngineResult(
         default:
           return indeterminateResult(binding);
       }
+    case "tooManyOpenSteps":
+      return binding.interaction.kind === "cancelInstance" && hasOnlyKeys(value, ["kind", "commandId"])
+        ? {
+            state: "rejected",
+            actionId: binding.actionId,
+            interaction: structuredClone(binding.interaction),
+            engineResult: { kind: "tooManyOpenSteps" },
+          }
+        : indeterminateResult(binding);
     case "processClosed":
       return classifyClosedProcess(value, binding);
     // A full instance took nothing, but recovery submits an open action again without being asked, while a rejection would end it.
@@ -513,6 +550,11 @@ function classifyReleaseResult(value: unknown, binding: IncidentActionBinding): 
   }
 }
 
+/**
+ * What the end of the instance proves. The engine gives this answer only for good: of an instance that ended or was halted,
+ * neither of which it takes back, and of a chain whose last Run closed without a successor. So a last status of `running`
+ * says that the instance stopped without a BPMN end. A status that could not be read may be told to a later sending.
+ */
 function classifyClosedProcess(value: Record<string, unknown>, binding: IncidentActionBinding): IncidentActionResult {
   if (!hasOnlyKeys(value, ["kind", "commandId", "receipt"]) ||
       !isRecord(value.receipt) ||
@@ -520,15 +562,19 @@ function classifyClosedProcess(value: Record<string, unknown>, binding: Incident
       value.receipt.processInstanceId !== binding.hostingInstance.processInstanceId) {
     return indeterminateResult(binding);
   }
-  const status = value.receipt.status;
-  return status === "completed" || status === "cancelled" || status === "failed" || status === "terminated"
-    ? {
-        state: "rejected",
-        actionId: binding.actionId,
-        interaction: structuredClone(binding.interaction),
-        engineResult: { kind: "processClosed", status },
-      }
-    : indeterminateResult(binding);
+  const { status } = value.receipt;
+  const of = { actionId: binding.actionId, interaction: structuredClone(binding.interaction) };
+  switch (status) {
+    case "completed":
+    case "cancelled":
+    case "failed":
+    case "terminated":
+      return { state: "rejected", ...of, engineResult: { kind: "processClosed", status } };
+    case "running":
+      return { state: "rejected", ...of, engineResult: { kind: "processStopped" } };
+    default:
+      return indeterminateResult(binding);
+  }
 }
 
 function indeterminateResult(binding: IncidentActionBinding): IncidentActionResult {

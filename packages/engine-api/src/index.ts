@@ -207,6 +207,7 @@ export {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   cancelEngineProcess,
+  engineInstanceTooLargeCode,
   observeEngineProcessIncidents,
   releaseEngineHold,
   submitEngineIncidentOperation,

@@ -189,7 +189,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await openIncident(page, cancellationInstanceId);
   await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await expect(confirmation).toContainText("removes all remaining live work");
+  await expect(confirmation).toContainText("This ends the instance and every instance it called.");
   await expect(confirmation.getByRole("button", { name: "Keep Process running" })).toBeFocused();
   await capture(page, "16-cancel-process-confirmation.png", confirmation, captured);
   await confirmation.getByRole("button", { name: "Cancel root Process" }).click();
@@ -205,8 +205,8 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
   const auditHeading = page.getByRole("heading", { name: "Action history", level: 2 });
   await expect(auditHeading).toBeVisible();
-  const auditPanel = page.getByRole("region", { name: "Incident actions", exact: true });
-  const audit = auditPanel.getByRole("table", { name: "Incident actions" });
+  const auditPanel = page.getByRole("region", { name: "Operator actions", exact: true });
+  const audit = auditPanel.getByRole("table", { name: "Operator actions" });
   await refreshAuditUntilActionsCommitted(page, auditPanel, audit);
   await expect(audit).toContainText("demo-user");
   await audit.getByRole("button", { name: "Show details", exact: true }).last().click();

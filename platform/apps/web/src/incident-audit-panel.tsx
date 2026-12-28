@@ -173,7 +173,8 @@ function AuditFilters({
         <select disabled={disabled} name="actionKind" defaultValue="">
           <option value="">All actions</option>
           <option value="retryIncident">Retry</option>
-          <option value="cancelIncidentProcess">Cancel Process</option>
+          <option value="cancelIncidentProcess">Cancel Process (incident)</option>
+          <option value="cancelInstance">Cancel Process (instance)</option>
           <option value="releaseHeldStep">Allow one more attempt</option>
         </select>
       </label>
@@ -205,8 +206,8 @@ function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAudi
     cell: (event) => <code>{event.hostingProcessInstanceId}</code>,
   }, {
     id: "incident",
-    header: "Incident or held step",
-    responsiveLabel: "Incident or held step",
+    header: "Incident, held step or instance",
+    responsiveLabel: "Incident, held step or instance",
     cardWidth: DataTableCardWidth.Full,
     cell: (event) => <code>{auditedSubjectLabel(event)}</code>,
   }, {
@@ -218,7 +219,7 @@ function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAudi
     id: "outcome",
     header: "Outcome",
     responsiveLabel: "Outcome",
-    cell: (event) => auditedIncidentOutcomeLabel(event.outcome),
+    cell: (event) => auditedIncidentOutcomeLabel(event),
   }];
   return (
     <DataTable
@@ -252,6 +253,7 @@ export function auditRequestFromForm(form: FormData): IncidentAuditRequest {
     actionKind !== undefined &&
     actionKind !== "retryIncident" &&
     actionKind !== "cancelIncidentProcess" &&
+    actionKind !== "cancelInstance" &&
     actionKind !== "releaseHeldStep"
   ) {
     throw new TypeError("Unknown incident audit action.");

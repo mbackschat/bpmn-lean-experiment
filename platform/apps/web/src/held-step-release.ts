@@ -73,7 +73,7 @@ function releaseNotice(
     case "committed":
       return told(`One more attempt of step ${step} is allowed. If the engine cannot use that one either, the step is held again.`, "success");
     case "outcomeUnknown":
-      return told(`The outcome of action ${release.actionId}, one more attempt of step ${step}, is unknown. ${unknownIncidentOutcomeText} ${standing(held, snapshot)}`, "status");
+      return told(`The outcome of action ${release.actionId}, one more attempt of step ${step}, is unknown. ${unknownIncidentOutcomeText("releaseHeldStep")} ${standing(held, snapshot)}`, "status");
     case "refused":
       return told(`One more attempt was refused, and this submission sent nothing to the Process. ${release.reason} ${standing(held, snapshot)}`, "error");
     case "rejected":
@@ -92,7 +92,10 @@ function rejectedReleaseText(
       return `Step ${step} is not held in that way any more: an attempt was allowed, or the step went on or ended. ${afterOver(held, snapshot)}`;
     case "processClosed":
       return `The root Process is ${result.status}, so no attempt can follow.`;
+    case "processStopped":
+      return "The root Process has stopped, so no attempt can follow.";
     case "semantic":
+    case "tooManyOpenSteps":
       return `The engine refused one more attempt of step ${step}.`;
   }
 }

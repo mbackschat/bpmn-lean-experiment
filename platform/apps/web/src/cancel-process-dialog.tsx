@@ -1,0 +1,25 @@
+import { ConfirmationDialog } from "@bpmn-lean/platform-ui-kit";
+
+export type CancelProcessDialogProps = Readonly<{
+  isOpen: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}>;
+
+/** Asks the same before every cancellation: whether it goes through an incident or not, the whole instance ends. */
+export function CancelProcessDialog({ isOpen, onCancel, onConfirm }: CancelProcessDialogProps) {
+  return (
+    <ConfirmationDialog
+      cancelLabel="Keep Process running"
+      confirmLabel="Cancel root Process"
+      isOpen={isOpen}
+      title="Cancel root Process?"
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    >
+      <p>This ends the instance and every instance it called. It cannot be undone.</p>
+      <p>Work already under way outside is not told and may still finish; its answer is dropped. Signals already thrown are still delivered.</p>
+      <p>Nothing is compensated or rolled back. Data already stored stays.</p>
+    </ConfirmationDialog>
+  );
+}

@@ -16,7 +16,11 @@ import {
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
 
+import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
+import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
+import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { isCancellable } from "./instance-cancellation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
@@ -31,20 +35,25 @@ import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
-import { processStopLabels } from "./process-stop-label.ts";
+import { currentStatus, processStopLabels } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
+import { useInstanceCancellation } from "./use-instance-cancellation.ts";
+import type { InstanceCancellation } from "./use-instance-cancellation.ts";
 
 export { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "./process-execution-detail-load.ts";
 export type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
 
 export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
-  api: ProcessExecutionApi;
+  /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
+  api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   operatorAuditApi: OperatorAuditApi;
   onBack: () => void;
+  onReadAgain: (shown: ProcessExecutionDetailLoadState) => void;
   onUnavailable: (requested: PublicProcessInstanceIdentity, cause: unknown) => void;
   state: ProcessExecutionDetailSelection;
 }>;
@@ -53,8 +62,10 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
 export function ProcessInstanceExecutionDetailBoundary({
   api,
   definitionApi,
+  incidentApi,
   operatorAuditApi,
   onBack,
+  onReadAgain,
   onUnavailable,
   state,
   navigation,
@@ -65,10 +76,13 @@ export function ProcessInstanceExecutionDetailBoundary({
     : state.requested;
   return (
     <ProcessInstanceExecutionDetail
+      key={instance.processInstanceId}
       api={api}
       definitionApi={definitionApi}
+      incidentApi={incidentApi}
       instance={instance}
       onBack={onBack}
+      onReadAgain={() => { onReadAgain(state); }}
       onUnavailable={(cause) => { onUnavailable(instance, cause); }}
       operatorAuditApi={operatorAuditApi}
       state={state}
@@ -79,10 +93,13 @@ export function ProcessInstanceExecutionDetailBoundary({
 
 type ProcessInstanceExecutionDetailProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
-  api: ProcessExecutionApi;
+  /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
+  api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
+  onReadAgain: () => void;
   onUnavailable: (cause: unknown) => void;
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
@@ -91,8 +108,10 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
 function ProcessInstanceExecutionDetail({
   api,
   definitionApi,
+  incidentApi,
   instance,
   onBack,
+  onReadAgain,
   onUnavailable,
   operatorAuditApi,
   state,
@@ -104,31 +123,24 @@ function ProcessInstanceExecutionDetail({
     ? "overview" : navigation.search.view ?? "overview";
   const [downloadStatus, setDownloadStatus] = useState<"pending" | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const interactiveFocusClaimed = useRef(false);
   // The loading status takes it, or the heading where the publication arrives before the frame the status waits for, as
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const downloadRequests = useMemo(() => new LatestRequest(), []);
+  const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
+  const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, onReadAgain);
+  const over = current !== null && !isCancellable(current);
 
   useEffect(() => {
-    interactiveFocusClaimed.current = false;
-  }, [instance]);
-
-  useEffect(() => {
-    if (
-      state.kind === ProcessExecutionDetailLoadKind.Current &&
-      !interactiveFocusClaimed.current
-    ) {
-      queueFocus(heading.current, focusOwed);
-    }
+    if (state.kind === ProcessExecutionDetailLoadKind.Current) queueFocus(heading.current, focusOwed);
   }, [instance, state.kind]);
 
+  // The end takes the cancellation's dialog, button and open notice with it, and with them the focus one of them held.
   useEffect(() => {
-    return () => {
-      downloadRequests.invalidate();
-      api.invalidate();
-    };
-  }, [api, downloadRequests, instance]);
+    if (over) queueFocus(heading.current, focusOwed);
+  }, [over]);
+
+  useEffect(() => () => { downloadRequests.invalidate(); }, [api, downloadRequests, instance]);
 
   async function download(): Promise<void> {
     if (state.kind !== ProcessExecutionDetailLoadKind.Current) return;
@@ -153,6 +165,15 @@ function ProcessInstanceExecutionDetail({
     if (navigation !== undefined && (next === "overview" || next === "history" || next === "diagram" || next === "operator-history")) {
       navigation.navigate({ ...navigation.search, view: next });
     }
+  }
+
+  /**
+   * Operator history stands selected while it is the only tab, so choosing it changes no selection. Its focus is no
+   * choice: it also gets that when the tab the reader was at goes with a failed read.
+   */
+  function chooseLoneTab(target: EventTarget): void {
+    if (state.kind === ProcessExecutionDetailLoadKind.Current || tab === "operator-history") return;
+    if ((target as HTMLElement).closest('[data-key="operator-history"]') !== null) selectTab("operator-history");
   }
 
   const semanticTabs = state.kind === ProcessExecutionDetailLoadKind.Current
@@ -203,19 +224,8 @@ function ProcessInstanceExecutionDetail({
       data-ui="process-execution-detail"
       data-instance-id={instance.processInstanceId}
       aria-labelledby="process-execution-detail-heading"
-      onFocusCapture={(event) => {
-        const target = event.target as HTMLElement;
-        const role = target.getAttribute("role");
-        if (target !== heading.current && role !== "status" && role !== "alert") {
-          interactiveFocusClaimed.current = true;
-        }
-        if (
-          state.kind !== ProcessExecutionDetailLoadKind.Current &&
-          target.closest('[data-key="operator-history"]') !== null
-        ) {
-          if (tab !== "operator-history") selectTab("operator-history");
-        }
-      }}
+      onClickCapture={(event) => { chooseLoneTab(event.target); }}
+      onKeyDownCapture={(event) => { if (event.key === "Enter" || event.key === " ") chooseLoneTab(event.target); }}
     >
       <div className={styles.header}>
         <div>
@@ -226,8 +236,12 @@ function ProcessInstanceExecutionDetail({
           <p><code>{instance.definition.processId}</code></p>
           {navigation === undefined ? null : <ProcessDescriptionLink definition={instance.definition} />}
         </div>
-        <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
+        <div className={styles.headerActions}>
+          <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
+          <CancelInstance cancellation={cancellation} current={current} />
+        </div>
       </div>
+      <CancellationNotice cancellation={cancellation} />
       {showcase?.showcase?.mode === "guided" ? (
         <div className={styles.demonstration}>
           <strong>{showcase.title}</strong>
@@ -246,6 +260,55 @@ function ProcessInstanceExecutionDetail({
         tabs={tabs}
       />
     </section>
+  );
+}
+
+/**
+ * Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells.
+ * Without a status (`null`) nothing is offered, but the button stays in the page, hidden: a dialog opened before stands, and
+ * gives the focus back to that same button. The end of the instance closes the dialog for good.
+ */
+export function CancelInstance({ cancellation, current }: Readonly<{
+  cancellation: InstanceCancellation;
+  current: CurrentCommittedExecution | null;
+}>) {
+  const [asked, setAsked] = useState(false);
+  const { busy, notice } = cancellation;
+  if ((current !== null && !isCancellable(current)) || notice?.over === true) {
+    if (asked) setAsked(false);
+    return null;
+  }
+  return (
+    <>
+      <span hidden={current === null}>
+        <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
+      </span>
+      <CancelProcessDialog
+        isOpen={asked}
+        onCancel={() => { setAsked(false); }}
+        onConfirm={() => {
+          setAsked(false);
+          cancellation.cancel();
+        }}
+      />
+    </>
+  );
+}
+
+/** Stands above the tabs, so that neither a tab nor a failed reading of the instance hides how the cancellation stands. */
+export function CancellationNotice({ cancellation: { busy, notice, resubmit } }: Readonly<{ cancellation: InstanceCancellation }>) {
+  const told = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (notice !== null) requestAnimationFrame(() => { told.current?.focus(); });
+  }, [notice]);
+  if (notice === null) return null;
+  return (
+    <>
+      <p className={styles[notice.tone]} ref={told} role={notice.tone === "error" ? "alert" : "status"} tabIndex={-1}>{notice.message}</p>
+      {notice.resubmit ? (
+        <div className={styles.actions}><Button isDisabled={busy} onPress={resubmit}>{retainedIncidentActionLabel("cancelInstance")}</Button></div>
+      ) : null}
+    </>
   );
 }
 
@@ -303,11 +366,6 @@ function ExecutionOverview({
   );
 }
 
-/** An instance that stopped without a BPMN end shows its last status beside why it goes on no more. */
-export function currentStatus({ state: { status }, stopped }: CurrentCommittedExecution): string {
-  return stopped === undefined ? status : `${processStopLabels[stopped]}, last status ${status}`;
-}
-
 function FailureDetails({ failure }: Readonly<{ failure: StateInstanceFailure }>) {
   return (
     <section className={styles.overview} aria-labelledby="process-failure-heading">
@@ -360,19 +418,21 @@ function ExecutionAvailability({ state, focusOwed }: Readonly<{
   focusOwed: RefObject<FocusOwed | null>;
 }>) {
   const status = useRef<HTMLParagraphElement>(null);
-  // A failure read again keeps its requested instance, so only the first of a row takes the focus.
+  // A failure read again keeps its requested instance, so only the first of a row asks for the focus. It is owed only what
+  // the reader asked for: a page that reads by itself takes it from no control the reader is at.
   const awaited = state.kind === ProcessExecutionDetailLoadKind.Current ? null : state.requested;
+  const asked = state.kind !== ProcessExecutionDetailLoadKind.Failed || state.asked;
   useEffect(() => {
     if (awaited === null) return;
-    focusOwed.current = owedFocus();
+    if (asked) focusOwed.current = owedFocus();
     queueFocus(status.current, focusOwed);
-  }, [focusOwed, awaited, state.kind]);
+  }, [asked, focusOwed, awaited, state.kind]);
   switch (state.kind) {
     case ProcessExecutionDetailLoadKind.Current:
       return null;
     case ProcessExecutionDetailLoadKind.Pending:
       return <p className={styles.status} ref={status} role="status" tabIndex={-1}>Loading the complete committed execution publication… Operator history remains independent.</p>;
     case ProcessExecutionDetailLoadKind.Failed:
-      return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.{state.temporary ? " This page reads it again by itself." : null}</p>;
+      return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.{state.again !== null ? " This page reads it again by itself." : null}</p>;
   }
 }

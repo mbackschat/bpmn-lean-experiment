@@ -9,7 +9,7 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { NotTakenError, workflowClosed, workflowUnknown, type ReleaseReceipt } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type ReleaseReceipt } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
@@ -93,13 +93,16 @@ export async function submitEngineIncidentOperation(request: EngineIncidentOpera
     { kind: "command", commandId, occurrence, action: { kind: request.operation.kind, generation } }, sendBeforeEpochMs);
 }
 
+/** The refusal code of `cancelEngineProcess` for an instance in which too much is open to publish its end at once. */
+export const engineInstanceTooLargeCode = capacityCode(CapacityBound.PublicationBatch);
+
 export type EngineProcessCancellationRequest = EngineIncidentObservationRequest & Readonly<{ commandId: string }>;
 
 /**
  * Ends the running instance the locator addresses, with everything open in it and in the instances it called, whether it
  * has an incident or not. A called instance answers `processUnknown`: it cannot be ended alone, and ending its root ends
  * everything in it. What handlers did stays done, and Signals thrown before are still delivered. An instance whose open
- * work is too much for one publication is refused as `host.capacity.publicationBatch` and left as it was: complete some of
+ * work is too much for one publication is refused as `engineInstanceTooLargeCode` and left as it was: complete some of
  * its open steps, then cancel it again. A lost answer is thrown, never told as a refusal, and the same request sent again
  * gets the first answer. From `sendBeforeEpochMs` on nothing is sent any more (`submitCommand`).
  */

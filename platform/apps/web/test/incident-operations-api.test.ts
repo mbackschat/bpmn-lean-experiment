@@ -176,3 +176,13 @@ function json(body: unknown, status = 200): Response {
     headers: { "content-type": "application/json" },
   });
 }
+
+test("the answer to the cancellation of an instance must name the same instance", async () => {
+  const cancel = { kind: "cancelInstance", processInstanceId: "process-1" } as const;
+  const committed = { state: "committed", actionId: "action-1", interaction: cancel } as const;
+  assert.deepEqual(await clientReturning(200, committed).submitAction("action-1", cancel), committed);
+  for (const interaction of [{ ...cancel, processInstanceId: "process-2" }, retry]) {
+    await assert.rejects(clientReturning(200, { ...committed, interaction }).submitAction("action-1", cancel), IncidentOperationsProtocolError);
+  }
+  await assert.rejects(clientReturning(200, committed).submitAction("action-1", retry), IncidentOperationsProtocolError);
+});

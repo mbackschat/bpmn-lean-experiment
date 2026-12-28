@@ -55,13 +55,13 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
     <div className={styles.heading}>
       <div><h2 id="action-history-heading">Action history</h2>
         <p>Who performed which actions, and their recorded outcomes.</p>
-        <p>Review your task claims, releases and completions, alongside incident actions available to you.</p>
+        <p>Review your task claims, releases and completions, alongside operator actions available to you.</p>
       </div>
       <Button variant={ButtonVariant.Secondary} onPress={() => setRevision((value) => value + 1)}>Refresh history</Button>
     </div>
     <form key={filterKey} className={styles.filters} onSubmit={apply}>
       <div className={styles.field}><label htmlFor={typeId}>Activity type</label><select id={typeId} name="type" defaultValue={type}>
-        <option value="all">All activity</option><option value="tasks">Task actions</option><option value="incidents">Incident actions</option>
+        <option value="all">All activity</option><option value="tasks">Task actions</option><option value="incidents">Operator actions</option>
       </select></div>
       <label>Process instance ID<input name="instance" defaultValue={instance} maxLength={4096} placeholder="All process instances" /></label>
       <Button type="submit">Apply filters</Button>
