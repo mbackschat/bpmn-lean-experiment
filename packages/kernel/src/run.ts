@@ -32,7 +32,7 @@
 import { assertNever, compareStrings, defaultBounds, mergeSort, signedDigits, type DefinitionRef, type Program, type TimerRecurrence } from "./il/types.js";
 import {
   bindingsFromJson, bindingsToJson, decodeExpression, decodeProgram, encodeExpression, encodeProgram, parseStrict, valueCodec,
-  type JsonValue,
+  type EntryJson, type JsonValue,
 } from "./il/codec.js";
 import {
   channelToJson, conditionChoicesToJson, decodeAnswers, decodeBindings, decodeSignalAddress, failureCode, failureName, firingStimulusFromJson, hostRequestToJson,
@@ -65,7 +65,7 @@ import {
   type Transition,
   type UserTaskDetail,
   type DecisionEvaluation, type DecisionFact, type ScopeName, ScopeNameTag, type WriteFact, type WriteSource, WriteSourceTag,
-  type WaitView, instanceFacts, jobIncidentOpen, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
+  type WaitView, type CallerInput, type Closing, ClosingTag, closingDeadlineMs, closingInput, InputTag, instanceFacts, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
@@ -228,7 +228,8 @@ function detail(view: WaitView): readonly [string, Record<string, JsonValue>] | 
       lastValue: nullable(condition.lastValue, flag),
     }];
   }
-  if (view.deadlineMs !== null) return ["timer", timerFields(view.deadlineMs, view.recurrence)];
+  const deadlineMs = closingDeadlineMs(view.closing);
+  if (deadlineMs !== null) return ["timer", timerFields(deadlineMs, view.recurrence)];
   if (view.channel !== null) {
     // The resolved name is `messageName`, not `name`: the observation policy classifies a path for every kind writing it.
     return ["message", {
@@ -261,7 +262,7 @@ function renderWait(wait: OpenWait): PublishedWait {
     json: {
       id: referenceJson(wait.id),
       definition: nullable(wait.definition, definitionRefJson),
-      input: nullable(wait.view.input, jsonString),
+      input: nullable(closingInput(wait.view.closing), jsonString),
       detail: shown,
     },
   };
@@ -613,40 +614,54 @@ function transitionJson(transition: Transition): JsonValue {
 }
 
 /**
- * The time a wait that only a `timerFire` input ends is due at, which that input must name: a Timer's deadline, or the
- * due time of a job, whose own view states no deadline, since publication would take it for a Timer's. A wait whose
- * incident is open takes no such input.
+ * How a wait ends, as a host reads it: by a variable write, by a caller's input, or by work of the host's own, with the
+ * input that work brings, when it is due and which attempt it is. A `timerFire` input must name that due time.
  */
-function firingDueMs(view: WaitView): number | null {
-  return view.deadlineMs ?? (view.job === null || jobIncidentOpen(view.job) ? null : view.job.dueMs);
+export type WaitEnds =
+  | { readonly by: "write" }
+  | { readonly by: "caller"; readonly input: `${CallerInput}` }
+  | { readonly by: "host"; readonly input: `${InputTag.TimerFire}`; readonly dueMs: number; readonly failures: number; readonly retries: number | null }
+  | { readonly by: "host"; readonly input: `${InputTag.EffectResult}`; readonly effect: EndsEffect };
+
+export type EndsEffect = {
+  readonly protocol: string;
+  readonly operation: string;
+  readonly arguments: readonly EntryJson[];
+  readonly failures: number;
+  readonly retries: number | null;
+  readonly dueMs: number | null;
+};
+
+/** Lean's `closingJson`. */
+export function closingJson(closing: Closing): WaitEnds {
+  switch (closing.tag) {
+    case ClosingTag.Write: return { by: "write" };
+    case ClosingTag.Caller: return { by: "caller", input: closing.input };
+    case ClosingTag.Timer:
+    case ClosingTag.Job: return { by: "host", input: InputTag.TimerFire, ...closing.firing };
+    case ClosingTag.Effect: {
+      const { protocol, operation, failures, retries, dueMs } = closing.detail;
+      return { by: "host", input: InputTag.EffectResult,
+        effect: { protocol, operation, arguments: bindingsToJson(closing.detail.arguments), failures, retries, dueMs } };
+    }
+  }
+  return assertNever(closing);
 }
 
 /** `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). */
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
-  const deadlineMs = firingDueMs(view);
   const failure = (view.job ?? view.timer)?.lastFailure;
   const period = view.recurrence === null ? null : periodMs(view.recurrence);
   const incident = openIncident(view);
   return {
     id: referenceJson(wait.id),
     ...(wait.definition === null ? {} : { definition: { ...wait.definition } }),
-    ...(view.input === null ? {} : { input: view.input }),
-    ...(deadlineMs === null ? {} : { deadlineMs }),
+    ends: closingJson(view.closing),
     ...(period === null ? {} : { period }),
     ...(view.channel === null ? {} : { channel: channelToJson(view.channel) }),
     ...(view.criteria.length === 0 ? {} : { criteria: [...view.criteria] }),
     ...(failure === undefined ? {} : { lastFailure: { ...failure } }),
-    ...(view.effect === null ? {} : {
-      effect: {
-        protocol: view.effect.protocol,
-        operation: view.effect.operation,
-        arguments: bindingsToJson(view.effect.arguments),
-        failures: view.effect.failures,
-        retries: view.effect.retries,
-        dueMs: view.effect.dueMs,
-      },
-    }),
     ...(incident === null ? {} : { incident: { generation: incident[0], cancellable: incident[1] } }),
     ...(view.userTask === null ? {} : {
       userTask: {

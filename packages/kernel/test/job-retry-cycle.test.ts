@@ -127,7 +127,7 @@ test("an expression retry cycle is evaluated as the run fails: a String is read 
     const variables = cycle === null ? [] : [{ name: "cycle", value: cycle }];
     const views = (runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables }, fire("f1", 2000)]) as Json)["hostViews"] as Json[];
     assert.equal(views.length, 2, "both inputs commit");
-    return (views[1]!["openWaits"] as Json[])[0]?.["deadlineMs"];
+    return ((views[1]!["openWaits"] as Json[])[0]?.["ends"] as Json | undefined)?.["dueMs"];
   };
   assert.equal(dueAfterFailure({ kind: "string", value: "R2/PT5S" }), 7000);
   assert.equal(dueAfterFailure({ kind: "integer", value: 5 }), 2000);
@@ -154,7 +154,7 @@ test("the host view names the due time of a job's next run, which its cycle move
   const run = runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 1000 },
     { kind: "timerFire", commandId: "f1", occurrence, logicalTimeMs: 1000, at: 1000 }, { kind: "timerFire", commandId: "f2", occurrence, logicalTimeMs: 6000, at: 6000 },
     { kind: "command", commandId: "retry", occurrence, action: { kind: "retryIncident", generation: 1 }, at: 20_000 }]) as Json;
-  assert.deepEqual((run["hostViews"] as Json[]).map((view) => (view["openWaits"] as Json[]).map(({ input, deadlineMs, incident }) => [input, deadlineMs, (incident as Json | undefined)?.["generation"]])), [
+  assert.deepEqual((run["hostViews"] as Json[]).map((view) => (view["openWaits"] as Json[]).map(({ ends, incident }) => [(ends as Json)["input"], (ends as Json)["dueMs"], (incident as Json | undefined)?.["generation"]])), [
     [["timerFire", 1000, undefined]], [["timerFire", 6000, undefined]], [["command", undefined, 1]], [["timerFire", 11_000, undefined]],
   ]);
 });

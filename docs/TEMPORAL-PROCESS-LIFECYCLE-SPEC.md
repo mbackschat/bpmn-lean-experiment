@@ -22,7 +22,7 @@ Adopt a **semantic-lifetime Workflow chain that closes when the instance ends**:
 - a command sent to an address that holds no chain Temporal can describe, one never started or one Temporal no longer retains, is reported as `rejected` with the host code `workflow-unknown`, and the engine API turns it into `processUnknown`, never `processClosed`; it answers the same, and sends nothing, when the locator is not the address derived from the hosting instance the request names (`submitCommand`);
 - a Workflow ID is used once (`workflowIdReusePolicy: "REJECT_DUPLICATE"` in [`client.ts`](../packages/temporal-host/src/client.ts)), and a caller's command Update addresses an existing chain only, so a late command cannot create another instance. The only Update-with-Start is the population ingress's `populationStart`, which starts a chain under the kernel-derived identity of the instance a population command starts ([population ingress](kernel/ARCHITECTURE-SPEC.md#population-ingress)).
 
-Temporal lifecycle results and kernel command outcomes remain different types: `workflow-closed`, `workflow-unknown` and the `host.capacity.*` codes are host codes, never kernel outcomes.
+Temporal lifecycle results and kernel command outcomes remain different types: `workflow-closed`, `workflow-unknown`, `held-step-changed`, `malformed-release` and the `host.capacity.*` codes are host codes, never kernel outcomes.
 
 ## Alternatives
 
@@ -157,9 +157,9 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 | Query answer | 192 KiB | paged: a publication page is the largest complete batch prefix that fits; the observation, state, host-view, pending-intent and start-outcome answers travel as the largest whole-code-point prefixes of their canonical JSON text; the population ingress's result and deployment Queries are not paged | — |
 | Effect Activity request | 64 KiB | candidate refused | `host.capacity.effectRequest` |
 | Handler key: an effect's protocol and operation together, as JSON writes them, so that the name of its handler's Task Queue stays within the 1,000 bytes Temporal takes ([`handler-queue.ts`](../packages/temporal-host/src/handler-queue.ts); added 2026-12-27); a key no Worker can register for another reason, an empty protocol or operation or one that is not well-formed Unicode, is refused alike | 720 bytes | candidate refused | `host.capacity.handlerKey` |
-| Effect Activity result | 64 KiB | the Activity fails non-retryably before it returns; a result arriving larger halts the chain | `host.capacity.effectResult` |
-| Effect Activity failure projection | 16 KiB | a longer failure message halts the chain with the code instead | `host.capacity.effectFailure` |
+| Effect Activity result | 64 KiB | the Activity fails non-retryably before it returns, or the Workflow refuses a result arriving larger; either way the step is held and the instance goes on | `host.capacity.effectResult` |
 | Continue-As-New argument, of a process chain or of the population ingress | 448 KiB | a process candidate refused, 6,336 bytes counted for its input ledger and 4,096 for a halt whatever they hold; see the population ingress below | `host.capacity.continuation` |
+| Holds of steps in an instance's life (added 2026-12-28): each has a number of its own, by which its release names it | 9,007,199,254,740,991, the last whole number told from its neighbours | the instance halts | `host.capacity.holds` |
 
 Two values were raised on 2026-11-13 on measured numbers, and the owner ratified both the same day ([owner decisions](kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path)):
 

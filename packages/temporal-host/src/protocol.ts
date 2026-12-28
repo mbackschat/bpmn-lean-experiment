@@ -9,7 +9,7 @@
 import { defineQuery, defineUpdate } from "@temporalio/workflow";
 
 import type { TextPage } from "./capacity.js";
-import type { CommandResult } from "./host-contract.js";
+import type { CommandResult, HoldRelease, ReleaseReceipt } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
@@ -36,21 +36,28 @@ import type {
 } from "./population-contract.js";
 
 export {
+  HoldReason,
+  HoldReceived,
   ResultKind,
   RunKind,
   Scheduling,
+  malformedEffectResult,
   owedSignals,
   rejectionType,
   snapshotView,
   startNotCommitted,
+  unsupportedScriptFormat,
   workflowClosed,
   workflowType,
   workflowUnknown,
   type CommandResult,
   type Halt,
+  type HeldStep,
+  type HoldRelease,
   type HostConfig,
   type HostSnapshot,
   type ProcessResult,
+  type ReleaseReceipt,
   type RunProcessArgs,
 } from "./host-contract.js";
 
@@ -58,6 +65,8 @@ export const commandUpdate = defineUpdate<CommandResult, [JsonValue]>("command")
 export const deliverUpdate = defineUpdate<CommandResult, [JsonValue]>("deliver");
 export const timerFireUpdate = defineUpdate<CommandResult, [JsonValue]>("timerFire");
 export const effectResultUpdate = defineUpdate<CommandResult, [JsonValue]>("effectResult");
+/** Permits one more attempt of a held step. It is no input: it answers at once and waits for no registration. */
+export const releaseHoldUpdate = defineUpdate<ReleaseReceipt, [HoldRelease]>("releaseHold");
 
 /*
  * The chain's snapshot Queries answer pages of their value's canonical JSON from a code-unit offset (`capacity.ts`,

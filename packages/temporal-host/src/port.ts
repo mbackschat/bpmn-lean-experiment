@@ -61,19 +61,27 @@ export interface IncidentView {
 }
 
 /**
- * One open wait as `Kernel.Run.waitJson` renders it: a detail is present exactly when the wait has it, so the host
- * reads each detail it is about and never classifies waits by kind.
+ * How a wait ends (`Kernel.Run.closingJson`): by a variable write, by a caller's input, or by work of the host's own. The
+ * one source of what the host arms, starts and awaits (`host-machine.ts`, `hostWork`), so a wait whose incident is open,
+ * which a caller's command ends, asks the host for nothing.
+ *
+ * A `timerFire` ends a Timer at its deadline or the job of an asynchronous continuation at its due time, `dueMs`; its
+ * `failures` and `retries` name its attempt as an effect's do.
  */
+export type WaitEnds =
+  | { readonly by: "write" }
+  | { readonly by: "caller"; readonly input: "command" | "deliver" }
+  | { readonly by: "host"; readonly input: "timerFire"; readonly dueMs: number; readonly failures: number; readonly retries: number | null }
+  | { readonly by: "host"; readonly input: "effectResult"; readonly effect: EffectView };
+
+/** One open wait as `Kernel.Run.waitJson` renders it: a detail is present exactly when the wait has it. */
 export interface WaitView {
   readonly id: OccurrenceId;
   readonly definition?: JsonValue;
-  readonly input?: string;
-  /** When the host fires the wait: a Timer's deadline, or the due time of an asynchronous continuation's job. */
-  readonly deadlineMs?: number;
+  readonly ends: WaitEnds;
   readonly period?: number;
   readonly channel?: JsonValue;
   readonly criteria?: readonly string[];
-  readonly effect?: EffectView;
   readonly incident?: IncidentView;
   readonly userTask?: JsonValue;
 }

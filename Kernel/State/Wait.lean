@@ -358,12 +358,59 @@ inductive InputTag where
   | cancelInstance
   deriving DecidableEq
 
-/-- One open wait, read uniformly: which input closes it, `none` for a wait a variable write closes, how publication
-names it, and its typed detail. No consumer matches `OpenKind`; each reads the field it is about. -/
+/-- An input that a caller closes a wait with. -/
+inductive CallerInput where
+  | command
+  | deliver
+  deriving DecidableEq
+
+def CallerInput.inputTag : CallerInput → InputTag
+  | .command => .command
+  | .deliver => .deliver
+
+/-- The run a host owes a Timer or a job: when it is due, and which attempt it is, the incidents the work has had and
+the runs left once one failed. -/
+structure Firing where
+  dueMs : Nat
+  failures : Nat
+  retries : Option Nat
+
+def TimerDetail.firing (timer : TimerDetail) : Firing :=
+  { dueMs := timer.deadlineMs, failures := timer.failures, retries := timer.retries }
+
+def JobDetail.firing (job : JobDetail) : Firing :=
+  { dueMs := job.dueMs, failures := job.failures, retries := job.retries }
+
+/-- Guarded type: how an open wait ends, and for a wait its host ends, which attempt is owed and when. The one source a
+host arms, starts, holds and releases work by, so a Timer or a job whose incident is open, which a command closes, names
+no run at all (R3). It keeps the run and not the whole detail of a Timer or job, since a view's detail changes where the
+run does not: publication renames a job's flow (`Host.publicJob`) and a suspended definition suspends a new Timer
+(`OpenKind.created`). -/
+inductive Closing where
+  /-- A variable write closes it. -/
+  | write
+  | caller (input : CallerInput)
+  | timer (firing : Firing)
+  | job (firing : Firing)
+  | effect (detail : EffectDetail)
+
+/-- The input that closes a wait, `none` for one a variable write closes. -/
+def Closing.inputTag : Closing → Option InputTag
+  | .write => none
+  | .caller input => some input.inputTag
+  | .timer _ | .job _ => some .timerFire
+  | .effect _ => some .effectResult
+
+/-- The deadline of a Timer its host fires, `none` for a job, whose due time publication would take for a Timer's. -/
+def Closing.deadlineMs : Closing → Option Nat
+  | .timer firing => some firing.dueMs
+  | .write | .caller _ | .job _ | .effect _ => none
+
+/-- One open wait, read uniformly: how it ends, how publication names it, and its typed detail. No consumer matches
+`OpenKind`; each reads the field it is about. -/
 structure WaitView where
-  input : Option InputTag
+  closing : Closing
   published : Option (String × Nat) := none
-  deadlineMs : Option Nat := none
   recurrence : Option TimerRecurrence := none
   channel : Option MessageChannel := none
   payload : Bool := false
@@ -377,27 +424,30 @@ structure WaitView where
   job : Option JobDetail := none
   timer : Option TimerDetail := none
 
+/-- `Closing.deadlineMs` of the wait. -/
+def WaitView.deadlineMs (view : WaitView) : Option Nat := view.closing.deadlineMs
+
 def OpenKind.view : OpenKind → WaitView
-  | .userTask detail => { input := some .command, published := some ("userTask", 0), userTask := some detail }
+  | .userTask detail => { closing := .caller .command, published := some ("userTask", 0), userTask := some detail }
   | .message detail =>
-    { input := some .deliver, published := some ("message", 1), channel := some detail.channel, payload := detail.payload
+    { closing := .caller .deliver, published := some ("message", 1), channel := some detail.channel, payload := detail.payload
       criteria := detail.criteria, name := detail.name }
-  | .signal detail => { input := some .deliver, signal := some detail, payload := detail.payload }
-  | .conditional detail => { input := none, conditional := some detail }
+  | .signal detail => { closing := .caller .deliver, signal := some detail, payload := detail.payload }
+  | .conditional detail => { closing := .write, conditional := some detail }
   -- A Timer whose incident is open publishes as a job's does, and no due time, so nothing fires it (R3).
   | .timer detail =>
-    if detail.incidentOpen then { input := some .command, published := some ("incident", 4), timer := some detail }
+    if detail.incidentOpen then { closing := .caller .command, published := some ("incident", 4), timer := some detail }
     else
-      { input := some .timerFire, published := some ("timer", 2), deadlineMs := some detail.deadlineMs
-        recurrence := detail.recurrence, timer := some detail }
-  | .effect detail => { input := some .effectResult, published := some ("effect", 3), effect := some detail }
-  | .incident detail => { input := some .command, published := some ("incident", 4), incident := some detail }
-  -- No `deadlineMs`, which publishes as a Timer's: the host reads a job's due time apart (`JobDetail.dueMs`), its
-  -- arrival's or a later one a retry cycle set. A job whose incident is open publishes as an incident, closed by an
-  -- incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
+      { closing := .timer detail.firing, published := some ("timer", 2), recurrence := detail.recurrence
+        timer := some detail }
+  | .effect detail => { closing := .effect detail, published := some ("effect", 3), effect := some detail }
+  | .incident detail => { closing := .caller .command, published := some ("incident", 4), incident := some detail }
+  -- A job's due time is its arrival's or a later one a retry cycle set. A job whose incident is open publishes as an
+  -- incident, closed by an incident command, at an incident's place (R4), and no firing, as CIB acquires no job without
+  -- retries (R3).
   | .job detail =>
-    if detail.incidentOpen then { input := some .command, published := some ("incident", 4), job := some detail }
-    else { input := some .timerFire, published := some ("job", 5), job := some detail }
+    if detail.incidentOpen then { closing := .caller .command, published := some ("incident", 4), job := some detail }
+    else { closing := .job detail.firing, published := some ("job", 5), job := some detail }
 
 /-- The suspension state of the job a wait stands for, `none` for a wait no job stands for: an asynchronous
 continuation's, a Timer's, an effect's, or the failed effect's an incident item holds, since CIB suspends a job and an

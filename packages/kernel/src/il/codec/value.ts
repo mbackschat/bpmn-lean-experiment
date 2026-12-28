@@ -332,7 +332,10 @@ export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {
   return ascending ? entries : refuseDecoding(`${bindingOrder}: a name-value list repeats a name or breaks canonical order`);
 }
 
-export function entryToJson(entry: Binding): JsonValue {
+/** One variable binding of the scenario contract. */
+export type EntryJson = { readonly name: string; readonly value: JsonValue };
+
+export function entryToJson(entry: Binding): EntryJson {
   return { name: entry[0], value: valueCodec.encode(entry[1]) };
 }
 

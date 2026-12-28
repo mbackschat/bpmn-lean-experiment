@@ -618,13 +618,13 @@ function signalTriggerOf(json: Json, elementId: string): Json | null {
   return { kind: "signal", signalRef: { id: ref.localName, ...(ref.namespace === null ? {} : { namespace: ref.namespace }) } };
 }
 
-type OpenWait = Readonly<{ id: Json; userTask?: unknown; input?: string; deadlineMs?: number; effect?: unknown }>;
+type OpenWait = Readonly<{ id: Json; userTask?: unknown; ends: Readonly<{ by: string; input?: string; dueMs?: number }> }>;
 
 /** What a host brings by itself at logical time `now`: each open Timer's firing and each open job's run when it is due, then each open effect's success and its failure with each Error code the model catches. */
 function hostInputs(waits: readonly OpenWait[], vocabulary: Vocabulary, now: number): Stimulus[] {
   return [
-    ...waits.flatMap(({ id, deadlineMs }): Stimulus[] => deadlineMs === undefined ? [] : [{ kind: "timerFire", occurrence: id, logicalTimeMs: deadlineMs, at: Math.max(deadlineMs, now) }]),
-    ...waits.flatMap(({ id, effect }) => effect === undefined ? [] : [{ kind: "success" }, ...vocabulary.codes.map((code) => ({ kind: "businessFailure", code }))]
+    ...waits.flatMap(({ id, ends: { dueMs } }): Stimulus[] => dueMs === undefined ? [] : [{ kind: "timerFire", occurrence: id, logicalTimeMs: dueMs, at: Math.max(dueMs, now) }]),
+    ...waits.flatMap(({ id, ends }) => ends.input !== "effectResult" ? [] : [{ kind: "success" }, ...vocabulary.codes.map((code) => ({ kind: "businessFailure", code }))]
       .map((outcome): Stimulus => ({ kind: "effectResult", occurrence: id, outcome: { ...outcome, outputs: [] } }))),
   ];
 }
@@ -663,7 +663,7 @@ export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary
   };
   firstTaken((names) => ({ kind: "setVariables", values: bindings(vocabulary, names) }));
   for (const wait of view.openWaits) {
-    const trigger = wait.input === "deliver" ? signalTriggerOf(json, wait.id.elementId as string) : null;
+    const trigger = wait.ends.input === "deliver" ? signalTriggerOf(json, wait.id.elementId as string) : null;
     if (trigger !== null) tried({ kind: "deliver", occurrence: wait.id, trigger, broadcast: true });
   }
   firstTaken((names) => ({ kind: "removeVariables", names }));

@@ -62,7 +62,7 @@ test("the host view names the due time of a job that waits to be fired, which it
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stood = driveFrom(program, [], { kind: "command", occurrence: job("T"), action: { kind: "setVariables", values: [] }, at: 7000 });
   const { openWaits } = hostViewJson(decoded.value, committedState(stood)) as { openWaits: Json[] };
-  assert.deepEqual(openWaits, [{ id: job("T"), input: "timerFire", deadlineMs: 0 }], "the job stood at the start, at time 0");
+  assert.deepEqual(openWaits, [{ id: job("T"), ends: { by: "host", input: "timerFire", dueMs: 0, failures: 0, retries: null } }], "the job stood at the start, at time 0");
   const fired = driveFrom(program, [], { ...fire("T", 0), at: 7000 });
   assert.equal(committedState(fired).status, "completed");
 });

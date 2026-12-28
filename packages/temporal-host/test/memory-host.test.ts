@@ -10,7 +10,7 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 
 import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
-import type { CommandResult, HostConfig } from "../src/protocol.ts";
+import type { CommandResult, HoldRelease, HostConfig } from "../src/protocol.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { handoffPrograms } from "./fixtures/capacity-journey.ts";
 import { flows, model, retried, service, timer, user } from "./fixtures/service-tasks.ts";
@@ -130,21 +130,42 @@ async function arrivalHost(program: JsonValue) {
 }
 const serviceThenUser = () => model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"]));
 
-for (const [name, outcome, refusal] of [
-  ["the codec cannot read", twice, { outcome: "hostFailure", code: /^malformed-effect-result: / }],
-  ["the kernel refuses", { kind: "success", outputs: [text("report", "x".repeat(2_000))] }, { outcome: "rejected", code: /^value-outside-domain$/ }],
+const release = (number: number, elementId: string, commandId: string): HoldRelease =>
+  ({ life: "W", number, occurrence: { processInstanceId: "I", elementId, activation: 1 }, commandId });
+
+for (const [name, outcome, reason] of [
+  ["the codec cannot read", twice, "answerUnreadable"],
+  ["the kernel refuses", { kind: "success", outputs: [text("report", "x".repeat(2_000))] }, "answerRefused"],
 ] as const) {
-  test(`an answer ${name} halts the instance while its wait is open, and a good answer after it is refused`, async () => {
+  test(`an answer ${name} holds its step while its wait is open, and a good answer is taken once the step is released`, async () => {
     const { host, halt, waits } = await arrivalHost(await serviceThenUser());
-    const before = await host.state("W");
-    const answer = await host.arrive("W", answered("S", outcome));
-    assert.equal(answer.outcome, refusal.outcome);
-    assert.match(answer.code ?? "", refusal.code);
-    assert.deepEqual(await halt(), { commandId: `host:effect:${JSON.stringify(["I", "S", 1, 0, null])}`, outcome: answer.outcome, code: answer.code });
-    assert.deepEqual([await host.state("W"), await waits()], [before, ["S"]], "nothing is committed");
-    assert.deepEqual(await host.arrive("W", answered("S", success)), { outcome: "rejected", code: "workflow-closed", revision: null });
+    const [before, { revision }] = [await host.state("W"), await host.hostView("W")];
+    assert.deepEqual(await host.arrive("W", answered("S", outcome)), { outcome: "held", code: reason, revision });
+    assert.deepEqual([await halt(), await host.state("W"), await waits()], [null, before, ["S"]], "nothing is committed");
+    assert.deepEqual((await host.hostView("W")).holds, [{ number: 1, atMs: 5_000, reason, received: "answer", occurrence: release(1, "S", "").occurrence }]);
+    await assert.rejects(host.arrive("W", answered("S", success)), TypeError);
+    const released = { kind: "released", commandId: "r", revision };
+    assert.deepEqual(await host.release("W", release(1, "S", "r"), null), released);
+    assert.equal((await host.arrive("W", answered("S", success))).outcome, "committed");
+    assert.deepEqual(await host.release("W", release(1, "S", "r"), null), released, "sent again it is told the first receipt");
+    assert.deepEqual(await host.release("W", release(1, "S", "s"), null), { kind: "over", commandId: "s" });
+    assert.equal((await host.command("W", completes("V"))).outcome, "committed");
+    assert.deepEqual(await host.release("W", release(1, "S", "r"), null), released, "though the instance ended");
+    assert.deepEqual(await host.release("W", release(1, "S", "s"), null), { kind: "refused", code: "workflow-closed" });
+    assert.deepEqual(await host.release("X", release(1, "S", "s"), null), { kind: "refused", code: "workflow-unknown" });
   });
 }
+
+test("a held step goes with the commit that closes its wait, and only the instance goes on", async () => {
+  const { host, clock, waits } = await arrivalHost(await model(service("S"), user("V"), user("Late"),
+    `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1M")}</bpmn:boundaryEvent><bpmn:endEvent id="E2"/>`,
+    flows(["Start", "S"], ["S", "V"], ["V", "End"], ["Deadline", "Late"], ["Late", "E2"])));
+  assert.equal((await host.arrive("W", answered("S", twice))).outcome, "held");
+  clock.now = 65_000;
+  assert.equal((await host.arrive("W", fires("Deadline", 65_000))).outcome, "committed");
+  assert.deepEqual([(await host.hostView("W")).holds, await waits()], [[], ["Late"]]);
+  assert.deepEqual(await host.release("W", release(1, "S", "r"), null), { kind: "over", commandId: "r" });
+});
 
 test("an answer whose wait a Timer closed is dropped unread, and the instance goes on", async () => {
   const { host, clock, halt, waits } = await arrivalHost(await model(service("S"), user("V"), user("Late"),
@@ -249,7 +270,7 @@ async function populated(host: MemoryProcessHost, program: JsonValue) {
 const broadcast = (commandId: string) => ({ kind: "broadcast", commandId, address: { kind: "named", name: "go" }, variables: [] }) as never;
 
 test("a halted instance gives back the addresses it registered, and another takes their room at the population's bound", async (context) => {
-  const program = await wireProgram("signal", ["go"], [`<bpmn:parallelGateway id="Split"/>`, service("S"), catches("Catch"), user("V"),
+  const program = await wireProgram("signal", ["go", "stop"], [`<bpmn:parallelGateway id="Split"/>`, service("S"), catches("Catch"), catches("V", "stop"),
     flows(["Start", "Split"], ["Split", "S"], ["Split", "Catch"], ["S", "V"], ["V", "End"])].join(""));
   const host = createMemoryProcessHost({ taskQueue: "queue", now: () => 5_000 });
   const { population, member } = await populated(host, program);
@@ -267,7 +288,8 @@ test("a halted instance gives back the addresses it registered, and another take
   driver.ingress = { ...driver.ingress, registered: driver.shards.map((_, shard) =>
     shard === other ? { count: 1, keys: 65_535, version: 1 } : registered[shard] ?? { count: 0, keys: 0, version: 0 }) };
   assert.equal(await begin("Two"), "host.population.addressKeyCapacity");
-  assert.equal((await host.arrive("One", { ...answered("S", twice) as Record<string, JsonValue>, occurrence: { processInstanceId: "One", elementId: "S", activation: 1 } })).outcome, "hostFailure");
+  assert.equal((await host.arrive("One", { ...answered("S", success) as Record<string, JsonValue>, occurrence: { processInstanceId: "One", elementId: "S", activation: 1 } })).outcome, "committed");
+  assert.equal((await host.hostView("One")).halt?.code, "host.population.addressKeyCapacity", "there is no room for its second address");
   assert.equal(await begin("Three"), null);
   assert.deepEqual((await population.command("broadcast", broadcast("b")) as unknown as { resolution: JsonValue }).resolution,
     { kind: "fanOut", entries: [{ kind: "delivered", target: { processInstanceId: "Three", elementId: "Catch", activation: 1 } }] });

@@ -681,6 +681,7 @@ function holdStart(processes: EngineProcesses, hold: "beforeHostStart" | "afterH
     },
     command: (...given) => processes.command(...given),
     deliver: (...given) => processes.deliver(...given),
+    release: (...given) => processes.release(...given),
     observation: (workflowId) => processes.observation(workflowId),
     hostView: (workflowId) => processes.hostView(workflowId),
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
@@ -719,6 +720,7 @@ function undecidedStart(processes: EngineProcesses) {
     },
     command: (...given) => processes.command(...given),
     deliver: (...given) => processes.deliver(...given),
+    release: (...given) => processes.release(...given),
     observation: (workflowId) => processes.observation(workflowId),
     hostView: async (workflowId) => {
       const snapshot = await processes.hostView(workflowId);
@@ -748,6 +750,7 @@ function unansweredStart(processes: EngineProcesses) {
     },
     command: (...given) => processes.command(...given),
     deliver: (...given) => processes.deliver(...given),
+    release: (...given) => processes.release(...given),
     observation: (workflowId) => processes.observation(workflowId),
     hostView: async (workflowId) => ({ ...await processes.hostView(workflowId), startAnswered }),
     publication: (...given) => processes.publication(...given),

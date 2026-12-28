@@ -40,6 +40,7 @@ import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowB
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
+import { effectOf, firesAt } from "./fixtures/host-views.ts";
 import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, service, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
@@ -285,7 +286,7 @@ test("job: a failing job runs again as its retry cycle states until its incident
   const first = wait(await client.hostView(id));
   assert.ok(first !== undefined);
   const standing = await until("the incident", () => client.hostView(id), (snapshot) => wait(snapshot)?.incident !== undefined);
-  assert.deepEqual([wait(standing)?.incident, wait(standing)?.deadlineMs], [{ generation: 1, cancellable: true }, undefined]);
+  assert.deepEqual([wait(standing)?.incident, firesAt(wait(standing))], [{ generation: 1, cancellable: true }, undefined]);
   const fired = (await environment.client.workflow.getHandle(id).fetchHistory()).events?.filter((event) => event.timerFiredEventAttributes != null).length;
   assert.equal(fired, 2, "the first run and the one the cycle set");
   assert.equal((await client.command(id, { kind: "command", commandId: "ready", occurrence: first.id,
@@ -323,8 +324,8 @@ test("chain handoff beside a waiting retry: Runs continue as new and start other
   const program = await retryBeside("PT8S");
   await client.start({ workflowId: id, program, config, start: { kind: "start", commandId: "start", instanceId, variables: [] } });
   const failed = await until("the failed run", () => client.hostView(id),
-    (snapshot) => snapshot.view?.openWaits.some(({ effect }) => effect?.dueMs != null) ?? false);
-  const dueMs = failed.view?.openWaits.find(({ effect }) => effect?.dueMs != null)?.effect?.dueMs ?? 0;
+    (snapshot) => snapshot.view?.openWaits.some((wait) => effectOf(wait)?.dueMs != null) ?? false);
+  const dueMs = effectOf(failed.view?.openWaits.find((wait) => effectOf(wait)?.dueMs != null))?.dueMs ?? 0;
   assert.equal((await client.command(id, completeTask("complete-u", "U", 1))).outcome, "committed");
   await until("the effect beside the retry", () => client.hostView(id), hasUserTask("V"));
   assert.equal(slowRuns().length, 1, "V waits while the retry is not due");

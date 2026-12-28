@@ -44,10 +44,11 @@ import {
   encodeState,
   decodeState,
   type WireState,
+  type WaitEnds as KernelWaitEnds,
 } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
-import { assertNever } from "./host-machine.js";
+import { assertNever, hostWork, WorkKind } from "./host-machine.js";
 import {
   EffectResultKind,
   Route,
@@ -58,6 +59,7 @@ import {
   type KernelPort,
   type OccurrenceId,
   type ScriptSource,
+  type WaitEnds,
   type WaitView,
 } from "./port.js";
 import { expandStrings, fromWire, internStrings, toWire } from "./wire-codec.js";
@@ -102,9 +104,6 @@ function inNameOrder(outputs: unknown): unknown {
   return Array.isArray(outputs) && outputs.every(named)
     ? outputs.toSorted((left, right) => compareStrings(left.name, right.name)) : outputs;
 }
-
-/** The failure of an effect whose handler's answer the kernel cannot read (`readEffectResult`), in front of the reason. */
-export const malformedEffectResult = "malformed-effect-result";
 
 /**
  * The effect result of `answer`, a handler's answer as JSON carries it, or why the kernel cannot read it. The Activity
@@ -165,7 +164,7 @@ function scriptWork(work: Work): Extract<Work, { tag: WorkTag.Script }>["payload
  * a handler's, a Script Task would be handed to an effect handler.
  */
 function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
-  if (wait.effect === undefined) return null;
+  if (hostWork(wait)?.kind !== WorkKind.Effect) return null;
   const definition = canonicalJson(wait.definition ?? null);
   const elements = program.elements.filter((element) => {
     const header = elementHeader(element);
@@ -210,6 +209,10 @@ export function hostRecorded(failure: Failure): RecordedFailure {
   return record.value;
 }
 
+/** How a wait ends is one type to the host and to the kernel, both ways: a way the kernel adds does not compile here until the host knows it. */
+type Same<Host, Kernel> = [Host] extends [Kernel] ? [Kernel] extends [Host] ? true : never : never;
+export const sameEnds: Same<WaitEnds, KernelWaitEnds> = true;
+
 export const kernelPort: KernelPort<Program, State, HostInput> = {
   decodeProgram: (json) => decoded(decodeProgram(json), "program"),
   admit,
@@ -248,7 +251,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     const failure = hostRecorded(outcome.failure);
     return { committed: false, rejected: failure.tag === FailureTag.Rejected, outcome: failureName(failure), code: failureCode(failure) };
   },
-  // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field.
+  // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field; `sameEnds` holds the one part the
+  // host acts on to the kernel's own type.
   hostView: (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView,
   logicalTimeMs: (state) => state.logicalTimeMs,
   // Only a kernel defect fails an observation (an invariant failure); the host cannot publish such a state.

@@ -68,6 +68,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // owner decision 2026-12-09 (O-J-5): `Population.Command` guarded, its sites measured then: `population/contract.ts`
   // `commandId` and `population.ts` `route`; the run's population decoder builds commands through its `kindTable`.
   CommandTag: 2,
+  ClosingTag: 3, // root decision 2026-12-28: the sites measured when it became guarded
   JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
   TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
   DeferredActionTag: 1, // root decision 2026-12-17: the sites measured when it became guarded
@@ -563,7 +564,7 @@ function leanMirrorFindings(tree: KernelTree, types: readonly GuardedType[]): st
     for (const [name, constructors] of inductives) {
       if (guardedCtors.has(name)) continue;
       for (const [guarded, record] of guardedCtors) {
-        // `InputTag` is `Input`'s own tag, the one the design's `WaitView.input` reads.
+        // `InputTag` is `Input`'s own tag, the one `Closing.inputTag` reads.
         if (name === `${guarded}Tag`) continue;
         const shared = constructors.filter((ctor) => record.ctors.has(ctor.name)).length;
         if (mirrors(shared) && !isJustified(source, constructors[0]?.line ?? 0, 3)) {

@@ -1,9 +1,9 @@
 /**
  * The host's pure decisions, computed from the kernel's host view alone.
  *
- * Planning reads each wait's details, never its kind: a wait with a deadline gets one durable timer, a wait with an
- * effect gets one Activity (a Script Task's effect evaluates its Script instead) once it is due, until when it is a
- * timer like any other, and every other wait is closed by a client's update. Work is keyed by public occurrence identity, so a live timer or Activity whose wait left the view
+ * Planning reads how each wait ends, never its kind (`hostWork`): one that a firing ends gets one durable timer, one that
+ * an effect's result ends gets one Activity (a Script Task's effect evaluates its Script instead) once it is due, until
+ * when it is a timer like any other, and every other wait is closed by a client's update. Work is keyed by public occurrence identity, so a live timer or Activity whose wait left the view
  * is withdrawn, and a retried effect, which reopens with the same activation and one more recorded failure, is new
  * work. Nothing here touches Temporal, so replay recomputes the same plan from the same committed state.
  */
@@ -12,6 +12,7 @@ import {
   type Binding,
   type DecodedStimulus,
   type EffectResult,
+  type EffectView,
   type HostView,
   type JsonValue,
   type KernelPort,
@@ -20,8 +21,7 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
-import { failureProjection } from "./capacity.js";
-import { Scheduling, type Halt } from "./host-contract.js";
+import { Scheduling, type HeldStep } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest {
@@ -84,6 +84,49 @@ export function effectKey(id: OccurrenceId, failures: number, retries: number | 
   return `effect:${JSON.stringify([...identity(id), failures, retries])}`;
 }
 
+/** The kinds of work a host does for an open wait, one per input it makes itself. */
+export enum WorkKind {
+  Timer = "timer",
+  Effect = "effect",
+}
+
+/** The work a host owes an open wait: the attempt by its key and when that is due, `null` for at once. */
+export type HostWork =
+  | { readonly kind: WorkKind.Timer; readonly key: string; readonly dueMs: number }
+  | { readonly kind: WorkKind.Effect; readonly key: string; readonly dueMs: number | null; readonly effect: EffectView };
+
+/** The work of the host's own that ends `wait`, `null` for a wait a variable write or a caller ends: the one reading of `WaitEnds`. */
+export function hostWork({ id, ends }: Pick<WaitView, "id" | "ends">): HostWork | null {
+  switch (ends.by) {
+    case "write":
+    case "caller": return null;
+    case "host":
+      switch (ends.input) {
+        case "timerFire": return { kind: WorkKind.Timer, key: timerKey(id, ends.dueMs), dueMs: ends.dueMs };
+        case "effectResult": {
+          const { effect } = ends;
+          return { kind: WorkKind.Effect, key: effectKey(id, effect.failures, effect.retries), dueMs: effect.dueMs, effect };
+        }
+      }
+      return assertNever(ends);
+  }
+  return assertNever(ends);
+}
+
+/** The Activity that does one run of an effect: its handler's, or the engine's own evaluation of its Script. */
+export type EffectRun =
+  | { readonly activity: "executeEffect"; readonly request: EffectRequest }
+  | { readonly activity: "evaluateScript"; readonly request: ScriptRequest };
+
+/** The run that `work` of `wait` asks for, whenever it is due. */
+export function effectRun(wait: WaitView, { key, effect }: Extract<HostWork, { readonly kind: WorkKind.Effect }>,
+  scriptOf: (wait: WaitView) => ScriptSource | null): EffectRun {
+  const script = scriptOf(wait);
+  if (script !== null) return { activity: "evaluateScript", request: { key, occurrence: wait.id, script, context: effect.arguments } };
+  const { protocol, operation, failures } = effect;
+  return { activity: "executeEffect", request: { key, occurrence: wait.id, protocol, operation, arguments: effect.arguments, failures } };
+}
+
 /**
  * The work `view` needs at `nowMs` beyond `live`, and the live work it no longer has. An effect whose run is due later is
  * no Activity yet but a timer, so it neither holds a draining Run nor crosses into the next, which plans it again from the
@@ -99,30 +142,26 @@ export function planHost(
   startEffects: boolean,
   nowMs: number,
 ): HostPlan {
-  const timers = view.openWaits.flatMap((wait): TimerArm[] =>
-    wait.deadlineMs === undefined ? [] : [{ key: timerKey(wait.id, wait.deadlineMs), timer: wait.id, deadlineMs: wait.deadlineMs }]);
+  const timers: TimerArm[] = [];
   const effects: EffectRequest[] = [];
   const scripts: ScriptRequest[] = [];
   const moved: DueRun[] = [];
-  for (const wait of view.openWaits) {
-    if (wait.effect === undefined) continue;
-    const key = effectKey(wait.id, wait.effect.failures, wait.effect.retries);
-    if (wait.effect.dueMs !== null && wait.effect.dueMs > nowMs && !live.effects.has(key)) {
-      moved.push({ key, dueMs: wait.effect.dueMs });
-      continue;
+  const planEffect = (wait: WaitView, work: Extract<HostWork, { readonly kind: WorkKind.Effect }>): void => {
+    if (work.dueMs !== null && work.dueMs > nowMs && !live.effects.has(work.key)) {
+      moved.push({ key: work.key, dueMs: work.dueMs });
+      return;
     }
-    const script = scriptOf(wait);
-    if (script === null) {
-      effects.push({
-        key,
-        occurrence: wait.id,
-        protocol: wait.effect.protocol,
-        operation: wait.effect.operation,
-        arguments: wait.effect.arguments,
-        failures: wait.effect.failures,
-      });
-    } else {
-      scripts.push({ key, occurrence: wait.id, script, context: wait.effect.arguments });
+    const run = effectRun(wait, work, scriptOf);
+    if (run.activity === "executeEffect") effects.push(run.request);
+    else scripts.push(run.request);
+  };
+  for (const wait of view.openWaits) {
+    const work = hostWork(wait);
+    if (work === null) continue;
+    switch (work.kind) {
+      case WorkKind.Timer: timers.push({ key: work.key, timer: wait.id, deadlineMs: work.dueMs }); break;
+      case WorkKind.Effect: planEffect(wait, work); break;
+      default: assertNever(work);
     }
   }
   const timerKeys = new Set([...timers, ...moved].map((timer) => timer.key));
@@ -208,13 +247,13 @@ export enum ArrivalKind {
 }
 
 /**
- * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or the halt that an
- * Activity's failure for good leaves, for which the kernel has no input.
+ * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or an Activity's
+ * failure for good, for which the kernel has no input, so its step is held for `cause`.
  */
 export type Arrival =
   | { readonly kind: ArrivalKind.Timer; readonly key: string; readonly timer: OccurrenceId; readonly deadlineMs: number }
   | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult }
-  | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly halt: Halt };
+  | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly cause: Pick<HeldStep, "reason" | "received"> };
 
 /** An arrival the kernel has an input for. */
 export type InputArrival = Exclude<Arrival, { readonly kind: ArrivalKind.EffectFailure }>;
@@ -226,30 +265,32 @@ export type InputArrival = Exclude<Arrival, { readonly kind: ArrivalKind.EffectF
  */
 export function nextArrival(queue: readonly Arrival[]): number {
   const head = queue[0];
-  if (head === undefined || head.kind !== ArrivalKind.Timer) return 0;
+  let earliest = head === undefined ? null : firesAt(head);
+  if (earliest === null) return 0;
   let chosen = 0;
-  queue.forEach((arrival, index) => {
-    const best = queue[chosen];
-    if (arrival.kind === ArrivalKind.Timer && best?.kind === ArrivalKind.Timer && arrival.deadlineMs < best.deadlineMs) {
-      chosen = index;
-    }
-  });
+  for (const [index, arrival] of queue.entries()) {
+    const deadlineMs = firesAt(arrival);
+    if (deadlineMs !== null && deadlineMs < earliest) [chosen, earliest] = [index, deadlineMs];
+  }
   return chosen;
+}
+
+/** The deadline an arrival takes its turn by, `null` for one that takes it as it came. */
+function firesAt(arrival: Arrival): number | null {
+  switch (arrival.kind) {
+    case ArrivalKind.Timer: return arrival.deadlineMs;
+    case ArrivalKind.Effect:
+    case ArrivalKind.EffectFailure: return null;
+  }
+  return assertNever(arrival);
 }
 
 /**
  * The wait `arrival` is for, if `view` still has it: the Timer at that deadline, or that run of the effect. An arrival
  * whose wait is gone is stale, and only such a one is.
  */
-export function awaited(view: HostView, arrival: Arrival | Pick<Arrival, "kind" | "key">): WaitView | null {
-  switch (arrival.kind) {
-    case ArrivalKind.Timer:
-      return view.openWaits.find(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key) ?? null;
-    case ArrivalKind.Effect:
-    case ArrivalKind.EffectFailure:
-      return view.openWaits.find(({ id, effect }) => effect !== undefined && effectKey(id, effect.failures, effect.retries) === arrival.key) ?? null;
-  }
-  return assertNever(arrival);
+export function awaited(view: HostView, arrival: Pick<Arrival, "key">): WaitView | null {
+  return view.openWaits.find((wait) => hostWork(wait)?.key === arrival.key) ?? null;
 }
 
 /**
@@ -257,19 +298,15 @@ export function awaited(view: HostView, arrival: Arrival | Pick<Arrival, "kind" 
  * a Timer that fired is due, and so is the run of an effect that answered, whatever the clock reads, since a Workflow's
  * clock may move back while the work is under way. The kernel refuses either before that time.
  */
-export function arrivalInstant(kind: InputArrival["kind"], wait: WaitView, atMs: number): number {
-  switch (kind) {
-    case ArrivalKind.Timer: return Math.max(wait.deadlineMs ?? atMs, atMs);
-    case ArrivalKind.Effect: return Math.max(wait.effect?.dueMs ?? atMs, atMs);
-  }
-  return assertNever(kind);
+export function arrivalInstant(wait: WaitView, atMs: number): number {
+  return Math.max(hostWork(wait)?.dueMs ?? atMs, atMs);
 }
 
 /** The kernel input of `arrival`, whose wait is `wait` (`awaited`), applied at its `arrivalInstant`. */
 export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputArrival, wait: WaitView, atMs: number): I {
   switch (arrival.kind) {
-    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, arrivalInstant(arrival.kind, wait, atMs));
-    case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, arrivalInstant(arrival.kind, wait, atMs));
+    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, arrivalInstant(wait, atMs));
+    case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, arrivalInstant(wait, atMs));
   }
   return assertNever(arrival);
 }
@@ -279,9 +316,12 @@ export function arrivalCommandId(arrival: Pick<Arrival, "key">): string {
   return `host:${arrival.key}`;
 }
 
-/** The halt that the work `key` leaves when it failed for good, as `message` says: a failure of the host, which the kernel never saw. */
-export function hostFailureHalt(key: string, message: string): Halt {
-  return { commandId: arrivalCommandId({ key }), outcome: "hostFailure", code: failureProjection(message) };
+/**
+ * Whether a Run told to continue as new may do so: no Activity is under way, one that a release started included, since the
+ * next Run hears no answer of it, no arrival waits for its turn, and the instance goes on.
+ */
+export function mayRoll({ activities, arrivals, over }: { readonly activities: number; readonly arrivals: number; readonly over: boolean }): boolean {
+  return activities === 0 && arrivals === 0 && !over;
 }
 
 /** Temporal's default Event History warn limit (`limit.historyCount.warn`); the server suggests Continue-As-New earlier, at 4,096 Events or 4 MiB by default. */

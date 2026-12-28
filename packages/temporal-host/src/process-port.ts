@@ -3,7 +3,7 @@
  * realize them over Temporal and the memory host in process. It imports nothing from the Temporal SDK, so its users
  * type-check without the SDK.
  */
-import type { CommandResult, HostConfig, HostSnapshot } from "./host-contract.js";
+import type { CommandResult, HoldRelease, HostConfig, HostSnapshot, ReleaseReceipt } from "./host-contract.js";
 import type { PublicationPage } from "./publication.js";
 import type {
   CommandAnswer,
@@ -93,6 +93,9 @@ export interface ProcessDescription {
   readonly memo: Readonly<Record<string, JsonValue>> | null;
 }
 
+/** What a release is told: its receipt, or the code its chain refused it with, whose hold it left as it was. */
+export type ReleaseAnswer = ReleaseReceipt | { readonly kind: "refused"; readonly code: string };
+
 /**
  * The process chains by Workflow ID. A chain's refusal of an input is its `rejected` verdict; an input the chain only had
  * no room for at that moment is thrown as `NotTakenError`, since a verdict is recorded and that input was never judged.
@@ -111,6 +114,14 @@ export interface ProcessHost {
   command(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult>;
   /** As `command`. */
   deliver(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult>;
+  /**
+   * Permits one more attempt of a held step (`HostSnapshot.holds`). Named by its content, a release is one however often it
+   * is sent, and told its first receipt for as long as the chain remembers that it used its permission. It is sent as an
+   * input is: a lost answer is thrown and never told as a refusal. A Run that is closing is asked again while it runs, and
+   * the next one only when that Run closed without taking it, to which the hold went with its number. `sendBeforeEpochMs` is
+   * as `command` takes it, `null` for a caller that waits however long it takes.
+   */
+  release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number | null): Promise<ReleaseAnswer>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   /** Throws `EndedUnreadableError` for a chain that was terminated and answers no more. */

@@ -60,9 +60,10 @@ export const chainCapacity = {
   /** An effect's protocol and operation together, as they stand in the name of its handler's Task Queue (`handler-queue.ts`). */
   handlerKeyBytes: 720,
   effectResultBytes: 64 * KiB,
-  effectFailureBytes: 16 * KiB,
   /** The whole Continue-As-New argument of a process chain or of the population ingress. */
   continuationBytes: 448 * KiB,
+  /** The steps held in an instance's life: each has a number of its own, and this is the last a number tells from the one before it. */
+  holds: Number.MAX_SAFE_INTEGER,
 } as const;
 
 /** The refused bounds; each value is its refusal code's last segment. */
@@ -78,8 +79,8 @@ export enum CapacityBound {
   HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
-  EffectFailure = "effectFailure",
   Continuation = "continuation",
+  Holds = "holds",
   History = "history",
   Updates = "updates",
   UpdatesInFlight = "updatesInFlight",
@@ -117,8 +118,8 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
-  [CapacityBound.EffectFailure]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
+  [CapacityBound.Holds]: null,
   [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
   [CapacityBound.UpdatesInFlight]: Refuser.Chain,
@@ -247,14 +248,6 @@ export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents
   return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
 }
 
-/**
- * The code a non-retryable Activity failure halts the chain with: its message, or `effectFailure` when the message
- * exceeds the failure projection's bound, so no unbounded cause reaches the result.
- */
-export function failureProjection(message: string): string {
-  return utf8Bytes(message) > chainCapacity.effectFailureBytes ? capacityCode(CapacityBound.EffectFailure) : message;
-}
-
 /** One page of a Query answer's canonical JSON text. */
 export interface TextPage {
   /** The whole text's length in UTF-16 code units and a digest of it, so a reader joins pages of one answer only. */
@@ -289,8 +282,8 @@ export function textWithin(text: string, bytes: number): string {
   return text.slice(0, end);
 }
 
-/** A 32-bit FNV-1a digest of `text`'s code units: it tells two answers apart for a reader, never for security. */
-function digestOf(text: string): string {
+/** A 32-bit FNV-1a digest of `text`'s code units: it tells two texts apart that no one forges, never for security. */
+export function digestOf(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);

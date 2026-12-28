@@ -10,6 +10,9 @@ import {
   workflowClosed,
   workflowUnknown,
   ChainState,
+  type HoldReason,
+  type HoldReceived,
+  type HostSnapshot,
   type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -43,6 +46,15 @@ export enum ObservedKind {
   Unreadable = "unreadable",
 }
 
+/** One hold of one instance's life. A release names it whole, so it never reaches another life, hold or step. */
+export type EngineHoldId = Readonly<{ life: string; number: number; occurrence: EngineOccurrenceId }>;
+
+/**
+ * A step that rests because the host could not commit what its attempt brought (`HostSnapshot.holds`): since when, why,
+ * and what the attempt had brought. The rest of its instance goes on.
+ */
+export type EngineHeldStep = Readonly<{ id: EngineHoldId; atMs: number; reason: `${HoldReason}`; received: `${HoldReceived}` }>;
+
 export type Observed =
   | Readonly<{
       kind: ObservedKind.Running;
@@ -50,6 +62,8 @@ export type Observed =
       description: ProcessDescription;
       state: JsonValue;
       waits: EngineObservedWaits;
+      /** Read after `state`, so a step may be held, or released, that its waits show otherwise. */
+      holds: readonly EngineHeldStep[];
     }>
   | Readonly<{ kind: ObservedKind.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
@@ -76,13 +90,19 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     const waits = engineObservation(state);
     if (waits.status !== running) return { kind: ObservedKind.Closed };
     // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
-    if ((await host.processes.hostView(workflowId)).halt !== null) return { kind: ObservedKind.Closed };
-    return { kind: ObservedKind.Running, workflowId, description, state, waits };
+    const snapshot = await host.processes.hostView(workflowId);
+    if (snapshot.halt !== null) return { kind: ObservedKind.Closed };
+    return { kind: ObservedKind.Running, workflowId, description, state, waits, holds: heldSteps(snapshot) };
   } catch (error) {
     if (error instanceof EngineObservationIntegrityError) return { kind: ObservedKind.Unreadable, cause: error };
     reportUnanswered(host, error);
     return { kind: ObservedKind.Unavailable };
   }
+}
+
+/** The holds of `snapshot`, each named by the life that same snapshot tells. */
+function heldSteps({ firstRunId, holds }: HostSnapshot): readonly EngineHeldStep[] {
+  return holds.map(({ number, atMs, reason, received, occurrence }) => ({ id: { life: firstRunId, number, occurrence }, atMs, reason, received }));
 }
 
 export function sameOccurrence(left: EngineOccurrenceId, right: EngineOccurrenceId): boolean {
@@ -158,8 +178,8 @@ export async function submitCommand(
 }
 
 /** The receipt of a command that found the chain ended, with the final status its last state records. */
-async function closed(host: EngineHost, workflowId: string, commandId: string, processInstanceId: string):
-  Promise<EngineCommandResult> {
+export async function closed(host: EngineHost, workflowId: string, commandId: string, processInstanceId: string):
+  Promise<Extract<EngineCommandResult, { kind: "processClosed" }>> {
   let observed: unknown = null;
   try {
     observed = member(await host.processes.observation(workflowId), "status");

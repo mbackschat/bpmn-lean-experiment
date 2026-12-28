@@ -1,5 +1,5 @@
 /**
- * What an effect Activity gives its handler, a host refusal raised inside it, and the halt the Workflow derives from it.
+ * What an effect Activity gives its handler, a host refusal raised inside it, and why the Workflow holds the step for it.
  * The Activity half runs in the SDK's Activity environment; the Workflow half receives the failure in the form Temporal delivers it, an `ActivityFailure` whose
  * cause is the Activity's own `ApplicationFailure`. The hosted witness of the whole path is the effect-result test in
  * `host-capacity.temporal-test.ts`.
@@ -17,7 +17,7 @@ import * as fx from "./fixtures/capacity-journey.ts";
 
 const { createHostActivities } = await import(new URL("../dist/activities.js", import.meta.url).href) as
   typeof import("../src/activities.ts");
-const { effectFailureHalt } = await import(new URL("../dist/workflow-host.js", import.meta.url).href) as
+const { effectFailureCause } = await import(new URL("../dist/workflow-host.js", import.meta.url).href) as
   typeof import("../src/workflow-host.ts");
 
 const request = {
@@ -66,11 +66,10 @@ test("an effect result of exactly the bound returns, and one byte more fails the
   });
 });
 
-test("an effect result over its bound halts the chain unsupported with the bound's code, as the arrival loop does", async () => {
+test("an effect result over its bound holds the step as too large an answer, as the arrival loop does", async () => {
   const refusal = await answering(fx.effectOutcomeAtBound(1)).executeEffect(request).then(() => null, (error: unknown) => error);
   assert.ok(refusal instanceof ApplicationFailure);
-  assert.deepEqual(effectFailureHalt(request.key, delivered(refusal)),
-    { commandId: "host:effect-key", outcome: "unsupported", code: "host.capacity.effectResult" });
+  assert.deepEqual(effectFailureCause(delivered(refusal)), { reason: "answerTooLarge", received: "answer" });
 });
 
 test("an answer the kernel cannot read fails the Activity for good with the reason, and one it can read returns", async () => {
@@ -109,10 +108,17 @@ test("the Activity puts a handler's outputs in the kernel's order of names, whic
   }
 });
 
-test("any other non-retryable Activity refusal halts as a host failure carrying the refusal's own message", () => {
-  const refusal = ApplicationFailure.nonRetryable("Script format groovy is not run by this host", "UnsupportedScriptFormat");
-  assert.deepEqual(effectFailureHalt(request.key, delivered(refusal)),
-    { commandId: "host:effect-key", outcome: "hostFailure", code: "Script format groovy is not run by this host" });
+test("every other failure of an Activity for good says whether an answer, a failure or nothing came, by the refusal's type", async () => {
+  const script = { key: "k", occurrence: request.occurrence, script: { format: "groovy", source: "1", resultVariable: null }, context: [] };
+  const { evaluateScript } = createHostActivities({ effects: async () => assert.fail("no effect"), scriptTimeoutMs: 1_000 });
+  const raised = async (call: () => Promise<unknown>): Promise<Error> => call().then(() => assert.fail("it is refused"), (error: Error) => error);
+  const language = await raised(() => new MockActivityEnvironment().run(evaluateScript, script));
+  const malformed = await raised(() => answering({ kind: "done" }).executeEffect(request));
+  assert.deepEqual([language, malformed, ApplicationFailure.nonRetryable("the account is closed", "AccountClosed")].map((cause) => effectFailureCause(delivered(cause))), [
+    { reason: "scriptLanguage", received: "none" }, { reason: "answerUnreadable", received: "answer" }, { reason: "stepFailed", received: "failure" },
+  ]);
+  assert.deepEqual([delivered(new Error("no refusal of the Activity's own")), new Error("none at all")].map(effectFailureCause),
+    [{ reason: "unknown", received: "unknown" }, { reason: "unknown", received: "unknown" }]);
 });
 
 /** An effect Activity whose first handler never returns before `release`, and what became of its attempts. */

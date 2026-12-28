@@ -1,7 +1,8 @@
 /**
  * Incident operations: a technical failure under a profile that turns it into an incident, once its runs pass the
  * default retries, shows as an incident wait with its generation; Retry reopens the effect; an operation naming a generation that is not open reaches the kernel,
- * which rejects it as stale in the same step that would apply it.
+ * which rejects it as stale in the same step that would apply it. A step whose answer the host cannot use shows as held, and
+ * its release permits one more attempt.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,12 +13,14 @@ import {
   EngineIncidentOperationKind,
   engineProcessLocatorForCanonicalProcess,
   observeEngineProcessIncidents,
+  releaseEngineHold,
   startBpmnDefinitionVersion,
   submitEngineIncidentOperation,
+  type EngineHoldId,
   type EngineHost,
 } from "@bpmn-lean/engine-api";
 
-import { ChainState } from "@bpmn-lean/temporal-host/host";
+import { ChainState, NotTakenError } from "@bpmn-lean/temporal-host/host";
 
 import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -42,7 +45,7 @@ const effectProcess = new TextEncoder().encode(`<?xml version="1.0" encoding="UT
   </bpmn:process>
 </bpmn:definitions>`);
 
-async function failed(): Promise<TestHost> {
+async function begun(): Promise<TestHost> {
   const host = testHost();
   const bytes = effectProcess;
   const start = await startBpmnDefinitionVersion(await deployed({
@@ -58,6 +61,11 @@ async function failed(): Promise<TestHost> {
     limits,
   }));
   assert.equal(start.status, EngineDefinitionStartStatus.Started);
+  return host;
+}
+
+async function failed(): Promise<TestHost> {
+  const host = await begun();
   // CIB's three default retries (`JobEntity.DEFAULT_RETRIES`): the third failed run raises the incident.
   for (const run of [1, 2, 3]) {
     const failure = await host.processes.arrive(workflowId,
@@ -86,7 +94,7 @@ test("Retry of the open generation commits and closes the incident", async () =>
   }, Infinity);
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
   const observed = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" });
-  assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [] });
+  assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [] });
 });
 
 test("an operation on a generation that is not open is rejected by the kernel as stale and changes nothing", async () => {
@@ -121,6 +129,7 @@ test("an instance that ended or halted is closed though its chain still runs, an
     const { processes } = host;
     const running: EngineHost["processes"] = {
       start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+      release: (...given) => processes.release(...given),
       observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given), hostView,
       describe: async (id) => { const described = await processes.describe(id); return described && { ...described, chain: ChainState.Running }; },
     };
@@ -150,4 +159,59 @@ test("Cancel ends the process when the profile lets an incident cancel it, and s
   assert.deepEqual(await cancel("cancel-1"), committed);
   assert.deepEqual(await cancel("cancel-2"),
     { kind: "processClosed", commandId: "cancel-2", receipt: { processInstanceId: "incident-instance", status: "cancelled" } });
+});
+
+/** An instance whose effect answered what the kernel cannot read, and its one held step. */
+async function held() {
+  const host = await begun();
+  const answers = (outcome: unknown) => host.processes.arrive(workflowId, { kind: "effectResult", commandId: "answer", occurrence, outcome } as never);
+  assert.equal((await answers({ kind: "success", outputs: "no list" })).outcome, "held");
+  const observed = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" });
+  if (observed.status !== EngineIncidentObservationStatus.Observed) throw new Error(observed.status);
+  const [step, ...others] = observed.holds;
+  assert.deepEqual([observed.incidents, others], [[], []]);
+  const release = (hold: EngineHoldId, commandId = "release", at: EngineHost = host, hostingProcessInstanceId = "incident-instance", sendBeforeEpochMs: number | null = null) =>
+    releaseEngineHold({ host: at, locator, hostingProcessInstanceId, commandId, hold }, sendBeforeEpochMs);
+  return { host, step: step!, release, answers };
+}
+
+test("a step whose answer the kernel cannot read shows as held, and its release permits one more attempt, once", async () => {
+  const { host, step, release, answers } = await held();
+  const { firstRunId, revision } = await host.processes.hostView(workflowId);
+  assert.deepEqual([step.id, step.reason, step.received], [{ life: firstRunId, number: 1, occurrence }, "answerUnreadable", "answer"]);
+  const receipt = { kind: "released", commandId: "release", revision };
+  assert.deepEqual(await release(step.id), receipt);
+  assert.deepEqual(await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" }),
+    { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [] });
+  assert.deepEqual([await release(step.id), await release(step.id, "another")], [receipt, { kind: "over", commandId: "another" }]);
+  assert.equal((await answers({ kind: "success", outputs: [] })).outcome, "committed");
+  assert.deepEqual([await release(step.id), await release(step.id, "late")],
+    [receipt, { kind: "processClosed", commandId: "late", receipt: { processInstanceId: "incident-instance", status: "completed" } }]);
+});
+
+test("a release that names another life, number or step is over, and one of another instance is sent to nobody", async () => {
+  const { host, step, release } = await held();
+  for (const wrong of [{ life: "another" }, { number: 2 }, { occurrence: { ...occurrence, activation: 2 } }]) {
+    assert.deepEqual(await release({ ...step.id, ...wrong }), { kind: "over", commandId: "release" });
+  }
+  const sent: unknown[] = [];
+  const processes = { ...host.processes, release: async (...given: unknown[]) => { sent.push(given); return { kind: "over", commandId: "release" }; } } as unknown as EngineHost["processes"];
+  assert.deepEqual(await release(step.id, "r", { ...host, processes }, "another"), { kind: "processUnknown", commandId: "r", processInstanceId: "another" });
+  for (const number of [0, 1.5]) await assert.rejects(release({ ...step.id, number }, "r", { ...host, processes }), RangeError);
+  assert.deepEqual(sent, []);
+  await release(step.id, "r", { ...host, processes }, "incident-instance", 5);
+  assert.deepEqual(sent, [[workflowId, { ...step.id, commandId: "r" }, 5]], "the time its caller waits is told");
+  assert.equal((await host.processes.hostView(workflowId)).holds.length, 1);
+});
+
+test("a release's lost answer is thrown, a chain without room is not taken, and any other refusal is told as one", async () => {
+  const { host, step, release } = await held();
+  const at = (answer: () => Promise<unknown>): EngineHost => ({ ...host, processes: { ...host.processes, release: answer } as unknown as EngineHost["processes"] });
+  await assert.rejects(release(step.id, "r", at(() => Promise.reject(new Error("connection refused")))), /connection refused/u);
+  assert.deepEqual(await release(step.id, "r", at(() => Promise.reject(new NotTakenError("host.capacity.updatesInFlight")))),
+    { kind: "notTaken", commandId: "r", code: "host.capacity.updatesInFlight" });
+  assert.deepEqual(await release(step.id, "r", at(() => Promise.resolve({ kind: "refused", code: "workflow-unknown" }))),
+    { kind: "processUnknown", commandId: "r", processInstanceId: "incident-instance" });
+  assert.deepEqual(await release(step.id, "r", at(() => Promise.resolve({ kind: "refused", code: "host.capacity.stimulus" }))),
+    { kind: "refused", commandId: "r", code: "host.capacity.stimulus" });
 });

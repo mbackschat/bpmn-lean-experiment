@@ -290,7 +290,7 @@ export class MemoryPopulation<P, S, M> {
   }
 
   /** Takes a halted chain's addresses out of the registry: no command reaches it any more. */
-  withdraw(workflowId: string, deploymentId: number, state: S): void {
+  private withdraw(workflowId: string, deploymentId: number, state: S): void {
     this.registerChain(workflowId, deploymentId, state, []);
   }
 

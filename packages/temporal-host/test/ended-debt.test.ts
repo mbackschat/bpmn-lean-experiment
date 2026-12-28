@@ -367,11 +367,12 @@ test("a halt's texts share the room there is: what one leaves the other takes, a
     config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } } as unknown as Parameters<typeof successorCarry>[0];
   const cursor = { revision: 1, sourceTypes: [] };
   const carry = { registeredAddresses: [], deliveries: [], emits: [], startOutcome: null };
+  const holds = { issued: 0, keys: "00000000", open: [] };
   /** The halt a successor carries beside the largest state an admission takes. */
   const carried = (commandId: string, code: string) => {
-    const others = continuationBytes(frame, 0, cursor, { ...carry, inputs: [] });
+    const others = continuationBytes(frame, 0, cursor, { ...carry, inputs: [] }, canonicalBytes(holds));
     const stateBytes = chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes - others;
-    const { halt } = successorCarry(frame, stateBytes, cursor, carry, { commandId, outcome: "rejected", code }, []);
+    const { halt } = successorCarry(frame, stateBytes, cursor, carry, holds, { commandId, outcome: "rejected", code }, []);
     // The admission counted the `null` in the halt's place as well.
     const unused = haltReserveBytes + canonicalBytes(null) - canonicalBytes(halt);
     assert.ok(halt !== null && unused >= 0, `${String(-unused)} bytes too many`);
@@ -434,7 +435,7 @@ test("the largest carry an admission allows, with the longest halt, failed deliv
   const measured = await filled();
   const before = await rolled(measured, 200, "refused");
   // Admission counts the addresses the instance would register, which the halted one withdrew.
-  const judged = canonicalBytes({ ...before, halt: null,
+  const judged = canonicalBytes({ ...before, halt: null, holds: { issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [] },
     carry: { ...before.carry, registeredAddresses: distinctAddresses(measured.snapshot().view?.addresses ?? []), inputs: [] } });
   const fits = 200 + chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes - judged;
 
@@ -446,8 +447,8 @@ test("the largest carry an admission allows, with the longest halt, failed deliv
     assert.equal(((await widest.update<Told<ReachOutcome>>("populationDeliver", { deliveryId, delivery: oversized })).answered as Told<ReachOutcome>).outcome.kind, "failed");
   }
   assert.deepEqual((await widest.command(last(fits + 1))).answered, { outcome: "rejected", code: "host.capacity.continuation", revision: null });
-  // A control character takes six bytes in JSON, so these 16 KiB are 96 KiB of the argument.
-  const after = await rolled(widest, fits, "\u0001".repeat(chainCapacity.effectFailureBytes));
+  // A control character takes six bytes in JSON, so these are 96 KiB of the argument.
+  const after = await rolled(widest, fits, "\u0001".repeat(16_384));
   const size = canonicalBytes(after);
   assert.ok(size <= chainCapacity.continuationBytes, `${String(size)} bytes`);
   assert.ok(size > chainCapacity.continuationBytes - 1_024, `${String(size)} bytes use the room there is`);

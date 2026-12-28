@@ -78,17 +78,42 @@ theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == s
 theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer.retries == some 0) := by
   simp only [TimerDetail.incidentOpen]
 
+/-! ### How each kind's wait ends
+
+`Closing`'s readings per constructor, by which the laws rewrite, so no law matches it: its owners are `Kernel.State.Wait`,
+`Kernel.Run` and `Kernel.Proofs.Step`. -/
+
+theorem inputTag_caller (input : CallerInput) : (Closing.caller input).inputTag = some input.inputTag := by rfl
+theorem deadlineMs_caller (input : CallerInput) : (Closing.caller input).deadlineMs = none := by rfl
+theorem deadlineMs_timer (firing : Firing) : (Closing.timer firing).deadlineMs = some firing.dueMs := by rfl
+theorem deadlineMs_job (firing : Firing) : (Closing.job firing).deadlineMs = none := by rfl
+
+theorem userTask_closing (detail : UserTaskDetail) : (OpenKind.userTask detail).view.closing = .caller .command := by rfl
+theorem message_closing (detail : MessageWaitDetail) : (OpenKind.message detail).view.closing = .caller .deliver := by rfl
+theorem signal_closing (detail : SignalWaitDetail) : (OpenKind.signal detail).view.closing = .caller .deliver := by rfl
+theorem conditional_closing (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.closing = .write := by rfl
+theorem effect_closing (detail : EffectDetail) : (OpenKind.effect detail).view.closing = .effect detail := by rfl
+theorem incident_closing (detail : IncidentDetail) : (OpenKind.incident detail).view.closing = .caller .command := by rfl
+
+theorem timer_closing (detail : TimerDetail) : (OpenKind.timer detail).view.closing =
+    if detail.incidentOpen then .caller .command else .timer detail.firing := by
+  cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+
+theorem job_closing (detail : JobDetail) : (OpenKind.job detail).view.closing =
+    if detail.incidentOpen then .caller .command else .job detail.firing := by
+  cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+
 /-- A Timer whose incident is open names no due time, publishes an incident command and stays a Timer, so a firing that
 names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`), as CIB acquires no such job (R3). -/
 theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
-    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
+    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.closing.inputTag = some .command ∧
       (OpenKind.timer detail).view.timer = some detail := by
-  simp [OpenKind.view, open_]
+  simp [OpenKind.view, WaitView.deadlineMs, deadlineMs_caller, inputTag_caller, CallerInput.inputTag, open_]
 
 /-- A Timer whose incident is not open names its deadline. -/
 theorem timer_dated {detail : TimerDetail} (closed : detail.incidentOpen = false) :
     (OpenKind.timer detail).view.deadlineMs = some detail.deadlineMs := by
-  simp [OpenKind.view, closed]
+  simp [WaitView.deadlineMs, timer_closing, deadlineMs_timer, TimerDetail.firing, closed]
 
 /-- Only a cycle Timer follows itself up. -/
 theorem followUp_recurs {timer next : TimerDetail} (follows : timer.followUp = some next) : timer.recurrence.isSome = true := by
@@ -375,7 +400,7 @@ theorem undated : (∀ detail, (OpenKind.userTask detail).view.deadlineMs = none
     (∀ detail, (OpenKind.effect detail).view.deadlineMs = none) ∧
     (∀ detail, (OpenKind.incident detail).view.deadlineMs = none) ∧ ∀ detail, (OpenKind.job detail).view.deadlineMs = none :=
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun detail => by
-    cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]⟩
+    cases open_ : detail.incidentOpen <;> simp [WaitView.deadlineMs, job_closing, deadlineMs_caller, deadlineMs_job, open_]⟩
 
 /-- A job rekinded where a job stood still fits, in its phase: only a job's site and an instance's hold one. -/
 theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : ElementId}
@@ -489,7 +514,7 @@ theorem timer_suspended_view (armed : TimerDetail) (suspension : SuspensionState
     (OpenKind.timer { armed with suspension }).view =
       { (OpenKind.timer armed).view with timer := some { armed with suspension } } := by
   cases open_ : armed.incidentOpen <;>
-    simp [OpenKind.view, open_, show ({ armed with suspension } : TimerDetail).incidentOpen = armed.incidentOpen from rfl]
+    simp [OpenKind.view, TimerDetail.firing, open_, show ({ armed with suspension } : TimerDetail).incidentOpen = armed.incidentOpen from rfl]
 
 /-- What an opener asks of a kind whose job is `detail` holds of the kind it takes as a job created under its
 definition's suspension (`OpenKind.createdJob`, R-31): at most its job's suspension changes. -/

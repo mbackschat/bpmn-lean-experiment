@@ -88,7 +88,7 @@ type HostViewRun = Readonly<{
   result: CanonicalResult;
   hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
   hostViews: ReadonlyArray<Readonly<{
-    openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string }>>;
+    openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string; ends: Readonly<{ input?: string }> }>>;
     addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>>;
   }>>;
 }>;
@@ -167,7 +167,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
             if (final.kind === FinalState.Unstable) unstable.push(`${label(scenario)}: ${final.reason}`);
             if (final.kind === FinalState.Leftover) leftovers += 1;
             unstable.push(...[lean, hosted].flatMap((run) => [...unnamedFirings(run.hostViews), ...undeclaredWaits(run)]).map((why) => `${label(scenario)}: ${why}`));
-            firedJobs += lean.hostViews.flatMap(({ openWaits }) => openWaits).filter(({ id, input }) => id.role === "job" && input === "timerFire").length;
+            firedJobs += lean.hostViews.flatMap(({ openWaits }) => openWaits).filter(({ id, ends }) => id.role === "job" && ends.input === "timerFire").length;
             const difference = compared(label(scenario), lean, hosted);
             if (difference !== null) kernelDisagreements.push(difference);
             for (const address of lean.hostViews.flatMap((view) => view.addresses ?? [])) {
