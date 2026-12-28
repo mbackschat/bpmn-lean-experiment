@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateBesideBoolean" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:date-beside-boolean">
+  <process id="Process_DateBesideBoolean" name="Compare a Date with a Boolean" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_StartEvent_Start_SubProcess_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="later">${dateTime().plusMillis(1500).toDate()}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_StartEvent_Hold_UserTask_Observe" sourceRef="StartEvent_Hold" targetRef="UserTask_Observe" />
+      <userTask id="UserTask_Observe" name="Observe">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="equalsTrue">${later == true}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <endEvent id="EndEvent_Held" />
+      <sequenceFlow id="Flow_UserTask_Observe_EndEvent_Held" sourceRef="UserTask_Observe" targetRef="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_SubProcess_Hold_EndEvent_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>
