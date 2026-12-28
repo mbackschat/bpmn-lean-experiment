@@ -280,7 +280,7 @@ where
       match item with
       | .string other => some (other == text)
       | .opaque _ => none
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ => some false)
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => some false)
 
 def decided (answer : Option Bool) : Eval Bool :=
   match answer with
