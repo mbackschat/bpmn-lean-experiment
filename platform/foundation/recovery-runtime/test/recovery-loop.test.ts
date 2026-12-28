@@ -539,6 +539,39 @@ test("a failed settlement is reported, and the first one of a batch reaches the 
   assert.equal(reported[1], second);
 });
 
+test("a settlement that lost a wait for another transaction is reported once and only tried again, and any other failure of the database is not", async () => {
+  const refused = (code: string) => Object.assign(new Error(`refused with ${code}`), { code });
+  const attempt = async (kind: "complete" | "retry" | "undecided" | "fail", ...errors: readonly Error[]) => {
+    const reported: unknown[] = [];
+    const store = new FakeLeaseStore([lease(1)]);
+    store.outcomeErrors.push(...errors);
+    const apply = async () => undefined;
+    const run = await new RecoveryLoop(store, loopOptions({
+      retryDelayMs: 7,
+      reportFailure: (error) => { reported.push(error); },
+      handle: async () => {
+        switch (kind) {
+          case "complete": return { kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply };
+          case "retry": return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+          case "undecided": return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null, apply };
+          case "fail": return { kind: RecoveryHandlerOutcomeKind.Fail, cause: null, failureCode: "poisoned", failureEvidence: Uint8Array.of(1) };
+        }
+      },
+    })).runOnce();
+    assert.equal(run.claimed, 1);
+    assert.deepEqual(reported, errors);
+    return [run.completed, run.permanentlyFailed, run.retried, run.errors, store.outcomeTransactions];
+  };
+  for (const code of ["55P03", "40P01"]) {
+    for (const kind of ["complete", "retry", "undecided", "fail"] as const) {
+      assert.deepEqual(await attempt(kind, refused(code)), [0, 0, 1, 0, 2], `${kind} ${code}`);
+    }
+    assert.deepEqual(await attempt("complete", refused(code), refused(code)), [0, 0, 1, 0, 2], "the lease is left to run out");
+    assert.deepEqual(await attempt("complete", refused(code), refused("57P01")), [0, 0, 0, 1, 2]);
+  }
+  for (const code of ["57014", "40001", "23505"]) assert.deepEqual(await attempt("complete", refused(code)), [0, 0, 0, 1, 1], code);
+});
+
 test("reports every polling result before sleeping or starting another batch", async () => {
   const controller = new AbortController();
   const safetyAbort = setTimeout(() => controller.abort(), 20);
@@ -638,6 +671,8 @@ class FakeLeaseStore implements RecoveryLeaseStore {
   readonly intermediateLeaseTokens: string[] = [];
   readonly retryDelaysMs: number[] = [];
   readonly failures: FailLeaseInput[] = [];
+  /** What the next transactions of outcomes fail with. */
+  readonly outcomeErrors: Error[] = [];
 
   constructor(leases: readonly RecoveryLease[]) {
     this.#leases = [...leases];
@@ -689,6 +724,8 @@ class FakeLeaseStore implements RecoveryLeaseStore {
 
   async #inOutcomeTransaction(run: () => Promise<void>): Promise<LeaseMutationResult> {
     this.outcomeTransactions += 1;
+    const refused = this.outcomeErrors.shift();
+    if (refused !== undefined) throw refused;
     this.maximumOutcomeTransactions = Math.max(
       this.maximumOutcomeTransactions,
       this.outcomeTransactions,
