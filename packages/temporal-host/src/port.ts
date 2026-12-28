@@ -320,13 +320,17 @@ export enum TimerVerdictKind {
   Superseded = "superseded",
   /** The population holds no such deployment, or nobody can read it any more. */
   Undeployed = "undeployed",
+  /** The population is no more (`population-gone.ts`); whether it took the question before is not known. */
+  Gone = "gone",
   Refused = "refused",
+  /** Its answer will not come: whether it started an instance is not known. */
+  AnswerLost = "answerLost",
 }
 
 export type TimerVerdict =
   | { readonly kind: TimerVerdictKind.Started; readonly processInstanceId: string }
-  | { readonly kind: TimerVerdictKind.TooEarly | TimerVerdictKind.Used | TimerVerdictKind.Superseded }
-  | { readonly kind: TimerVerdictKind.Undeployed | TimerVerdictKind.Refused; readonly code: string };
+  | { readonly kind: TimerVerdictKind.TooEarly | TimerVerdictKind.Used | TimerVerdictKind.Superseded | TimerVerdictKind.AnswerLost }
+  | { readonly kind: TimerVerdictKind.Undeployed | TimerVerdictKind.Gone | TimerVerdictKind.Refused; readonly code: string };
 
 /** A resolution the driver reached, in parts the binding renders (`Kernel.Run.resolutionJson`). */
 export type ResolutionParts =

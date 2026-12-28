@@ -8,7 +8,8 @@
  * runs an overdue job once (`timer-start-population/cycle-start-late-firing`).
  *
  * A hold stops the dates only. The start under way when it comes may still take place, and a release goes on with the
- * first date after it: whoever held a timer for weeks does not want a start at the moment of the release.
+ * first date after it: whoever held a timer for weeks does not want a start at the moment of the release. The dates that
+ * passed before the hold, while the driver was active, are counted as skipped at the release; those of the hold are not.
  *
  * Whoever changes the driver names the revision the change was made on, and another one is not taken: a caller whose
  * records are older than the driver, as after a restored database, must not wake a timer that was held since.
@@ -29,7 +30,7 @@ export enum TimerDriverState {
   Finished = "finished",
   /** Another version of the process is current. */
   Replaced = "replaced",
-  /** Its deployment, or the Timer start in it, is not there (`stoppedBy`). */
+  /** Its deployment, the Timer start in it, or the whole population is not there (`stoppedBy`). */
   Stopped = "stopped",
 }
 
@@ -43,16 +44,18 @@ export interface TimerOrder {
 }
 
 export enum TimerNotMadeReason {
-  /** The population refused the start, the start failed, or its answer was lost; the code says which. */
+  /** The population refused the start, or the start failed; the code says why. */
   Refused = "refused",
+  /** The answer will not come, so whether the date began an instance is not known. */
+  AnswerLost = "answerLost",
   /** The date passed while another one was late or under way. */
   Skipped = "skipped",
 }
 
-/** The dates that brought no start for one reason and code, counted; `atLeast` when there were more than were counted. */
+/** The dates of which no start is known for one reason and code, counted; `atLeast` when there were more than were counted. */
 export interface TimerNotMade {
   readonly reason: TimerNotMadeReason;
-  /** The refusal's code, `null` exactly for a skipped date. */
+  /** The code of a refusal, `null` for every other reason. */
   readonly refusal: string | null;
   readonly count: number;
   readonly atLeast: boolean;
@@ -88,6 +91,12 @@ export interface TimerDate {
   readonly askMs: number;
 }
 
+/** Dates that the driver leaves out: those after `afterMs`, `null` for all from the first, and not after `upToMs`. */
+export interface TimerSpan {
+  readonly afterMs: number | null;
+  readonly upToMs: number;
+}
+
 /** Which dates before the present the next look at the schedule leaves out. */
 export enum Passed {
   /** None: the oldest is the next one, however late. */
@@ -104,6 +113,8 @@ export interface TimerDriver {
   /** The date up to which everything is done, `null` before the first one. */
   readonly afterMs: number | null;
   readonly passed: Passed;
+  /** The dates before each hold that the next look counts; a look that succeeds empties it. */
+  readonly beforeHolds: readonly TimerSpan[];
   readonly next: TimerDate | null;
   readonly asking: TimerDate | null;
   readonly lastStart: TimerStarted | null;
@@ -111,10 +122,10 @@ export interface TimerDriver {
   readonly stoppedBy: string | null;
 }
 
-/** A look at a schedule: the first date after `afterMs`, and with `overMs` the first after that, the dates up to it told apart. */
+/** A look at a schedule: the first date after `afterMs` that is in none of the spans `leftOut`, whose dates are told apart. */
 export interface TimerLook {
   readonly afterMs: number | null;
-  readonly overMs: number | null;
+  readonly leftOut: readonly TimerSpan[];
 }
 
 export interface PassedDates {
@@ -145,9 +156,6 @@ export type TimerStep =
   | { readonly kind: TimerStepKind.Sleep; readonly ms: number }
   | { readonly kind: TimerStepKind.Ask; readonly date: TimerDate };
 
-/** The population's answer to a date will not come, or its question failed for good: whether it started an instance is not known. */
-export const timerAnswerLostCode = "host.population.timerAnswerLost";
-
 /** The longest sleep in one piece. */
 export const longestSleepMs = 30 * 24 * 60 * 60 * 1_000;
 
@@ -155,7 +163,7 @@ export const longestSleepMs = 30 * 24 * 60 * 60 * 1_000;
 const longestTooEarlyMs = 60_000;
 
 export function beginDriver(state: Exclude<TimerOrderState, TimerDriverState.Replaced>): TimerDriver {
-  return { state, revision: 1, afterMs: null, passed: Passed.Due, next: null, asking: null, lastStart: null, notMade: [], stoppedBy: null };
+  return { state, revision: 1, afterMs: null, passed: Passed.Due, beforeHolds: [], next: null, asking: null, lastStart: null, notMade: [], stoppedBy: null };
 }
 
 export function hasEnded(driver: TimerDriver): boolean {
@@ -174,26 +182,38 @@ export function commandOf({ commandId, tooEarly }: TimerDate): string {
 
 /** What the driver does at `nowMs`. A start under way comes to its answer first, whatever was ordered meanwhile. */
 export function nextStep(driver: TimerDriver, nowMs: number): TimerStep {
-  const { next, asking, afterMs, passed } = driver;
+  const { next, asking, afterMs, passed, beforeHolds } = driver;
   if (asking !== null) return { kind: TimerStepKind.Ask, date: asking };
   if (hasEnded(driver)) return { kind: TimerStepKind.End };
   if (driver.state === TimerDriverState.Held) return { kind: TimerStepKind.Rest };
-  if (next === null) return { kind: TimerStepKind.Look, look: { afterMs, overMs: passed === Passed.Due ? null : nowMs } };
+  if (next === null) return { kind: TimerStepKind.Look, look: { afterMs, leftOut: passed === Passed.Due ? beforeHolds : [{ afterMs, upToMs: nowMs }] } };
   return nowMs < next.askMs ? { kind: TimerStepKind.Sleep, ms: Math.min(next.askMs - nowMs, longestSleepMs) } : { kind: TimerStepKind.Ask, date: next };
 }
 
 /**
- * The driver under `order` at `nowMs`, or `null` when it does not take it. The order that brought the present revision is
- * taken again as it was, since its first answer may have been lost.
+ * Whether a driver is as `order` wants it already: by an earlier sending of the order, whose answer may have been lost, or, for
+ * `replaced`, because it ended so by itself.
  */
-export function ordered(driver: TimerDriver, { state, revision }: TimerOrder, nowMs: number): TimerDriver | null {
-  if (revision === driver.revision - 1 && state === driver.state) return driver;
+export function isAsOrdered(driver: Pick<TimerDriver, "state" | "revision">, { state, revision }: TimerOrder): boolean {
+  return state === driver.state && (revision === driver.revision - 1 || state === TimerDriverState.Replaced);
+}
+
+/** The driver under `order` at `nowMs`, or `null` when it does not take it. */
+export function ordered(driver: TimerDriver, order: TimerOrder, nowMs: number): TimerDriver | null {
+  if (isAsOrdered(driver, order)) return driver;
+  const { state, revision } = order;
   if (revision !== driver.revision || hasEnded(driver)) return null;
   const changed = { ...driver, state, revision: revision + 1 };
   if (state === driver.state) return changed;
   return state === TimerDriverState.Active
     ? { ...changed, next: null, afterMs: Math.max(driver.afterMs ?? 0, nowMs), passed: Passed.Due }
-    : { ...changed, next: null };
+    : { ...changed, next: null, beforeHolds: driver.state === TimerDriverState.Active ? withHoldAt(driver, nowMs) : driver.beforeHolds };
+}
+
+/** The spans to count once an active driver is held at `nowMs`. The date under way has its own answer, and what an earlier driver used is not counted. */
+function withHoldAt({ beforeHolds, passed, asking, afterMs }: TimerDriver, nowMs: number): readonly TimerSpan[] {
+  const from = asking === null || afterMs !== null && afterMs >= asking.dueMs ? afterMs : asking.dueMs;
+  return passed === Passed.Used || from !== null && from >= nowMs ? beforeHolds : [...beforeHolds, { afterMs: from, upToMs: nowMs }];
 }
 
 /** The driver once it looked for its next date, unless an order came meanwhile, which wants another look or none. */
@@ -203,9 +223,10 @@ export function looked(driver: TimerDriver, look: TimerLook, found: TimerDates):
   const { next, passed } = found;
   const afterMs = passed === null ? driver.afterMs : Math.max(driver.afterMs ?? 0, passed.lastDueMs);
   const notMade = passed === null || driver.passed === Passed.Used ? driver.notMade : noted(driver, TimerNotMadeReason.Skipped, null, passed);
+  const done = { ...driver, afterMs, notMade, beforeHolds: [] };
   return next === null
-    ? { ...driver, state: TimerDriverState.Finished, afterMs, notMade }
-    : { ...driver, afterMs, notMade, next: { ...next, tooEarly: 0, askMs: wholeSecond(next.dueMs) } };
+    ? { ...done, state: TimerDriverState.Finished }
+    : { ...done, next: { ...next, tooEarly: 0, askMs: wholeSecond(next.dueMs) } };
 }
 
 /** The driver once it began to ask for `date`. */
@@ -219,10 +240,11 @@ export function answered(driver: TimerDriver, verdict: TimerVerdict, nowMs: numb
   if (date === null) throw new TypeError("no start of the driver is under way");
   const { dueMs } = date;
   if (verdict.kind === TimerVerdictKind.TooEarly) {
-    // A hold ends the date here, and so does a release after it, whose first date is a later one.
+    // A hold ends the date here, and so does a release after it, whose first date is a later one; it had passed before the hold.
     const goesOn = driver.state === TimerDriverState.Active && (driver.afterMs === null || driver.afterMs < dueMs);
+    if (!goesOn) return { ...driver, asking: null, notMade: hasEnded(driver) ? driver.notMade : noted(driver, TimerNotMadeReason.Skipped, null, once(dueMs)) };
     const tooEarly = date.tooEarly + 1;
-    return { ...driver, asking: null, next: goesOn ? { ...date, tooEarly, askMs: nowMs + Math.min(longestTooEarlyMs, 1_000 * 2 ** (tooEarly - 1)) } : null };
+    return { ...driver, asking: null, next: { ...date, tooEarly, askMs: nowMs + Math.min(longestTooEarlyMs, 1_000 * 2 ** (tooEarly - 1)) } };
   }
   const released = driver.afterMs !== null && driver.afterMs >= dueMs;
   const done: TimerDriver = released ? { ...driver, asking: null } : { ...driver, asking: null, afterMs: dueMs, passed: Passed.Skipped };
@@ -230,13 +252,17 @@ export function answered(driver: TimerDriver, verdict: TimerVerdict, nowMs: numb
     case TimerVerdictKind.Started:
       return { ...done, lastStart: { dueMs, processInstanceId: verdict.processInstanceId } };
     case TimerVerdictKind.Used:
-      return released ? done : { ...done, passed: Passed.Used };
+      return { ...done, passed: released ? done.passed : Passed.Used, beforeHolds: [] };
     case TimerVerdictKind.Superseded:
       return { ...done, state: TimerDriverState.Replaced };
     case TimerVerdictKind.Undeployed:
       return { ...done, state: TimerDriverState.Stopped, stoppedBy: verdict.code, notMade: noted(done, TimerNotMadeReason.Refused, verdict.code, once(dueMs)) };
+    case TimerVerdictKind.Gone:
+      return { ...done, state: TimerDriverState.Stopped, stoppedBy: verdict.code, notMade: noted(done, TimerNotMadeReason.AnswerLost, null, once(dueMs)) };
     case TimerVerdictKind.Refused:
       return { ...done, notMade: noted(done, TimerNotMadeReason.Refused, verdict.code, once(dueMs)) };
+    case TimerVerdictKind.AnswerLost:
+      return { ...done, notMade: noted(done, TimerNotMadeReason.AnswerLost, null, once(dueMs)) };
   }
 }
 
@@ -249,5 +275,10 @@ function noted({ notMade }: TimerDriver, reason: TimerNotMadeReason, refusal: st
   const at = notMade.findIndex((entry) => entry.reason === reason && entry.refusal === refusal);
   const held = notMade[at];
   if (held === undefined) return [...notMade, { reason, refusal, ...dates }];
-  return notMade.with(at, { ...held, count: held.count + dates.count, atLeast: held.atLeast || dates.atLeast, lastDueMs: dates.lastDueMs });
+  return notMade.with(at, { ...held, ...together(held, dates) });
+}
+
+/** The count of both, `later` being the later dates. */
+export function together(earlier: PassedDates, later: PassedDates): PassedDates {
+  return { count: earlier.count + later.count, atLeast: earlier.atLeast || later.atLeast, firstDueMs: earlier.firstDueMs, lastDueMs: later.lastDueMs };
 }

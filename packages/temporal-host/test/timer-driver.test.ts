@@ -14,7 +14,7 @@ const load = async (name: string): Promise<unknown> => await import(new URL(`../
 const { driveTimer } = await load("timer-driving") as typeof import("../src/timer-driving.ts");
 const { TimerClient } = await load("timer-client") as typeof import("../src/timer-client.ts");
 const { timerDates, timerCommandId } = await load("timer-dates") as typeof import("../src/timer-dates.ts");
-const { TimerDriverState } = await load("timer-driver") as typeof import("../src/timer-driver.ts");
+const { TimerDriverState, answered, asked: askedFor, beginDriver, nextStep, ordered } = await load("timer-driver") as typeof import("../src/timer-driver.ts");
 const { TimerVerdictKind } = await load("port") as typeof import("../src/port.ts");
 const { timerDriverWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
@@ -108,7 +108,7 @@ test("a date that is refused, or whose question fails for good, is counted and n
   assert.equal(lastStart?.dueMs, dueMs(4));
   assert.deepEqual(notMade.map(({ reason, refusal, count, firstDueMs, lastDueMs }) => [reason, refusal, count, firstDueMs, lastDueMs]), [
     ["refused", "host.population.timerLedgerCapacity", 2, dueMs(1), dueMs(3)],
-    ["refused", "host.population.timerAnswerLost", 1, dueMs(2), dueMs(2)],
+    ["answerLost", null, 1, dueMs(2), dueMs(2)],
   ]);
 });
 
@@ -220,7 +220,82 @@ test("a superseded driver ends as replaced and one without a deployment as stopp
     assert.deepEqual([view?.state, view?.stoppedBy], [state, stoppedBy]);
     assert.equal((await order(Held, 1))?.taken, false);
     assert.equal((await order(Active, 0))?.taken, false);
+    assert.equal((await order(Replaced, 1))?.taken, state === Replaced, "it ended by itself as the order wants it");
   }
+});
+
+test("the order that ended a driver is taken when it is sent again after the end", async () => {
+  const { temporal, order } = server();
+  await order(Active, 0);
+  await order(Replaced, 1);
+  await temporal.settle(() => temporal.run(id)!.status === "COMPLETED");
+  const again = await order(Replaced, 1);
+  assert.deepEqual([again?.taken, again?.view.revision], [true, 2]);
+});
+
+test("a driver without a deployment stops, and the date it asked for is counted with the reason", async () => {
+  const { temporal, order, read } = server({ answers: () => ({ kind: TimerVerdictKind.Undeployed, code: "definition-not-deployed" }) });
+  await order(Active, 0);
+  await temporal.settle();
+  assert.deepEqual((await read())?.notMade.map(({ reason, refusal, count }) => [reason, refusal, count]), [["refused", "definition-not-deployed", 1]]);
+});
+
+test("a release while a start is under way goes on with the first date after it and counts none of the hold", async () => {
+  for (const verdict of [{ kind: TimerVerdictKind.Started, processInstanceId: "late" }, { kind: TimerVerdictKind.Used }, refused("r")] as const) {
+    let answer: (answer: Answer) => void = () => undefined;
+    const { temporal, order, until, asked, view } = server({ answers: (request, question) =>
+      question === 1 ? new Promise<Answer>((resolve) => { answer = resolve; }) : started(request) });
+    await order(Active, 0);
+    await temporal.settle(() => asked().length === 1);
+    await order(Held, 1);
+    temporal.now = dueMs(3) + 1;
+    await order(Active, 2);
+    assert.equal(view()!.underWayDueMs, dueMs(1));
+    answer(verdict);
+    await until(dueMs(4));
+    assert.deepEqual([asked(), view()!.notMade.filter(({ reason }) => reason === "skipped")], [[1, 4], []], verdict.kind);
+  }
+});
+
+test("the dates that pass while a start takes long are counted up to the hold that comes meanwhile", async () => {
+  let answer: (answer: Answer) => void = () => undefined;
+  const { temporal, order, until, asked, view } = server({ answers: (request, question) =>
+    question === 1 ? new Promise<Answer>((resolve) => { answer = resolve; }) : started(request) });
+  await order(Active, 0);
+  await temporal.settle(() => asked().length === 1);
+  temporal.now = dueMs(3) + 1;
+  await order(Held, 1);
+  temporal.now = dueMs(5) + 1;
+  await order(Active, 2);
+  answer({ kind: TimerVerdictKind.Started, processInstanceId: "late" });
+  await until(dueMs(6));
+  assert.deepEqual([asked(), view()!.notMade], [[1, 6], [{ reason: "skipped", refusal: null, count: 2, atLeast: false, firstDueMs: dueMs(2), lastDueMs: dueMs(3) }]]);
+});
+
+test("a date judged too early that a hold drops is counted, and is not asked for again after the release", async () => {
+  let answer: (answer: Answer) => void = () => undefined;
+  for (const released of [false, true]) {
+    const { temporal, order, until, asked, view } = server({ answers: (request, question) =>
+      question === 1 ? new Promise<Answer>((resolve) => { answer = resolve; }) : started(request) });
+    await order(Active, 0);
+    await temporal.settle(() => asked().length === 1);
+    await order(Held, 1);
+    if (released) await order(Active, 2);
+    answer({ kind: TimerVerdictKind.TooEarly });
+    await temporal.settle(() => view()!.underWayDueMs === null);
+    if (!released) await order(Active, 2);
+    await until(dueMs(2));
+    assert.deepEqual([asked(), view()!.notMade.map(({ reason, count, firstDueMs }) => [reason, count, firstDueMs])], [[1, 2], [["skipped", 1, dueMs(1)]]]);
+  }
+});
+
+test("a release at the very moment of a date goes on with the next one", async () => {
+  const { temporal, order, until, asked, view } = server();
+  await order(Held, 0);
+  temporal.now = dueMs(2);
+  await order(Active, 1);
+  await until(dueMs(3));
+  assert.deepEqual([asked(), view()!.notMade], [[3], []]);
 });
 
 test("an order on another revision changes nothing, and one sent again is taken as it was", async () => {
@@ -232,22 +307,67 @@ test("an order on another revision changes nothing, and one sent again is taken 
   assert.equal((await order(Active, 1))?.view.revision, 2);
 });
 
-test("a driver that nobody began is none, and one that an operator ended can be begun anew without a doubled start", async () => {
-  const used = new Set<number>();
-  const { temporal, order, read, until, asked, view } = server({ answers: (request) => {
-    if (used.has(request.dueMs)) return { kind: TimerVerdictKind.Used };
-    used.add(request.dueMs);
-    return started(request);
-  } });
-  assert.deepEqual([await read(), await order(Held, 1), await order(Replaced, 0)], [null, null, null]);
+/** A population that starts each date once and refuses the first; a repeat gets the first answer while its command's record is kept. */
+function remembering(records: "kept" | "gone") {
+  const first = new Map<number, Answer>();
+  const startedOf: number[] = [];
+  const answers = (request: Asked): Answer => {
+    const before = first.get(request.dueMs);
+    if (before !== undefined && records === "kept") return before;
+    if (before?.kind === TimerVerdictKind.Started) return { kind: TimerVerdictKind.Used };
+    const answer = before === undefined && request.dueMs === dueMs(1) ? refused("busy") : started(request);
+    if (answer.kind === TimerVerdictKind.Started) startedOf.push((request.dueMs - start) / periodMs);
+    first.set(request.dueMs, answer);
+    return answer;
+  };
+  return { answers, startedOf };
+}
+
+test("a driver that nobody began is none, and one that ended in Temporal is begun anew as held and then released, which goes on in the future", async () => {
+  for (const records of ["kept", "gone"] as const) {
+    const { answers, startedOf } = remembering(records);
+    const { temporal, order, read, until, view } = server({ answers });
+    assert.deepEqual([await read(), await order(Held, 1), await order(Replaced, 0)], [null, null, null]);
+    await order(Active, 0);
+    await until(dueMs(4));
+    temporal.terminate(id);
+    assert.equal(await read(), null);
+    assert.equal((await order(Held, 0))?.taken, true);
+    assert.equal((await order(Active, 1))?.taken, true);
+    await temporal.settle(() => view()!.lastStart?.dueMs === dueMs(5));
+    assert.deepEqual([startedOf, view()!.lastStart?.dueMs, view()!.notMade], [[2, 3, 4, 5], dueMs(5), []], records);
+  }
+});
+
+test("a driver begun anew as active takes the dates since the deployment for its own: it starts none twice, but one that was refused, and counts the others", async () => {
+  const outcome = async (records: "kept" | "gone") => {
+    const { answers, startedOf } = remembering(records);
+    const { temporal, order, until, view } = server({ answers });
+    await order(Active, 0);
+    await until(dueMs(4));
+    temporal.terminate(id);
+    await order(Active, 0);
+    await temporal.settle(() => view()!.lastStart?.dueMs === dueMs(5));
+    return [startedOf, view()!.notMade.map(({ reason, count, firstDueMs }) => [reason, count, (firstDueMs - start) / periodMs])];
+  };
+  assert.deepEqual(await outcome("kept"), [[2, 3, 4, 5], [["refused", 1, 1], ["skipped", 3, 2]]]);
+  assert.deepEqual(await outcome("gone"), [[2, 3, 4, 1, 5], [["skipped", 3, 2]]]);
+});
+
+test("dates that an earlier driver used are passed over uncounted", async () => {
+  const { temporal, order, until, asked, view } = server({ answers: (request, question) => question === 1 ? { kind: TimerVerdictKind.Used } : started(request) });
+  temporal.now = dueMs(4) + 1;
   await order(Active, 0);
-  await until(dueMs(2));
-  temporal.terminate(id);
-  assert.equal(await read(), null);
-  await order(Active, 0);
-  await temporal.settle(() => asked().length === 4 && view()!.underWayDueMs === null);
-  assert.deepEqual(asked(), [1, 2, 1, 3]);
-  assert.deepEqual([view()!.lastStart?.dueMs, view()!.notMade], [dueMs(3), []]);
+  await until(dueMs(5));
+  assert.deepEqual([asked(), view()!.notMade], [[1, 5], []]);
+});
+
+test("a hold and a release right after a date that an earlier driver used count none of its dates", () => {
+  let driver = askedFor(beginDriver(Active), { dueMs: dueMs(1), commandId: "date", tooEarly: 0, askMs: dueMs(1) });
+  driver = answered(driver, { kind: TimerVerdictKind.Used }, dueMs(4));
+  driver = ordered(driver, { state: Held, revision: 1 }, dueMs(4))!;
+  driver = ordered(driver, { state: Active, revision: 2 }, dueMs(5))!;
+  assert.deepEqual(nextStep(driver, dueMs(5)), { kind: "look", look: { afterMs: dueMs(5), leftOut: [] } });
 });
 
 test("an answer of the kernel is read for what it says of the driver", () => {
