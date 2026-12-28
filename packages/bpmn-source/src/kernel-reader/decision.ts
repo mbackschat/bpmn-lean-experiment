@@ -15,12 +15,13 @@ import { BpmnModdle } from "bpmn-moddle";
 
 import { asElement, asElementArray, localNameOf, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { tagsOf } from "../opaque-rendering-retention.js";
 import { readMessage, withDeadline } from "../moddle-adapter.js";
 import dmnModdle from "./dmn-1.3-moddle.json" with { type: "json" };
 import { requireDepth } from "./depth.js";
 import { inputEntry, inputExpression, outputEntry } from "./feel.js";
 import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
-import { ReadRefusal, ReadRefusalCode } from "./model.js";
+import { ReadRefusal, ReadRefusalCode, shortened } from "./model.js";
 import { declaredSourceEncoding, decodeUtf8, sha256Of } from "./source.js";
 import type { DecisionSource, KernelSource } from "./source.js";
 import { ctor, modelerNamespace } from "./wire.js";
@@ -74,7 +75,8 @@ function inside<T>(place: string | null, read: () => T): T {
 
 /** What a user finds an element by, `null` for one its decision or rule already places. */
 function placeOf(element: ElementRecord, index: number): string | null {
-  const id = attributeOf(element, "id");
+  const written = attributeOf(element, "id");
+  const id = written === null ? null : shortened(written);
   switch (element.$type) {
     case "dmn:Decision":
       return `decision ${id === null ? index + 1 : `"${id}"`}`;
@@ -87,10 +89,12 @@ function placeOf(element: ElementRecord, index: number): string | null {
 
 /** The namespace of the document's root `definitions` element, `null` when the root is not one. */
 function rootNamespace(xml: string): string | null {
-  const root = /<(?![?!])(?:([A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)([^>]*)>/u.exec(xml);
-  if (root === null || root[2] !== "definitions") return null;
+  const [first] = tagsOf(xml);
+  const tag = first === undefined ? "" : xml.slice(first.start, first.end + 1);
+  const root = /^<(?:([^\s/>:]+):)?definitions(?=[\s/>])/u.exec(tag);
+  if (root === null) return null;
   const declaration = root[1] === undefined ? "xmlns" : `xmlns:${root[1]}`;
-  for (const [, name, double, single] of (root[3] ?? "").matchAll(/\s([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
+  for (const [, name, double, single] of tag.matchAll(/\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
     if (name === declaration) return double ?? single ?? null;
   }
   return null;
@@ -267,7 +271,7 @@ function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
   const historyTimeToLive = camundaAttribute(ctx, element, "historyTimeToLive");
   // CIB checks it on every decision of a deployed file, named by a task or not (`DecisionDefinitionHandler.java:49`).
   if (historyTimeToLive !== null && !historyTimeToLiveAccepted(historyTimeToLive)) {
-    ctx.refusedTimesToLive.push(`decision "${id}": historyTimeToLive "${historyTimeToLive}"`);
+    ctx.refusedTimesToLive.push(`decision "${shortened(id)}": historyTimeToLive "${shortened(historyTimeToLive)}"`);
   }
   // The version is a population's to stamp.
   return { id, logic: logic(ctx, element), requires: children(element, "informationRequirement").flatMap(requiredDecision), version: null,
@@ -338,6 +342,9 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   };
 }
 
+/** The longest text a file is refused with: a parser's message and a schema's quote what the file holds. */
+const longestEvidence = 1_000;
+
 /**
  * The DMN resources deployed with a source, in the order they are bound, and per decision the first column whose list of
  * allowed values the program does not carry. The first resource refused refuses the source. Two files with one `definitions`
@@ -346,23 +353,24 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
  * refusal names an element beside its evidence, since a caller looks an element up in the BPMN source.
  */
 export async function readDecisionResources(source: KernelSource, options: KernelProfileOptions):
-  Promise<Readonly<{ resources: KernelJson[]; listed: ReadonlyMap<string, string>; refusedTimesToLive: readonly string[] }>> {
+  Promise<Readonly<{ resources: KernelJson[]; listed: ReadonlyMap<string, string>; refusedTimesToLive: Readonly<{ file: string; evidence: string }>[] }>> {
   const resources: KernelJson[] = [];
   const listed = new Map<string, string>();
-  const refusedTimesToLive: string[] = [];
+  const refusedTimesToLive: Readonly<{ file: string; evidence: string }>[] = [];
   const requirementsDefinitions = new Map<string, string>();
   for (const file of source.decisions ?? []) {
     const read = await readDecisionFile(file, source.limits, options).catch((error: unknown) => {
       if (!(error instanceof ReadRefusal)) throw error;
-      const { code, element, evidence } = error;
-      throw new ReadRefusal(code, null, `${file.name}: ${evidence}${element === null || evidence.includes(element) ? "" : ` (${element})`}`);
+      const evidence = shortened(error.evidence, longestEvidence);
+      const element = error.element === null ? null : shortened(error.element);
+      throw new ReadRefusal(error.code, null, `${shortened(file.name)}: ${evidence}${element === null || evidence.includes(element) ? "" : ` (${element})`}`);
     });
-    refusedTimesToLive.push(...read.refusedTimesToLive.map((refused) => `${file.name}: ${refused}`));
+    refusedTimesToLive.push(...read.refusedTimesToLive.map((evidence) => ({ file: file.name, evidence })));
     if (read.definitionsId !== null && read.decisions.length > 1) {
       const other = requirementsDefinitions.get(read.definitionsId);
       if (other !== undefined) {
         throw new ReadRefusal(ReadRefusalCode.SourceDuplicateDefinitionsId, null,
-          `${other} and ${file.name} both have the definitions id "${read.definitionsId}" and more than one decision`);
+          `${shortened(other)} and ${shortened(file.name)} both have the definitions id "${shortened(read.definitionsId)}" and more than one decision`);
       }
       requirementsDefinitions.set(read.definitionsId, file.name);
     }

@@ -325,7 +325,7 @@ structure DecisionResource where
 
 ## Refusal codes
 
-Admission reports the first refusal of all DMN files together, without a place. The engine API asks the check of one file again about each decision, column and cell alone and reports every refused one with its file, decision, rule and column; a cell of a refused column is not judged.
+Admission reports the first refusal of all DMN files together, without a place. The engine API asks the check of one file again about each decision, column and cell alone and reports the refused ones, at most 100, with their file, decision, rule and column; a cell of a refused column is not judged, and a rule with more or fewer entries than columns is reported once with both numbers.
 
 | Code | Refused |
 |---|---|

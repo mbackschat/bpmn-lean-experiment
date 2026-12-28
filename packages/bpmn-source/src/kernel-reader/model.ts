@@ -61,6 +61,17 @@ export class ReadRefusal extends Error {
 }
 
 /**
+ * `text` as a refusal quotes it, at most `length` letters: a longer one keeps its beginning and its end, by which its author
+ * finds it. A file names things as long as it likes, and one refusal may name the same thing for each of its rules.
+ */
+export function shortened(text: string, length = 80): string {
+  if (text.length <= length) return text;
+  const end = Math.floor((length - 3) * 0.35);
+  // A cut inside a surrogate pair would leave half a letter.
+  return `${text.slice(0, length - 3 - end)}...${text.slice(-end)}`.toWellFormed();
+}
+
+/**
  * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
  * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow the item at its far
  * end, the source of one into the element and the target of one out of it, since BPMN lets the association itself have no

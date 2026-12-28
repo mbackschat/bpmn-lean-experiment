@@ -62,10 +62,10 @@ export type KernelRead =
       program: KernelJson;
       notices: readonly ReaderNotice[];
       /**
-       * The file, the decision and the value of each `camunda:historyTimeToLive` CIB refuses. The program holds one fact
+       * By its file, the decision and the value of each `camunda:historyTimeToLive` CIB refuses. The program holds one fact
        * without an element for them all, which admission judges, since a decision may have the id of a Process.
        */
-      refusedTimesToLive: readonly string[];
+      refusedTimesToLive: ReadonlyArray<Readonly<{ file: string; evidence: string }>>;
     }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 

@@ -184,6 +184,34 @@ test("a refused table names every wrong cell with its file, decision, rule and c
   ]);
 });
 
+test("a refusal lists 100 places at most, says that there are more, and shortens long names", async () => {
+  const complete = async (resources: readonly EngineResourceSelection[]) => {
+    const result = await compileBpmnDefinition({ bytes: ruleProcess(["d"]), sourceId: "s", profile, resources, limits });
+    if (result.status !== EngineDefinitionCompilationStatus.Rejected) throw new Error("not refused");
+    const named = result.diagnostics.filter(({ element }) => element === null);
+    return { count: named.length, complete: result.complete, longest: Math.max(...named.map(({ evidence }) => evidence.length)), last: named.at(-1)!.evidence };
+  };
+  const long = (from: string) => `${from}${"x".repeat(8_000)}`;
+  const columns = Array.from({ length: 400 }, (_, at) => `<output id="C${String(at)}" name="c${String(at)}" typeRef="integer"/>`).join("");
+  const short = (rules: number, id: string) => dmn(decision({ rules: Array.from({ length: rules }, () => ["-", "1"] as const) }).replace(/<output .*?\/>/u, columns)
+    .replace(`<decision id="d"`, `<decision id="${id}"`));
+  const wide = await complete([await file(`${"n".repeat(200)}.dmn`, short(400, long("d")))]);
+  assert.deepEqual([wide.count, wide.complete], [100, false]);
+  assert.ok(wide.longest < 500, String(wide.longest));
+  assert.match(wide.last, /, 1 of 400 outputs\.$/u);
+  const wrong = (count: number) => dmn(decision({ rules: Array.from({ length: count }, () => ["-", ""] as const) }));
+  assert.deepEqual(await complete([await file("t.dmn", wrong(100))]).then(({ count, complete: all }) => [count, all]), [100, true]);
+  assert.deepEqual(await complete([await file("t.dmn", wrong(101))]).then(({ count, complete: all }) => [count, all]), [100, false]);
+  const lasting = (count: number) => dmn(decision({}) + Array.from({ length: count }, (_, at) =>
+    decision({ id: `l${String(at)}`, attributes: ` camunda:historyTimeToLive="${long("P")}"` })).join(""));
+  const times = await complete([await file("t.dmn", lasting(120))]);
+  assert.deepEqual([times.count, times.complete], [100, false]);
+  assert.ok(times.longest < 500, String(times.longest));
+  const twice = Array.from({ length: 101 }, (_, at) => decision({ id: `t${String(at)}` })).join("");
+  assert.deepEqual(await complete([await file("a.dmn", dmn(decision({}) + twice, "A")), await file("b.dmn", dmn(twice, "B"))])
+    .then(({ count, complete: all }) => [count, all]), [100, false]);
+});
+
 test("a refused column, table, decision, file and pair of decisions is named as such", async () => {
   const one = async (decisions: string, id?: string, namespace?: string) => refusals([await file("t.dmn", dmn(decisions, id, namespace))]);
   assert.deepEqual(await one(decision({ type: "money", rules: [["-", ""]] })),
@@ -191,15 +219,17 @@ test("a refused column, table, decision, file and pair of decisions is named as 
   assert.deepEqual(await one(decision({}).replace("FIRST", "PRIORITY")), [`decision.hitPolicy| t.dmn: decision "d".`]);
   const output = `<output id="O_d" name="o" typeRef="integer"/>`;
   assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="o" typeRef="integer"/>`)), [`decision.outputName| t.dmn: decision "d".`]);
-  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="p" typeRef="integer"/>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), output 2.`]);
-  assert.deepEqual(await one(decision({}).replace("</rule>", `<outputEntry id="More"><text>1</text></outputEntry></rule>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0).`]);
+  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="p" typeRef="integer"/>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 1 of 2 outputs.`]);
+  assert.deepEqual(await one(decision({}).replace("</rule>", `<outputEntry id="More"><text>1</text></outputEntry></rule>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 2 outputs instead of 1.`]);
+  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="p" typeRef="integer"/>`).replace(/<inputEntry .*?<\/inputEntry>/u, "")),
+    [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 0 of 1 inputs, 1 of 2 outputs.`]);
   assert.deepEqual(await one(decision({ logic: `<variable id="V" name="v"/><literalExpression id="L"><text>1</text></literalExpression>` })), [`decision.literalExpression| t.dmn: decision "d".`]);
   // The kernel finds no decision in a file it does not read, nor one of two; its refusal of the task follows the cause.
   const missing = "work.rule.decisionMissing|R0 Kernel admission refused the definition: work.rule.decisionMissing.";
   assert.deepEqual(await one(decision({}), "Defs", "http://www.omg.org/spec/DMN/20151101/dmn.xsd"),
     ["decision.namespace| t.dmn: namespace http://www.omg.org/spec/DMN/20151101/dmn.xsd.", missing]);
   assert.deepEqual(await refusals([await file("a.dmn", dmn(decision({}), "A")), await file("b.dmn", dmn(decision({}), "B"))]),
-    [`decision.duplicateId| a.dmn and b.dmn: decision "d" is there twice.`, missing]);
+    [`decision.duplicateId| a.dmn: decision "d" is there twice, also in b.dmn.`, missing]);
 });
 
 test("a refused time to live names its file and decision, also where the decision has the id of the process", async () => {
