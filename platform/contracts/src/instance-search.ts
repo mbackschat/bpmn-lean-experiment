@@ -24,7 +24,7 @@ export type UnrecordedVersionState = typeof UnrecordedVersionState[keyof typeof 
 export type PublicInstanceSearch = DeepReadonly<{
   /** Whether instances may exist that the search has not met yet. */
   looking: boolean;
-  /** Everything that began before this moment was searched for, `null` before the first search came through. */
+  /** Everything that began before this moment was searched for, `null` before the first search came through. It lies 20 minutes before the last round. */
   searchedAt: string | null;
   /** The versions they run, one entry each in the order of process and number, at most `maximumUnrecordedVersions` of them. */
   versions: { processId: string; version: number; sourceSha256: string; state: UnrecordedVersionState; instances: number }[];

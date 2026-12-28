@@ -404,7 +404,7 @@ After Product 2's own database is restored from a backup, instances run in the e
 type PublicInstanceSearch = DeepReadonly<{
   /** Whether instances may exist that the search has not met yet. */
   looking: boolean;
-  /** Everything that began before this moment was searched for, null before the first search came through. */
+  /** Everything that began before this moment was searched for, null before the first search came through. It lies 20 minutes before the last round. */
   searchedAt: string | null;
   /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others. */
   versions: {

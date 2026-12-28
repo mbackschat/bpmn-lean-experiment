@@ -79,7 +79,7 @@ test("an installation without a time searches everything, and each instance with
   await round();
   const version = (number: number, held: string) => ({ processId: "Order_Process", version: number, sourceSha256: "5f".repeat(32), state: held, instances: 1 });
   assert.deepEqual(await told(), {
-    looking: false, searchedAt: new Date(at.now).toISOString(), versions: [version(4, "present"), version(5, "replaced"), version(6, "missing")],
+    looking: false, searchedAt: new Date(at.now - 20 * minute).toISOString(), versions: [version(4, "present"), version(5, "replaced"), version(6, "missing")],
     moreVersions: false, startedByEngine: 1, undecided: 0, foreign: 3,
   });
   assert.deepEqual(at.listed, [null, null, null]);
@@ -211,6 +211,20 @@ test("what the engine begins by itself is no warning at any moment, before it is
     }
   }
   assert.ok((await told()).startedByEngine >= 23);
+});
+
+test("no answer says that everything before a time was found while an instance from before it is not told", async () => {
+  const { at, step, round, told, state } = platform();
+  at.held = [direct("lost", at.now - 5 * minute)];
+  await round();
+  for (let passed = 0; passed < 30; passed += 1) {
+    const { looking, searchedAt, undecided, versions } = await told();
+    if (!looking && undecided === 0 && versions.length === 0) assert.ok(Date.parse(searchedAt!) <= at.held[0]!.startedAtEpochMs, `minute ${String(passed)}`);
+    at.now += minute;
+    // One step at a time, so that the moments between the steps of a round are seen too.
+    if ((await state())!.restsUntilEpochMs <= at.now) await step();
+  }
+  assert.equal((await told()).versions.length, 1);
 });
 
 test("an older instance is looked for until it was asked, and only then told as one that could not be", async () => {

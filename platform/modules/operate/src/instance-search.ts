@@ -20,6 +20,12 @@ const dailyBackMs = 2 * dailyMs;
 /** After this time without a completed round the search is behind, as after the store was restored or while nobody searches. */
 const behindMs = 3 * instanceSearchEveryMs;
 
+/**
+ * How far behind the last round everything is certain. What began in the ten minutes before a round is asked for only after the
+ * next one, so at the end of that one twenty minutes are open until the question is through.
+ */
+const certainAfterMs = 2 * instanceSearchEveryMs;
+
 /** How many instances one step asks for, and how many at a time. */
 const askedPerStep = 100;
 const askedAtOnce = 10;
@@ -36,7 +42,7 @@ export type InstanceSearchRound = Readonly<{
 /** How far the search is. The times belong to one engine and mean nothing for another one. All are the store's. */
 export type InstanceSearchState = Readonly<{
   firstRunId: string | null;
-  /** The beginning of the last round that came through: each instance that began before is recorded or has a row here. */
+  /** The beginning of the last round that came through. */
   searchedToEpochMs: number | null;
   dailyAtEpochMs: number | null;
   /** Of the last round that looked back two days or further. */
@@ -150,14 +156,14 @@ export class InstanceSearchService {
     const { repository, version } = this.options;
     const { state, nowEpochMs } = await repository.read();
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state ?? nothingSearched;
-    // One that began just now is due a round after this, so what the engine begins by itself is asked before it is missed here.
+    // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
     const { unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
     return {
       looking: away || behind || unasked > leftOut,
-      searchedAt: searchedToEpochMs === null ? null : new Date(searchedToEpochMs).toISOString(),
+      searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, searchedToEpochMs - certainAfterMs)).toISOString(),
       versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;
         const held = await version(processId, number);
