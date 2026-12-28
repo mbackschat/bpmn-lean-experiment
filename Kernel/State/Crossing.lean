@@ -37,10 +37,9 @@ only in the job's run, and a completion leaves the `asyncAfter` jobs, one per fl
 flow, its `finish` job, so nothing past it runs in the closure; the job's run is a transaction of its own. An element with
 no incoming flow begins without a job, so its `asyncBefore` stays. A compensation handler's marks are none: CIB begins a handler
 without asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
-compensation (CIB-LIM-0042); a looping Sub-Process handler's instances stand their loop's marks as jobs
-(`Element.instanceStanding`), so none crosses one. An intermediate or End Event's marks read as an Activity's: its jobs
-stand for them (`Element.jobBefore`, `Element.jobAfter`), so only an `asyncBefore` of an Event its scope begins without a
-flow would stay, which admission refuses (`job.asynchronous.implicitStart`). -/
+compensation (CIB-LIM-0042); admission refuses a looping handler (`compensation.handlerMultiInstance`). An
+intermediate or End Event's marks read as an Activity's: its jobs stand for them (`Element.jobBefore`,
+`Element.jobAfter`), so only an `asyncBefore` of an Event its scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`). -/
 def roleMarks (element : Element) (role : ActivationRole) : BoundaryMarks :=
   -- A job's anchor and an Error exit's trigger carry no asynchronous mark of their element.
   if role.isElement then
