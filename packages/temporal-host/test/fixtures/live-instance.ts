@@ -22,9 +22,9 @@ export async function until<T>(label: string, read: () => Promise<T>, done: (val
 
 type WorkerOptions = Parameters<typeof createHostWorker>[0];
 
-/** Lets a Worker with `effects`, one call of each at once, serve `queue` while `work` goes on. */
-export async function servedBy(connection: WorkerOptions["connection"], queue: string, effects: WorkerOptions["effects"], work: () => Promise<void>): Promise<void> {
-  const serving = await createHostWorker({ connection, taskQueue: queue, scriptTimeoutMs: 1_000, callsPerHandler: 1, effects });
+/** Lets a Worker with `effects`, `callsPerHandler` of each at once, serve `queue` while `work` goes on. */
+export async function servedBy(connection: WorkerOptions["connection"], queue: string, effects: WorkerOptions["effects"], work: () => Promise<void>, callsPerHandler = 1): Promise<void> {
+  const serving = await createHostWorker({ connection, taskQueue: queue, scriptTimeoutMs: 1_000, callsPerHandler, effects });
   const over = serving.run();
   try {
     await work();

@@ -195,9 +195,9 @@ export enum EffectResultKind {
 
 /**
  * What an effect handler observed, the Activity's business result. A technical failure is the CIB-visible failure
- * that the profile turns into a retry or an incident; a transport failure is a thrown error that Temporal retries and
- * the kernel never sees. `unsupported` names a value or behavior the portable domain cannot represent
- * (`EffectOutcome.unsupported`), never a transport or infrastructure failure.
+ * that the profile turns into a retry or an incident; a thrown error is one only when it is the last that the handler has
+ * in one run (`handler-errors.ts`), and the kernel sees no other. `unsupported` names a value or
+ * behavior the portable domain cannot represent (`EffectOutcome.unsupported`), never a transport or infrastructure failure.
  */
 export type EffectResult =
   | { readonly kind: EffectResultKind.Success; readonly outputs: readonly Binding[] }

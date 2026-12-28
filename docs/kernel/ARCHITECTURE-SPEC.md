@@ -160,7 +160,7 @@ Lean is the formal semantic authority as the executable specification: every sce
 | Command | Update with occurrence identity | duplicate and stale command; command identity computed generically |
 | Delivery | Update routed by address; population ingress Workflow for cross-instance routing | ordering against timers; late delivery after scope exit |
 | Timer firing | durable timer keyed by subscription identity | cancellation on scope exit; re-arm for cycles |
-| Effect result | Activity keyed by effect identity, on its handler's Task Queue | transport retry versus BPMN retry; late result after cancellation |
+| Effect result | Activity keyed by effect identity, on its handler's Task Queue; the handler's Worker counts the errors its handler throws in one run, and the fifth becomes the one technical failure the kernel sees ([errors a handler throws](../TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#errors-a-handler-throws)) | transport retry versus BPMN retry: the failures the kernel sees equal the exhausted counts (`arrivals.test.ts`), counted across Workers (`effect-serving.temporal-test.ts`); late result after cancellation |
 | Evaluation result | none: evaluation runs inside the kernel step | no host mechanism |
 | Population | every publication, broadcast, Conditional start evaluation and thrown Signal through the [population ingress](#population-ingress) Workflow; version binding at start | zero or ambiguous match; broadcast discovery order; per-receiver commitment and cascade; witnessed when its rows land |
 

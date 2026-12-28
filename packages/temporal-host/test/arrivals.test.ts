@@ -479,6 +479,46 @@ test("a hold is logged once, with the refusal's code where it is the host's or t
   }
 });
 
+const throwing = (): never => { throw new Error("the service is away"); };
+const callsByKey = ({ begun }: Awaited<ReturnType<typeof chain>>): readonly number[] => [...Map.groupBy(begun, ({ key }) => key).values()].map(({ length }) => length);
+
+test("the kernel sees a handler's errors as one failure for each five: three runs of its job open the incident, whose retry has five more", async () => {
+  const run = await chain(await model(service("S"), flows(["Start", "S"], ["S", "End"])), throwing);
+  const begunAt = run.temporal.now;
+  await run.pass(44_000);
+  assert.deepEqual(run.snapshot()!.view!.openWaits.map(({ incident }) => incident ?? null), [null]);
+  await run.pass(1_000);
+  assert.deepEqual([callsByKey(run), run.begun.at(-1)!.at - begunAt], [[5, 5, 5], 45_000]);
+  const [wait] = run.snapshot()!.view!.openWaits;
+  assert.deepEqual([wait!.incident?.generation, run.snapshot()!.holds], [1, []]);
+  run.retry(wait!.id, 1);
+  await run.pass(hour);
+  assert.deepEqual(callsByKey(run), [5, 5, 5, 5]);
+  assert.equal(run.snapshot()!.view!.openWaits[0]!.incident?.generation, 2);
+});
+
+test("four errors of a handler stay between it and Temporal, and a Run that must continue as new waits for its answer", async () => {
+  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), (_request, nth) => nth < 5 ? throwing() : success);
+  const { revision } = run.snapshot()!;
+  run.held.rolls = true;
+  await run.pass(14_000);
+  assert.deepEqual([run.snapshot()!.revision, run.runs(), run.begun.length], [revision, 1, 4]);
+  await run.pass(minute);
+  assert.deepEqual([callsByKey(run), run.waits(), run.snapshot()!.holds], [[5], ["V"], []]);
+  assert.ok(run.runs() > 1);
+});
+
+test("without incidents a handler's fifth error holds its step, and a release permits five more under the same key", async () => {
+  const program = await wireProgram("message", [], `${service("S")}${flows(["Start", "S"], ["S", "End"])}`, null, { profile: "bpmn-2.0.2" });
+  const run = await chain(program, throwing);
+  await run.pass(hour);
+  const { holds: [step], firstRunId } = run.snapshot()!;
+  assert.deepEqual([step?.reason, step?.received, callsByKey(run)], ["answerRefused", "failure", [5]]);
+  assert.equal((await run.release({ life: firstRunId, number: 1, occurrence: step!.occurrence, commandId: "again" })).kind, "released");
+  await run.pass(hour);
+  assert.deepEqual([run.snapshot()!.holds.map(({ number }) => number), callsByKey(run)], [[2], [10]]);
+});
+
 const readableAnswers = { "a success": success, "a business failure without a message": { kind: "businessFailure", code: "x", message: null, outputs: [] } as unknown as EffectResult };
 for (const [name, answer] of Object.entries(readableAnswers)) {
   test(`the memory host commits ${name} and a due Timer as the Workflow does, under the Workflow's own command identifiers`, async () => {

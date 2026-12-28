@@ -1,0 +1,114 @@
+/**
+ * How many errors of its own a handler has within one run of its effect (`handler-errors.ts`), in the SDK's Activity environment.
+ * What a failed attempt last heartbeat is handed to the next as the server does it, which `effect-serving.temporal-test.ts` shows.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ApplicationFailure, Context, activityInfo, heartbeat } from "@temporalio/activity";
+import { MockActivityEnvironment } from "@temporalio/testing";
+
+import type { EffectHandler } from "../src/activities.ts";
+import type { EffectResult } from "../src/port.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { createEffectActivities } = await load("activities") as typeof import("../src/activities.ts");
+const { handlerErrorBudget } = await load("handler-errors") as typeof import("../src/handler-errors.ts");
+
+const success = { kind: "success", outputs: [] } as unknown as EffectResult;
+const request = { key: "k", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, protocol: "p", operation: "o", arguments: [], failures: 0 };
+
+/** One Activity that runs `handler`: each `attempt` gets what the one before it left, and tells its answer or its error. */
+function activity(handler: EffectHandler, left?: unknown) {
+  const { executeEffect } = createEffectActivities(handler);
+  const logged: { readonly message: string; readonly meta: Readonly<Record<string, unknown>> }[] = [];
+  const note = (message: string, meta = {}): void => { logged.push({ message, meta }); };
+  const quiet = (): void => undefined;
+  const logger = { log: quiet, trace: quiet, debug: quiet, info: quiet, warn: note, error: note };
+  let heartbeatDetails = left;
+  const attempt = async (during: (environment: MockActivityEnvironment) => void = quiet) => {
+    const environment = new MockActivityEnvironment({ heartbeatDetails }, { logger });
+    environment.on("heartbeat", (details: unknown) => { heartbeatDetails = JSON.parse(JSON.stringify(details)); });
+    const outcome = environment.run(executeEffect, request).then((answer) => answer.kind as string, (error: unknown) => error);
+    during(environment);
+    return outcome;
+  };
+  return { attempt, logged };
+}
+const attempts = async (run: ReturnType<typeof activity>, count: number): Promise<unknown[]> => {
+  const outcomes = [];
+  for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt());
+  return outcomes;
+};
+
+test("the fifth error a handler throws in one run is its technical failure, and each before it fails its attempt as it is", async () => {
+  assert.equal(handlerErrorBudget, 5);
+  const errors = Array.from({ length: 5 }, (_, index) => new Error(`error ${String(index + 1)}`));
+  let calls = 0;
+  // Thrown before a promise as well, as a handler that is no async function does.
+  const run = activity(() => { throw errors[calls++]!; });
+  assert.deepEqual(await attempts(run, 5), [...errors.slice(0, 4), "technicalFailure"]);
+  const told = run.logged.filter(({ message }) => message !== "Activity failed");
+  assert.deepEqual(told.map(({ meta }) => [meta["handlerErrors"], meta["error"]]), [[5, errors[4]]], "a returned failure logs nothing by itself");
+});
+
+test("a handler keeps its own heartbeats beside the count: it reads back what it left, and never the count", async () => {
+  const read: unknown[] = [];
+  let calls = 0;
+  const run = activity(async () => {
+    calls += 1;
+    read.push(activityInfo().heartbeatDetails, Context.current().info.heartbeatDetails);
+    if (calls === 2) heartbeat({ row: 1 });
+    if (calls === 3) Context.current().heartbeat({ row: 2 });
+    if (calls === 4) heartbeat();
+    throw new Error("again");
+  });
+  const outcomes = await attempts(run, 5);
+  assert.deepEqual(read, [undefined, undefined, undefined, undefined, { row: 1 }, { row: 1 }, { row: 2 }, { row: 2 }, undefined, undefined]);
+  assert.deepEqual([outcomes.length, outcomes[4]], [5, "technicalFailure"]);
+});
+
+test("a heartbeat the count could not travel with is refused in the handler, whose error it then is", async () => {
+  for (const details of [1n, () => undefined, "x".repeat(70_000)]) {
+    let refused: unknown;
+    const run = activity(async () => {
+      heartbeat("kept");
+      try { heartbeat(details); } catch (error) { refused = error; throw error; }
+      return success;
+    });
+    const outcomes = await attempts(run, 5);
+    assert.ok(refused instanceof TypeError);
+    assert.equal(outcomes[4], "technicalFailure");
+  }
+});
+
+test("only the handler's own errors count: none of an attempt that is over or whose Worker stops, none that is final, and no answer the host refuses", async () => {
+  const failing = { throws: (): unknown => new Error("own") };
+  const run = activity(async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = failing.throws();
+    if (next instanceof Error) throw next;
+    return next as EffectResult;
+  });
+  await attempts(run, 4);
+  const own = failing.throws;
+  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "CANCELLED"] as const) {
+    assert.ok(await run.attempt((environment) => { environment.cancel(reason); }) instanceof Error, reason);
+  }
+  const final = ApplicationFailure.nonRetryable("the account is closed");
+  failing.throws = () => final;
+  assert.equal(await run.attempt(), final);
+  failing.throws = () => ({ kind: "none known" });
+  assert.equal((await run.attempt() as ApplicationFailure).type, "malformed-effect-result");
+  failing.throws = own;
+  assert.equal(await run.attempt(), "technicalFailure", "the fifth of its own");
+});
+
+test("a count nobody can read begins anew", async () => {
+  for (const left of [null, "text", [4], { handlerErrors: -1 }, { handlerErrors: "4" }, { row: 4 }]) {
+    const seen: unknown[] = [];
+    const run = activity(async () => { seen.push(activityInfo().heartbeatDetails); throw new Error("own"); }, left);
+    const outcomes = await attempts(run, 5);
+    assert.deepEqual([outcomes.map((outcome) => outcome instanceof Error), outcomes[4], seen[0]], [[true, true, true, true, false], "technicalFailure", undefined]);
+  }
+});
