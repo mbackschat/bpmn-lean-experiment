@@ -127,7 +127,7 @@ export class InstanceSearchService {
     const { repository } = this.options;
     const { revision, state: stored, nowEpochMs } = await repository.read();
     const before = await this.#engine();
-    if (before.firstRunId === null) return await this.#interrupted(revision, stored, nowEpochMs, before.failure);
+    if (before.firstRunId === null) return await this.#notSame(revision, stored, nowEpochMs, before.failure);
     const known = stored !== null && stored.firstRunId === before.firstRunId;
     const state = known ? stored : { ...nothingSearched, firstRunId: before.firstRunId };
     const sendBeforeEpochMs = Date.now() + Math.max(0, (deadlineEpochMs - Date.now()) / 2);
@@ -136,10 +136,11 @@ export class InstanceSearchService {
       change = roundIsDue(state, nowEpochMs)
         ? await this.#readPage(state, nowEpochMs, sendBeforeEpochMs) : await this.#ask(state, nowEpochMs, sendBeforeEpochMs);
     } catch (error: unknown) {
-      return await this.#interrupted(revision, stored, nowEpochMs, { error });
+      // The page of the list may be what the engine refuses, so the round does not go on at it.
+      return await this.#interrupted(revision, stored, nowEpochMs, { error }, null);
     }
     const after = await this.#engine();
-    if (after.firstRunId !== before.firstRunId) return await this.#interrupted(revision, stored, nowEpochMs, after.failure);
+    if (after.firstRunId !== before.firstRunId) return await this.#notSame(revision, stored, nowEpochMs, after.failure);
     const written = await repository.write(revision, { ...change, anew: !known });
     return { again: !written || change.state.restsUntilEpochMs <= nowEpochMs, failure: null };
   }
@@ -229,10 +230,17 @@ export class InstanceSearchService {
     return { firstRunId: look === EnginePopulationLook.Same ? known?.firstRunId ?? null : null, failure };
   }
 
-  /** Leaves everything found as it is and begins the round again: without an answer as soon as the caller likes, else at its next time. */
-  async #interrupted(revision: number, stored: InstanceSearchState | null, nowEpochMs: number, failure: InstanceSearchStep["failure"]): Promise<InstanceSearchStep> {
+  /** What a look means that did not find the engine: one without an answer says nothing of the round, which goes on where it is. */
+  async #notSame(revision: number, stored: InstanceSearchState | null, nowEpochMs: number, failure: InstanceSearchStep["failure"]): Promise<InstanceSearchStep> {
+    return await this.#interrupted(revision, stored, nowEpochMs, failure, failure === null ? null : stored?.round ?? null);
+  }
+
+  /** Leaves everything found as it is. The next step is due as soon as the caller likes where no answer came, else after a rest. */
+  async #interrupted(
+    revision: number, stored: InstanceSearchState | null, nowEpochMs: number, failure: InstanceSearchStep["failure"], round: InstanceSearchRound | null,
+  ): Promise<InstanceSearchStep> {
     await this.options.repository.write(revision, { state: {
-      ...stored ?? nothingSearched, away: true, round: null, restsUntilEpochMs: failure === null ? nowEpochMs + instanceSearchEveryMs : nowEpochMs,
+      ...stored ?? nothingSearched, away: true, round, restsUntilEpochMs: failure === null ? nowEpochMs + instanceSearchEveryMs : nowEpochMs,
     } });
     return { again: false, failure };
   }

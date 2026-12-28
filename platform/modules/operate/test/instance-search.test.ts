@@ -25,7 +25,7 @@ const direct = (processInstanceId: string, startedAtEpochMs: number, version = 4
 function platform({ pageSize = 500 } = {}) {
   const at = {
     now: 100 * day, run: "run-1", look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(),
-    starts: new Map<string, Start>(), versions: new Map<number, string>(), listed: [] as (number | null)[], asked: [] as string[],
+    starts: new Map<string, Start>(), versions: new Map<number, string>(), listed: [] as (number | null)[], pages: [] as (string | null)[], broken: false, asked: [] as string[],
     /** Told after each request to the engine, as something that happens meanwhile. */
     meanwhile: () => {},
   };
@@ -37,6 +37,8 @@ function platform({ pageSize = 500 } = {}) {
     engine: {
       instancesSince: async (since, page) => {
         at.listed.push(since);
+        at.pages.push(page);
+        if (at.broken) throw error;
         const from = Number(page ?? 0);
         const begun = at.held.filter(({ startedAtEpochMs }) => since === null || startedAtEpochMs >= since);
         at.meanwhile();
@@ -142,6 +144,30 @@ test("a round moves no time where Temporal shows another engine, before it or be
   at.held = [];
   await round();
   assert.deepEqual([(await state())?.searchedToEpochMs, (await told()).looking], [at.now, false]);
+});
+
+test("a look without an answer leaves a round where it is, and another engine or a list that is not given begins it again", async () => {
+  const { at, repository, step, error, state } = platform({ pageSize: 1 });
+  at.held = [1, 2, 3, 4].map((id) => direct(`lost-${String(id)}`, at.now - day));
+  await step();
+  at.look = "unanswered";
+  assert.deepEqual(await step(), { again: false, failure: { error } }, "the look before the page");
+  at.look = "same";
+  at.meanwhile = () => { at.look = "unanswered"; };
+  await step();
+  assert.equal((await repository.due(at.now, 10)).length, 1, "nothing of a page is kept that no look confirmed");
+  at.look = "same";
+  at.meanwhile = () => {};
+  await step();
+  assert.deepEqual(at.pages, [null, "1", "1"]);
+  at.broken = true;
+  assert.deepEqual(await step(), { again: false, failure: { error } });
+  at.broken = false;
+  await step();
+  assert.deepEqual(at.pages.slice(3), ["2", null], "since the page itself may be what the list refuses");
+  at.look = "other";
+  await step();
+  assert.equal((await state())?.round, null);
 });
 
 test("with another engine the search begins anew, and the instances of the one before are gone", async () => {
