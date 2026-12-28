@@ -32,6 +32,7 @@ export function diagnosedPopulation(population: Population, reportFailure: (erro
     command: (kind, command) => diagnosed(() => population.command(kind, command)),
     result: (commandId) => diagnosed(() => population.result(commandId)),
     standing: () => diagnosed(() => population.standing()),
+    sighting: () => population.sighting(),
     backlog: () => diagnosed(() => population.backlog()),
   };
 }

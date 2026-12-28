@@ -89,3 +89,8 @@ export function saysExhausted(details: readonly (string | Uint8Array)[]): boolea
 export function saysNotFound(details: readonly (string | Uint8Array)[]): boolean {
   return failureOf(details, notFound, "NotFoundFailure") !== null;
 }
+
+/** Whether `details` say that the server holds no such Namespace. */
+export function saysNoNamespace(details: readonly (string | Uint8Array)[]): boolean {
+  return failureOf(details, notFound, "NamespaceNotFoundFailure") !== null;
+}

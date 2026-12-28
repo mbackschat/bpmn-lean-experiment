@@ -408,6 +408,12 @@ A Workflow cannot tell that its own Workflow Task fails: the Run stands still, a
 
 A start that is described while its chain carries the mark is `failing`, not `unavailable`, and stays undecided. Product 2 [tells the operations group and the starter](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out).
 
+### Which population a server holds
+
+`PopulationHost.sighting()` tells which population the configured Namespace holds, without a Worker: it describes the ingress and answers `running` with its first Run, the start of its present Run and that Run's history length, `absent` or `ended`. The first Run stays over every Continue-as-New and no other server gives the same one, so it names the population; Product 2 [keeps it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment). The start of the present Run and, within one Run, its length only grow, so a smaller pair than was seen tells that the server's state is older.
+
+Only the server's own typed detail (`NotFoundFailure`, `NamespaceNotFoundFailure`) makes `absent`. A not-found without it, as a proxy or a wrong port gives, a refused right, a timeout and every other failure are thrown, since they say nothing about the population.
+
 ### The engine's own Workflows that stand
 
 A population's own Workflows can fail in the same way, and then more than one instance is held up. The same reading tells them apart from the instances, each by its kind, reason and time, at most fifty of them. The ingress is asked for by itself, so that a release that breaks hundreds of shards cannot push it off the list. The population's records of commands and of settled hand-offs are not told: whoever needs one reads its first Event, which takes no Worker.

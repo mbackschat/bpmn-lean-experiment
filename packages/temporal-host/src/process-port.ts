@@ -175,6 +175,22 @@ export interface ProcessHost {
  * Nothing here creates a population. Where none was created, or its ingress ended, every call but `registered` fails with
  * `PopulationGoneError`, unless a record still answers it.
  */
+/** What the server says of a population's ingress. */
+export enum PopulationSightingKind {
+  Running = "running",
+  /** It holds no such Workflow or no such Namespace. */
+  Absent = "absent",
+  Ended = "ended",
+}
+
+/**
+ * `firstRunId` names the population as long as it lives. The pair of `runStartedMs`, the start of the ingress's present Run,
+ * and `historyLength`, the Events of that Run, only grows, so a smaller one than before tells an older state of the server.
+ */
+export type PopulationSighting =
+  | Readonly<{ kind: PopulationSightingKind.Running; firstRunId: string; runStartedMs: number; historyLength: number }>
+  | Readonly<{ kind: PopulationSightingKind.Absent | PopulationSightingKind.Ended }>;
+
 export interface PopulationHost {
   readonly population: string;
   /**
@@ -216,6 +232,8 @@ export interface PopulationHost {
    * It takes a Worker, and fails after five seconds without an answer.
    */
   standing(): Promise<readonly PopulationStand[]>;
+  /** Which population the server holds under this name; it takes no Worker, and fails after five seconds without an answer. */
+  sighting(): Promise<PopulationSighting>;
   /** How many commands and hand-offs the ingress has queued, in flight or waiting for room. */
   backlog(): Promise<number>;
 }

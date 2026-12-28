@@ -79,7 +79,7 @@ export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChai
 export { populationPort } from "./population-port.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
 import { PageKind, initialCursor, openLog, readPage, type PublicationLog } from "./publication.js";
-import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { ChainState, PopulationSightingKind, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -317,6 +317,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       },
       // It waits for nothing: a step that fails here throws to its caller.
       standing: async () => [],
+      // Its population lives and ends with the process, so one name is enough, and nothing it could lose is told.
+      sighting: async () => this.#populations.has(name)
+        ? { kind: PopulationSightingKind.Running, firstRunId: `memory:${name}`, runStartedMs: 0, historyLength: 1 }
+        : { kind: PopulationSightingKind.Absent },
       backlog: async () => held().driver.backlog(),
     };
   }

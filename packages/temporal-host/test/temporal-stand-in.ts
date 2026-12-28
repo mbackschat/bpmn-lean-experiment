@@ -197,6 +197,7 @@ export interface Run {
   readonly requestId: string | null;
   /** Its place among the Runs of its Workflow ID, from 1. */
   readonly ordinal: number;
+  readonly startedMs: number;
   /** The Run it continued, empty for one that continued none, as the server writes it. */
   readonly continues: string;
   status: "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "TERMINATED" | "CONTINUED_AS_NEW";
@@ -275,7 +276,7 @@ const serviceError = (message: string, code: number, details: readonly Uint8Arra
     metadata: { get: (key: string) => key === "grpc-status-details-bin" ? details : [] } }) });
 
 /** The value of `grpc-status-details-bin` for the status `code` with the failure `name`. */
-const detailOf = (code: number, name: string, value: Uint8Array): Uint8Array => {
+export const detailOf = (code: number, name: string, value: Uint8Array): Uint8Array => {
   const field = (number: number, content: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(number << 3 | 2, content.length), content]);
   const type = field(1, Buffer.from(`type.googleapis.com/temporal.api.errordetails.v1.${name}`));
   return Buffer.concat([Buffer.of(8, code), field(3, value.length === 0 ? type : Buffer.concat([type, field(2, value)]))]);
@@ -374,6 +375,8 @@ export class TemporalStandIn {
   private readonly names = new Map<string, string>();
   /** What the Worker fails every activation of a chain with that it cannot run, by Workflow ID. */
   private readonly broken = new Map<string, Error>();
+  /** The typed detail with which the service says that it holds no such Workflow. */
+  private missing: readonly Uint8Array[] = [detailOf(grpc.notFound, "NotFoundFailure", new Uint8Array())];
   /** What waits on each Task Queue no Worker polls. */
   private readonly unpolled = new Map<string, (() => void)[]>();
   private readonly options: StandInOptions;
@@ -537,11 +540,12 @@ export class TemporalStandIn {
     }, (query) => this.queried(query));
     interface HistoryRequest { readonly execution: { readonly workflowId: string; readonly runId: string | null }; readonly nextPageToken: Uint8Array | null }
     const payloads = (values: readonly unknown[]) => ({ payloads: values.map((value) => defaultPayloadConverter.toPayload(value)) });
+    const notFound = (): Error => Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found",
+      metadata: { get: () => this.missing } });
     /** The Events of a Run that a reader of its history looks for, in order. */
     const eventsOf = ({ workflowId, runId }: HistoryRequest["execution"]): readonly object[] => {
       const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
-      if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found",
-        metadata: { get: () => [detailOf(grpc.notFound, "NotFoundFailure", new Uint8Array())] } });
+      if (run === undefined) throw notFound();
       const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]), continuedExecutionRunId: run.continues } };
       if (!run.tasked) return [started];
       const scheduled = run.scheduled.map(([name, args, taskQueue]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, taskQueue: { name: taskQueue }, input: payloads(args) } }));
@@ -550,6 +554,14 @@ export class TemporalStandIn {
     };
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {
+      describeWorkflowExecution: ({ execution: { workflowId } }: Pick<HistoryRequest, "execution">) => this.exchange(`describe ${this.name(workflowId)}`, () => {
+        const run = this.run(workflowId);
+        if (run === undefined) throw notFound();
+        const { info: { firstExecutionRunId: firstRunId, historyLength }, startedMs } = run;
+        const long = (value: number) => ({ toNumber: () => value });
+        return { outcome: { workflowExecutionInfo: { status: statusCodes[run.status], firstRunId, historyLength: long(historyLength),
+          startTime: { seconds: long(Math.floor(startedMs / 1_000)), nanos: startedMs % 1_000 * 1_000_000 } } } };
+      }),
       getWorkflowExecutionHistory: ({ execution }: HistoryRequest) => this.exchange(`history of ${this.name(execution.workflowId)}`, () =>
         ({ outcome: { history: { events: eventsOf(execution) }, nextPageToken: null } })),
       getWorkflowExecutionHistoryReverse: ({ execution, nextPageToken }: HistoryRequest) => this.exchange(`history of ${this.name(execution.workflowId)} from its end`, () => {
@@ -641,6 +653,11 @@ export class TemporalStandIn {
   /** The server removed the Run of `workflowId` with the place `ordinal`, a closed one, as each once its own retention passed. */
   removeRun(workflowId: string, ordinal: number): void {
     this.executions.set(workflowId, this.executions.get(workflowId)!.filter((run) => run.ordinal !== ordinal));
+  }
+
+  /** From now on a not-found of the service itself comes with `details`, as from something in between, which sends none. */
+  says(details: readonly Uint8Array[]): void {
+    this.missing = details;
   }
 
   /** From now on the Worker cannot run the chain `workflowId`, as one whose new code does not replay its history. */
@@ -788,7 +805,7 @@ export class TemporalStandIn {
     const runId = `run-${String(this.ordinal)}`;
     const run: Run = {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
-      type, args: copy(args), memo, requestId, ordinal: runs.length + 1, continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
+      type, args: copy(args), memo, requestId, ordinal: runs.length + 1, startedMs: this.read(), continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, scheduled: [], pending: new Set(), tasked: false, checks: false, now: this.read(),
     };
