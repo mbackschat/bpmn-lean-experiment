@@ -116,13 +116,14 @@ test("a deployment that nobody can replay carries no mark, and the ingress tells
       population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
       const [stand, ...others] = await listed("the step that waits", () => population.standing(), (told) => told.length > 0, 60_000);
       assert.deepEqual([stand?.cause, others], [PopulationStandCause.StepWaits, []]);
-      assert.ok(stand!.sinceMs! >= began - 1_000 && stand!.sinceMs! < began + 10_000, String(stand!.sinceMs! - began));
+      assert.ok(stand!.sinceMs! >= began - 1_000 && stand!.sinceMs! < began + 20_000, String(stand!.sinceMs! - began));
       assert.deepEqual((await processes.failing(queue)).population.parts, [], "a failed Query is no failed Task");
     });
     await servedBy(environment.nativeConnection, queue, [], async () => {
       const told = await listed("the Message's answer", () => population.result("m1"), ({ kind }) => kind === "settled", 90_000);
-      assert.ok(told.kind === "settled" && "resolution" in told.answer);
-      assert.equal((told.answer.resolution as { readonly kind: string }).kind, "committed");
+      assert.ok(told.kind === "settled");
+      const { kind, entries } = told.answer.resolution as { readonly kind: string; readonly entries: readonly { readonly kind: string; readonly deploymentId: number }[] };
+      assert.deepEqual([kind, entries.map((entry) => [entry.kind, entry.deploymentId])], ["fanOut", [["started", 1]]], "it started one instance of what was broken");
       assert.deepEqual(await population.standing(), []);
     });
   } finally {

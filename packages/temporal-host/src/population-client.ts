@@ -565,11 +565,12 @@ export class PopulationClient implements PopulationHost {
     try {
       const { standing, stepSinceMs, deploymentSinceMs } = await sendingBefore(Date.now() + standingMs, () =>
         this.asked(() => this.ingress().query(populationStandingQuery)));
-      // What waits meanwhile waits for that.
-      if (standing !== null) return [{ cause: standing === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }];
       const waits = (cause: PopulationStandCause, sinceMs: number | null): readonly PopulationStand[] =>
         sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
-      return [...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+      const codes = standing.map((code): PopulationStand =>
+        ({ cause: code === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }));
+      // A step may wait for what a code tells or for something else, which nobody could tell apart here.
+      return [...codes, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
     } catch (error) {
       if (error instanceof PopulationGoneError) return [{ cause: PopulationStandCause.Gone, sinceMs: null }];
       throw error;

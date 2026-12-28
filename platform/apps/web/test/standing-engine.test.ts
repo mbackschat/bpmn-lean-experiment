@@ -55,6 +55,8 @@ test("an engine that fails at no step and stands all the same says why, since wh
   const step = read(saying({ cause: "stepWaits", since: "2026-12-28T00:00:00.000Z" }));
   assert.match(step, /Messages and new starts stand still.*has taken more than 15 minutes\.<\/strong> It began at <time dateTime="2026-12-28T00:00:00\.000Z">.*first stop all engine Workers/u);
   assert.doesNotMatch(step, /<table|own steps below|not known/u);
+  assert.match(step, /names the Workflow that did not answer\. Where it tells only that its time ran out, its input names the number of the record/u);
+  assert.match(read(saying({ cause: "gone", since: null })), /Cancel Process included, is never confirmed any more/u);
   const lost = read(saying({ cause: "shardLost", since: null }));
   assert.match(lost, /Reset that one alone, to its last Workflow Task and without leaving out Updates.*Beyond that, do not end or reset/u);
   assert.doesNotMatch(lost, /first stop all engine Workers|It began/u);
@@ -65,7 +67,7 @@ test("an engine that fails at no step and stands all the same says why, since wh
 test("an engine that did not answer is not said to go on, unless its failing entrance says why it cannot", () => {
   const silent = { known: false, stands: [] };
   const html = render(standing([], false, silent));
-  assert.match(html, /Whether Messages and new starts go on is not known/u);
+  assert.match(html, /Whether Messages and new starts go on is not known.*none of its Workers runs.*release cannot continue what an earlier one began.*log of the engine Worker/su);
   assert.doesNotMatch(html, /stand still/u);
   assert.equal(tellsStandingEngine(standing([], false, silent)), false);
   assert.match(render(standing([part({ part: "keyShard" })], false, silent)), /stand still.*is not known/su);

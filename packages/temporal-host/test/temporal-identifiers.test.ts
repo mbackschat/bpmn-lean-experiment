@@ -105,6 +105,10 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
 /** The Activities whose first call is a Query of the SDK's own client, for a shard that runs. */
 const asksOpenShard: ReadonlySet<string> = new Set(["askReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "measureKeyShard"]);
 
+/** The client's own failure, which an Activity that names the silent Workflow repeats as the cause of its own; Temporal repeats either. */
+const asTheClientSays = (failure: unknown): unknown =>
+  failure instanceof ApplicationFailure && failure.type === "NoAnswer" && !failure.nonRetryable ? failure.cause : failure;
+
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {
   const environment = new MockActivityEnvironment(undefined, { client });
   const activity = createPopulationActivities()[name] as (request: unknown) => Promise<unknown>;
@@ -123,10 +127,10 @@ for (const name of Object.keys(requests) as (keyof PopulationActivities)[]) {
   test(`${name} tells an INVALID_ARGUMENT apart for the options of its Workflow, and leaves any other service failure to its transport retry`, async () => {
     const permanent = await outcome(name, recordingClient(refusal(invalidArgument)).client);
     // The SDK's client calls it a failed Query, which says nothing of the request, so Temporal repeats it.
-    if (asksOpenShard.has(name)) return assert.ok(permanent instanceof QueryNotRegisteredError, `${name} answered ${String(permanent)}`);
+    if (asksOpenShard.has(name)) return assert.ok(asTheClientSays(permanent) instanceof QueryNotRegisteredError, `${name} answered ${String(permanent)}`);
     assert.ok(permanent instanceof ApplicationFailure, `${name} answered ${String(permanent)}`);
     assert.deepEqual([permanent.type, permanent.nonRetryable], ["TemporalInvalidArgument", false]);
     const transient = await outcome(name, recordingClient(refusal(unavailable)).client);
-    assert.ok(transient instanceof ServiceError, `${name} answered ${String(transient)}`);
+    assert.ok(asTheClientSays(transient) instanceof ServiceError, `${name} answered ${String(transient)}`);
   });
 }

@@ -25,12 +25,12 @@ const effectText: Readonly<Record<EnginePart, string>> = {
 };
 
 const activity = "The pending Activity of the Workflow runPopulationIngress in Temporal";
-const mostlyWaits = `Mostly it waits for a Process instance or for a part of its own that the present release cannot continue. ${activity} shows for what.`;
+const mostlyWaits = `Mostly it waits for a Process instance or for a part of its own that the present release cannot continue. ${activity} names the Workflow that did not answer. Where it tells only that its time ran out, its input names the number of the record.`;
 
 const standText: Readonly<Record<EngineStandCause, Readonly<{ what: string; then: string }>>> = {
   gone: {
     what: "What takes them in the engine has ended, or was never set up.",
-    then: "Nothing takes the place of one that ended: this environment takes no Message, Signal, Timer start or new deployment any more, and a new one needs another Task Queue or Namespace. One that never was is made with the engine Worker's command create-population.",
+    then: "Nothing takes the place of one that ended: this environment takes no Message, Signal, Timer start or new deployment any more, and a new one needs another Task Queue or Namespace. A start or a step, Cancel Process included, is never confirmed any more if it changes which Messages or Signals a Process waits for, or sends a Signal. One that never was is made with the engine Worker's command create-population.",
   },
   shardLost: {
     what: "Something the engine keeps its records in was ended or deleted in Temporal.",
@@ -62,7 +62,8 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
   // An entrance that fails cannot answer, and its line says why.
   const unanswered = known || parts.some(({ part }) => part === "ingress") ? null : (
     <p role="status">
-      Whether Messages and new starts go on is not known: the engine did not answer within five seconds, as when none of its Workers runs. Reload the page to ask again.
+      Whether Messages and new starts go on is not known: the engine gave no answer, as when none of its Workers runs, or when the present
+      release cannot continue what an earlier one began. The log of the engine Worker tells more. Reload the page to ask again.
     </p>
   );
   if (!tellsStandingEngine(view)) {
