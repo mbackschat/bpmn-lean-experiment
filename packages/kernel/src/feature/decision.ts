@@ -49,7 +49,7 @@ import {
   type TypeRef,
   type UnaryTest,
 } from "../il/types/decision.js";
-import { inValueDomain } from "../hooks.js";
+import { decimalOfDouble, inValueDomain } from "../hooks.js";
 import { FailureTag, committed, failed, type Binding, type DecisionEvaluation, type Result } from "../state.js";
 
 type Entries = readonly Binding[];
@@ -74,8 +74,11 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
       // dynamic-only(extension CIB-EXT-0032): a collection is the run's data
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Double:
+      if (ref.tag === TypeRefTag.Integer) return toInteger(value);
+      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data; no other conversion of it is witnessed
+      return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data and no input carries a Date; the transformers' conversions of both are A3's
+      // dynamic-only(extension CIB-EXT-0032): no input carries a Date
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Opaque:
       // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
@@ -127,11 +130,18 @@ function toInteger(value: Value): Result<Value> {
       const parsed = parseJavaInt(value.value);
       return parsed === null ? decisionFailed() : committed(intValue(Number(parsed), IntClass.Integer));
     }
+    case ValueTag.Double: {
+      const exact = decimalOfDouble(value.bits);
+      // dynamic-only(extension CIB-EXT-0032): feel-scala hands a NaN and an infinity on as null, which no retained CIB answer shows
+      if (exact === null) return failed(FailureTag.Unsupported, "decision-input-kind");
+      // At its least scale a fraction alone has one; `(int) doubleValue` equals no number beyond `int` (`:54-57`).
+      const [coefficient, scale] = exact;
+      return scale === 0n && withinJavaInt(coefficient) ? committed(intValue(Number(coefficient), IntClass.Integer)) : decisionFailed();
+    }
     case ValueTag.Bool:
       return decisionFailed();
-    case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here; A3 fills their conversions
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Date here
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:
@@ -159,7 +169,7 @@ function toBoolean(value: Value): Result<Value> {
       return decisionFailed();
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here; A3 fills their conversions
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:
@@ -184,7 +194,7 @@ function toTextValue(value: Value): Result<Value> {
       return failed(FailureTag.Unsupported, "decision-conversion-kind");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here; A3 fills their conversions
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:

@@ -155,6 +155,32 @@ test("integer conversion: signed ASCII text, integral numbers within int, else a
   assert.deepEqual(run(signs, { score: { kind: "opaque", type: "json", digest: "sha256:00", size: 2 } }), unsupported("value-opaque"));
 });
 
+test("a Double under integer: a whole one within int is that Integer, any other finite one fails", () => {
+  const double = (value: number): Json =>
+    ({ kind: "double", bits: String(new BigUint64Array(new Float64Array([value]).buffer)[0]) });
+  const echo = oneOutput([input("score")], [
+    rule("three", [tests(eq(lit.num(3)))], [lit.str("three")]),
+    rule("zero", [tests(eq(lit.num(0)))], [lit.str("zero")]),
+    rule("greatest", [tests(eq(lit.num(2147483647)))], [lit.str("greatest")]),
+    rule("least", [tests(eq(lit.num(-2147483648)))], [lit.str("least")]),
+  ]);
+  for (const [value, label] of [[3, "three"], [0, "zero"], [2147483647, "greatest"], [-2147483648, "least"]] as const) {
+    assert.deepEqual(rootValue(run(echo, { score: double(value) }), "grade"), str(label));
+  }
+  // `(int) doubleValue` is held at the bounds of `int`, so no number beyond them equals it (`IntegerDataTypeTransformer.java:54-57`).
+  for (const value of [3.5, -0.5, 3.0000000000000004, 2147483648, -2147483649, 2147483646.5, 2 ** 63, 1e300, 5e-324]) {
+    assert.deepEqual(run(echo, { score: double(value) }), decisionFailed, String(value));
+  }
+  // feel-scala hands a NaN and an infinity on as null, which no retained CIB answer shows.
+  for (const value of [Number.NaN, Infinity, -Infinity]) {
+    assert.deepEqual(run(echo, { score: double(value) }), unsupported("decision-input-kind"), String(value));
+  }
+  for (const typeRef of ["boolean", "string"]) {
+    assert.deepEqual(run(oneOutput([input("score", typeRef)], [rule("any", [any], [lit.str("x")])]), { score: double(3) }),
+      unsupported("decision-input-kind"), typeRef);
+  }
+});
+
 test("string conversion: Booleans and integers as their text, a number output literal as its digits", () => {
   const echo = oneOutput([input("value", "string")], [rule("r1", [any], [lit.num(5)])]);
   assert.deepEqual(rootValue(run(echo, { value: b(true) }), "grade"), str("5"));
