@@ -30,10 +30,11 @@ import { inputUpdateId } from "./population-address.js";
 import { EarlierRuns, namespaceRetentionMs, runReads, type EarlierRunTerms } from "./earlier-runs.js";
 import { failingReason, readFailingChains } from "./failing-chains.js";
 import type { FailingChains } from "./failing-step.js";
+import { listChains } from "./listed-chains.js";
 import { pendingSteps } from "./pending-steps.js";
 import { PageKind } from "./publication.js";
 import type { JsonValue } from "./port.js";
-import { ChainState, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { ChainState, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
@@ -454,6 +455,10 @@ export class ProcessClient implements ProcessHost {
 
   failing(taskQueue: string): Promise<FailingChains> {
     return readFailingChains(this.client, taskQueue);
+  }
+
+  instancesSince(taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
+    return listChains(this.client, taskQueue, sinceMs, page);
   }
 
   retentionMs(): Promise<number | null> {

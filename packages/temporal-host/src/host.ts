@@ -52,7 +52,7 @@ export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime
 export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export {
-  ChainState, EndedUnreadableError, PopulationSightingKind, populationStarted, type PopulationHost, type PopulationSighting, type PopulationStarted, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest,
+  ChainState, EndedUnreadableError, PopulationSightingKind, listedChainsAtOnce, populationStarted, type ListedChain, type ListedChains, type PopulationHost, type PopulationSighting, type PopulationStarted, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest,
 } from "./process-port.js";
 export {
   PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs, type PendingStep, type UntakenElement, type UntakenReading, type UntakenSteps,

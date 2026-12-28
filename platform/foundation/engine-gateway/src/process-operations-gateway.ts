@@ -5,7 +5,9 @@ import {
   cancelEngineProcess,
   engineHistoryRetentionMs,
   engineSighting,
+  engineInstanceStart,
   engineInstanceTooLargeCode,
+  engineInstancesSince,
   failingEngineInstances,
   observeEngineProcessIncidents,
   parseEngineProcessLocator,
@@ -15,6 +17,8 @@ import {
   type EngineHeldStep,
   type EngineHoldReleaseResult,
   type EngineHost,
+  type EngineInstanceStart,
+  type EngineListedInstances,
   type EngineIncidentWait,
   type EngineObservationIntegrityError,
   type EngineSighting,
@@ -192,6 +196,16 @@ export class BpmnProcessOperationsGateway {
   /** Which engine Temporal shows at the configured address, told without an engine Worker. What gives no answer is thrown. */
   sighting(): Promise<EngineSighting> {
     return engineSighting(this.#host);
+  }
+
+  /** One page of the engine's instances that began at `sinceEpochMs` or later, told without an engine Worker (`engineInstancesSince`). */
+  instancesSince(sinceEpochMs: number | null, page: string | null, sendBeforeEpochMs: number): Promise<EngineListedInstances> {
+    return engineInstancesSince(this.#host, sinceEpochMs, page, sendBeforeEpochMs);
+  }
+
+  /** What the engine says of the start of one of them (`engineInstanceStart`). */
+  instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<EngineInstanceStart> {
+    return engineInstanceStart(this.#host, processInstanceId, committed, sendBeforeEpochMs);
   }
 
   /** For how long the engine can still tell the steps of a section of an instance that ended, `null` where it does not say. */
