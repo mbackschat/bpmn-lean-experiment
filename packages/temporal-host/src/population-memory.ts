@@ -320,6 +320,11 @@ export class MemoryPopulation<P, S, M> {
     return this.shards.flatMap((shard) => shardLookupAll(shard, keyed));
   }
 
+  /** The deployment's registered summary, `null` when none registered as `deploymentId`. */
+  summaryOf(deploymentId: number): Wire | null {
+    return this.summaries.get(deploymentId) ?? null;
+  }
+
   private summary(deploymentId: number): Wire {
     const summary = this.summaries.get(deploymentId);
     if (summary === undefined) throw new TypeError(`deployment ${String(deploymentId)} holds no summary`);

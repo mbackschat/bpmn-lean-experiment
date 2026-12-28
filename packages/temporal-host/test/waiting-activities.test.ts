@@ -20,6 +20,7 @@ const load = (module: string): Promise<unknown> => import(new URL(`../dist/${mod
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
 const { waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { TimerDriverState, beginDriver } = await load("timer-driver") as typeof import("../src/timer-driver.ts");
 const { workerParts } = await load("worker") as typeof import("../src/worker.ts");
 
 type Name = keyof PopulationActivities;
@@ -162,7 +163,10 @@ test("the Workflows send each Activity to the queue that serves it", async () =>
   assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
   await answer(publish("next", "nobody"));
   const firing = temporal.begin("runTimerStartFiring", { workflowId: "firing", taskQueue: "q", args: [{ population: "P", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0 }] }, null);
-  await temporal.settle(() => firing.scheduled.length > 0, { limit: 200 });
+  const next = { dueMs: 0, commandId: "date", tooEarly: 0, askMs: 0 };
+  const driver = temporal.begin("runTimerDriver", { workflowId: "driver", taskQueue: "q", args: [{ population: "P", config: {}, deploymentId: 1, startEvent: "Start",
+    driver: { ...beginDriver(TimerDriverState.Active), next } }] }, null);
+  await temporal.settle(() => firing.scheduled.length > 0 && driver.scheduled.length > 0, { limit: 200 });
   const sent = new Map<string, Set<string>>();
   for (const { scheduled } of [...temporal.executions.values()].flat()) {
     for (const [name, , queue] of scheduled) sent.set(name, (sent.get(name) ?? new Set()).add(queue));

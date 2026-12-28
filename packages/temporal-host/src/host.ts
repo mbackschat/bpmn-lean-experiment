@@ -28,6 +28,7 @@ export { canonicalJson } from "./canonical-json.js";
 export { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 export { EarlierUnreadError, NotTakenError, chainMovedOnCode, endsByItself, registrationRefusedForGood } from "./not-taken.js";
 export {
+  timerDriverWorkflowType,
   timerFiringWorkflowType,
   type CommandAnswer,
   type DeploymentAnswer,
@@ -47,7 +48,7 @@ export { deploymentLostCode } from "./population-lost.js";
 export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
 export { historyBudget } from "./population-history.js";
-export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
+export { inputUpdateId, processInstanceWorkflowId, timerDriverWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
@@ -62,6 +63,11 @@ export {
   type FailingChain, type FailingChains, type FailingPart, type PopulationStand,
 } from "./failing-step.js";
 export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
+export {
+  TimerDriverState, TimerNotMadeReason, timerAnswerLostCode,
+  type TimerDriverView, type TimerName, type TimerNotMade, type TimerOrder, type TimerOrderState, type TimerStarted,
+} from "./timer-driver.js";
+export type { TimerHost, TimerOrdered } from "./timer-host.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {
   ScheduleCreation,

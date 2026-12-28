@@ -36,8 +36,8 @@ function scriptLimit(scriptTimeoutMs: number): number {
 
 /** The Activities the Worker of the waiting queue serves (`WaitingActivity`). */
 export function createWaitingActivities(): Pick<HostActivities, WaitingActivity> {
-  const { registerPopulation, offerEmit, fireTimerStart } = createPopulationActivities();
-  return { registerPopulation, offerEmit, fireTimerStart };
+  const { registerPopulation, offerEmit, fireTimerStart, askForTimerDate } = createPopulationActivities();
+  return { registerPopulation, offerEmit, fireTimerStart, askForTimerDate };
 }
 
 /** The Activities the engine's own Worker serves: the population's that wait for no other Activity, and the evaluation of Scripts, but no effect. */
@@ -46,7 +46,7 @@ export function createEngineActivities(options: Pick<HostActivityOptions, "scrip
   if (!Number.isInteger(scriptTimeoutMs) || scriptTimeoutMs < 1 || scriptTimeoutMs > longestScriptMs) {
     throw new TypeError(`scriptTimeoutMs must be a whole number from 1 to ${String(longestScriptMs)}, not ${String(scriptTimeoutMs)}`);
   }
-  const { registerPopulation: _registers, offerEmit: _emits, fireTimerStart: _fires, ...population } = createPopulationActivities();
+  const { registerPopulation: _registers, offerEmit: _emits, fireTimerStart: _fires, askForTimerDate: _asks, ...population } = createPopulationActivities();
   return {
     ...population,
     evaluateScript: async (request) => {

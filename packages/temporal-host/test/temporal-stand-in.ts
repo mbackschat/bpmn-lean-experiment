@@ -602,7 +602,8 @@ export class TemporalStandIn {
     if (held !== undefined) {
       if (held.requestId === requestId || (updateId !== null && held.updates.has(updateId))) return held;
       if (held.status === "RUNNING" && options["workflowIdConflictPolicy"] === "USE_EXISTING") return held;
-      if (held.status === "RUNNING" || options["workflowIdReusePolicy"] === "REJECT_DUPLICATE") {
+      const policy = options["workflowIdReusePolicy"];
+      if (held.status === "RUNNING" || policy === "REJECT_DUPLICATE" || (policy === "ALLOW_DUPLICATE_FAILED_ONLY" && held.status === "COMPLETED")) {
         throw new WorkflowExecutionAlreadyStartedError("Workflow execution already started", workflowId, type);
       }
     }

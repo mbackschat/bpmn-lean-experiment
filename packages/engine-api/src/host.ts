@@ -11,6 +11,7 @@ import {
   type PopulationHost,
   type ProcessHost,
   type ScheduleHost,
+  type TimerHost,
   type TemporalTls,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -20,6 +21,7 @@ import type { EngineServedRequirements } from "./definition.js";
 export type EngineHost = Readonly<{
   processes: ProcessHost;
   schedules: ScheduleHost;
+  timers: TimerHost;
   /**
    * The deployment's population ingress, which every definition version registers with and every engine start runs
    * under: one engine deployment, one population, named by its Task Queue. Whoever sets the deployment up creates it once
@@ -113,6 +115,7 @@ export function createEngineHostRuntime(options: EngineHostRuntimeOptions): Engi
     host: {
       processes: runtime.processes,
       schedules: runtime.schedules,
+      timers: runtime.timers(engineHostConfig),
       population: runtime.population(options.taskQueue, engineHostConfig),
       taskQueue: options.taskQueue,
       served: { ...options.served },

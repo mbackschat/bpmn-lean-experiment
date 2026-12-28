@@ -13,7 +13,7 @@ import type { Client, WorkflowExecutionInfo } from "@temporalio/client";
 
 import { FailingReason, PopulationPart, failingChainsShown, type FailingChains } from "./failing-step.js";
 import { workflowType } from "./host-contract.js";
-import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType, timerFiringWorkflowType } from "./population-contract.js";
+import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType, timerDriverWorkflowType, timerFiringWorkflowType } from "./population-contract.js";
 import { runHistoryBackwards } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 import { onTaskQueue } from "./task-queue-query.js";
@@ -50,6 +50,7 @@ export const partOf: Readonly<Record<string, PopulationPart>> = {
   [keyShardWorkflowType]: PopulationPart.KeyShard,
   [deploymentWorkflowType]: PopulationPart.Deployment,
   [timerFiringWorkflowType]: PopulationPart.TimerStart,
+  [timerDriverWorkflowType]: PopulationPart.TimerStart,
 };
 
 /**

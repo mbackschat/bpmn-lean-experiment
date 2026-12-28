@@ -70,6 +70,7 @@ import { continuationBound } from "./population-carry.js";
 import { historyBudget } from "./population-history.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
+import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
 import { registeredDeploymentIds } from "./population-registration.js";
@@ -77,6 +78,7 @@ import { registeredDeploymentIds } from "./population-registration.js";
 export { admittingPort } from "./admitting-port.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
+export type { MemoryTimerHost } from "./timer-memory.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
 import { PageKind, initialCursor, openLog, readPage, type PublicationLog } from "./publication.js";
 import { ChainState, PopulationSightingKind, listedChainsAtOnce, populationStartMemo, type ListedChains, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
@@ -138,6 +140,8 @@ export interface MemoryProcessHost extends ProcessHost {
   population(name: string, config: HostConfig): PopulationHost;
   /** `population`, once `name` was created with `config` for its chains; one that is there stays as it is (`population-creation.ts`). */
   createPopulation(name: string, config: HostConfig): PopulationHost;
+  /** The drivers of the Timer starts of this host's populations. */
+  readonly timers: MemoryTimerHost;
 }
 
 export class UnknownWorkflow extends Error {
@@ -154,6 +158,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   /** When each Workflow ID was first used, in that order, by the host clock. */
   readonly #startedMs = new Map<string, number>();
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
+  readonly timers: MemoryTimerHost;
 
   constructor(
     private readonly port: AdmittingPort<P, S, I>,
@@ -161,7 +166,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     private readonly taskQueue: string,
     private readonly now: () => number,
     private readonly populationContinuationBytes: number | null,
-  ) {}
+  ) {
+    this.timers = new MemoryTimers(populationPort, (name) => this.population(name, this.#population(name).config),
+      ({ population, deploymentId }) => this.#population(population).driver.summaryOf(deploymentId), now);
+  }
 
   async start(request: StartRequest): Promise<CommandResult> {
     if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };

@@ -13,6 +13,8 @@ import type { PopulationHost, ProcessHost } from "./process-port.js";
 import { ScheduleClient } from "./schedule-client.js";
 import type { ScheduleHost } from "./schedules.js";
 import { connectionSecurity, type TemporalServer } from "./temporal-server.js";
+import { TimerClient } from "./timer-client.js";
+import type { TimerHost } from "./timer-host.js";
 import { recordingRetries } from "./transmissions.js";
 
 export interface HostClientOptions extends TemporalServer {
@@ -28,6 +30,8 @@ export interface HostClientOptions extends TemporalServer {
 export interface HostClientRuntime {
   readonly processes: ProcessHost;
   readonly schedules: ScheduleHost;
+  /** The drivers of the Timer starts of populations whose chains run under `config`. */
+  timers(config: HostConfig): TimerHost;
   /** The population `name`, which must have been created (`population-creation.ts`) and whose chains run under `config`. */
   population(name: string, config: HostConfig): PopulationHost;
   ensureConnected(): Promise<void>;
@@ -43,6 +47,7 @@ export function createHostClientRuntime(options: HostClientOptions): HostClientR
   return {
     processes: new ProcessClient(client, options.taskQueue, options.earlierRunWaitMs === undefined ? {} : { waitMs: options.earlierRunWaitMs }),
     schedules: new ScheduleClient(client, options.taskQueue),
+    timers: (config) => new TimerClient(client, options.taskQueue, config),
     population: (name, config) => new PopulationClient(client, name, config),
     ensureConnected: () => connection.ensureConnected(),
     close: () => (closing ??= connection.close()),

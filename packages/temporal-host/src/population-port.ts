@@ -104,9 +104,11 @@ import {
 import { canonicalBytes, chainCapacity, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
 import { hostRecorded, outcomeWithinHost, programWithinHost } from "./kernel-port.js";
-import { fanOutCapacityCode } from "./population.js";
+import { deploymentLostCode } from "./population-lost.js";
+import { fanOutCapacityCode, timerOccurrenceClosedCode } from "./population.js";
+import { TimerVerdictKind } from "./port.js";
 import type {
-  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
+  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
@@ -437,6 +439,28 @@ function refusalParts(refusal: Failure): RefusalParts {
 
 const commandRefusalParts = (refusal: Failure | null): ResolutionParts | null => refusal === null ? null : refusalParts(refusal);
 
+/** The kernel's refusals of a Timer start, and the host's own, that say more of a driver than that one date brought no start. */
+const timerRefusals: Readonly<Record<string, Exclude<TimerVerdict["kind"], TimerVerdictKind.Started>>> = {
+  "timer-not-due": TimerVerdictKind.TooEarly,
+  "timer-start-superseded": TimerVerdictKind.Superseded,
+  "timer-start-occurrence-consumed": TimerVerdictKind.Used,
+  [timerOccurrenceClosedCode]: TimerVerdictKind.Used,
+  "definition-not-deployed": TimerVerdictKind.Undeployed,
+  "no-start-event": TimerVerdictKind.Undeployed,
+  [deploymentLostCode]: TimerVerdictKind.Undeployed,
+};
+
+function timerVerdict(resolution: JsonValue): TimerVerdict {
+  const answer = resolution as { readonly kind: string; readonly code?: string; readonly entries?: readonly { readonly kind: string; readonly instanceId?: string; readonly code?: string }[] };
+  const entry = answer.entries?.[0];
+  if (entry?.kind === "started" && entry.instanceId !== undefined) return { kind: TimerVerdictKind.Started, processInstanceId: entry.instanceId };
+  const code = answer.code ?? entry?.code;
+  if (code === undefined) throw new TypeError(`no answer of a Timer start: ${answer.kind}`);
+  // A start that failed is one refused date, whatever its code: the codes above are the population's own of the command.
+  const kind = answer.code === undefined ? TimerVerdictKind.Refused : timerRefusals[code] ?? TimerVerdictKind.Refused;
+  return kind === TimerVerdictKind.Refused || kind === TimerVerdictKind.Undeployed ? { kind, code } : { kind };
+}
+
 export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   decodeCommand: (kind, json) => {
     let command: Command | null;
@@ -502,6 +526,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       consumed),
   startedInstanceId,
   timerInstanceId,
+  timerVerdict,
   nextTimerOccurrence: (summary, startEvent, afterMs) =>
     timerOccurrences(decode<DeploymentSummary>(summary), startEvent, afterMs === null ? 0 : afterMs + 1, 1)?.[0] ?? null,
   timerStartIndex: (summary, startEvent) => {

@@ -10,7 +10,7 @@ import { sleep, upsertMemo, workflowInfo } from "@temporalio/workflow";
 import { runDeployment as deployment, runPopulationIngress as ingress, runProcess as run, type ProcessResult, type ProgramVerdict, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
 
 export {
-  runCommandRecord, runKeyShard, runRegistryShard, runSettledRecord, runTimerStartFiring,
+  runCommandRecord, runKeyShard, runRegistryShard, runSettledRecord, runTimerDriver, runTimerStartFiring,
 } from "@bpmn-lean/temporal-host/workflow";
 
 export async function runDeployment(args: Parameters<typeof deployment>[0]): Promise<void> {

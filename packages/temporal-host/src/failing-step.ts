@@ -25,7 +25,7 @@ export enum PopulationPart {
   RegistryShard = "registryShard",
   KeyShard = "keyShard",
   Deployment = "deployment",
-  /** The firing of one Timer start: its instance does not begin, and nobody else tells of it. */
+  /** The firing or the driver of one Timer start: its instance does not begin, and nobody else tells of it. */
   TimerStart = "timerStart",
 }
 

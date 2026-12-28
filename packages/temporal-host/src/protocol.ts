@@ -17,6 +17,8 @@ import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, RegistrationVerdict, ShardRegistered } from "./population-registry.js";
 import type { ShardName } from "./population-shards.js";
+import type { TimerDriverView, TimerOrder } from "./timer-driver.js";
+import type { TimerOrdered } from "./timer-host.js";
 import type {
   ChainSignalAnswer,
   DeploymentAnswer,
@@ -126,6 +128,9 @@ export const populationBacklogQuery = defineQuery<number | null>("populationBack
 export const deploymentProgramQuery = defineQuery<JsonValue>("program");
 /** The deployment's registered summary (`DeploymentArgs.summary`). */
 export const deploymentSummaryQuery = defineQuery<Wire>("summary");
+/** An order to a Timer start's driver, answered at once whether it is taken or not. */
+export const timerOrderUpdate = defineUpdate<TimerOrdered, [TimerOrder]>("timerOrder");
+export const timerViewQuery = defineQuery<TimerDriverView>("timerView");
 
 /**
  * Opens the shard whose Workflow's first Run is `firstRunId`, again or for the first time; its validator refuses any other
