@@ -644,6 +644,7 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = NullValue.class, name = "null"),
     @JsonSubTypes.Type(value = DecimalValue.class, name = "decimal"),
     @JsonSubTypes.Type(value = DoubleValue.class, name = "double"),
+    @JsonSubTypes.Type(value = DateValue.class, name = "date"),
     @JsonSubTypes.Type(value = ListValue.class, name = "list"),
     @JsonSubTypes.Type(value = MapValue.class, name = "map")
   })
@@ -655,6 +656,7 @@ public final class ScenarioProtocol {
           NullValue,
           DecimalValue,
           DoubleValue,
+          DateValue,
           ListValue,
           MapValue {}
 
@@ -751,6 +753,13 @@ public final class ScenarioProtocol {
   public record DoubleValue(String bits) implements VariableValue {
     public DoubleValue {
       ScenarioVariableValueProjection.requireDouble(bits);
+    }
+  }
+
+  /** A Java Date by its milliseconds after 1970-01-01T00:00:00Z as a signed decimal text. */
+  public record DateValue(String epochMs) implements VariableValue {
+    public DateValue {
+      ScenarioVariableValueProjection.requireDate(epochMs);
     }
   }
 

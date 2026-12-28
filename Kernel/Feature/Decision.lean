@@ -121,7 +121,7 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
       -- dynamic-only(extension CIB-EXT-0032): a Double is the run's data, and no retained CIB answer shows its text or its failure under `boolean`
       .error (.unsupported "decision-input-kind")
     else .ok (.null .untyped)
-  | _, .date _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): no input carries a Date
+  | _, .date _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a Date is the run's data, and no retained CIB answer shows its conversion
   -- admission refuses a `date` typeRef until a level converts to it (`decision.typeRef`)
   | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _
   | .date, .bool _ | .date, .int _ _ | .date, .decimal _ _ | .date, .string _ =>

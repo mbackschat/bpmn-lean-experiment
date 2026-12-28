@@ -66,7 +66,7 @@ Productions (`Parser.java:269-723`), each admitted or refused at Core:
 | identifier | `nonliteral` | admitted, except CIB's engine-context names and Multi-Instance counters, which admission refuses (below; a completion condition reads the counters under the [Multi-Instance level](#counter-values)) |
 | `true`, `false`, `null`, string, integer literal | `literal` | admitted |
 | floating literal | `literal` | admitted: a Double; one of more than 4,096 digits before its exponent refused `expression.juel.floatLiteral` (CIB-LIM-0209) |
-| `f(args)`, `ns:f(args)` | `nonliteral`, `function` | refused `expression.juel.function`; `now()` and `dateTime()` are read in a task's dates and a Timer ([Dates](#dates-in-a-task-and-a-timer)) |
+| `f(args)`, `ns:f(args)` | `nonliteral`, `function` | refused `expression.juel.function`; `now()` and `dateTime()` are read in a task's dates, a Timer and a mapping ([Dates](#dates)) |
 | `base.name`, `base[expr]` | `value` | admitted |
 | `base.name(args)` | `value`, `AstMethod` | admitted when `name` and the argument count denote a [listed method](#methods), else refused `expression.juel.method` |
 | `base[expr](args)` | `value` | refused `expression.juel.computedMethod` |
@@ -138,7 +138,7 @@ An identifier is the innermost visible binding of that name; a name no binding d
 
 A method call evaluates its receiver, then its arguments left to right, then invokes (`AstMethod.java:78`). A null receiver fails as `juel.propertyNotFound`. A listed method that the table below leaves blank for a String, List or Map receiver fails as `juel.error`: no carrier that reaches JUEL declares it, so no resolver finds it and `AstMethod.invoke` throws `MethodNotFoundException`, an `ELException` (`AstMethod.java:91-93`). The rule rests on the carrier census of [CIB-CFG-0009](../../CIB-BPMN-RELATION-REGISTER.md#cib-cfg-0009--default-java-serialization-of-structured-business-values), which bounds it; a carrier outside the census could declare the method, and the rule claims nothing for it. A receiver whose Java class has a method of that name the kernel does not model is `unsupported` (`juel.methodReceiver`): a Boolean, Integer, Decimal or Double receiver, whose carrier has `equals` among others, and a Map's writing `replace` below. An argument of a kind other than the listed parameter's (null included) is `unsupported` (`juel.methodArgument`): Jakarta's `BeanELResolver` would pick a Java overload or coercion the kernel does not model. A Java exception inside the method fails as `juel.error`: Jakarta's `BeanELResolver.invoke` wraps it as an `ELException`.
 
-The reader writes a call's method name as it stands; the codecs decode it through `JuelMethod`'s own wire names, which are the Java names, into `listed m` for a method of the closed list, `date m` for one of a `dateTime()` chain ([Dates](#dates-in-a-task-and-a-timer)) and `other name` for any other name. Admission refuses `other`, and a listed name with an argument count the table below gives it no overload for, both as `expression.juel.method`. The closed list, every method read-only:
+The reader writes a call's method name as it stands; the codecs decode it through `JuelMethod`'s own wire names, which are the Java names, into `listed m` for a method of the closed list, `date m` for one of a `dateTime()` chain ([Dates](#dates)) and `other name` for any other name. Admission refuses `other`, and a listed name with an argument count the table below gives it no overload for, both as `expression.juel.method`. The closed list, every method read-only:
 
 | Method | String | List | Map | Result and edge rules |
 |---|---|---|---|---|
@@ -163,9 +163,9 @@ A computed Decimal has at most 4,096 digits and a scale within ±4,096: a node w
 
 Every other name, `getClass`, `toString`, `hashCode` and every mutating method (`add`, `remove`, `put`, `set`, `clear`, …) included, is refused at admission. A Map's mutating `replace(k, v)` shares a listed name and arity; it reaches the evaluator only on a Map receiver, where `replace` is not listed, so it is `unsupported` and never runs.
 
-### Dates in a task and a Timer
+### Dates
 
-A User Task's `camunda:dueDate` and `camunda:followUpDate` and a Timer's value below a process's own start read two functions of CIB's (`DateTimeFunctions.java:27-37`, [CIB-EXT-0078](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0078--now-and-datetime-are-read-from-the-inputs-logical-time-in-a-task-date-and-a-timer)). At these sites `Site.dates` holds; everywhere else both stay `expression.juel.function`.
+A User Task's `camunda:dueDate` and `camunda:followUpDate`, a Timer's value below a process's own start and the source of every mapping, which writes a variable, read two functions of CIB's (`DateTimeFunctions.java:27-37`, [CIB-EXT-0078](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0078--now-and-datetime-are-read-from-the-inputs-logical-time-in-a-task-date-a-timer-and-a-mapping)). At these sites `Site.dates` holds; everywhere else both stay `expression.juel.function`.
 
 - `now()` is a `Date`, `dateTime()` a Joda `DateTime`. Both are `EvalContext.nowMs`, the logical time of the input, an instant in milliseconds.
 - `JuelDateMethod` lists the methods of a chain: `plus` and `minus` with `Years`, `Months`, `Weeks`, `Days`, `Hours`, `Minutes`, `Seconds` or `Millis`, each with one argument, and `toDate()`. Each step is applied by itself over UTC (`Moment.stepMoment`), a month or a year clamping the day.
@@ -177,7 +177,7 @@ A Date in a formula: `==` compares two Dates by instant and is false beside null
 
 ### Results at a site
 
-Every result, at every site, passes one check that it is a portable value ([data semantics](DATA-SEMANTICS-SPEC.md#values)) before the site sees it: an Integer in `-9007199254740991..9007199254740991`; a Decimal in canonical form, with scale `0..6`, a signed 64-bit coefficient, no trailing zero at a positive scale and zero at scale 0; a String of at most 1,024 UTF-8 bytes. A result outside that domain, such as `${a * b}` above `9007199254740991` or `${d * 2}` giving `3.0`, is `unsupported` (`juel.resultOutsideDomain`); CIB stores the Java value at a mapping. A condition's out-of-domain result is therefore `unsupported`, never a non-Boolean failure. A condition then takes a Boolean; any other result, null included, fails the site (`el/UelExpressionCondition.java:51-52`); a mapping stores the result. Lists and Maps reach a result only as context values or their elements, which are already portable; a structured parameter that builds one from its leaves checks its built root against the same bounds, and is `unsupported` past them (`mapping.valueOutsideDomain`, CIB-LIM-0084).
+Every result, at every site, passes one check that it is a portable value ([data semantics](DATA-SEMANTICS-SPEC.md#values)) before the site sees it: an Integer in `-9007199254740991..9007199254740991`; a Decimal in canonical form, with scale `0..6`, a signed 64-bit coefficient, no trailing zero at a positive scale and zero at scale 0; a Date within the years 1 to 9999; a String of at most 1,024 UTF-8 bytes. A result outside that domain, such as `${a * b}` above `9007199254740991` or `${d * 2}` giving `3.0`, is `unsupported` (`juel.resultOutsideDomain`); CIB stores the Java value at a mapping. A condition's out-of-domain result is therefore `unsupported`, never a non-Boolean failure. A condition then takes a Boolean; any other result, null included, fails the site (`el/UelExpressionCondition.java:51-52`); a mapping stores the result. Lists and Maps reach a result only as context values or their elements, which are already portable; a structured parameter that builds one from its leaves checks its built root against the same bounds, and is `unsupported` past them (`mapping.valueOutsideDomain`, CIB-LIM-0084).
 
 ## Failure semantics
 
@@ -221,7 +221,7 @@ Under a profile selecting `Evaluator.juel`, `Kernel.Admission.Data` refuses at a
 | `expression.juel.decisionResult` | `decisionResult` | CIB binds it only as the transient local of a decision task's execution (`DecisionEvaluationUtil.java:82`), which the kernel does not carry ([decision semantics](DECISION-SEMANTICS-SPEC.md#mappings-on-a-decision-task)) |
 | `expression.juel.syntax` | JUEL-position text the reader could not parse at the pinned grammar (`Expression.foreign` with the JUEL language) | CIB refuses the deployment, so both answer `unsupported`; non-ASCII identifiers and whitespace, which CIB may parse, are the classified exception (draft CIB-LIM-0009) |
 | `expression.juel.floatLiteral` | a floating literal of more than 4,096 digits before its exponent | the work of reading it grows with its digits (CIB-LIM-0209) |
-| `expression.juel.function` | any function call but `now()` and `dateTime()` in a task's dates and a Timer; CIB registers `currentUser` and `currentUserGroups` beside them | JUEL decision; [Dates](#dates-in-a-task-and-a-timer) |
+| `expression.juel.function` | any function call but `now()` and `dateTime()` in a task's dates, a Timer and a mapping; CIB registers `currentUser` and `currentUserGroups` beside them | JUEL decision; [Dates](#dates) |
 | `expression.juel.dateTime` | a `dateTime()` chain without `toDate()`: one read by anything but its next call, or the formula's result | CIB deploys it and throws at each use (CIB-EXT-0078) |
 | `expression.juel.dateCount` | a literal that is no whole number within `int` as the count of a chain's step | CIB-LIM-0211 |
 | `expression.juel.method`, `expression.juel.computedMethod` | a call to an unlisted name or argument count, mutating methods included; a method on a bracket target | the closed list |
@@ -406,7 +406,7 @@ The fields are evaluated once, when the User Task opens: after its input mapping
 
 ### Results
 
-A literal is the String it states. A failing evaluation rolls back the input that opened the task, as every exception in CIB's synchronous command does. A Date is taken by the two dates alone; no other field can yield one ([Dates](#dates-in-a-task-and-a-timer)).
+A literal is the String it states. A failing evaluation rolls back the input that opened the task, as every exception in CIB's synchronous command does. A Date is taken by the two dates alone; every other field fails on a variable that holds one, as on any value of a wrong type ([Dates](#dates)).
 
 | Field | CIB 2.2.0 (`TaskDecorator.java`) | Kernel |
 |---|---|---|

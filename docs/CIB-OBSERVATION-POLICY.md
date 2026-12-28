@@ -19,12 +19,12 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `variables` | `adapter-derived` | `CibSevenStateProjector.rootVariables` reads the historic Process-variable instances of the root scope, so they stay observable after the instance ends; `observe` projects each through `ScenarioVariableValueProjection.project` and sorts by name with `WireStrings.compare` |
 | `variables[].name` | `engine-observed` | Historic Process-variable name (`CibSevenStateProjector.rootVariables`) |
 | `variables[].value` | `adapter-derived` | `ScenarioVariableValueProjection.project` tags the raw host value |
-| `variables[].value.kind` | `adapter-derived` | `string`, `boolean`, `integer`, `decimal`, `double`, `stringList`, `list`, `map` or `null` selected from the host carrier by `ScenarioVariableValueProjection.projectHost`, without text coercion |
+| `variables[].value.kind` | `adapter-derived` | `string`, `boolean`, `integer`, `decimal`, `double`, `date`, `stringList`, `list`, `map` or `null` selected from the host carrier by `ScenarioVariableValueProjection.projectHost`, without text coercion |
 | `variables[].value.value` | `engine-observed` | Exact host String, Boolean, integer or String-list members when the value is not null (`ScenarioVariableValueProjection.requireHostStringList` for a list) |
 | `variables[].value.coefficient` | `engine-observed` | The unscaled value of the host `BigDecimal`, exact (`ScenarioVariableValueProjection.projectDecimal`): a non-canonical one or one outside the signed 64-bit range fails the projection rather than being renormalized |
 | `variables[].value.bits` | `engine-observed` | The bits of the host `Double`, exact, any NaN as Java's canonical one (`Double.doubleToLongBits`, `ScenarioVariableValueProjection.projectHost`) |
 | `variables[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; the runner hands such an Integer over as that class (`ScenarioVariableValueProjection.toEngineValue`, CIB-CFG-0009), but `ScenarioVariableValueProjection.project` names none, so retained evidence carries none and the comparator drops the kernel's at the CIB boundary (`classless` in `comparator.ts`) |
-| `variables[].value.epochMs` | `not-claimed` | a Date, which the value domain rejects until A3 admits it |
+| `variables[].value.epochMs` | `engine-observed` | The milliseconds of the host `java.util.Date`, exact (`Date.getTime`, `ScenarioVariableValueProjection.projectHost`) |
 | `variables[].value.digest` | `not-claimed` | an opaque value, which the CIB runner does not project (R-N6, CIB-LIM-0196) |
 | `variables[].value.size` | `not-claimed` | an opaque value, which the CIB runner does not project (R-N6, CIB-LIM-0196) |
 | `variables[].value.scale` | `engine-observed` | The scale of the host `BigDecimal`, exact, under the same refusal (`ScenarioVariableValueProjection.projectDecimal`) |
@@ -88,12 +88,12 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.inputs` | `adapter-derived` | The local variables of the task's execution (`RuntimeService.getVariablesLocal`) named by the deployed model's `camunda:inputParameter` declarations, sorted by name (`CibSevenOpenWaitProjector.inputs`) |
 | `openWaits[].detail.inputs[].name` | `engine-observed` | Local-variable name, kept where a declared `CamundaInputParameter` names it |
 | `openWaits[].detail.inputs[].value` | `adapter-derived` | `ScenarioVariableValueProjection.project` tags the raw host value |
-| `openWaits[].detail.inputs[].value.kind` | `adapter-derived` | `string`, `boolean`, `integer`, `decimal`, `double`, `stringList`, `list`, `map` or `null` selected from the host carrier by `ScenarioVariableValueProjection.projectHost`, without text coercion |
+| `openWaits[].detail.inputs[].value.kind` | `adapter-derived` | `string`, `boolean`, `integer`, `decimal`, `double`, `date`, `stringList`, `list`, `map` or `null` selected from the host carrier by `ScenarioVariableValueProjection.projectHost`, without text coercion |
 | `openWaits[].detail.inputs[].value.value` | `engine-observed` | Exact host value of the execution's local variable, absent for null |
 | `openWaits[].detail.inputs[].value.coefficient` | `engine-observed` | The unscaled value of the host `BigDecimal`, exact (`ScenarioVariableValueProjection.projectDecimal`): a non-canonical one or one outside the signed 64-bit range fails the projection rather than being renormalized |
 | `openWaits[].detail.inputs[].value.bits` | `engine-observed` | The bits of the host `Double`, exact, any NaN as Java's canonical one (`Double.doubleToLongBits`, `ScenarioVariableValueProjection.projectHost`) |
 | `openWaits[].detail.inputs[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; the runner hands such an Integer over as that class (`ScenarioVariableValueProjection.toEngineValue`, CIB-CFG-0009), but `ScenarioVariableValueProjection.project` names none, so retained evidence carries none and the comparator drops the kernel's at the CIB boundary (`classless` in `comparator.ts`) |
-| `openWaits[].detail.inputs[].value.epochMs` | `not-claimed` | a Date, which the value domain rejects until A3 admits it |
+| `openWaits[].detail.inputs[].value.epochMs` | `engine-observed` | The milliseconds of the host `java.util.Date`, exact (`Date.getTime`, `ScenarioVariableValueProjection.projectHost`) |
 | `openWaits[].detail.inputs[].value.digest` | `not-claimed` | an opaque value, which the CIB runner does not project (R-N6, CIB-LIM-0196) |
 | `openWaits[].detail.inputs[].value.size` | `not-claimed` | an opaque value, which the CIB runner does not project (R-N6, CIB-LIM-0196) |
 | `openWaits[].detail.inputs[].value.scale` | `engine-observed` | The scale of the host `BigDecimal`, exact, under the same refusal (`ScenarioVariableValueProjection.projectDecimal`) |

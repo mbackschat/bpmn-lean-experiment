@@ -40,7 +40,8 @@ structure Site where
   /-- A Multi-Instance cardinality, whose empty text CIB refuses at deployment whatever its language
   (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node. -/
   cardinality : Bool := false
-  /-- A due date, a follow-up date or a Timer's value, where `now()` and `dateTime()` are read (CIB-EXT-0078). -/
+  /-- A due date, a follow-up date, a Timer's value or the source of a mapping, which writes a variable, where `now()` and
+  `dateTime()` are read (CIB-EXT-0078). -/
   dates : Bool := false
   hidden : List String := []
   /-- Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
@@ -287,8 +288,8 @@ def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
 def juelLanguage : String := "urn:cibseven:expression-language:juel"
 
 mutual
-/-- The kinds no literal has yet: a Date at any depth is refused until A3 gives the kernel its meaning, and an opaque value
-at any depth always, whose content only its host holds (CIB-LIM-0196). -/
+/-- The kinds no literal has: a Date at any depth, which no text of a model spells, as CIB reads each as a String, and an
+opaque value at any depth, whose content only its host holds (CIB-LIM-0196). -/
 def literalKind : Value → Option String
   | .date _ => some "value.date"
   | .opaque _ => some "value.opaque"
@@ -455,12 +456,13 @@ an unreadable one is the reader's `foreign`; a Data Association never carries JU
 a scope the kernel's variable model does not name, so it is refused under every profile. A structured source is read
 by `structured`. -/
 def mapping (options : ProfileOptions) (site : Site) (entry : Mapping) : Option String :=
+  let written := { site with dates := true }
   match entry.source with
-  | .structured nodes => structured options site entry nodes
+  | .structured nodes => structured options written entry nodes
   | .expression body =>
     let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
     scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
-      valueSource options site (entry.dialect != .dataAssociation) body
+      valueSource options written (entry.dialect != .dataAssociation) body
 
 /-- Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
 before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every

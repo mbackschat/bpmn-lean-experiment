@@ -4,12 +4,14 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.bpmnlean.cibseven.CibStateQueryEvidence.ProcessVariableSnapshot;
 import org.bpmnlean.cibseven.ScenarioProtocol.BooleanValue;
+import org.bpmnlean.cibseven.ScenarioProtocol.DateValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.DecimalValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.DoubleValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.IntegerCarrier;
@@ -59,6 +61,21 @@ final class ScenarioVariableValueProjection {
       throw new IllegalArgumentException("decimal coefficient is outside the signed 64-bit range", exception);
     }
     requireCanonicalDecimal(unscaled, scale);
+  }
+
+  /** A Date's canonical millisecond text; the kernel's value domain, not the wire, bounds its years. */
+  static void requireDate(String epochMs) {
+    if (epochMs == null || !epochMs.equals(Long.toString(parseEpochMs(epochMs)))) {
+      throw new IllegalArgumentException("date milliseconds are not the canonical text of a Java long");
+    }
+  }
+
+  private static long parseEpochMs(String epochMs) {
+    try {
+      return Long.parseLong(epochMs);
+    } catch (NumberFormatException exception) {
+      throw new IllegalArgumentException("date milliseconds are not a signed 64-bit integer", exception);
+    }
   }
 
   /** A Double's canonical bit text, whatever the bits: the kernel's codec, not the wire, excludes negative zero. */
@@ -118,6 +135,7 @@ final class ScenarioVariableValueProjection {
       case MapValue ignored -> requireStructuredShape(value);
       case DecimalValue ignored -> {}
       case DoubleValue ignored -> {}
+      case DateValue ignored -> {}
       case StringValue ignored -> {}
       case BooleanValue ignored -> {}
       case NullValue ignored -> {}
@@ -155,6 +173,7 @@ final class ScenarioVariableValueProjection {
       case DecimalValue decimalValue ->
           BigDecimal.valueOf(Long.parseLong(decimalValue.coefficient()), decimalValue.scale());
       case DoubleValue doubleValue -> Double.valueOf(Double.longBitsToDouble(parseBits(doubleValue.bits())));
+      case DateValue dateValue -> new Date(parseEpochMs(dateValue.epochMs()));
       case ListValue listValue -> {
         var items = new ArrayList<Object>(listValue.value().size());
         listValue.value().forEach(item -> items.add(toEngineValue(item)));
@@ -205,6 +224,7 @@ final class ScenarioVariableValueProjection {
       case Short shortValue -> new IntegerValue(shortValue.longValue());
       case BigDecimal decimalValue -> projectDecimal(decimalValue);
       case Double doubleValue -> new DoubleValue(doubleBits(doubleValue));
+      case Date dateValue -> new DateValue(Long.toString(dateValue.getTime()));
       case List<?> list when root && list.stream().allMatch(String.class::isInstance) ->
           new StringListValue(requireHostStringList(list));
       case List<?> list -> new ListValue(list.stream().map(item -> projectHost(item, false)).toList());
@@ -274,6 +294,7 @@ final class ScenarioVariableValueProjection {
       case IntegerValue ignored -> {}
       case DecimalValue ignored -> {}
       case DoubleValue ignored -> {}
+      case DateValue ignored -> {}
       case BooleanValue ignored -> {}
       case NullValue ignored -> {}
     }
@@ -329,6 +350,7 @@ final class ScenarioVariableValueProjection {
       case DecimalValue decimalValue -> Map.of(
           "kind", "decimal", "coefficient", decimalValue.coefficient(), "scale", decimalValue.scale());
       case DoubleValue doubleValue -> Map.of("kind", "double", "bits", doubleValue.bits());
+      case DateValue dateValue -> Map.of("kind", "date", "epochMs", dateValue.epochMs());
       case ListValue listValue -> wireValueShape(
           "list", listValue.value().stream().map(ScenarioVariableValueProjection::wireValueShape).toList());
       case MapValue mapValue -> wireValueShape("map", mapValue.value().stream()

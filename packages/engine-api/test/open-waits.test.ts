@@ -21,7 +21,7 @@ const bindings = [
   { name: "ratio", value: { kind: "double", bits: "4607182418800017408" } },
   { name: "day", value: { kind: "date", epochMs: "-1" } },
   { name: "file", value: { kind: "opaque", type: "file", digest: "", size: 0 } },
-  { name: "nested", value: { kind: "map", value: [{ name: "", value: { kind: "list", value: [{ kind: "string", value: "b" }] } }] } },
+  { name: "nested", value: { kind: "map", value: [{ name: "", value: { kind: "list", value: [{ kind: "string", value: "b" }, { kind: "date", epochMs: "0" }] } }] } },
 ];
 const userTask = {
   kind: "userTask", name: "Review", description: "text", assignee: "ada", candidateUsers: ["ada"], candidateGroups: ["reviewers"],
