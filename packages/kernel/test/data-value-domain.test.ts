@@ -152,13 +152,6 @@ test("a negative Integer takes its minus sign's byte in the canonical size", () 
   assert.deepEqual(run(userTask(), startWith(withIntegerAndBytes(int(-1), 16385))), outside);
 });
 
-test("a Start value carrying a Date is rejected at any depth until A3 admits it", () => {
-  const epoch = { kind: "date", epochMs: "0" };
-  assert.deepEqual(run(userTask(), startWith(epoch)), outside);
-  assert.deepEqual(run(userTask(), startWith(list(epoch))), outside);
-  assert.ok(committed(run(userTask(), startWith(list(decimal("1", 0))))), "the control value is accepted");
-});
-
 test("a Start value carries a Double of every kind at any depth, an infinity and a NaN included", () => {
   // 0.0, 1.0, the least subnormal, −Infinity and Java's canonical NaN as IEEE 754 binary64 bits.
   for (const bits of ["0", "4607182418800017408", "1", "18442240474082181120", "9221120237041090560"]) {

@@ -176,7 +176,7 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
-An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
+An input whose value is a Date, a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
 
 - `integer`: a whole value within `int` is that `Integer`; a fraction and a number beyond `int` fail.
 - `string`: never fails. A whole value within `long` is the text of that `Long`, so 3.0 is `3`; any other is `String.valueOf` of the Double.

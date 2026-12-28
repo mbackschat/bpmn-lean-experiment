@@ -5,7 +5,7 @@
  * never from a second look at the value. The sites share it through `hooks.ts`, which re-exports it.
  */
 import { ValueTag, assertNever, type Value } from "../il/types.js";
-import { FailureTag, committed, failed, type Result } from "../state.js";
+import { committed, type Result } from "../state.js";
 
 /** The forms of a value where CIB casts to a String: `Other` is every object the cast refuses. */
 export enum TextViewTag { Text = "text", Null = "null", Other = "other" }
@@ -22,14 +22,12 @@ export function asText(value: Value): Result<TextView> {
     case ValueTag.Int:
     case ValueTag.Decimal:
     case ValueTag.Double:
+    case ValueTag.Date:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: TextViewTag.Other });
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
 }
@@ -43,15 +41,13 @@ export function asBool(value: Value): Result<boolean | null> {
     case ValueTag.Int:
     case ValueTag.Decimal:
     case ValueTag.Double:
+    case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed(null);
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
 }
@@ -80,14 +76,12 @@ export function asNumber(value: Value): Result<NumberView> {
     case ValueTag.Null:
       return committed({ tag: NumberViewTag.Null });
     case ValueTag.Bool:
+    case ValueTag.Date:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: NumberViewTag.Other });
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
 }

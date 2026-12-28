@@ -45,16 +45,21 @@ const evidence = (result: CanonicalResult = recut([wait("Task_A", "userTask")], 
 const kernel = (result: CanonicalResult = recut([wait("Task_A", "userTask")], null)) =>
   ({ target: DifferentialTarget.Kernel, result });
 
-test("a Double's bits are compared with retained CIB evidence, at the root and inside a List", () => {
+test("a Double's bits and a Date's milliseconds are compared with retained CIB evidence, at the root and inside a List", () => {
   const held = (value: unknown): CanonicalResult => {
     const result = recut([wait("Task_A", "userTask")], null);
     const trace = result.trace.map((entry) => entry.kind === "state" ? { ...entry, variables: [{ name: "amount", value }] } : entry);
     return { ...result, trace };
   };
-  const [one, next] = ["4607182418800017408", "4607182418800017409"].map((bits) => ({ kind: "double", bits }));
-  for (const nested of [(value: unknown) => value, (value: unknown) => ({ kind: "list", value: [value] })]) {
-    assert.equal(compareTargetResults(evidence(held(nested(one))), [kernel(held(nested(one)))]).kind, ComparisonKind.Agreement);
-    requireDisagreement(compareTargetResults(evidence(held(nested(one))), [kernel(held(nested(next)))]));
+  const pairs = [
+    ["4607182418800017408", "4607182418800017409"].map((bits) => ({ kind: "double", bits })),
+    ["1798070400123", "1798070400124"].map((epochMs) => ({ kind: "date", epochMs })),
+  ];
+  for (const [one, next] of pairs) {
+    for (const nested of [(value: unknown) => value, (value: unknown) => ({ kind: "list", value: [value] })]) {
+      assert.equal(compareTargetResults(evidence(held(nested(one))), [kernel(held(nested(one)))]).kind, ComparisonKind.Agreement);
+      requireDisagreement(compareTargetResults(evidence(held(nested(one))), [kernel(held(nested(next)))]));
+    }
   }
 });
 

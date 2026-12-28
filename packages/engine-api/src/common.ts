@@ -88,8 +88,8 @@ export type EngineIntegerCarrier = "integer" | "long" | "short";
 /**
  * A value in the scenario contract's `variableValue` form, the kernel value codec's wire form. A Double is its IEEE 754
  * binary64 bits as a decimal text, which keeps every one exact; `-0.0` and a NaN other than `9221120237041090560` are no
- * value (CIB-LIM-0014). A typed null names the
- * kind it is a null of (`Kernel.NullType`); the kernel admits none as input yet.
+ * value (CIB-LIM-0014). A Date is an instant as the milliseconds after 1970-01-01T00:00:00Z, a decimal text within the
+ * years 1 to 9999. A typed null names the kind it is a null of (`Kernel.NullType`); the kernel admits none as input yet.
  */
 export type EngineValue =
   | Readonly<{ kind: "null" }>
@@ -99,6 +99,7 @@ export type EngineValue =
   | Readonly<{ kind: "integer"; value: number; carrier?: EngineIntegerCarrier }>
   | Readonly<{ kind: "decimal"; coefficient: string; scale: number }>
   | Readonly<{ kind: "double"; bits: string }>
+  | Readonly<{ kind: "date"; epochMs: string }>
   | Readonly<{ kind: "string"; value: string }>
   | Readonly<{ kind: "stringList"; value: readonly string[] }>
   | Readonly<{ kind: "list"; value: readonly EngineValue[] }>

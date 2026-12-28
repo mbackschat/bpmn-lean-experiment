@@ -1,7 +1,7 @@
 /**
  * `now()` and `dateTime()` (CIB-EXT-0078): read from the logical time of the input that evaluates them, stepped as Joda
- * steps a `DateTime`, and admitted only where CIB takes a Date and the kernel stores none: a User Task's due and follow-up
- * date and a Timer below a process's own start. The instants are what CIB answers in `date-functions`,
+ * steps a `DateTime`, and admitted in a User Task's due and follow-up date, a Timer below a process's own start and a
+ * mapping, whose stored Date is `date-values.test.ts`'s. The instants are what CIB answers in `date-functions`,
  * `date-functions-later` and `date-objects`, or follow from the calendar.
  */
 import assert from "node:assert/strict";
@@ -160,7 +160,7 @@ test("everywhere else both functions are refused at deployment", () => {
   const user = (over: Json, env: Json = {}): Json => task(activity("T", userWork(over), env))(base());
   const sites: Readonly<Record<string, Json>> = {
     name: user({ name: computed(now) }), assignee: user({ assignee: computed(now) }), priority: user({ priority: computed(now) }),
-    candidate: user({ candidateUsers: [computed(now)] }), input: user({}, { inputs: [mapping("x", now)] }), output: user({}, { outputs: [mapping("x", now)] }),
+    candidate: user({ candidateUsers: [computed(now)] }),
     condition: conditionOn(choice(["f2"])(base()), "f2", now),
     "conditional event": task(catchEvent("T", { condition: { payload: { condition: now, variableName: null, variableEvents: [] } } }))(base()),
     "loop count": user({}, { multiInstance: loop({ count: { cardinality: { count: now } }, inputDataItem: null, outputDataItem: null }) }),

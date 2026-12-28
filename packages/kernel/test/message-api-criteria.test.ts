@@ -153,6 +153,7 @@ const objectValues: ReadonlyArray<readonly [string, Json]> = [
   ["a list", { kind: "list", value: [string("A-1")] }],
   ["a decimal", { kind: "decimal", coefficient: "41", scale: 0 }],
   ["a map", { kind: "map", value: [{ name: "id", value: string("A-1") }] }],
+  ["a Date", { kind: "date", epochMs: "1798070400123" }],
   ["a File value", { kind: "opaque", type: "file", digest: "sha256:00", size: 1 }],
   ["a JSON value", { kind: "opaque", type: "json", digest: "sha256:00", size: 1 }],
 ];

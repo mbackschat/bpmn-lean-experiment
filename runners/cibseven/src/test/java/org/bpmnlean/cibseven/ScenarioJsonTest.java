@@ -6,6 +6,7 @@ import static org.junit.Assert.assertThrows;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
+import java.util.Date;
 import java.util.List;
 import org.bpmnlean.cibseven.ScenarioProtocol.ConditionalDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.DefinitionRef;
@@ -175,6 +176,21 @@ public class ScenarioJsonTest {
     for (var bits : List.of("-1", "01", "1.5", "18446744073709551616", "9221120237041090561")) {
       assertThrows(bits, JsonProcessingException.class,
           () -> engineValueOf("{\"kind\":\"double\",\"bits\":\"" + bits + "\"}"));
+    }
+  }
+
+  @Test
+  public void handsADateOverByItsMillisecondsAndProjectsItBackUnchanged() throws Exception {
+    for (var epochMs : List.of("0", "-1", "1798070400123", "-62135596800000", "253402300799999")) {
+      var read = engineValueOf("{\"kind\":\"date\",\"epochMs\":\"" + epochMs + "\"}");
+      assertEquals(new Date(Long.parseLong(epochMs)), read);
+      assertEquals(
+          new ScenarioProtocol.DateValue(epochMs),
+          ScenarioVariableValueProjection.project(new CibStateQueryEvidence.ProcessVariableSnapshot("x", read)).value());
+    }
+    for (var epochMs : List.of("-0", "01", "+1", "1.5", "9223372036854775808", "")) {
+      assertThrows(epochMs, JsonProcessingException.class,
+          () -> engineValueOf("{\"kind\":\"date\",\"epochMs\":\"" + epochMs + "\"}"));
     }
   }
 

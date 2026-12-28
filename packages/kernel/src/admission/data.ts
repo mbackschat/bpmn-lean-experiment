@@ -51,7 +51,10 @@ export interface Site {
    * (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node.
    */
   readonly cardinality?: boolean;
-  /** A due date, a follow-up date or a Timer's value, where `now()` and `dateTime()` are read (CIB-EXT-0078). */
+  /**
+   * A due date, a follow-up date, a Timer's value or the source of a mapping, which writes a variable, where `now()` and
+   * `dateTime()` are read (CIB-EXT-0078).
+   */
   readonly dates?: boolean;
   readonly hidden: readonly string[];
   /**
@@ -318,8 +321,8 @@ export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstan
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
 /**
- * The kinds no literal has yet: a Date at any depth is refused until A3 gives the kernel its meaning, and an opaque value
- * at any depth always, whose content only its host holds (CIB-LIM-0196).
+ * The kinds no literal has: a Date at any depth, which no text of a model spells, as CIB reads each as a String, and an
+ * opaque value at any depth, whose content only its host holds (CIB-LIM-0196).
  */
 function literalKind(value: Value): string | null {
   switch (value.tag) {
@@ -671,13 +674,14 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
  * every profile. A structured source is read by `structured`.
  */
 function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | null {
+  const written: Site = { ...site, dates: true };
   switch (entry.source.tag) {
     case MappingSourceTag.Structured:
-      return structured(options, site, entry, entry.source.nodes);
+      return structured(options, written, entry, entry.source.nodes);
     case MappingSourceTag.Expression:
       if (entry.scopeLocal) return "mapping.local";
       return scopedReference(site, entry) ?? associationItem(site, entry) ??
-        valueSource(options, site, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
+        valueSource(options, written, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
   }
   return assertNever(entry.source);
 }

@@ -95,7 +95,7 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
       // FEEL reads the input expression before any conversion, and gives null for a NaN and an infinity (`DefaultValueMapper.scala:69`).
       return finiteDouble(value.bits) ? convertScalar(ref, value) : committed(untypedNull);
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): no input carries a Date
+      // dynamic-only(extension CIB-EXT-0032): a Date is the run's data, and no retained CIB answer shows what a conversion makes of it
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Opaque:
       // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
