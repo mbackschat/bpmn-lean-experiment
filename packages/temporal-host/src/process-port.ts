@@ -171,8 +171,11 @@ export interface ProcessHost {
    * Workflows (`failing-chains.ts`). It takes no Worker.
    */
   failing(taskQueue: string): Promise<FailingChains>;
-  /** One page of the chains on `taskQueue`, ended ones included, whose last Run began at `sinceMs` or later (`listed-chains.ts`). It takes no Worker. */
-  instancesSince(taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains>;
+  /**
+   * One page of the chains on `taskQueue` whose last Run began at `sinceMs` or later (`listed-chains.ts`), ended ones included unless only
+   * those `running` are asked for. It takes no Worker.
+   */
+  instancesSince(taskQueue: string, sinceMs: number | null, page: string | null, running?: boolean): Promise<ListedChains>;
   /** For how long Temporal keeps a Run that ended, `null` where it does not say; it takes no Worker. */
   retentionMs(): Promise<number | null>;
 }

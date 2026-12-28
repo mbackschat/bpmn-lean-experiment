@@ -4,7 +4,8 @@
  */
 import { ChainState, populationStarted, sendingBefore, type ListedChain } from "@bpmn-lean/temporal-host/host";
 
-import type { EngineDefinitionIdentity, EngineIntent } from "./common.js";
+import { member, type EngineDefinitionIdentity, type EngineIntent } from "./common.js";
+import { engineDeployment } from "./definition-deployment.js";
 import { engineDirectStartProtocol } from "./definition-start.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import { retainedInstanceId, retainedMemo } from "./start-dispatch.js";
@@ -25,14 +26,37 @@ export type EngineListedInstances = Readonly<{ instances: readonly EngineListedI
 
 /**
  * The instances whose last section began at `sinceEpochMs` or later, every one with `null`, ended ones included for as long as the
- * server keeps them. The list may be some seconds behind. It takes no Worker, and a failure is thrown.
+ * server keeps them, unless only those `running` are asked for. The list may be some seconds behind. It takes no Worker, and a
+ * failure is thrown.
  */
 export async function engineInstancesSince(
-  host: EngineHost, sinceEpochMs: number | null, page: string | null, sendBeforeEpochMs: number,
+  host: EngineHost, sinceEpochMs: number | null, page: string | null, sendBeforeEpochMs: number, running = false,
 ): Promise<EngineListedInstances> {
-  const { chains, next } = await sendingBefore(sendBeforeEpochMs, () => host.processes.instancesSince(host.taskQueue, sinceEpochMs, page));
+  const { chains, next } = await sendingBefore(sendBeforeEpochMs, () => host.processes.instancesSince(host.taskQueue, sinceEpochMs, page, running));
   const instances = chains.map((chain) => listedInstance(host, chain)).filter((instance) => instance !== null);
   return { instances, foreign: chains.length - instances.length, next };
+}
+
+/** The number the engine registered `definition` under, `null` where it holds no registration of it. A question without an answer is thrown. */
+export async function engineDeploymentNumber(host: EngineHost, definition: EngineDefinitionIdentity, sendBeforeEpochMs: number): Promise<number | null> {
+  const deployment = await sendingBefore(sendBeforeEpochMs, () => engineDeployment(host, definition));
+  return "code" in deployment ? null : deployment.deploymentId;
+}
+
+/** The process and the file a deployment was registered with; its caller's version number is none of the engine's facts. */
+export type EngineDeployedSource = Readonly<{ processId: string; sourceSha256: string }>;
+
+/**
+ * What the engine registered as `deploymentId`, a number that an instance told, or `null` where the server no longer holds it. A
+ * question without an answer is thrown.
+ */
+export async function engineDeployedSource(host: EngineHost, deploymentId: number, sendBeforeEpochMs: number): Promise<EngineDeployedSource | null> {
+  const registered = await sendingBefore(sendBeforeEpochMs, () => host.population.registered(deploymentId));
+  if (registered === null) return null;
+  const identity = member(registered.program, "identity");
+  const [processId, sourceSha256] = [member(identity, "processId"), member(identity, "sourceSha256")];
+  if (typeof processId !== "string" || typeof sourceSha256 !== "string") throw new TypeError("a registered program names no process or file");
+  return { processId, sourceSha256 };
 }
 
 function listedInstance(host: EngineHost, { workflowId, memo, startedMs }: ListedChain): EngineListedInstance | null {
