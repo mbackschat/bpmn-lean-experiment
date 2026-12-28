@@ -1,5 +1,5 @@
 /**
- * The engine API's admission: an admission of any cost holds up neither its caller's thread nor another program's
+ * The admission service: an admission of any cost holds up neither its caller's thread nor another program's
  * admission for long, and one that does not finish, for whatever reason, is no verdict and never a refusal.
  *
  * The witness is 24 Parallel Gateways with a Sequence Flow to every later one: about 55 KiB whose admission takes more
@@ -7,12 +7,12 @@
  * is one about order, and all but the witness's use a thread that never ends an admission, so no machine's speed decides.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
-import type { JsonValue } from "../src/common.ts";
-import { scenarioBytes } from "./support.ts";
+import type { JsonValue } from "../src/port.ts";
 
 const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionService, AdmissionThreadFailed, AdmissionTookTooLong, admissionLimits } =
   await import(new URL("../dist/admission-service.js", import.meta.url).href) as typeof import("../src/admission-service.ts");
@@ -39,10 +39,10 @@ function meshed(count: number, id: string): Promise<JsonValue> {
     "</process></definitions>"));
 }
 
-const ordinary = await programOf(await scenarioBytes("user-task-preserved-notation/process.bpmn"));
+const ordinary = await programOf(await readFile(new URL("../../../scenarios/user-task-preserved-notation/process.bpmn", import.meta.url)));
 /** What `spinning-thread.ts` never finishes. */
 const endless = (spin: number): JsonValue => ({ spin });
-const spinning = new URL("./threads/spinning-thread.ts", import.meta.url);
+const spinning = new URL("./fixtures/admission-threads/spinning-thread.ts", import.meta.url);
 
 const errors = (): { reported: Error[]; report: (error: Error) => void } => {
   const reported: Error[] = [];
@@ -127,7 +127,7 @@ for (const [what, file, expected] of [
   ["needs more memory than its heap may take", "greedy-thread", AdmissionOutOfMemory],
 ] as const) {
   test(`a thread that ${what} is no verdict, told once with its cause`, async () => {
-    const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, new URL(`./threads/${file}.ts`, import.meta.url));
+    const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, new URL(`./fixtures/admission-threads/${file}.ts`, import.meta.url));
     const { reported, report } = errors();
     const unfinished = unfinishedOf(await service.admit(ordinary, patientMs, report));
     assert.equal(unfinished.constructor, expected);
@@ -138,12 +138,12 @@ for (const [what, file, expected] of [
 }
 
 test("after a thread failed, the next request gets a new thread", async () => {
-  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const directory = await mkdtemp(`${tmpdir()}/admission-thread-`);
   try {
     const file = new URL(`file://${directory}/thread.mjs`);
-    await writeFile(file, await readFile(new URL("./threads/unstartable-thread.ts", import.meta.url)));
+    await writeFile(file, await readFile(new URL("./fixtures/admission-threads/unstartable-thread.ts", import.meta.url)));
     const service = new AdmissionService(admissionLimits, file);
     assert.ok(unfinishedOf(await service.admit(ordinary, patientMs, () => undefined)) instanceof AdmissionThreadFailed);
     await writeFile(file, `import ${JSON.stringify(new URL("../dist/admission-thread.js", import.meta.url).href)};\n`);

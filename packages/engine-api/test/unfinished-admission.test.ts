@@ -19,15 +19,14 @@ import {
   registerEngineDeployment,
   startBpmnDefinitionVersion,
 } from "@bpmn-lean/engine-api";
+import { AdmissionTookTooLong, admissionLimits, programAdmission } from "@bpmn-lean/temporal-host/admission";
 
 import { limits, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
-const { AdmissionTookTooLong, admissionLimits, engineAdmission } =
-  await import(new URL("../dist/admission-service.js", import.meta.url).href) as typeof import("../src/admission-service.ts");
 
 const unfinished = new AdmissionTookTooLong(admissionLimits);
 /** From now on no admission finishes, as for a program whose check takes too long. */
-const noVerdicts = () => mock.method(engineAdmission, "admit", async (...[, , report]: Parameters<typeof engineAdmission.admit>) => {
+const noVerdicts = () => mock.method(programAdmission, "admit", async (...[, , report]: Parameters<typeof programAdmission.admit>) => {
   report(unfinished);
   return { unfinished };
 });

@@ -1,5 +1,5 @@
 /**
- * The thread kernel admission runs in, and the one place of the engine API that calls it (`admissionCallerFindings` in
+ * The thread kernel admission runs in, and the one place outside a Workflow that calls it (`admissionCallerFindings` in
  * `scripts/kernel-guards-host.ts`): no part of a program bounds what its admission costs, so whoever waits for one must
  * be able to end it. A program arrives as JSON text. An exception ends the thread, which its service reads as no verdict.
  */

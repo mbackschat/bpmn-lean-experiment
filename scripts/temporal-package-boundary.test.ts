@@ -20,6 +20,7 @@ test("reports an absent host package and absent environment entries", async () =
     "packages/effect-handlers/src/index.ts: handler package entry is missing",
     "packages/effect-handlers/src/temporal.ts: handler package entry is missing",
     "packages/temporal-host/package.json: required package manifest is missing",
+    "packages/temporal-host/src/admission-service.ts: admission entry or module is missing",
     "packages/temporal-host/src/client.ts: client entry or module is missing",
     "packages/temporal-host/src/handler-contract.ts: handler-contract entry or module is missing",
     "packages/temporal-host/src/handler-worker.ts: handler-worker entry or module is missing",
@@ -112,6 +113,15 @@ test("keeps the ports and the memory host off the Temporal SDK, its types includ
   assert.deepEqual(await assessTemporalPackageBoundary(root), [
     "packages/temporal-host/src/steps.ts: memory-host-reachable Temporal SDK @temporalio/client",
     "packages/temporal-host/src/steps.ts: process-port-reachable Temporal SDK @temporalio/client",
+  ]);
+});
+
+test("keeps a Workflow off the admission service", async () => {
+  const root = await createValidHostFixture();
+  await writeSource(root, "src/workflows.ts", 'import "./admission-service.js";\n');
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/temporal-host/src/admission-service.ts: workflow-reachable Node built-in node:worker_threads",
   ]);
 });
 
@@ -315,6 +325,7 @@ async function createValidHostFixture(): Promise<string> {
   await writeSource(root, "src/host.ts", 'import { createClient } from "./client.js";\n');
   await writeSource(root, "src/worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { fileURLToPath } from "node:url";\n');
   await writeSource(root, "src/process-port.ts", "export interface ProcessHost {}\n");
+  await writeSource(root, "src/admission-service.ts", 'import { Worker } from "node:worker_threads";\n');
   await writeSource(root, "src/memory-host.ts", 'import type { ProcessHost } from "./process-port.js";\n');
   await writeSource(root, "src/handler-contract.ts", "export const handlerErrorBudget = 5;\n");
   await writeSource(root, "src/handler-worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { decode } from "@bpmn-lean/kernel";\n');

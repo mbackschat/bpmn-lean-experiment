@@ -7,6 +7,7 @@
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
 import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { programAdmission } from "@bpmn-lean/temporal-host/admission";
 import {
   CapacityBound,
   NotTakenError,
@@ -21,7 +22,6 @@ import {
   type PopulationScope,
 } from "@bpmn-lean/temporal-host/host";
 
-import { engineAdmission } from "./admission-service.js";
 import {
   overlayIdentity,
   requireBytes,
@@ -237,7 +237,7 @@ async function admittedWithRegistered(host: EngineHost, program: JsonValue): Pro
   const deploymentId = Math.max(...registered.map((deployment) => deployment.deploymentId)) + 1;
   const assembled = assembleProgram([...registered, { deploymentId, program }].map((deployment) =>
     ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson })), deploymentId);
-  const verdict = await engineAdmission.admit(assembled as unknown as JsonValue, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
+  const verdict = await programAdmission.admit(assembled as unknown as JsonValue, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
   return verdict !== "undecodable" && "refusals" in verdict && verdict.refusals.length === 0;
 }
 

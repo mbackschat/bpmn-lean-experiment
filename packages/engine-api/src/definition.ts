@@ -13,7 +13,7 @@ import {
   type Program,
 } from "@bpmn-lean/kernel";
 
-import { engineAdmission, type AdmissionReporter } from "./admission-service.js";
+import { programAdmission, type AdmissionReporter } from "@bpmn-lean/temporal-host/admission";
 import {
   overlayIdentity,
   requireBytes,
@@ -178,7 +178,7 @@ function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
  */
 export async function admitDefinition(read: ReadDefinition, waitMs: number, report: AdmissionReporter):
   Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
-  const verdict = await engineAdmission.admit(read.program, waitMs, report);
+  const verdict = await programAdmission.admit(read.program, waitMs, report);
   if (verdict === "undecodable") throw new TypeError("the admission thread could not read a program this thread decoded");
   if ("unfinished" in verdict) return rejected(read.source, engineAdmissionNoVerdictCode, null, verdict.unfinished.evidence);
   const [first, ...rest] = verdict.refusals.map(admissionDiagnostic);

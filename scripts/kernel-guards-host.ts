@@ -189,8 +189,8 @@ export function hostSurfaceFindings(root = projectRoot, files: readonly string[]
 /** The kernel's admission of a whole program. */
 const admissionNames: ReadonlySet<string> = new Set(["admit", "admitAll", "admitLocated"]);
 
-/** The consumers that may call it: the engine API's thread, which its owner can end, and the Temporal host's own port. */
-const admissionCallers: ReadonlySet<string> = new Set(["packages/engine-api/src/admission-thread.ts", "packages/temporal-host/src/kernel-port.ts"]);
+/** The consumers that may call it: the admission thread, which its owner can end, and the Temporal host's own port. */
+const admissionCallers: ReadonlySet<string> = new Set(["packages/temporal-host/src/admission-thread.ts", "packages/temporal-host/src/kernel-port.ts"]);
 
 /**
  * Guard 4's admission clause over `files`, production sources of consumers: nothing bounds what the admission of a program

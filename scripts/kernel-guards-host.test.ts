@@ -90,7 +90,7 @@ test("the engine API and the platform admit no program in their caller's thread"
   assert.deepEqual(admissionCallerFindings(), []);
 });
 
-test("the admission clause fails an admission outside the engine API's thread and the host's port, never a type", () => {
+test("the admission clause fails an admission outside the admission thread and the host's port, never a type", () => {
   const root = mkdtempSync(path.join(tmpdir(), "admission-callers-"));
   try {
     const write = (relative: string, text: string): void => {
@@ -98,9 +98,9 @@ test("the admission clause fails an admission outside the engine API's thread an
       writeFileSync(path.join(root, relative), text);
     };
     const admitting = 'import { admit, admitAll, type AdmissionReport } from "@bpmn-lean/kernel";\n';
-    write("packages/engine-api/src/admission-thread.ts", admitting);
+    write("packages/temporal-host/src/admission-thread.ts", admitting);
     write("packages/temporal-host/src/kernel-port.ts", admitting);
-    write("packages/engine-api/src/admission-service.ts", 'import type { AdmissionReport } from "@bpmn-lean/kernel";\n');
+    write("packages/temporal-host/src/admission-service.ts", 'import type { AdmissionReport } from "@bpmn-lean/kernel";\n');
     write("packages/engine-api/src/definition.ts", admitting);
     write("platform/apps/server/src/main.ts", 'export { admitLocated as located } from "@bpmn-lean/kernel";\n');
     assert.deepEqual(admissionCallerFindings(root), [

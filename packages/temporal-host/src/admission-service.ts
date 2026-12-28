@@ -9,10 +9,11 @@
  * ended instead and begins again there in its turn. So a program costs the ones behind it `quickMs` at most, and never
  * more than two threads run.
  */
+import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 
 import type { AdmissionAnswer } from "./admission-thread.js";
-import { sha256Hex, type JsonValue } from "./common.js";
+import type { JsonValue } from "./port.js";
 
 export type AdmissionLimits = Readonly<{
   /** How long an admission may keep the ones behind it waiting. */
@@ -123,7 +124,7 @@ export class AdmissionService {
    */
   async admit(program: JsonValue, waitMs: number, report: AdmissionReporter): Promise<AdmissionVerdict> {
     const text = JSON.stringify(program);
-    const digest = sha256Hex(text);
+    const digest = createHash("sha256").update(text).digest("hex");
     if (this.#admitted.has(digest)) return admitted;
     const unfinished = this.#unfinished.get(digest);
     if (unfinished !== undefined && performance.now() < unfinished.untilMs) return { unfinished: unfinished.error };
@@ -287,5 +288,5 @@ export class AdmissionService {
   }
 }
 
-/** The one admission of this process: every program the engine API compiles is admitted here. */
-export const engineAdmission = new AdmissionService();
+/** The one admission of this process, in the server and in the Worker alike. No Workflow reaches it, since it needs a thread. */
+export const programAdmission = new AdmissionService();
