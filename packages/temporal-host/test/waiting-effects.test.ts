@@ -273,3 +273,52 @@ test("a new step whose Worker runs waits ten minutes at most beside a hundred an
   await run.pass(10 * minute);
   assert.deepEqual(run.called(), ["Late"]);
 });
+
+test("a released step starts at once in a Run that must continue as new and waits for another, though no other step does", async () => {
+  const done = new Map<string, () => void>();
+  const run = await crowd(all("here", ["S1", "S2"]), (elementId) => elementId === "S1" && !done.has("S2") ? unreadable
+    : new Promise((resolve) => { done.set(elementId, () => { resolve(success); }); }));
+  assert.deepEqual([run.called(), run.snapshot().holds.length], [["S1", "S2"], 1]);
+  run.state.rolls = true;
+  assert.equal((await run.complete()).outcome, "committed");
+  assert.equal((await run.release(run.snapshot().holds[0]!)).kind, "released");
+  assert.deepEqual([run.called(), run.temporal.run("W")!.ordinal], [["S1", "S2", "S1"], 1], "Late waits for the next Run");
+  done.get("S2")!();
+  await run.pass(minute / 2);
+  assert.equal(run.temporal.run("W")!.ordinal, 1, "the Run hears the answer of the attempt it scheduled");
+  run.state.rolls = false;
+  done.get("S1")!();
+  await run.pass(1);
+  assert.deepEqual([run.called(), run.temporal.run("W")!.ordinal], [["S1", "S2", "S1", "Late"], 2]);
+});
+
+test("in a Run that must continue as new a released step has the next slot that comes free, and each release starts one attempt", async () => {
+  const done: (() => void)[] = [];
+  const run = await crowd(all("here", named("S", 40)), (elementId) => elementId === "S1" && done.length < 33 ? unreadable
+    : new Promise((resolve) => { done.push(() => { resolve(success); }); }));
+  assert.deepEqual([run.calls.length, run.under(), run.snapshot().slots.waiting], [33, 32, 7]);
+  const [held] = run.snapshot().holds;
+  run.state.rolls = true;
+  assert.equal((await run.complete()).outcome, "committed");
+  assert.equal((await run.release(held!)).kind, "released");
+  assert.equal(run.calls.length, 33, "no slot is free");
+  for (const end of done.slice(0, 3)) {
+    end();
+    await run.pass(1);
+  }
+  assert.deepEqual(run.called().slice(33), ["S1"], "the two other slots stay empty");
+  const [again] = run.snapshot().holds;
+  assert.deepEqual([again?.number, run.temporal.run("W")!.ordinal], [2, 1]);
+});
+
+test("a released step that no Worker takes keeps a Run that must continue as new for one loan and no longer", async () => {
+  const run = await crowd({ S1: "here" }, () => unreadable);
+  run.temporal.stopPolling(queueOf("here"));
+  run.state.rolls = true;
+  assert.equal((await run.release(run.snapshot().holds[0]!)).kind, "released");
+  await run.pass(hour - 1);
+  assert.deepEqual([run.temporal.run("W")!.ordinal, run.under()], [1, 1]);
+  run.state.rolls = false;
+  await run.pass(1);
+  assert.deepEqual([run.temporal.run("W")!.ordinal, run.under(), run.snapshot().slots.givenBack.length], [2, 1, 1]);
+});

@@ -20,7 +20,7 @@
  *
  * The Run continues as new once a rollover trigger fires (`capacity.ts`, `rolloverDue`: Event History against the budget
  * derived from the program's requirements and the table's trigger, history bytes, accepted Updates, retained
- * publication): it stops starting Activities, waits until none is in flight, no arrival is queued and every Update
+ * publication): it stops starting Activities, but for released steps, waits until none is in flight, no arrival is queued and every Update
  * handler has finished, and carries `{program, state, publication cursor}` and what it owes. Durable timers do not cross
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
@@ -342,6 +342,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const effects = new Map<string, CancellationScope>();
   /** The slot of each effect in `effects`, by its key; what was lent before is overwritten when it is lent again. */
   const loans = new Map<string, Loan>();
+  /**
+   * The effects that a release permitted in this Run and that had no slot since. They alone start in a Run that has to continue
+   * as new: else a step a person just let go on would rest until the last Activity of others ended, with no hold left to show
+   * it. Such a Run still ends, since each release starts one Activity and is refused past the Run's hard marks (`fullRun`).
+   */
+  const releases = new Set<string>();
   const atWork = (key: string): boolean => effects.has(key) || holds.open.some(({ work }) => work.key === key);
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
@@ -784,7 +790,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const live = (owned: ReadonlyMap<string, unknown>, kind: WorkKind): ReadonlySet<string> =>
       new Set([...owned.keys(), ...holds.open.flatMap(({ work }) => work.kind === kind ? [work.key] : [])]);
     const plan = planHost(instance.view, { timers: live(timers, WorkKind.Timer), effects: live(effects, WorkKind.Effect), due: new Set(line.keys()) },
-      scriptOf, !draining, Date.now());
+      scriptOf, !draining || releases.size > 0, Date.now());
     for (const key of plan.cancelTimers) { timers.get(key)?.cancel(); timers.delete(key); }
     for (const key of plan.cancelEffects) { effects.get(key)?.cancel(); effects.delete(key); }
     for (const { key, timer, deadlineMs } of plan.armTimers) {
@@ -792,17 +798,20 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         () => { arrivals.push({ kind: ArrivalKind.Timer, key, timer, deadlineMs }); });
     }
     // A due time is no input: it only lets the next plan start the run, or wait on should the clock not have reached it.
-    for (const { key, dueMs } of plan.awaitDue) {
+    for (const { key, dueMs } of draining ? [] : plan.awaitDue) {
       own(timers, key, () => sleep(timerDelayMs(dueMs, Date.now())), () => { timers.delete(key); reconciled = -1; });
     }
     const due = new Map<string, EffectRun>([...plan.startEffects.map((request) => [request.key, { activity: "executeEffect", request }] as const),
       ...plan.evaluateScripts.map((request) => [request.key, { activity: "evaluateScript", request }] as const)]);
-    const keys = [...due.keys()];
+    const keys = [...due.keys()].filter((key) => !draining || releases.has(key));
     const standing = new Map(linedUp(line, instance.view, keys, Date.now()));
     const lent = lend(terms, standing, keys, [...effects.keys()].map((held) => loans.get(held)!), Date.now());
     for (const { key, loan } of lent) if (!loan.again) standing.delete(key);
     line = standing;
-    for (const { key, loan } of lent) perform(due.get(key)!, loan);
+    for (const { key, loan } of lent) {
+      releases.delete(key);
+      perform(due.get(key)!, loan);
+    }
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {
@@ -837,7 +846,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   /**
    * Uses the permission `release` gives, if the hold it names still stands. The hold proves that its work was due, so no clock is
-   * asked again: a Timer fires here, and an effect joins the line for a slot.
+   * asked again: a Timer fires here, and an effect joins the line for a slot, also in a Run that has to continue as new.
    */
   const released = (release: HoldRelease): ReleaseReceipt => {
     const { commandId } = release;
@@ -849,6 +858,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       case WorkKind.Timer: settle({ kind: ArrivalKind.Timer, key: work.key, timer: wait.id, deadlineMs: work.dueMs }, wait); break;
       case WorkKind.Effect:
         line = new Map(line).set(work.key, { atMs: Date.now(), back: null });
+        releases.add(work.key);
         reconciled = -1;
         break;
       default: assertNever(work);
