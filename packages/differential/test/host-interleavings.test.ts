@@ -14,7 +14,7 @@ import { cured } from "./interleaving-cured.ts";
 import { known } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
 import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
-import { anyWorkload, broadcast, cancel, complete, corpusWorkloads, drawn, ownWorkload, publish, reachedWithinItsOwn, start } from "./interleaving-workloads.ts";
+import { anyWorkload, broadcast, cancel, complete, corpusWorkloads, drawn, ownWorkload, publish, reachedWithinItsOwn, start, throwingToEachOther } from "./interleaving-workloads.ts";
 
 /** What fails the test: no order explains the run, or the judge or the run came to a bound counted in work. */
 const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Unfinished, Verdict.Stuck]);
@@ -85,6 +85,25 @@ test("a delivery that throws nothing is taken at once, though its instance owes 
   const at = (label: string): number => history.indexOf(label);
   assert.ok(at("populationDeliver Process One") > 0 && at("populationDeliver Process One") < at("settlePopulationEmit of Ingress begins"), "it owes one");
   assert.equal(at("populationDeliver Process One #2"), -1);
+});
+
+test("two instances that wait for each other's Signal both go on whoever is first, where each waits before it throws", async () => {
+  const instances = [["one", "A"], ["other", "B"]] as const;
+  for (const beside of [false, true]) {
+    const programs = await throwingToEachOther(beside);
+    for (const order of [instances, instances.toReversed()]) {
+      for (const from of [2, 4]) {
+        // Together the form without the parallel branch is CIB-LIM-0212 (`interleaving-known.ts`).
+        if (!beside && from === 2) continue;
+        const workload = ownWorkload("each other", programs, [...instances.map(([ref, id]) => start(ref, id)), ...order.map(([ref, id]) => complete(ref, id, "T"))], from, 4);
+        const outcome = await run(workload, following(nothing).scheduler);
+        assert.equal(judge(workload, outcome).verdict, Verdict.Serial);
+        const waits = new Map((outcome.states as readonly { readonly instanceId: string; readonly openWaits: readonly { readonly id: { readonly elementId: string } }[] }[])
+          .map(({ instanceId, openWaits }) => [instanceId, openWaits.map(({ id }) => id.elementId)]));
+        assert.deepEqual(order.map(([, id]) => waits.get(id)), [["Done"], [beside ? "Done" : "C"]]);
+      }
+    }
+  }
 });
 
 // The kernel's runner has no such order, since it finishes what one input throws before it takes the next.

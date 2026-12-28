@@ -198,6 +198,16 @@ export async function answeringEachOther(): Promise<Readonly<Record<string, Json
   };
 }
 
+/** Two Processes that each throw a Signal after their task and wait for the other's, from then on or, `beside` the task, from the start. */
+export async function throwingToEachOther(beside = false): Promise<Readonly<Record<string, JsonValue>>> {
+  const flow = (from: string, to: string): string => `<bpmn:sequenceFlow id="${from}To${to}" sourceRef="${from}" targetRef="${to}"/>`;
+  const process = (throws: string, waits: string) => beside
+    ? wireProgram("signal", ["S", "R"], [`<bpmn:parallelGateway id="Fork"/><bpmn:parallelGateway id="Join"/>`, task("T"), thrown("E", throws), caught("C", waits), task("Done"),
+      flow("Start", "Fork"), flow("Fork", "T"), flow("T", "E"), flow("E", "Join"), flow("Fork", "C"), flow("C", "Join"), flow("Join", "Done"), flow("Done", "End")].join(""))
+    : inLine(["S", "R"], ["T", task("T")], ["E", thrown("E", throws)], ["C", caught("C", waits)], ["Done", task("Done")]);
+  return { one: await process("S", "R"), other: await process("R", "S") };
+}
+
 /** A Process that throws `First` after its task and `Second` after `M`, and one that waits for the two in that order. */
 export async function throwingInOrder(): Promise<Readonly<Record<string, JsonValue>>> {
   return {
