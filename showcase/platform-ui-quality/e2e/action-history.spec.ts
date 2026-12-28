@@ -70,10 +70,10 @@ test("history filters survive reload and browser history without sharing cursors
   await expect(page.getByRole("table", { name: "Operator actions" })).toHaveCount(0);
 });
 
-test("unavailable task history is not an empty history and leaves incident history usable", async ({ page }) => {
+test("unavailable task history is not an empty history and leaves the operator actions usable", async ({ page }) => {
   await fixtures(page, { failWork: true });
   await page.goto("/#/operations?tab=audit");
-  await expect(page.getByRole("alert")).toContainText("Task history unavailable");
+  await expect(page.getByRole("alert")).toContainText("Task actions unavailable");
   await expect(page.getByRole("table", { name: "Operator actions" })).toBeVisible();
   await expect(page.getByText("No task actions match these filters.", { exact: true })).toHaveCount(0);
 });

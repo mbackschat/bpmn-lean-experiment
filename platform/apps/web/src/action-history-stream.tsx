@@ -77,8 +77,8 @@ export function ActionHistoryStream({ kind, read }: Props) {
       : "Recorded operator actions do not indicate whether an incident is still current."}</p>
     <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${family} actions…` : recordedEventCountText(events.length)}</p>
     {error === null ? null : <div className={styles.error}>
-      <p role="alert">{kind === "task" ? "Task" : "Operator"} history unavailable. {error}</p>
-      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Retry {family} history</Button>
+      <p role="alert">{kind === "task" ? "Task" : "Operator"} actions unavailable. {error}</p>
+      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Load {family} actions again</Button>
     </div>}
     {loaded && events.length > 0 ? <DataTable aria-label={title} columns={columns}
       rows={events} rowId={(event) => event.eventId} responsiveMode={DataTableResponsiveMode.Cards}

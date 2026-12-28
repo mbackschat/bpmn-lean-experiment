@@ -5,7 +5,7 @@ import type { Page, Route } from "@playwright/test";
 import { FailedProcessFixtureStatus, failedProcessExecutionPage, failedProcessLabels, installFailedProcessFixtures } from "./failed-process-fixtures.ts";
 import { horizontalOverflowFindings } from "./geometry.ts";
 
-type Answer = Readonly<{ state: string; engineResult?: object }> | "lost";
+type Answer = Readonly<{ state: string; engineResult?: object }> | "lost" | "conflict";
 
 test("a running instance is cancelled after one confirmation, and offers no second cancellation @responsive", async ({ page }) => {
   const sent = await openRunning(page, ["lost", { state: "committed" }]);
@@ -64,28 +64,93 @@ test("a dialog goes with the end of its instance, leaves the focus on the headin
   const { dialog, failure, readAs } = await askWhileUnavailable(page);
   readAs(FailedProcessFixtureStatus.Completed);
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: `Process instance ${failedProcessLabels.processInstanceId}` })).toBeFocused();
+  await expect(instanceHeading(page)).toBeFocused();
   await page.getByRole("button", { name: "Download execution history" }).click();
   await expect(failure).toBeVisible();
   await expect(dialog).toHaveCount(0);
   expect(sent).toEqual([]);
 });
 
+test("an uncertain answer is followed by readings, and its note goes with the end they show", async ({ page }) => {
+  const sent = await openRunning(page, ["lost"]);
+  await readAsEndedAfter(page, 2);
+  await cancelProcess(page);
+  const open = page.getByRole("status").filter({ hasText: "It is not known yet whether the instance is cancelled." });
+  await expect(open).toBeFocused();
+  await expect(page.locator('[data-ui="execution-overview"]')).toContainText("cancelled");
+  await expect(open).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ask again how the cancellation stands", exact: true })).toHaveCount(0);
+  await expect(instanceHeading(page)).toBeFocused();
+  expect(sent).toHaveLength(1);
+});
+
+test("a repeat of a lost cancellation that finds the instance over tells the end", async ({ page }) => {
+  await openRunning(page, ["lost", "conflict"], FailedProcessFixtureStatus.Completed);
+  await cancelProcess(page);
+  await page.getByRole("button", { name: "Ask again how the cancellation stands", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The instance has ended." })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Ask again how the cancellation stands", exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-ui="execution-overview"]')).toContainText("completed");
+});
+
+test("the readings rest at another tab and go on with the same note at the return", async ({ page }) => {
+  await openRunning(page, ["lost"]);
+  const readings = await readAsEndedAfter(page, Infinity);
+  await cancelProcess(page);
+  const open = page.getByRole("status").filter({ hasText: "It is not known yet whether the instance is cancelled." });
+  await expect(open).toBeVisible();
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Action history", exact: true }).click();
+  await expect(open).toBeHidden();
+  const before = readings();
+  // Longer than the first two delays together, so that a reading that did not rest would have come.
+  await page.waitForTimeout(3_500);
+  expect(readings()).toBe(before);
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(open).toBeVisible();
+  // One for the return itself and one of those that go on.
+  await expect.poll(readings, { timeout: 15_000 }).toBeGreaterThan(before + 1);
+});
+
+test("the end of an instance leaves the reader where they are when no dialog or open note went with it", async ({ page }) => {
+  await openRunning(page, [{ state: "committed" }]);
+  await readAsEndedAfter(page, 3);
+  await cancelProcess(page);
+  await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
+  await page.evaluate(() => { (document.activeElement as HTMLElement).blur(); });
+  await expect(page.locator('[data-ui="execution-overview"]')).toContainText("cancelled");
+  await page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => { requestAnimationFrame(() => { resolve(); }); }); }));
+  await expect(instanceHeading(page)).not.toBeFocused();
+});
+
 test("a status older than the end is read again until it shows it", async ({ page }) => {
   await openRunning(page, [{ state: "committed" }]);
-  let reads = 0;
-  await page.route("**/execution?**", (route) => {
-    reads += 1;
-    return reads < 3
-      ? route.fulfill({ json: failedProcessExecutionPage(null, FailedProcessFixtureStatus.Running) })
-      : route.fallback();
-  });
-  await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Cancel root Process" }).click();
+  const readings = await readAsEndedAfter(page, 3);
+  await cancelProcess(page);
   await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
   await expect(page.locator('[data-ui="execution-overview"]')).toContainText("cancelled");
-  expect(reads).toBe(3);
+  expect(readings()).toBe(3);
 });
+
+function instanceHeading(page: Page) {
+  return page.getByRole("heading", { name: `Process instance ${failedProcessLabels.processInstanceId}` });
+}
+
+async function cancelProcess(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel root Process" }).click();
+}
+
+/** Lets the instance read as running until its reading number `ended` from now, which shows it cancelled; tells how often it was read. */
+async function readAsEndedAfter(page: Page, ended: number): Promise<() => number> {
+  let readings = 0;
+  await page.route("**/execution?**", (route) => {
+    readings += 1;
+    const status = readings < ended ? FailedProcessFixtureStatus.Running : FailedProcessFixtureStatus.Cancelled;
+    return route.fulfill({ json: failedProcessExecutionPage(null, status) });
+  });
+  return () => readings;
+}
 
 /** Opens an instance shown as running, which reads as `ended` once an answer has arrived; `answers` are given in turn. */
 async function openRunning(page: Page, answers: readonly Answer[], ended = FailedProcessFixtureStatus.Cancelled) {
@@ -99,6 +164,9 @@ async function openRunning(page: Page, answers: readonly Answer[], ended = Faile
     sent.push({ body, url: route.request().url() });
     if (answer === undefined || answer === "lost") return route.abort("connectionfailed");
     answered = true;
+    if (answer === "conflict") {
+      return route.fulfill({ status: 409, json: { error: { code: "conflict", message: "The incident action conflicts with current state." } } });
+    }
     const actionId = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!);
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...answer, actionId, interaction: body }) });
   });

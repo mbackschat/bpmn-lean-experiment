@@ -10,8 +10,11 @@ export type InstanceCancellationNotice = Readonly<{
   tone: "success" | "status" | "error";
   /** Whether the same cancellation must be submitted again before anything else is. */
   resubmit: boolean;
-  /** Whether the instance is known to have ended, so that a status read too early offers no second cancellation. */
-  over: boolean;
+  /**
+   * What the answer says of the instance's end. `known`: it is over, so a status read too early offers no second
+   * cancellation. `open`: this cancellation may have ended it or still do so. `none`: this cancellation ends nothing.
+   */
+  end: "known" | "open" | "none";
 }>;
 
 /** Whether an instance can be cancelled by what was last read of it, which may be older than its end. */
@@ -20,7 +23,7 @@ export function isCancellable({ state: { status }, stopped }: CurrentCommittedEx
 }
 
 export const pendingCancellation: InstanceCancellationNotice =
-  { message: "Cancelling the instance…", tone: "status", resubmit: false, over: false };
+  { message: "Cancelling the instance…", tone: "status", resubmit: false, end: "none" };
 
 /** Submits the retained cancellation of `operation` and tells what its answer proves; nothing is read of the instance. */
 export async function submitCancellation(operation: Pick<IncidentActionOperation, "submit">): Promise<InstanceCancellationNotice> {
@@ -28,6 +31,12 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
   try {
     cancellation = await operation.submit();
   } catch (cause: unknown) {
+    // Only a repeat throws a conflict. The server answers so where it holds no such cancellation and the instance is over,
+    // so this one can do nothing any more. Whether it ended the instance is left open, since its first request may have
+    // been recorded between the server's two looks.
+    if (cause instanceof IncidentOperationsApiError && cause.status === 409 && cause.code === "conflict") {
+      return known("The instance has ended.", "status", "known");
+    }
     const reason = cause instanceof IncidentOperationsApiError ? "The server answered without an outcome." : "No usable answer arrived.";
     return uncertain(`${reason} If the cancellation was recorded, the platform goes on sending it by itself`);
   }
@@ -35,14 +44,14 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
     case "indeterminate":
       return uncertain("The cancellation is recorded, and the platform goes on sending it by itself, at the latest after its next start");
     case "committed":
-      return known("The instance is cancelled.", "success", true);
+      return known("The instance is cancelled.", "success", "known");
     case "outcomeUnknown":
-      return known(unknownIncidentActionMessage(cancellation), "status", false);
+      return known(unknownIncidentActionMessage(cancellation), "status", "open");
     case "refused":
       // The page or list the button stood on was older than the end of the instance, so this is an answer and no failure.
       return cancellation.code === "conflict"
-        ? known("The instance had already ended.", "status", true)
-        : known(`The cancellation was refused, and this submission sent nothing to the Process. ${refusalAdvice(cancellation.code)}`, "error", false);
+        ? known("The instance had already ended.", "status", "known")
+        : known(`The cancellation was refused, and this submission sent nothing to the Process. ${refusalAdvice(cancellation.code)}`, "error", "none");
     case "rejected":
       return rejected(cancellation.engineResult);
   }
@@ -57,15 +66,16 @@ export function noticeBeside(notice: InstanceCancellationNotice | null, current:
 }
 
 /**
- * In how many milliseconds the instance is read again, because it is known to be over and `current` still shows it as
- * running, after `rereads` such readings; `null` when the two agree.
+ * In how many milliseconds the instance is read again after `rereads` such readings, because it is over or may be and
+ * `current` does not show it; `null` when no end is awaited. A reading that failed (`current` is `null`) is no answer.
  */
-export function behindRereadDelay(notice: InstanceCancellationNotice | null, current: CurrentCommittedExecution | null, rereads: number): number | null {
-  return notice?.over === true && current !== null && isCancellable(current) ? Math.min(1_000 * 2 ** rereads, 60_000) : null;
+export function awaitedEndRereadDelay(notice: InstanceCancellationNotice | null, current: CurrentCommittedExecution | null, rereads: number): number | null {
+  const awaited = notice !== null && notice.end !== "none" && (current === null || isCancellable(current));
+  return awaited ? Math.min(1_000 * 2 ** rereads, 60_000) : null;
 }
 
-function known(message: string, tone: InstanceCancellationNotice["tone"], over: boolean): InstanceCancellationNotice {
-  return { message, tone, resubmit: false, over };
+function known(message: string, tone: InstanceCancellationNotice["tone"], end: InstanceCancellationNotice["end"]): InstanceCancellationNotice {
+  return { message, tone, resubmit: false, end };
 }
 
 function uncertain(sending: string): InstanceCancellationNotice {
@@ -73,7 +83,7 @@ function uncertain(sending: string): InstanceCancellationNotice {
     message: `It is not known yet whether the instance is cancelled. ${sending}, so the instance may still end later, also when it has been repaired by then. The cancellation cannot be withdrawn. Ask again to see how it stands: it never cancels twice.`,
     tone: "status",
     resubmit: true,
-    over: false,
+    end: "open",
   };
 }
 
@@ -88,13 +98,13 @@ function rejected(result: Extract<IncidentActionResult, { state: "rejected" }>["
     case "processClosed":
       return known(result.status === "cancelled"
         ? "The instance was already cancelled by another request."
-        : `The instance had already ended: ${result.status}.`, "status", true);
+        : `The instance had already ended: ${result.status}.`, "status", "known");
     case "processStopped":
-      return known("The instance had already stopped.", "status", true);
+      return known("The instance had already stopped.", "status", "known");
     case "tooManyOpenSteps":
-      return known("Too many steps are open to end the instance at once. Nothing was changed. Complete some of them, then cancel again.", "error", false);
+      return known("Too many steps are open to end the instance at once. Nothing was changed. Complete some of them, then cancel again.", "error", "none");
     case "heldStepOver":
     case "semantic":
-      return known("The engine refused to cancel the instance. Nothing was changed.", "error", false);
+      return known("The engine refused to cancel the instance. Nothing was changed.", "error", "none");
   }
 }
