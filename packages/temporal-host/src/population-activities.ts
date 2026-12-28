@@ -1,7 +1,8 @@
 /**
  * The population Activities: each transports one ingress action to the chains or deployments it names, or one chain's
  * registration or emit to the ingress, and retries transport failures only. A chain or Workflow that no longer exists
- * is an answer (`gone`, `null`), never a retry, and a request the service refuses as invalid fails for good.
+ * is an answer (`gone`, `null`), never a retry, and a request the service refuses as invalid is a failure of a type of its
+ * own, for good where its Workflow says so (`refusableRetry`).
  */
 import { ApplicationFailure, CancelledFailure, Context } from "@temporalio/activity";
 import {
@@ -17,6 +18,7 @@ import {
 } from "@temporalio/client";
 import type { QueryDefinition } from "@temporalio/workflow";
 
+import { invalidRequestType } from "./activity-retry.js";
 import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
@@ -374,9 +376,9 @@ async function scan(client: Client, { population, action, from }: ScanRequest, a
 const grpcInvalidArgument = 3;
 
 /**
- * A service failure that no retry cures, as a non-retryable failure; any other failure unchanged, for the transport
- * retry. Temporal answers INVALID_ARGUMENT for a request beyond its limits, such as an identifier longer than
- * `limit.maxIDLength`, and the retry would repeat it without end (Verify 43494317413). A Query so answered is not among
+ * A service failure that no retry cures, as a failure of the type `invalidRequestType`; any other failure unchanged. The
+ * failure itself does not forbid a retry: a standing ingress has Temporal repeat it (`population-ingress.ts`). Temporal answers INVALID_ARGUMENT for a request beyond its limits, such as an identifier longer than
+ * `limit.maxIDLength`, and `transportRetry` would repeat it without end (Verify 43494317413). A Query so answered is not among
  * them: the SDK's client throws another error of its own for it, a failing Query handler's too (`QueryNotRegisteredError`,
  * client 1.27.0), so it is repeated until the Workflow answers. The client wraps the native
  * connection's failure as the cause of its own, so the whole cause chain is read.
@@ -384,7 +386,7 @@ const grpcInvalidArgument = 3;
 function failingForGood(error: unknown): never {
   for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
     if (isGrpcServiceError(cause) && cause.code === grpcInvalidArgument) {
-      throw ApplicationFailure.create({ message: cause.details || cause.message, type: "TemporalInvalidArgument", nonRetryable: true, cause });
+      throw ApplicationFailure.create({ message: cause.details || cause.message, type: invalidRequestType, cause });
     }
   }
   throw error;

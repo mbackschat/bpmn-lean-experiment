@@ -35,11 +35,16 @@
  * A command's first answer is written into a Workflow of the command's own before it settles, and looked for there before
  * a command begins (`population-record.ts`); the main loop waits for either Activity, and neither waits on anything.
  *
- * An Activity that fails for good, as no retry of Temporal's cures it or an operator failed it, never ends the ingress, for
- * nothing would begin another. The ingress stands: it makes the same call again each minute and meanwhile takes nothing, as
- * a Run that is ending, tells a caller why (`actionFailedCode`) and releases the command handlers that wait. What it took
- * keeps its place and is done once. That mark is the Run's own: the next Run makes the call at once and finds out itself.
- * Only a state the ingress cannot carry, which is a defect of ours, and an operator who ends or cancels it do end it.
+ * An Activity that fails for good, since the service refuses its request as invalid or an operator failed it, never ends the
+ * ingress, for nothing would begin another. The ingress stands: it takes nothing, as a Run that is ending, tells a caller
+ * why (`actionFailedCode`) and releases the command handlers that wait. What it took keeps its place and is done once. It
+ * makes the same call again through options by which Temporal repeats that failure too (`unending`). That call
+ * stays pending, and Temporal records no attempt of a pending Activity, so the history does not grow however long the
+ * ingress stands. A rollover that is due waits as long, since the main loop or a handler does; the call's success ends the
+ * wait, or an operator who fails the pending call and so lets the main loop look at the rollover before it calls again.
+ * That mark is the Run's own: the next Run makes the call at once and finds out itself. A state the ingress cannot carry,
+ * which is a defect of ours, an operator who ends or cancels it, and the server, at the limits of an execution's history or
+ * for a request beyond its size limit, still end it.
  *
  * When its history suggests Continue-As-New the ingress releases every waiting command handler with `pending`, waits
  * for the handlers to finish and carries its state, the item in flight included: it may continue between two receivers
@@ -69,6 +74,7 @@ import {
   workflowInfo,
 } from "@temporalio/workflow";
 
+import { refusableRetry, transportRetry } from "./activity-retry.js";
 import type {
   Answer,
   CommandAnswer,
@@ -175,11 +181,14 @@ import {
   rejectionType,
 } from "./protocol.js";
 
-/** None of them waits for the ingress, which would wait for itself. Transport retries only: an Activity's answer is a routing fact; its transport failure never is one. */
-const activities = proxyActivities<Omit<PopulationActivities, WaitingActivity>>({
-  startToCloseTimeout: "1m",
-  retry: { initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "1m" },
-});
+/** None of them waits for the ingress, which would wait for itself. */
+type Calls = Omit<PopulationActivities, WaitingActivity>;
+
+/** An Activity's answer is a routing fact; its transport failure never is one, and Temporal repeats it. */
+const activities = proxyActivities<Calls>({ startToCloseTimeout: "1m", retry: refusableRetry });
+
+/** The same for a call that failed for good before. No time bounds it as a whole, since `scheduleToCloseTimeout` has no default. */
+const unending = proxyActivities<Calls>({ startToCloseTimeout: "1m", retry: transportRetry });
 
 function rejection(code: string): ApplicationFailure {
   return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true });
@@ -193,15 +202,18 @@ function rollingOver(workflow = "the population ingress"): ApplicationFailure {
   return ApplicationFailure.create({ message: `${workflow} takes nothing now, as while it is continuing as new`, type: "PopulationIngressRollingOver" });
 }
 
-/** The pause of a standing ingress before it makes the failed call again, that of Temporal's own retries at their longest. */
+/**
+ * The pause of a standing ingress before it makes a call again that failed through `unending` too, as an operator fails it,
+ * that of Temporal's own retries at their longest: so each such call writes a few Events a minute at most.
+ */
 const standsMs = 60_000;
 
 /** Whether an Activity failed as no retry of Temporal's repeats it. The cancellation of the ingress itself is none. */
 const failedForGood = (error: unknown): boolean => error instanceof ActivityFailure && !isCancellation(error);
 
 /** The key shards' records of `ask`, one read for each shard it spreads to. */
-async function readAsked(population: string, ask: RegistryAsk): Promise<RegistryRecords> {
-  const found = await Promise.all(askByShard(ask, keyShardOf).map(([shard, part]) => activities.readKeyShard({ population, shard, ask: part })));
+async function readAsked(calls: Calls, population: string, ask: RegistryAsk): Promise<RegistryRecords> {
+  const found = await Promise.all(askByShard(ask, keyShardOf).map(([shard, part]) => calls.readKeyShard({ population, shard, ask: part })));
   return found.reduce(withRecords, noRecords);
 }
 
@@ -209,7 +221,7 @@ async function readAsked(population: string, ask: RegistryAsk): Promise<Registry
 async function readRegistration(population: string, wanted: RegistryAsk): Promise<RegistryRecords> {
   const reads = registrationReads(wanted);
   let step = reads.next();
-  while (step.done !== true) step = reads.next(await readAsked(population, step.value));
+  while (step.done !== true) step = reads.next(await readAsked(activities, population, step.value));
   return step.value;
 }
 
@@ -224,19 +236,19 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
 const isScan = ({ kind }: Action): boolean => kind === "scanSignal" || kind === "scanSnapshot" || kind === "scanMessage" || kind === "scanMessageStarts" || kind === "scanConditionalStarts";
 
 /** What an instance reached answers, once `collected` made the registration it handed over. */
-async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun,
+async function perform(calls: Calls, population: PopulationIngressArgs, action: Action, run: ScanRun,
   reach: string, collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
-      return { kind: "record", record: await activities.readCommandRecord({ population: population.population, commandId: action.commandId }) };
+      return { kind: "record", record: await calls.readCommandRecord({ population: population.population, commandId: action.commandId }) };
     case "writeRecord":
-      return { kind: "recorded", record: await activities.writeCommandRecord({ population: population.population, record: action.record }) };
+      return { kind: "recorded", record: await calls.writeCommandRecord({ population: population.population, record: action.record }) };
     case "readIntents": {
-      const held = await activities.readPopulationIntents({ workflowId: action.workflowId, revision: action.revision });
+      const held = await calls.readPopulationIntents({ workflowId: action.workflowId, revision: action.revision });
       return held === null ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...held };
     }
     case "settleEmit":
-      await activities.settlePopulationEmit({ workflowId: action.workflowId, revision: action.revision });
+      await calls.settlePopulationEmit({ workflowId: action.workflowId, revision: action.revision });
       return { kind: "settled" };
     case "scanSignal":
     case "scanSnapshot":
@@ -244,20 +256,20 @@ async function perform(population: PopulationIngressArgs, action: Action, run: S
     case "scanMessageStarts":
     case "scanConditionalStarts":
       return budgetedScan(population.population, action, run, {
-        page: (scan, from) => activities.scanPopulation({ population: population.population, action: scan, from }),
-        snapshot: (scan, from, want) => activities.scanSnapshot({ population: population.population, action: scan, from, want }),
-        closing: activities.firstReceiver,
+        page: (scan, from) => calls.scanPopulation({ population: population.population, action: scan, from }),
+        snapshot: (scan, from, want) => calls.scanSnapshot({ population: population.population, action: scan, from, want }),
+        closing: calls.firstReceiver,
       });
     case "readDeployment":
-      return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
+      return { kind: "deployment", summary: await calls.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
     case "readRegistry":
-      return { kind: "registry", records: await readAsked(population.population, action.ask) };
+      return { kind: "registry", records: await readAsked(calls, population.population, action.ask) };
     case "deliver":
-      return { kind: "reached", outcome: await collected(await activities.deliverPopulation({ ...action, reach })) };
+      return { kind: "reached", outcome: await collected(await calls.deliverPopulation({ ...action, reach })) };
     case "start":
       return {
         kind: "reached",
-        outcome: await collected(await activities.startPopulation({
+        outcome: await collected(await calls.startPopulation({
           reach, population: population.population, config: population.config, deploymentId: action.deploymentId,
           instanceId: action.instanceId, request: action.request,
         })),
@@ -294,19 +306,19 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
   /** How many calls failed for good and are to be made again; while there are any, the ingress stands. */
   let standing = 0;
-  /** What `call` answers once it does, made again each minute while it fails for good. */
-  const lasting = async <T>(call: () => Promise<T>): Promise<T> => {
+  /** What `call` answers once it does, however long it fails for good. */
+  const lasting = async <T>(call: (calls: Calls) => Promise<T>): Promise<T> => {
     let failed = false;
     try {
       for (;;) {
         try {
-          return await call();
+          return await call(failed ? unending : activities);
         } catch (error) {
           if (!failedForGood(error)) throw error;
         }
-        if (!failed) standing += 1;
+        if (failed) await sleep(standsMs);
+        else standing += 1;
         failed = true;
-        await sleep(standsMs);
       }
     } finally {
       if (failed) standing -= 1;
@@ -341,7 +353,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     for (const reference of waiting) chains.set(reference.workflowId, [...chains.get(reference.workflowId) ?? [], reference.revision]);
     waiting = [];
     await Promise.all([...chains].map(([workflowId, revisions]) =>
-      lasting(() => activities.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, revisions } }))));
+      lasting((calls) => calls.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, revisions } }))));
   };
 
   /** The judge of everything this Run takes (`population-fence.ts`). */
@@ -434,7 +446,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         const refusals: (string | null)[] = [];
         for (const group of [parts.filter(([, part]) => part.requests.length === 0), parts.filter(([, part]) => part.requests.length > 0)]) {
           if (refusals.some((refusal) => refusal !== null)) break;
-          refusals.push(...await Promise.all(group.map(([shard, part]) => lasting(() => activities.writeKeyShard({ population: args.population, shard, writes: part })))));
+          refusals.push(...await Promise.all(group.map(([shard, part]) => lasting((calls) => calls.writeKeyShard({ population: args.population, shard, writes: part })))));
         }
         // The shards measured these writes and only serialized deployments write, so a refusal marks a broken invariant:
         // the shard kept its records, and the ingress fails closed rather than hold a deployment whose records are missing.
@@ -475,7 +487,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     pending = { registrations: pending.registrations + 1, keys: pending.keys + keys };
     try {
       // Made again here: a registration keeps the first word on it (`RegistrationOrder`), which must not be this failure.
-      const outcome = await lasting(() => activities.registerInShard({ population: args.population, registration, admitsNew, keyRoom }));
+      const outcome = await lasting((calls) => calls.registerInShard({ population: args.population, registration, admitsNew, keyRoom }));
       state = withRegistered(state, outcome.shard, outcome);
       return outcome.verdict;
     } finally {
@@ -496,7 +508,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     const verdict = await order.take(handedOver, true);
     if (verdict.kind === "refused") {
       const { code } = verdict;
-      await lasting(() => activities.refuseRegistration({ workflowId, refusal: { revision, code } }));
+      await lasting((calls) => calls.refuseRegistration({ workflowId, refusal: { revision, code } }));
     }
     return outcome;
   };
@@ -633,7 +645,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     for (const [ticket] of state.answers) if (!settledAt.has(ticket)) settledAt.set(ticket, Date.now());
   };
   stampSettled();
-  /** Whether the driver's last action failed for good and is to be performed again. */
+  /** Whether the driver's last action failed for good and is performed again (`unending`). */
   let stands = false;
   for (;;) {
     // An item in flight that the ingress could not carry holds the rollover until it settles; with none, nothing left
@@ -690,13 +702,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     performed += 1;
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
-    const work = async (): Promise<Answer | null | "failed"> => {
+    const work = async (): Promise<Answer | null | "failed" | "failed again"> => {
       try {
-        return await perform(args, action, scanRun, reach(), collected);
+        return await perform(stands ? unending : activities, args, action, scanRun, reach(), collected);
       } catch (error) {
         if (!failedForGood(error)) throw error;
         // Within the turn of the work, so that no deployment behind it begins.
-        if (!stands) standing += 1;
+        if (stands) return "failed again";
+        standing += 1;
         stands = true;
         return "failed";
       }
@@ -704,8 +717,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     // A scan tells what each of its pages may write (`budgetedScan`).
     const answered = await fence.holding(isScan(action) ? noLoad : fence.actionLoad(action), () => action.kind === "readRegistry" ? serialized(work) : work());
     reaching = null;
-    if (answered === "failed") {
-      await sleep(standsMs);
+    if (answered === "failed" || answered === "failed again") {
+      if (answered === "failed again") await sleep(standsMs);
       continue;
     }
     if (stands) standing -= 1;

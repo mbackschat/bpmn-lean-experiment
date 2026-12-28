@@ -10,7 +10,7 @@
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
+ * refused uncommitted before it; an ingress that stands, whose Event History stays as it is while Temporal repeats its call; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
  * the server's limit on one execution's unfinished Updates, each answered; and a population command sent again once the
  * ingress forgot it, answered from its record while Temporal retains that, at the widest and terminated. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
@@ -34,7 +34,7 @@ import { createMemoryProcessHost, type MemoryProcessHost } from "@bpmn-lean/temp
 import {
   chainHistories, createCachedLocalEnvironment, fetchRunHistory, replayClosedRuns, type RunHistory,
 } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker, type EffectResult, type HostWorker } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostWorker, loadWorkflowBundle, workerParts, type EffectResult, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
@@ -289,7 +289,7 @@ async function handoffBound(population: string, config: HostConfig, chains: fx.H
   handOff: (memory: MemoryProcessHost) => Promise<unknown>, receiver: "receiver" | "collector" = "receiver"): Promise<number> {
   return await fx.handoffBound(async (bound) => {
     const memory = createMemoryProcessHost({ taskQueue: "measure", now: Date.now, populationContinuationBytes: bound });
-    const held = memory.population(population, config);
+    const held = memory.createPopulation(population, config);
     if (!await fx.handoffPopulation(memory, held, config, chains, emitter, receiver)) return false;
     await handOff(memory);
     return await held.backlog() === 0;
@@ -715,6 +715,47 @@ test("a scan's page whose attempt times out goes on in the next from the place t
   const at = second.found?.at ?? assert.fail("the first step's heartbeat went out at once");
   assert.ok(at.shard === 1 || (at.shard === 0 && at.after != null), JSON.stringify(at));
   assert.equal(second.shards[0], first.shards[at.shard], "the second began there");
+});
+
+// Temporal records no attempt of a pending Activity; the stand-in takes that for granted (`population-standing.test.ts`, which
+// shows an hour and twelve instances).
+test("standing: Temporal repeats a call the service refuses as invalid without an Event in the ingress's history, and the call takes effect once it can", async () => {
+  const [queue, population, config] = [`${taskQueue}-standing`, `capacity-standing-${randomUUID()}`, external(null)];
+  const parts = workerParts({ taskQueue: queue, effects: [], scriptTimeoutMs: 1_000 });
+  const activities = parts.engine.activities as PopulationActivities;
+  let refused = false;
+  // The server refuses a Workflow ID beyond `limit.maxIDLength`, and the Activity makes of it what it makes of any such refusal.
+  const registerInShard: PopulationActivities["registerInShard"] = async (request) => {
+    if (refused) await activities.refuseRegistration({ workflowId: "x".repeat(2_000), refusal: { revision: 1, code: "never told" } });
+    return activities.registerInShard(request);
+  };
+  const connection = environment.nativeConnection;
+  const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities: { ...activities, registerInShard } });
+  const waiting = await Worker.create({ connection, ...parts.waiting });
+  const ingress = await createdPopulation(environment.client, queue, population, config);
+  const id = populationIngressWorkflowId(population);
+  /** How often Temporal tried the pending registration. */
+  const attempts = async (): Promise<number> => (await environment.client.workflow.getHandle(id).describe()).raw.pendingActivities
+    ?.find(({ activityType }) => activityType?.name === "registerInShard")?.attempt ?? 0;
+  await engine.runUntil(waiting.runUntil(async () => {
+    const program = await orderProgram(Order.GoesOn);
+    assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", digest: "d", program })));
+    refused = true;
+    const { start } = orderInstances(1, 0)[0]!;
+    const started = new ProcessClient(environment.client, queue).start({ workflowId: workflowId("standing"), program, config,
+      population: { population, deploymentId: 1 }, start });
+    // The first call fails at its first attempt, so a second one is the repeated call's.
+    const tried = await until("the repeated call", attempts, (attempt) => attempt >= 2);
+    const { events } = await fetchRunHistory(environment.client, id);
+    await assert.rejects(within("a command", ingress.command("publish", orderPublication(0))),
+      (error: unknown) => error instanceof NotTakenError && error.code === "host.population.actionFailed");
+    await until("three more attempts", attempts, (attempt) => attempt >= tried + 3);
+    assert.equal((await fetchRunHistory(environment.client, id)).events.length, events.length);
+    refused = false;
+    assert.equal((await within("the start", started)).outcome, "committed");
+    assert.equal(await attempts(), 0);
+    assert.equal(inAWord(await within("the command again", ingress.command("publish", orderPublication(0)))), "committed", "the Message reaches the instance");
+  }));
 });
 
 test("a burst of thirty commands, past the ten unfinished Updates Temporal allows the ingress, whose receivers go on with other waits or end, is answered whole", async () => {

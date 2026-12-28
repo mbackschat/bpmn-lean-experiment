@@ -1,5 +1,5 @@
 /**
- * An ingress one of whose Activities fails for good stands and makes the same call again a minute later
+ * An ingress one of whose Activities fails for good stands and makes the same call again, which Temporal then repeats
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)): the compiled Workflows, Activities
  * and clients run on the stand-in for Temporal, and a test decides which Activity fails, before or after it did its work.
  */
@@ -12,7 +12,7 @@ import type { HostConfig } from "../src/host-contract.ts";
 import type { PopulationActivities } from "../src/population-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
-import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
+import { boundarySequence, startedBy, wireProgram } from "./fixtures/boundary-sequence.ts";
 import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -21,7 +21,7 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { PopulationClient, ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { PopulationStandsError } = await load("population-gone") as typeof import("../src/population-gone.ts");
 const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
-const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { deploymentWorkflowId, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { registryCapacity } = await load("population-registry") as typeof import("../src/population-registry.ts");
 // A scan reads every registry shard, one after another; one is enough for one instance.
 Object.assign(registryCapacity, { shards: 1 });
@@ -34,6 +34,9 @@ const program = await boundarySequence("message", false, ["H1", ["M"]]);
 
 type Name = keyof PopulationActivities;
 
+/** What an Activity makes of a request the service refuses as invalid (`failingForGood`, `temporal-identifiers.test.ts`). */
+const invalid = () => ApplicationFailure.create({ message: "broken", type: "TemporalInvalidArgument" });
+
 /** The host on the stand-in, whose Activity `name` fails for good from `breaks(name)` until `mends()`, `late` once it did its work. */
 async function hosted() {
   let broken: { readonly name: Name; readonly late: boolean } | null = null;
@@ -43,7 +46,7 @@ async function hosted() {
     const answered = broken?.name === name && !broken.late ? undefined : await (activity as (...args: unknown[]) => Promise<unknown>)(...given);
     if (broken?.name !== name) return answered;
     failures += 1;
-    throw ApplicationFailure.nonRetryable("broken");
+    throw invalid();
   }]));
   const temporal = new TemporalStandIn({ workflows, scheduler: inOrder, activities: breakable as ConstructorParameters<typeof TemporalStandIn>[0]["activities"] });
   const [processes, population] = [new ProcessClient(temporal.client(), "q"), new PopulationClient(temporal.client(), "P", config)];
@@ -62,8 +65,8 @@ async function hosted() {
   };
   const deploying = (request: string, deployed = program) => calling(() => population.registerDeployment({ deploymentRequestId: request, digest: request, program: deployed }));
   const publishing = (commandId: string, name = "M") => calling(() => population.command("publish", { commandId, address: { name }, criteria: [], variables: [], mode: "any" }));
-  const start: JsonValue = { kind: "start", commandId: "start", instanceId: "One", variables: [] };
-  const starting = () => calling(() => processes.start({ workflowId: "One", program, config, population: { population: "P", deploymentId: 1 }, start }));
+  const starting = (workflowId = "One", started = program) => calling(() => processes.start({ workflowId, program: started, config, population: { population: "P", deploymentId: 1 },
+    start: { kind: "start", commandId: "start", instanceId: workflowId, variables: [] } }));
   return {
     temporal, population, settled, calling, deploying, publishing, starting, failures: () => failures,
     breaks: (name: Name, late = false) => { broken = { name, late }; },
@@ -141,14 +144,55 @@ test("an instance whose start failed for good after it was made is started once,
   assert.equal(kindOf(await settled(publishing("m2"), true)), "committed", "the Message reaches the instance");
 });
 
-test("a standing ingress still continues as new, and its next Run makes the failed call at once", async () => {
-  const { settled, publishing, breaks, mends, failed, run, population, calling, temporal } = await withInstance();
+/** What makes an ingress stand with how many calls side by side, each as many as the places for Updates allow. */
+const standingWith: readonly (readonly [string, number, (host: Awaited<ReturnType<typeof withInstance>>) => Promise<unknown>])[] = [
+  ["the scan of a command", 1, async ({ breaks, publishing }) => { breaks("scanPopulation"); return publishing("m1"); }],
+  ["the registration of one instance", 1, async ({ breaks, starting }) => { breaks("registerInShard"); return starting("W1"); }],
+  ["the registrations of twelve instances", 10, async ({ breaks, starting }) => {
+    breaks("registerInShard");
+    return Array.from({ length: 12 }, (_, index) => starting(`W${String(index)}`));
+  }],
+  ["the records of a deployment", 2, async ({ breaks, deploying }) => {
+    breaks("writeKeyShard");
+    return deploying("second", await startedBy("message", "N", "M"));
+  }],
+];
+for (const [what, calls, begin] of standingWith) {
+  test(`${what}: a standing ingress writes nothing to its history, and continues as new once its calls succeed`, async () => {
+    const host = await withInstance();
+    const { temporal, run, failures, mends } = host;
+    await begin(host);
+    const passes = async (minutes: number) => {
+      const until = temporal.now + minutes * 60_000;
+      await temporal.settle(() => temporal.now >= until, { limit: 50_000 });
+    };
+    await passes(5);
+    assert.equal(run().pending.size, calls);
+    run().info.continueAsNewSuggested = true;
+    const [events, bytes, failed] = [run().info.historyLength, run().info.historySize, failures()];
+    await passes(60);
+    assert.deepEqual([run().ordinal, run().info.historyLength - events, run().info.historySize - bytes], [1, 0, 0]);
+    assert.ok(failures() - failed >= 55 * calls, "each call is made again each minute");
+    mends();
+    await temporal.settle();
+    assert.deepEqual([run().ordinal, run().status], [2, "RUNNING"]);
+  });
+}
+
+test("a repeated call an operator failed is made again a minute later, or by the next Run at once, and the ingress goes on", async () => {
+  const { temporal, settled, publishing, breaks, mends, failed, failures, run, population, calling } = await withInstance();
   breaks("scanPopulation");
   const first = publishing("m1");
-  await failed(1);
+  await failed(3);
   await assert.rejects(settled(first), stands);
+  temporal.failActivity(ingressId, "scanPopulation");
+  await temporal.settle(() => false, { patient: false });
+  assert.deepEqual([failures(), run().ordinal], [3, 1]);
+  await failed(4);
+  await assert.rejects(settled(publishing("m2")), notTaken);
   run().info.continueAsNewSuggested = true;
-  await failed(2);
+  temporal.failActivity(ingressId, "scanPopulation");
+  await failed(5);
   assert.equal(run().ordinal, 2);
   await assert.rejects(settled(publishing("m2")), notTaken);
   mends();
@@ -156,6 +200,30 @@ test("a standing ingress still continues as new, and its next Run makes the fail
   const result = await settled(calling(() => population.result("m1")));
   assert.equal(result.kind === "settled" && kindOf(result.answer), "committed");
 });
+
+/** Throws the Signal `S` as it starts and then waits for the Message `Q`: its chain offers the ingress both. */
+const throwing = await wireProgram("message", ["Q"], `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="S"/></bpmn:intermediateThrowEvent>
+  <bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition id="WaitD" messageRef="Q"/></bpmn:intermediateCatchEvent>
+  <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Throw"/><bpmn:sequenceFlow id="F1" sourceRef="Throw" targetRef="Wait"/><bpmn:sequenceFlow id="F2" sourceRef="Wait" targetRef="End"/>`, "S");
+for (const name of ["registerPopulation", "emitPopulation", "fireTimerStart", "readTimerStart"] as const) {
+  test(`an instance or a firing whose ${name} the service refuses as invalid ends, as nothing would cure the call`, async () => {
+    const { temporal, breaks, failures, deploying, settled, starting } = await hosted();
+    assert.ok("deploymentId" in await settled(deploying("first", throwing), true));
+    const instance = name === "registerPopulation" || name === "emitPopulation";
+    breaks(name);
+    // Nobody answers for the deployment, and the ingress lets four commands wait, so the fifth firing has an answer to read.
+    if (name === "readTimerStart") temporal.breaks(deploymentWorkflowId("P", 1));
+    const others = name === "readTimerStart" ? 4 : 0;
+    const run = instance ? (starting("One", throwing), () => temporal.run("One")!) : (() => {
+      const firing = (dueMs: number) => temporal.begin("runTimerStartFiring", { workflowId: `firing at ${String(dueMs)}`, taskQueue: "q", args: [{ population: "P", config, deploymentId: 1, startEvent: "Start", dueMs }] }, null);
+      const firings = Array.from({ length: others + 1 }, (_, dueMs) => firing(dueMs));
+      return () => firings.at(-1)!;
+    })();
+    const until = temporal.now + 10 * 60_000;
+    await temporal.settle(() => temporal.now >= until || run()?.status === "FAILED", { limit: 5_000 });
+    assert.deepEqual([failures(), run().status], [1, "FAILED"]);
+  });
+}
 
 test("a deployment whose records cannot be written is finished once they can, and one behind it is not taken", async () => {
   const { settled, deploying, breaks, mends, failed, population, calling, publishing } = await hosted();

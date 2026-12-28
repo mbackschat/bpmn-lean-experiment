@@ -42,14 +42,17 @@
  *   `handleWorkflowFailure`).
  * - A Signal is recorded without a Worker, to the Run it names, and refused as not found once that Run closed; one that no
  *   handler takes yet waits for the handler (`service/history/api/signalworkflow/api.go`; `internals.js`, `signalWorkflow`).
- * - In an activation Updates come before other jobs (`sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`). Each job
+ * - In an activation Signals and Updates come before other jobs, in the order they came
+ *   (`sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`, and a stable sort). Each job
  *   runs up to its first `await`; conditions are evaluated after each job and what they wake runs after the last one
  *   (`@temporalio/workflow` `worker-interface.js`, `activate`, `tryUnblockConditions`), so a waiter may wake to a condition
  *   a later job made false again. An activation of nothing but rejected Updates evaluates none (`worker` `vm-shared.js`).
  *   An Update without a handler at the end of an activation is rejected (`rejectBufferedUpdates`).
  * - A Run keeps the Task Queue it was started on, over Continue-As-New too, and an Activity goes to the queue it names or else
  *   to its Run's. One on a queue no Worker polls waits, without an attempt, until one does (`stopPolling`, `startPolling`).
- * - An Activity runs at least once: an attempt whose answer is lost took its effect and is made again after a backoff.
+ * - An Activity runs at least once: an attempt whose answer is lost took its effect and is made again after a backoff. Its
+ *   retry options decide on the next attempt (`pauseAfter`), and between two attempts nothing is recorded: its start is an
+ *   Event only once it closed. An operator may fail it whatever they say, and once its Run closed it is not tried again.
  *
  * It models no replay, no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
  * The hosted tests (`*.temporal-test.ts`) meet the server's own behavior.
@@ -167,7 +170,7 @@ export interface RunInfo {
 }
 
 interface Job {
-  readonly update: boolean;
+  readonly kind: "signal" | "update" | "other";
   readonly apply: () => void;
 }
 
@@ -207,6 +210,8 @@ export interface Run {
   begun: boolean;
   /** The Activities it scheduled, in order, each with its arguments and its Task Queue. */
   readonly scheduled: (readonly [string, readonly unknown[], string])[];
+  /** What fails each of its Activities that did not close yet, by the name. */
+  readonly pending: Set<Readonly<{ name: string; fail: (cause: ApplicationFailure) => void }>>;
   /** Whether it completed a Workflow Task. */
   tasked: boolean;
   checks: boolean;
@@ -296,6 +301,32 @@ export interface StandInOptions {
   readonly clock?: () => number;
   /** Told what every request brought, by its label without a number, before its answer can be lost. */
   readonly heard?: (request: string, value: unknown) => void;
+}
+
+type Span = number | `${number}${"ms" | "s" | "m"}`;
+const milliseconds = (span: Span): number => {
+  if (typeof span === "number") return span;
+  const [, count, unit] = /^(\d+)(ms|s|m)$/u.exec(span) ?? [];
+  if (unit === undefined) throw new Error(`the stand-in reads no time ${span}`);
+  return Number(count) * { ms: 1, s: 1_000, m: 60_000 }[unit as "ms" | "s" | "m"];
+};
+type Retry = Readonly<{ initialInterval?: Span; backoffCoefficient?: number; maximumInterval?: Span; maximumAttempts?: number; nonRetryableErrorTypes?: readonly string[] }>;
+type Timed = Readonly<{ startToCloseTimeout: Span; taskQueue?: string; retry?: Retry }>;
+
+/**
+ * The pause after the attempt `attempt` failed with `error`, `null` for an answer that was lost, or why there is no next one.
+ * The server decides that; SDK 1.27.0 states the same rule for the attempts it decides itself (`@temporalio/core-bridge`,
+ * `sdk-core/crates/sdk-core/src/retry_logic.rs`, `should_retry`), and what it makes of an error that is no
+ * `ApplicationFailure` (`@temporalio/common` `failure.js`, `ensureApplicationFailure`).
+ */
+function pauseAfter(attempt: number, error: unknown, { initialInterval = "1s", backoffCoefficient = 2, maximumInterval, maximumAttempts = 0, nonRetryableErrorTypes = [] }: Retry): number | "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED" {
+  if (maximumAttempts > 0 && attempt >= maximumAttempts) return "MAXIMUM_ATTEMPTS_REACHED";
+  const failure = error instanceof ApplicationFailure ? error : null;
+  const type = failure === null ? (error as Error | null)?.constructor.name : failure.type;
+  if (failure?.nonRetryable === true || nonRetryableErrorTypes.some((named) => named.toLowerCase() === type?.toLowerCase())) return "NON_RETRYABLE_FAILURE";
+  if (failure?.nextRetryDelay != null) return milliseconds(failure.nextRetryDelay as Span);
+  const first = milliseconds(initialInterval);
+  return Math.min(maximumInterval === undefined ? 100 * first : milliseconds(maximumInterval), first * backoffCoefficient ** (attempt - 1));
 }
 
 /** How often one Workflow Task may wake its Run or make it wait anew; one that goes on for ever fails with this in its error. */
@@ -544,7 +575,7 @@ export class TemporalStandIn {
     if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", run.info.workflowId, run.info.runId);
     const given = copy(args);
     record(run, 1, sizeOf(given));
-    this.enqueue(run, { update: false, apply: () => {
+    this.enqueue(run, { kind: "signal", apply: () => {
       const handler = run.handlers.get(name);
       if (handler === undefined) run.signals.push([name, given]);
       else handler.run(...given);
@@ -574,7 +605,7 @@ export class TemporalStandIn {
   /** Asks the current Run of `workflowId` to cancel, as an operator does. */
   cancel(workflowId: string): void {
     const run = this.known(workflowId);
-    this.enqueue(run, { update: false, apply: () => {
+    this.enqueue(run, { kind: "other", apply: () => {
       const cancels = run.cancels ?? new Set();
       run.cancels = null;
       for (const cancel of cancels) cancel();
@@ -703,7 +734,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, scheduled: [], tasked: false, checks: false, now: this.read(),
+      begun: false, scheduled: [], pending: new Set(), tasked: false, checks: false, now: this.read(),
     };
     runs.push(run);
     this.schedule(run);
@@ -758,7 +789,7 @@ export class TemporalStandIn {
       else resolve(settled.value);
     } };
     run.updates.set(id, update);
-    this.enqueue(run, { update: true, apply: () => { this.handle(run, update); } });
+    this.enqueue(run, { kind: "update", apply: () => { this.handle(run, update); } });
     return outcome;
   }
 
@@ -812,9 +843,9 @@ export class TemporalStandIn {
     record(run, 3, 0);
     run.info.continueAsNewSuggested ||= run.updates.size >= suggested.updates || run.info.historyLength >= suggested.events ||
       run.info.historySize >= suggested.bytes;
-    run.checks = jobs.some(({ update }) => !update);
+    run.checks = jobs.some(({ kind }) => kind !== "update");
     acting.run({ temporal: this, run, actor: run.info.workflowId, scope: null }, () => {
-      for (const { apply } of [...jobs.filter(({ update }) => update), ...jobs.filter(({ update }) => !update)]) {
+      for (const { apply } of [...jobs.filter(({ kind }) => kind !== "other"), ...jobs.filter(({ kind }) => kind === "other")]) {
         apply();
         this.unblock(run);
       }
@@ -931,47 +962,66 @@ export class TemporalStandIn {
     for (const taken of waiting) taken();
   }
 
-  /** Runs the Activity `name` until an attempt's answer arrives or fails for good. */
-  async perform(run: Run, name: string, args: readonly unknown[], taskQueue: string, startToCloseTimeoutMs: number, resolve: (value: unknown) => void, reject: (error: Error) => void): Promise<void> {
+  /** Fails the Activity `name` that the current Run of `workflowId` waits for, as an operator does (`temporal activity fail`). */
+  failActivity(workflowId: string, name: string): void {
+    const pending = [...this.known(workflowId).pending].find((held) => held.name === name);
+    if (pending === undefined) throw new Error(`no pending Activity ${name}`);
+    pending.fail(ApplicationFailure.nonRetryable("failed by an operator"));
+  }
+
+  /** Runs the Activity `name` until an attempt's answer arrives or its options know no next one; what it returns ends that. */
+  perform(run: Run, name: string, args: readonly unknown[], options: Timed, resolve: (value: unknown) => void, reject: (error: Error) => void): () => void {
     const label = this.once(`${name} of ${this.name(run.info.workflowId)}`);
     const activity = this.options.activities[name] as Handler | undefined;
     if (activity === undefined) throw new Error(`no Activity ${name}`);
+    const taskQueue = options.taskQueue ?? run.info.taskQueue;
     record(run, 1, sizeOf(args));
     run.scheduled.push([name, copy(args), taskQueue]);
-    const arrives = (settled: () => void, answer?: unknown): void => {
-      record(run, 2, sizeOf(answer));
-      if (run.status === "RUNNING") this.enqueue(run, { update: false, apply: settled });
+    let open = true;
+    let stopWaiting = (): void => undefined;
+    const ends = (): void => {
+      open = false;
+      stopWaiting();
+      run.pending.delete(pending);
     };
-    let heartbeatDetails: unknown;
-    for (let attempt = 1; ; attempt += 1) {
-      const waiting = this.unpolled.get(taskQueue);
-      if (waiting !== undefined) await new Promise<void>((taken) => { waiting.push(taken); });
-      const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
-        await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-        const environment = new MockActivityEnvironment({ taskQueue, attempt, startToCloseTimeoutMs, heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
-        environment.on("heartbeat", (details: unknown) => { heartbeatDetails = copy(details); });
-        const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
-          (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
-        return new Promise((arrive) => {
-          this.move(label, `answer of ${label}`, (move) => {
-            const lost = this.scheduler.loses(move);
-            if (lost) this.history.push(`  lost: ${move.label}`);
-            arrive(lost ? null : settled);
+    const arrives = (settled: () => void, answer?: unknown): void => {
+      ends();
+      record(run, 2, sizeOf(answer));
+      if (run.status === "RUNNING") this.enqueue(run, { kind: "other", apply: settled });
+    };
+    const fails = (cause: Error, why: "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED"): void => {
+      arrives(() => { reject(new ActivityFailure("Activity task failed", name, label, why, "worker", cause)); });
+    };
+    const pending = { name, fail: (cause: ApplicationFailure): void => { fails(cause, "NON_RETRYABLE_FAILURE"); } };
+    run.pending.add(pending);
+    const attempts = async (): Promise<void> => {
+      let heartbeatDetails: unknown;
+      for (let attempt = 1; open && run.status === "RUNNING"; attempt += 1) {
+        const waiting = this.unpolled.get(taskQueue);
+        if (waiting !== undefined) await new Promise<void>((taken) => { waiting.push(taken); });
+        const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
+          await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
+          const environment = new MockActivityEnvironment({ taskQueue, attempt, startToCloseTimeoutMs: milliseconds(options.startToCloseTimeout), heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+          environment.on("heartbeat", (details: unknown) => { heartbeatDetails = copy(details); });
+          const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
+            (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
+          return new Promise((arrive) => {
+            this.move(label, `answer of ${label}`, (move) => {
+              const lost = this.scheduler.loses(move);
+              if (lost) this.history.push(`  lost: ${move.label}`);
+              arrive(lost ? null : settled);
+            });
           });
         });
-      });
-      if (answered !== null && "value" in answered) {
-        arrives(() => { resolve(answered.value); }, answered.value);
-        return;
+        if (!open) return;
+        if (answered !== null && "value" in answered) return arrives(() => { resolve(answered.value); }, answered.value);
+        const pause = pauseAfter(attempt, answered?.error ?? null, options.retry ?? {});
+        if (typeof pause === "string") return fails(answered?.error as Error, pause);
+        await new Promise<void>((again) => { stopWaiting = this.after(pause, label, `${label} waited`, again); });
       }
-      if (answered !== null && answered.error instanceof ApplicationFailure && answered.error.nonRetryable === true) {
-        const cause = answered.error;
-        arrives(() => { reject(new ActivityFailure("Activity task failed", name, label, "NON_RETRYABLE_FAILURE", "worker", cause)); });
-        return;
-      }
-      // The host's own backoff (`transportRetry`, `workflow-host.ts`): one second, doubled up to a minute.
-      await new Promise<void>((again) => { this.after(Math.min(60_000, 1_000 * 2 ** (attempt - 1)), label, `${label} waited`, again); });
-    }
+    };
+    void attempts();
+    return ends;
   }
 }
 
@@ -1046,14 +1096,12 @@ export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temp
   record(run, 1, 0);
   return temporal.after(ms, actor, actor, () => {
     record(run, 1, 0);
-    if (run.status === "RUNNING") temporal.enqueue(run, { update: false, apply: resolve });
+    if (run.status === "RUNNING") temporal.enqueue(run, { kind: "other", apply: resolve });
   });
 });
-type Timed = Readonly<{ startToCloseTimeout: number | "1m"; taskQueue?: string }>;
-export const scheduleActivity = (name: string, args: readonly unknown[], { startToCloseTimeout, taskQueue }: Timed): Promise<unknown> => {
+export const scheduleActivity = (name: string, args: readonly unknown[], options: Timed): Promise<unknown> => {
   const given = copy(args);
-  const timeoutMs = startToCloseTimeout === "1m" ? 60_000 : startToCloseTimeout;
-  return cancellable<unknown>((run, temporal, resolve, reject) => { void temporal.perform(run, name, given, taskQueue ?? run.info.taskQueue, timeoutMs, resolve, reject); });
+  return cancellable<unknown>((run, temporal, resolve, reject) => temporal.perform(run, name, given, options, resolve, reject));
 };
 export const proxyActivities = (options: Timed): Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> =>
   new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => scheduleActivity(name, args, options) });
