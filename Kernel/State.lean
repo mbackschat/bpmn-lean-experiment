@@ -873,6 +873,30 @@ def visibleAround (state : State) (program : Program) (scope : ScopeOccurrenceId
     let item := program.itemScope? binding.1
     item.isNone || item != entry.bind (·.element))
 
+/-- What a site of `element` that stands outside it sees from `scope`, the mirror of `visibleAround`: the frames of
+`element` from `scope` outward, its own and its loop's, without the items `element` declares, then what the scope
+occurrence around them sees. Such a site is a flow out of the element, a boundary Event on it, its input or its loop: none
+is inside an occurrence of the Scope (BPMN 2.0.2 §10.4.1), yet each reads the element's own locals or its loop's. Only
+the element's own frame holds items, a loop's frames hold the loop's locals. Where `scope` is no frame of `element` this
+is `visible`. -/
+def visibleOutside (state : State) (program : Program) (element : ElementId) (scope : ScopeOccurrenceId) :
+    List (String × Value) :=
+  let rec go : (segments : List ScopeSegment) → (current : ScopeOccurrenceId) → current.segments = segments →
+      List (String × Value) × ScopeOccurrenceId
+    | [], _, _ => ([], root)
+    | _ :: rest, current, segments =>
+      match state.scopeOf? current with
+      | none => ([], current)
+      | some entry =>
+        if entry.element != some element then ([], current) else
+        let further := go rest (current.up segments) rfl
+        let inner := (entry.occurrence.bind state.occurrence?).any (!·.role.isBody)
+        ((state.ownVariables current).filter (fun binding => !(inner && program.itemScope? binding.1 == some element)) ++
+          further.1, further.2)
+  let passed := go scope.segments scope rfl
+  passed.1.filter (fun binding => (program.itemScope? binding.1).all fun declaring =>
+    declaring == element || (state.declaring? passed.2 declaring).isNone) ++ state.visible program passed.2
+
 /-- Whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals and is no level of the
 process: nothing but a compensation run a throw started lies in one. -/
 def eventFrame (program : Program) (entry : ScopeOccurrence) : Bool :=

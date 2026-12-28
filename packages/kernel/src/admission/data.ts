@@ -206,10 +206,12 @@ function foldedAssociation(entry: Mapping): string | null {
  * A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
  * collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
  * §10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it. Its
- * folded Data Associations come first (`foldedAssociation`).
+ * folded Data Associations come first (`foldedAssociation`). Without a `loopDataInputRef` the collection is
+ * `camunda:collection`'s, which names a variable, not an item.
  */
 function loopItems(site: Site, loop: MultiInstance): string | null {
   const counted = ((): string[] => {
+    if (loop.loopDataInputRef === null) return [];
     const count = loop.count;
     switch (count.tag) {
       case InstanceCountTag.Collection:

@@ -89,7 +89,7 @@ import {
   outputValues,
   type FlowSource,
 } from "../state.js";
-import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, asBool, type Ctx } from "../hooks.js";
+import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, outsideContext, asBool, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
 import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
@@ -377,8 +377,9 @@ function inclusiveFlows(
 
 /**
  * `Hooks.select`. Under `ConditionOrder.beforeOutputs` a completion's outgoing conditions are evaluated before its
- * output writes, from inside the scope occurrence it still owns, which holds an Activity's locals (CIB-INT-0011); under
- * BPMN order `outflow` resolves the leave after the writes.
+ * output writes, from inside the scope occurrence it still owns, which holds an Activity's locals (CIB-INT-0011); a flow out
+ * of a Scope stands outside it and reads none of its items (`outsideContext`). Under BPMN order `outflow` resolves the
+ * leave after the writes.
  */
 export function select(ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State): Result<Leave> {
   switch (ctx.program.options.conditionOrder) {
@@ -399,7 +400,7 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
       const inside = ownScope(state, occurrence.id, occurrence.scope);
-      const chosen = ownFlows(ctx, element, evalContext(state, ctx.program, inside));
+      const chosen = ownFlows(ctx, element, outsideContext(state, ctx.program, occurrence.element, inside));
       return chosen.ok ? committed(leaveFlows(chosen.value)) : failedWith(chosen.failure);
     }
   }

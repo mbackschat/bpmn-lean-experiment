@@ -95,6 +95,11 @@ def State.hold (state : State) (occurrence : Occurrence) : State :=
 def State.evalContext (state : State) (program : Program) (scope : ScopeOccurrenceId) : EvalContext :=
   { variables := state.visible program scope, nowMs := state.logicalTimeMs, bounds := program.options.bounds }
 
+/-- What an expression of a site that belongs to `element` but stands outside it reads from `scope`, the element's own
+frame or its loop's (`State.visibleOutside`). -/
+def State.outsideContext (state : State) (program : Program) (element : ElementId) (scope : ScopeOccurrenceId) : EvalContext :=
+  { variables := state.visibleOutside program element scope, nowMs := state.logicalTimeMs, bounds := program.options.bounds }
+
 /-- What the listeners of one site did (`Hooks.listen`): none ran, they ran through, or one raised, which is queued. -/
 inductive Listened where
   | silent

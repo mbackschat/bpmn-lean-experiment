@@ -163,6 +163,18 @@ test("a compensation handler of the completed Sub-Process reads the item its sna
   assert.deepEqual([ran.outcomes, ran.root, ran.waits.Handler], [committed(2), { x: 1 }, { seen: 5 }]);
 });
 
+test("the Compensation Event Sub-Process of the completed Sub-Process reads the item its snapshot kept and writes its copy", async () => {
+  const bpmn = definitions(`${region().replace("</bpmn:subProcess>", `<bpmn:subProcess id="Undo" triggeredByEvent="true">
+      <bpmn:startEvent id="US"><bpmn:compensateEventDefinition id="ce" /></bpmn:startEvent>${userTask("Handler", seen)}<bpmn:endEvent id="UE" />
+      ${flow("u1", "US", "Handler")}${flow("u2", "Handler", "UE")}</bpmn:subProcess></bpmn:subProcess>`)}
+    <bpmn:intermediateThrowEvent id="Out"><bpmn:compensateEventDefinition id="ct" /></bpmn:intermediateThrowEvent>${userTask("After", seen)}
+    ${flow("f1", "S", "B")}${flow("f2", "B", "Out")}${flow("f3", "Out", "After")}${flow("f4", "After", "E")}`);
+  const handling = await run(bpmn, start(integer("x", 1)), complete("In", integer("x", 5)));
+  assert.deepEqual([handling.outcomes, handling.root, handling.waits.Handler], [committed(2), { x: 1 }, { seen: 5 }]);
+  const after = await run(bpmn, start(integer("x", 1)), complete("In", integer("x", 5)), complete("Handler", integer("x", 9)));
+  assert.deepEqual([after.outcomes, after.root, after.waits], [committed(3), { x: 1 }, { After: { seen: 1 } }]);
+});
+
 /** `B` with the output parameter `y = \${x}`; `inside` its elements between `BS` and `BE`. */
 const copying = (inside?: string): string => region(inside).replace("<bpmn:property", `<bpmn:extensionElements><camunda:inputOutput>
   <camunda:outputParameter name="y">\${x}</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements><bpmn:property`);
@@ -203,4 +215,81 @@ test("an input parameter of the Sub-Process, read before it stands, means the ou
     <camunda:inputParameter name="y">\${x}</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements><bpmn:property`);
   const once = await run(definitions(`${taking}${flow("f1", "S", "B")}${flow("f3", "B", "E")}`), start(integer("x", 5)));
   assert.deepEqual([once.outcomes, once.waits], [committed(1), { In: { seen: 5 } }]);
+});
+
+/** `S → B`, whose outgoing flow `\${x == 5}` leads to the User Task `Yes` and whose default flow to `No`. */
+const leaving = (subProcess: string): string => definitions(`${subProcess.replace(`<bpmn:subProcess id="B">`, `<bpmn:subProcess id="B" default="g2">`)}
+  ${userTask("Yes")}${userTask("No")}${flow("f1", "S", "B")}${flow("g1", "B", "Yes", "${x == 5}")}${flow("g2", "B", "No")}${flow("f3", "Yes", "E")}${flow("f4", "No", "E")}`);
+
+test("a condition on the Sub-Process's own outgoing flow means the outer variable, as a gateway after it does", async () => {
+  const only = await run(leaving(region()), start(integer("x", 5)), complete("In"));
+  assert.deepEqual([only.outcomes, Object.keys(only.waits)], [committed(2), ["Yes"]]);
+  const both = await run(leaving(region()), start(integer("x", 1)), complete("In", integer("x", 5)));
+  assert.deepEqual([both.outcomes, Object.keys(both.waits)], [committed(2), ["No"]]);
+  const parameter = region().replace("<bpmn:property", `<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="y">4</camunda:inputParameter>
+    </camunda:inputOutput></bpmn:extensionElements><bpmn:property`);
+  const own = await run(leaving(parameter).replace("${x == 5}", "${y == 4}"), start(), complete("In"));
+  assert.deepEqual([own.outcomes, Object.keys(own.waits)], [committed(2), ["Yes"]], "the Sub-Process's own input parameter stays readable");
+});
+
+/** `S → B → E` with the boundary Event `Border` of `B`, which `trigger` defines, to the User Task `Handle`. */
+const bordered = (trigger: string): string => definitions(`${region()}<bpmn:boundaryEvent id="Border" attachedToRef="B">${trigger}</bpmn:boundaryEvent>
+  ${userTask("Handle")}${flow("f1", "S", "B")}${flow("f2", "B", "E")}${flow("f3", "Border", "Handle")}${flow("f4", "Handle", "E")}`);
+const borderCondition = `<bpmn:conditionalEventDefinition id="bc"><bpmn:condition xsi:type="bpmn:tFormalExpression">\${x == 5}</bpmn:condition></bpmn:conditionalEventDefinition>`;
+
+test("a Conditional boundary Event of the Sub-Process reads the outer variable, at its begin and at every later write", async () => {
+  assert.deepEqual(Object.keys((await run(bordered(borderCondition), start(integer("x", 5)))).waits), ["Handle"]);
+  const written = await run(bordered(borderCondition), start(integer("x", 1)), {
+    kind: "command", commandId: "set", processInstanceId: "I", action: { kind: "setVariables", values: [integer("x", 5)] },
+  });
+  assert.deepEqual([written.outcomes, Object.keys(written.waits)], [committed(2), ["Handle"]]);
+  const inside: Json = { kind: "command", commandId: "set", occurrence: { processInstanceId: "I", elementId: "In", activation: 1 },
+    action: { kind: "setVariables", values: [integer("x", 5)] } };
+  assert.deepEqual(Object.keys((await run(bordered(borderCondition), start(integer("x", 1)), inside)).waits).sort(), ["Border", "In"]);
+  const standing = bordered(borderCondition).replace(`attachedToRef="B"`, `attachedToRef="B" cancelActivity="false"`);
+  const once = await run(standing, start(integer("x", 5)));
+  assert.deepEqual([once.outcomes, Object.keys(once.waits).sort()], [committed(1), ["Border", "Handle", "In"]]);
+  const twice = await run(standing, start(integer("x", 5)), inside, complete("Handle"));
+  assert.deepEqual([twice.outcomes, Object.keys(twice.waits).sort()], [committed(3), ["Border", "In"]], "a write of the item is none of the outer variable");
+});
+
+test("a Timer boundary Event of the Sub-Process takes its duration from the outer variable", async () => {
+  const timer = `<bpmn:timerEventDefinition id="bt"><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">\${x}</bpmn:timeDuration></bpmn:timerEventDefinition>`;
+  const ran = await run(bordered(timer), start({ name: "x", value: { kind: "string", value: "PT5M" } }));
+  assert.deepEqual([ran.outcomes, Object.keys(ran.waits).sort()], [committed(1), ["Border", "In"]]);
+});
+
+/** `region` as a Multi-Instance Sub-Process of `loop` in `mode`, whose input parameter `y` reads `x`. */
+const looping = (loop: string, mode = `isSequential="true"`): string => region(userTask("In", `<camunda:inputParameter name="seen">\${y}</camunda:inputParameter>`))
+  .replace(`<bpmn:property id="x" />`, `<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="y">\${x}</camunda:inputParameter>
+    </camunda:inputOutput></bpmn:extensionElements><bpmn:property id="x" /><bpmn:multiInstanceLoopCharacteristics ${mode}>${loop}</bpmn:multiInstanceLoopCharacteristics>`);
+const around = (subProcess: string): string => definitions(`${subProcess}${userTask("Out")}${flow("f1", "S", "B")}${flow("f2", "B", "Out")}${flow("f3", "Out", "E")}`);
+
+test("an input parameter of a Multi-Instance Sub-Process means the outer variable", async () => {
+  const ran = await run(around(looping("<bpmn:loopCardinality>2</bpmn:loopCardinality>")), start(integer("x", 5)));
+  assert.deepEqual([ran.outcomes, ran.waits], [committed(1), { In: { seen: 5 } }]);
+});
+
+test("a completion condition of a Multi-Instance Sub-Process means the outer variable: the ended instance's item is gone", async () => {
+  const until = (condition: string): string => around(looping(`<bpmn:loopCardinality>2</bpmn:loopCardinality>
+    <bpmn:completionCondition xsi:type="bpmn:tFormalExpression">${condition}</bpmn:completionCondition>`));
+  const outer = await run(until("${x == 5}"), start(integer("x", 5)), complete("In"));
+  assert.deepEqual([outer.outcomes, Object.keys(outer.waits)], [committed(2), ["Out"]]);
+  const inner = await run(until("${x == 5}"), start(integer("x", 1)), complete("In", integer("x", 5)));
+  assert.deepEqual([inner.outcomes, Object.keys(inner.waits)], [committed(2), ["In"]]);
+  const counted = await run(until("${nrOfCompletedInstances == 1}"), start(integer("x", 1)), complete("In"));
+  assert.deepEqual([counted.outcomes, Object.keys(counted.waits)], [committed(2), ["Out"]], "the loop's counters stay readable");
+});
+
+test("a loop counts an outer collection variable that has the name of an item it is no reference to", async () => {
+  const list = { name: "x", value: { kind: "stringList", value: ["a", "b"] } };
+  const outside = `<bpmn:userTask id="Out"><bpmn:multiInstanceLoopCharacteristics camunda:collection="x" camunda:elementVariable="one" /></bpmn:userTask>`;
+  const task = await run(before(outside), start(list));
+  assert.deepEqual([task.outcomes, Object.keys(task.waits)], [committed(1), ["Out"]]);
+  const own = around(looping("", `isSequential="true" camunda:collection="\${x}" camunda:elementVariable="one"`)
+    .replace("\${y}", "\${one}").replace(`name="y">\${x}`, `name="y">0`));
+  const first = await run(own, start(list));
+  assert.deepEqual([first.outcomes, first.waits], [committed(1), { In: { seen: "a" } }]);
+  const second = await run(own, start(list), complete("In", { name: "x", value: { kind: "string", value: "inner" } }));
+  assert.deepEqual([second.outcomes, second.waits], [committed(2), { In: { seen: "b" } }]);
 });

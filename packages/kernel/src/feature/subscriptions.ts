@@ -124,7 +124,7 @@ import {
 } from "../state.js";
 import { jobPriority,
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxInterruptInside, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxInterruptInside, disarm, outsideContext, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerCode, TimerKind, armAt as armTimer, classify, ctxRequireFrame, dynamicCode, nameWithinBound,
   MomentViewTag, TextViewTag, asMoment, asText,
 } from "../hooks.js";
@@ -469,7 +469,7 @@ function openHost(ctx: Ctx, host: Occurrence, boundaries: boolean, state: State)
   }
   return inTurn(state, envelope.boundaries, (current, boundary) => {
     const arming = {
-      values: evalContext(current, ctx.program, ownScope(current, host.id, host.scope)),
+      values: outsideContext(current, ctx.program, host.element, ownScope(current, host.id, host.scope)),
       names: evalContext(current, ctx.program, host.scope), repeats: !boundary.interrupting,
       jobPriority: programJobPrioritySource(ctx.program, boundary.id, false),
     };
@@ -551,7 +551,7 @@ function conditionHolds(ctx: Ctx, input: StartInput, trigger: ConditionTrigger):
   const variableName = trigger.variableName;
   if (variableName !== null && !input.variables.some(([name]) => name === variableName)) return committed(false);
   const submitted: State = { ...initial(input.instanceId, input.variables, input.businessKey), logicalTimeMs: input.atMs ?? 0 };
-  return predicateHolds(ctx, submitted, root, trigger.condition);
+  return predicateHolds(ctx, evalContext(submitted, ctx.program, root), trigger.condition);
 }
 
 /**

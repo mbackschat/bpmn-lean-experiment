@@ -58,8 +58,8 @@ import {
   OutputsTag,
 } from "../state.js";
 import {
-  clearInside, ctxEvaluateMappings, ctxInterruptInside, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, evalContext, hold,
-  type Ctx, type ScopeEntry,
+  clearInside, ctxEvaluateMappings, ctxInterruptInside, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, hold,
+  outsideContext, type Ctx, type ScopeEntry,
 } from "../hooks.js";
 
 /** `Ctx.eventStart`: the start subscription and interrupting flag of an Event Sub-Process. */
@@ -110,7 +110,8 @@ function implicitStart(ctx: Ctx, scope: ElementId): Result<readonly ElementId[]>
 }
 
 /**
- * Enter the Scope's occurrence with its input mappings as locals, answering the scope occurrence it entered, or, where a
+ * Enter the Scope's occurrence with its input mappings, read outside the Scope (`outsideContext`), as locals, answering the
+ * scope occurrence it entered, or, where a
  * Data Association's source is unavailable, do what `unavailable` says. Its boundaries and Event Sub-Process starts are
  * opened by its begin after the entry (R-69, `step/begin.ts#scopeEntry`), its start Event begun by `behaveSubProcess`
  * after them.
@@ -119,7 +120,7 @@ function enter(
   ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence,
   unavailable: () => Result<readonly [State, ScopeOccurrenceId | null]>, state: State,
 ): Result<readonly [State, ScopeOccurrenceId | null]> {
-  const locals = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
+  const locals = ctxEvaluateMappings(ctx, outsideContext(state, ctx.program, header.id, occurrence.scope), payload.envelope.inputs);
   if (!locals.ok) return failedWith(locals.failure);
   if (locals.value === null) return unavailable();
   return committed(enterScope(recordOwned(state, occurrence, locals.value), header.id, occurrence.scope, locals.value, occurrence.id));

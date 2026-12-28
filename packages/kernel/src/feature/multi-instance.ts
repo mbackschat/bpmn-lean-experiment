@@ -89,7 +89,7 @@ import {
   outputValues,
 } from "../state.js";
 import {
-  EvaluationTag, InstanceCompletion, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
+  EvaluationTag, InstanceCompletion, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, outsideContext, type Ctx,
   NumberViewTag, asBool, asNumber, decimalOfDouble,
 } from "../hooks.js";
 import { opening, sequential } from "./multi-instance/opening.js";
@@ -332,7 +332,7 @@ function instancePriorities(
   const source = programJobPrioritySource(ctx.program, run.element, true);
   const priorities: (string | null)[] = [];
   for (const request of requests) {
-    const priority = jobPriority(ctx, evalContext(entered, ctx.program, request.scope), source);
+    const priority = jobPriority(ctx, outsideContext(entered, ctx.program, run.element, request.scope), source);
     if (!priority.ok) return priority;
     priorities.push(priority.value);
   }
@@ -675,10 +675,12 @@ function evaluatesFinalCondition(ctx: Ctx, loop: MultiInstance): boolean {
  * What a completion condition reads: the completing instance's scope occurrence, before it is left, so the item and the
  * instance's result locals are visible (BPMN 2.0.2 §13.3.7), and under `cibLocals` CIB's counters (CIB-INT-0018): the
  * instance's zero-based index; the count; the active instances, which CIB never lowers
- * below 1 in sequential mode (`SequentialMultiInstanceActivityBehavior:41`); the completed ones, this one included.
+ * below 1 in sequential mode (`SequentialMultiInstanceActivityBehavior:41`); the completed ones, this one included. An item
+ * the looping Scope declares is none of what BPMN 2.0.2 §13.3.7 lets the condition refer to, and the completed instance's is
+ * disposed (§10.4.1), so its name is the variable outside the Scope (`outsideContext`).
  */
 function conditionContext(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, state: State): EvalContext {
-  const context = evalContext(state, ctx.program, scope);
+  const context = outsideContext(state, ctx.program, run.element, scope);
   const counters = counterLocals(ctx, [...instanceCounts(index), ...bodyCounts(loop, orderedSize(run.iterations), run.completed)]);
   return { ...context, variables: [...counters, ...context.variables] };
 }
@@ -742,7 +744,7 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
   // dynamic-only(extension CIB-LIM-0054): a removed or null collection leaves CIB's previous item in place
   // (`MultiInstanceActivityBehavior.java:85-88`), a value the kernel does not reproduce.
   const removed: Result<readonly Value[]> = failed(FailureTag.Unsupported, "multiInstance.collectionRemoved");
-  const evaluation = ctx.evaluate({ ...evalContext(state, ctx.program, scope), domainChecked: false }, read);
+  const evaluation = ctx.evaluate({ ...outsideContext(state, ctx.program, run.element, scope), domainChecked: false }, read);
   switch (evaluation.tag) {
     case EvaluationTag.Unsupported:
       return failed(FailureTag.Unsupported, evaluation.code);
@@ -888,7 +890,7 @@ export function instanceCompleted(
       case InstanceCompletion.Interrupted:
         return committed(state);
       case InstanceCompletion.Counted: {
-        const priority = jobPriority(ctx, evalContext(state, ctx.program, occurrence.scope), programJobPrioritySource(ctx.program, found.element, true));
+        const priority = jobPriority(ctx, outsideContext(state, ctx.program, found.element, occurrence.scope), programJobPrioritySource(ctx.program, found.element, true));
         if (!priority.ok) return failedWith(priority.failure);
         return committed(stand(found, index, occurrence.scope, writes, priority.value, state));
       }

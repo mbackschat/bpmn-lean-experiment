@@ -44,13 +44,13 @@ def implicitStart (ctx : Ctx) (scope : ElementId) : Except Failure (List Element
     else if child.activity?.isSome || child.scope?.isSome then .ok (begun ++ [child.header.id])
     else .error (.unsupported "scope-implicit-start")) []
 
-/-- Enter the Scope's occurrence with its input mappings as locals, answering the scope occurrence it entered, or, where
+/-- Enter the Scope's occurrence with its input mappings, read outside the Scope (`State.outsideContext`), as locals, answering the scope occurrence it entered, or, where
 a Data Association's source is unavailable, do what `unavailable` says. Its boundaries and Event Sub-Process starts are
 opened by its begin after the entry (R-69, `Step.scopeEntry`), its start Event begun by `behaveSubProcess` after them. -/
 def enter (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
     (unavailable : Except Failure (State × Option ScopeOccurrenceId)) (state : State) :
     Except Failure (State × Option ScopeOccurrenceId) := do
-  let some locals ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
+  let some locals ← ctx.evaluateMappings (state.outsideContext ctx.program header.id occurrence.scope) payload.envelope.inputs
     | unavailable
   let (state, scope) := (state.recordOwned occurrence locals).enterScope header.id occurrence.scope locals (some occurrence.id)
   .ok (state, some scope)

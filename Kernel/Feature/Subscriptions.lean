@@ -217,7 +217,7 @@ def openHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State)
   | some envelope =>
     envelope.boundaries.foldlM (init := state) fun state boundary =>
       let arming : Arming :=
-        { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
+        { values := state.outsideContext ctx.program host.element (state.ownScope host.id host.scope),
           names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting,
           jobPriority := ctx.program.jobPrioritySource boundary.id false }
       subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id)
@@ -273,7 +273,7 @@ def conditionHolds (ctx : Ctx) (input : StartInput) (trigger : ConditionTrigger)
   else
     let submitted := { State.initial input.instanceId input.variables input.businessKey with
       logicalTimeMs := input.atMs.getD 0 }
-    predicateHolds ctx submitted State.root trigger.condition
+    predicateHolds ctx (submitted.evalContext ctx.program State.root) trigger.condition
 
 /-- Whether `input`'s trigger fires a start with `subscription` (`Kernel.Feature.Starts`, through `StartsHooks.fires`). A none trigger names its start by identifier and
 consumes its trigger itself. -/
