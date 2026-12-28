@@ -154,7 +154,8 @@ export function encodePostgresqlText(value: string): Buffer {
   return Buffer.from(exact, "utf8");
 }
 
-function decodeRegistration(row: PostgresqlRow): OperateProcessRegistration {
+/** The registration alone of a row as `decodePostgresqlOccurrenceSnapshotRow` takes it. */
+export function decodeRegistration(row: PostgresqlRow): OperateProcessRegistration {
   const encoded = requireString(row, "public_identity_json");
   const instance = decodePublicProcessInstanceIdentity(JSON.parse(encoded));
   if (JSON.stringify(instance) !== encoded) {

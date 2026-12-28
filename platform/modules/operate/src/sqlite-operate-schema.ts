@@ -5,6 +5,7 @@ import {
   incidentOnlyDatabaseSchemaEpoch,
   OperateSchemaResetRequiredError,
   stepOnlyDatabaseSchemaEpoch,
+  uncountedDatabaseSchemaEpoch,
 } from "./database-schema-epoch.js";
 
 export const processInstanceTableSql = `
@@ -99,6 +100,42 @@ const actionsSql = `
     )
   ) STRICT
 `;
+
+/** What each finished instance adds to the statistics of its definition version, and the sums (`sqlite-step-statistics.ts`). */
+const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
+  ["step_contributions", `
+    CREATE TABLE step_contributions (
+      process_instance_id TEXT PRIMARY KEY NOT NULL,
+      final INTEGER NOT NULL CHECK (final = 1),
+      contribution_json TEXT NOT NULL CHECK (length(contribution_json) > 0)
+    ) STRICT
+  `],
+  ["step_population_totals", `
+    CREATE TABLE step_population_totals (
+      process_id TEXT NOT NULL,
+      definition_version INTEGER NOT NULL CHECK (definition_version > 0),
+      source_sha256 TEXT NOT NULL,
+      instances INTEGER NOT NULL,
+      stopped_by_engine INTEGER NOT NULL,
+      ended_outside_engine INTEGER NOT NULL,
+      stopped_unknown INTEGER NOT NULL,
+      without_steps INTEGER NOT NULL,
+      PRIMARY KEY (process_id, definition_version, source_sha256)
+    ) STRICT
+  `],
+  ["step_totals", `
+    CREATE TABLE step_totals (
+      process_id TEXT NOT NULL,
+      definition_version INTEGER NOT NULL,
+      source_sha256 TEXT NOT NULL,
+      element_id BLOB NOT NULL,
+      open_count INTEGER NOT NULL,
+      completed_count INTEGER NOT NULL,
+      cancelled_count INTEGER NOT NULL,
+      PRIMARY KEY (process_id, definition_version, source_sha256, element_id)
+    ) STRICT
+  `],
+];
 
 const schemaObjects = new Map<string, string>([
   ["process_instances", processInstanceTableSql],
@@ -233,15 +270,17 @@ const schemaObjects = new Map<string, string>([
       )
     ) STRICT
   `],
+  ...stepStatisticsObjects,
 ]);
 
 const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
   incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
 
-/** The epochs of which this release takes the actions over: their table, and the columns whose values are taken as they are. */
+/** The epochs that this release opens without step statistics: their table of actions, and its columns whose values are taken as they are. */
 const earlierActions: ReadonlyMap<number, Readonly<{ sql: string; columns: string }>> = new Map([
   [incidentOnlyDatabaseSchemaEpoch, { sql: incidentOnlyActionsSql, columns: incidentOnlyActionColumns }],
   [stepOnlyDatabaseSchemaEpoch, { sql: stepOnlyActionsSql, columns: `${incidentOnlyActionColumns}, held_step_life, held_step_number` }],
+  [uncountedDatabaseSchemaEpoch, { sql: actionsSql, columns: `${incidentOnlyActionColumns}, held_step_life, held_step_number` }],
 ]);
 
 /** Creates, widens or verifies the one exact pre-release Operate schema. */
@@ -257,8 +296,11 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else if (earlier !== undefined) {
-      requireExactSchema(objects, new Map(schemaObjects).set("incident_actions", earlier.sql), database);
-      widenActions(database, earlier.columns);
+      const expected = new Map(schemaObjects).set("incident_actions", earlier.sql);
+      for (const [name] of stepStatisticsObjects) expected.delete(name);
+      requireExactSchema(objects, expected, database);
+      if (earlier.sql !== actionsSql) widenActions(database, earlier.columns);
+      for (const [, sql] of stepStatisticsObjects) database.exec(sql);
       requireExactSchema(readSchemaObjects(database), schemaObjects, database);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else {
@@ -301,7 +343,7 @@ function requireExactSchema(
     ORDER BY name
   `).all();
   if (
-    strictTables.length !== 9 ||
+    strictTables.length !== [...expected.values()].filter((sql) => sql.trimStart().startsWith("CREATE TABLE")).length ||
     strictTables.some((row) => row.strict !== 1)
   ) {
     throw new OperateSchemaResetRequiredError();

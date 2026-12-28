@@ -11,12 +11,14 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
+import { FlowNodeOccurrenceStoredValueError } from "@bpmn-lean/platform-operate";
 
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
+  handleStepStatistics,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
@@ -40,6 +42,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateFlowNodeOccurrence,
     RecoveryWorkerFamily.OperateIncidentSnapshot,
     RecoveryWorkerFamily.OperateReplacedSnapshots,
+    RecoveryWorkerFamily.OperateStepStatistics,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
@@ -50,14 +53,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 15);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 16);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 15 family bindings/u,
+    /exactly 16 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 15 family bindings/u,
+    /exactly 16 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -177,6 +180,17 @@ test("replaced snapshots are deleted within the attempt, where a failure is only
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
   const timeout = new Error("canceling statement due to statement timeout");
   await assert.rejects(handleReplacedSnapshots(tables, handlerContext(async () => { throw timeout; })), (error) => error === timeout);
+});
+
+test("one instance is counted within the attempt, and only damage in what is stored of it fails it for good", async () => {
+  const damage = new FlowNodeOccurrenceStoredValueError(new TypeError("unreadable"));
+  const failed = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw damage; }));
+  assert.ok(failed.kind === RecoveryHandlerOutcomeKind.PermanentFailure);
+  assert.deepEqual([failed.failureCode, failed.cause], ["storedCorruption", { error: damage }]);
+  const lost = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
+  assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
+  const timeout = new Error("canceling statement due to lock timeout");
+  await assert.rejects(handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw timeout; })), (error) => error === timeout);
 });
 
 test("every outcome of a family's step reaches the loop as the same outcome with its apply and its cause", async () => {

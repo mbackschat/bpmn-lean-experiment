@@ -4,6 +4,7 @@ import { columnKey, RecoveryCandidatePager, replacedSnapshotsPending } from "@bp
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { incidentSnapshotTables, PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
+import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
 
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
@@ -16,6 +17,7 @@ export enum OperatePostgresqlRecoveryFamily {
   FlowNodeOccurrence = "operate.flow-node-occurrence",
   IncidentSnapshot = "operate.incident-snapshot",
   ReplacedSnapshots = "operate.replaced-snapshots",
+  StepStatistics = "operate.step-statistics",
 }
 
 /**
@@ -114,6 +116,21 @@ export class PostgresqlOperateRecoveryCandidateSource {
         return await this.#incidentSnapshots.listCandidateKeys(limit, incidentSnapshotMaxAgeMs);
       case OperatePostgresqlRecoveryFamily.ReplacedSnapshots:
         return await this.#pager.singleton(this.runtime, replacedSnapshotsKey, replacedSnapshotsPending(incidentSnapshotTables));
+      case OperatePostgresqlRecoveryFamily.StepStatistics:
+        return await this.#pager.page(this.runtime, {
+          family,
+          text: `
+            SELECT execution.process_instance_id AS candidate_key
+            FROM bpmn_platform.operate_execution_publications AS execution
+            LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+              ON occurrence.process_instance_id = execution.process_instance_id
+            WHERE NOT EXISTS (
+              SELECT 1 FROM ${postgresqlStepStatisticsTables.contributions} AS counted
+              WHERE counted.process_instance_id = execution.process_instance_id
+            ) AND ${countableHeadersSql}
+          `,
+          key: columnKey("candidate_key"),
+        }, limit);
       default:
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }

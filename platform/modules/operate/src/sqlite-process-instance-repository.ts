@@ -123,39 +123,6 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     `).all(after?.ordinal ?? 0, limit).map(decodeRegistrationRow);
   }
 
-  /** Linearizes the complete bounded exact-version membership in one SQLite read. */
-  async listExactDefinitionVersion(
-    definition: DeployedDefinitionVersion,
-  ): Promise<ReadonlyArray<OperateProcessRegistration>> {
-    const exact = snapshotDefinition(definition);
-    const rows = this.#database.prepare(`
-      SELECT
-        ordinal,
-        process_instance_id,
-        process_id,
-        definition_version,
-        source_sha256,
-        public_identity_json,
-        process_locator,
-        observation
-      FROM process_instances
-      WHERE process_id = ?
-        AND definition_version = ?
-        AND source_sha256 = ?
-      ORDER BY ordinal ASC
-      LIMIT 101
-    `).all(exact.processId, exact.version, exact.source.sha256);
-    return rows.map((row) => {
-      const registration = decodeRegistrationRow(row);
-      if (!sameJson(registration.instance.definition, exact)) {
-        throw new ProcessInstanceStoredValueError(
-          new TypeError("stored Process-instance definition version drifted"),
-        );
-      }
-      return registration;
-    });
-  }
-
   async recordObservation(
     processInstanceId: string,
     observation: OperateProcessObservation,
@@ -244,7 +211,7 @@ function snapshotDefinition(
   return decodeDeployedDefinitionVersion(definition, "population definition");
 }
 
-function decodeRegistrationRow(
+export function decodeRegistrationRow(
   row: Record<string, SQLOutputValue>,
 ): OperateProcessRegistration {
   try {

@@ -32,6 +32,7 @@ import {
   PostgresqlProjectionReadKind,
 } from "@bpmn-lean/platform-operate";
 import {
+  completedPage,
   firstPage,
   failedPage,
   registration,
@@ -370,7 +371,7 @@ if (baseUrl === undefined) {
     const exact = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, exact);
     await new PostgresqlProcessInstanceRepository(runtime).recordObservation(exact.instance.processInstanceId, "closed");
-    await observeExecution(runtime, exact, terminalExecutionPage());
+    await observeExecution(runtime, exact, completedPage());
     await clearStamps(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
     assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, "its occurrences lag");
@@ -479,7 +480,7 @@ if (baseUrl === undefined) {
         exact.instance.processInstanceId,
         "closed",
       );
-      await observeExecution(runtime, exact, terminal === "failed" ? failedPage() : terminalExecutionPage());
+      await observeExecution(runtime, exact, terminal === "failed" ? failedPage() : completedPage());
       const occurrence = occurrenceSecondPage();
       const batch = occurrence.batches[0]!;
       await observeOccurrence(runtime, exact, terminal === "failed" ? {
@@ -552,7 +553,7 @@ if (baseUrl === undefined) {
       ]) {
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${damage} WHERE process_instance_id = $1`, values: [candidateKey(exact)] });
         assert.equal((await executionReader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Unavailable, damage);
-        assert.equal((await metricsReader.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable, damage);
+        assert.deepEqual(countedOf(await metricsReader.read(exact.instance.definition)), countedOf(metrics), "the instance is counted already");
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${repair} WHERE process_instance_id = $1`, values: [candidateKey(exact)] });
       }
     });
@@ -576,6 +577,11 @@ async function registerDefinition(
   const ordinal = await new PostgresqlProcessInstanceRepository(runtime)
     .recordConfirmed({ instance, locator });
   return { ordinal, instance, locator, observation: "active" };
+}
+
+/** The statistics without the time they were read at. */
+function countedOf(read: Awaited<ReturnType<PostgresqlFlowNodeMetricsReader["read"]>>) {
+  return read.kind === PostgresqlProjectionReadKind.Available ? read.read.value : read.kind;
 }
 
 /** Leaves every projection as migration 0009 found it. */
@@ -633,20 +639,6 @@ function longerPages(count: number): Readonly<{ execution: ExecutionPublicationP
     execution: { ...last, ...range, current: { ...last.current!, revision: head },
       batches: suffix.map((batch) => ({ ...batch, transitions: [{ ...last.batches[0]!.transitions[0]!, revision: batch.throughRevision }] })) },
     occurrence: { ...occurrenceSecondPage(), ...range, batches: suffix.map((batch) => ({ ...batch, transitions: [] })) },
-  };
-}
-
-function terminalExecutionPage(): ExecutionPublicationPage {
-  const page = secondPage();
-  if (page.current === null || page.current.state.status !== "running") {
-    throw new TypeError("terminal fixture requires current running execution");
-  }
-  return {
-    ...page,
-    current: {
-      ...page.current,
-      state: { ...page.current.state, status: "completed", openWaits: [] },
-    },
   };
 }
 

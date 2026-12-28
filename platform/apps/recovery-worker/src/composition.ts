@@ -82,6 +82,7 @@ import {
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
+  handleStepStatistics,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
@@ -452,6 +453,14 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
       ),
       handle: async (_lease, context) => await handleReplacedSnapshots(incidentSnapshotTables, context),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateStepStatistics,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.StepStatistics,
+        config.candidateLimit,
+      ),
+      handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
     },
     {
       family: RecoveryWorkerFamily.WorkAudit,

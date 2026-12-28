@@ -1,6 +1,7 @@
 import type {
   CurrentCommittedExecution,
   ExecutionPublicationPage,
+  FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
 
@@ -104,6 +105,17 @@ export function secondPage(): ExecutionPublicationPage {
 }
 
 /** The head page the engine answers when its head moved while it read the state: positioned, without `current`. */
+/** The second page, with which the instance completes. */
+export function completedPage(): ExecutionPublicationPage {
+  const page = secondPage();
+  return { ...page, current: { revision: 3, state: { ...state, status: "completed", openWaits: [] } } };
+}
+
+/** The same page of another instance. */
+export function pageOf<Page extends ExecutionPublicationPage | FlowNodeOccurrencePage>(page: Page, processInstanceId: string): Page {
+  return JSON.parse(JSON.stringify(page).replaceAll(JSON.stringify(identity.processInstanceId), JSON.stringify(processInstanceId))) as Page;
+}
+
 export function headPageWithoutCurrent(page: ExecutionPublicationPage): ExecutionPublicationPage {
   return { ...page, current: null };
 }
