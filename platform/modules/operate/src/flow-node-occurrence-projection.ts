@@ -172,7 +172,7 @@ export function reachesRetainedState(
 /** `isFinal` for occurrences: whether they are all of an instance that is over, as `execution` retains it (`areWholeAt`). */
 export function isFinalWith(
   occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
-): occurrences is FlowNodeOccurrenceProjectionImage {
+): boolean {
   return isFinal(execution) && reachesRetainedState(occurrences, execution);
 }
 

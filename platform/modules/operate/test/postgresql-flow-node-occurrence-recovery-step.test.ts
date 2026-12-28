@@ -93,7 +93,7 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
 
 test("the step marks, once, that the steps of an ended instance can be read no more, and goes on asking", async () => {
   const further = storedExecution(firstPage(3), { ...secondPage(), current: { ...secondPage().current!, stopped: "endedOutsideEngine" } });
-  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object, stopped = further) => {
+  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object, stopped = further, underLock: object = storedPairRow(stopped, occurrence)) => {
     const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
       runtime: { query: async () => ({ rows: [storedPairRow(stopped, occurrence)] }) } as never,
       gateway: { observe: async () => answer },
@@ -102,7 +102,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
     if ("apply" in result && result.apply !== undefined) {
       await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
         if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
-        return { rows: [storedPairRow(stopped, occurrence)], rowCount: 1 };
+        return { rows: [underLock], rowCount: 1 };
       } } as never);
     }
     return [result.kind, written];
@@ -119,4 +119,8 @@ test("the step marks, once, that the steps of an ended instance can be read no m
   const over = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
   assert.deepEqual(await attempt(retained, ended, over), ["undecided", []]);
   assert.deepEqual(await attempt(retained, { kind: "notFound" }, over), ["undecided", []], "Temporal deleted it since");
+  for (const observation of ["active", "closed"]) {
+    assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation }), ["undecided", []], "the stop was stored while the engine was asked");
+  }
+  assert.deepEqual(await attempt(retained, ended, whole), ["undecided", [["endedOutside", 2]]]);
 });
