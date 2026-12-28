@@ -21,7 +21,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 9);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 10);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -29,6 +29,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
           ORDER BY name
         `).all().map((row) => ({ name: row.name })),
         [
+          { name: "execution_history_gaps" },
           { name: "execution_publication_batches" },
           { name: "execution_publication_records" },
           { name: "execution_publications" },
@@ -144,7 +145,7 @@ test("opens a store of each epoch with narrower actions, keeps each of them, and
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 9);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 10);
     } finally {
       database.close();
     }
@@ -173,13 +174,51 @@ test("adds empty statistics to a store of the epoch before them, and leaves one 
       database.exec(sql);
       database.close();
     };
-    change(`${withoutStatistics}; PRAGMA user_version = 8`);
+    change(`${withoutStatistics}; ${withoutGaps}; PRAGMA user_version = 8`);
     const opened = new SqliteProcessInstanceRepository(databaseFile);
     assert.equal((await opened.getRegistration("kept"))?.locator, "locator:kept");
     opened.close();
     new SqliteProcessInstanceRepository(databaseFile).close();
     change("PRAGMA user_version = 8");
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError);
+  });
+});
+
+test("opens a store of the epoch before gaps with every row, and asks once more for steps it had taken for contradicted", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const before = new SqliteProcessInstanceRepository(databaseFile);
+    await before.recordConfirmed(processPublication("kept"));
+    before.close();
+    const database = new DatabaseSync(databaseFile);
+    database.exec(`
+      ${withoutGaps};
+      DROP TABLE step_population_totals;
+      CREATE TABLE step_population_totals (
+        process_id TEXT NOT NULL,
+        definition_version INTEGER NOT NULL CHECK (definition_version > 0),
+        source_sha256 TEXT NOT NULL,
+        instances INTEGER NOT NULL,
+        stopped_by_engine INTEGER NOT NULL,
+        ended_outside_engine INTEGER NOT NULL,
+        stopped_unknown INTEGER NOT NULL,
+        without_steps INTEGER NOT NULL,
+        PRIMARY KEY (process_id, definition_version, source_sha256)
+      ) STRICT;
+      INSERT INTO step_population_totals VALUES ('P', 1, 's', 7, 1, 0, 0, 1);
+      INSERT INTO flow_node_occurrence_publications VALUES ('a', 'i', 'gap', 2, 3), ('b', 'i', 'healthy', 4, 4);
+      PRAGMA user_version = 9;
+    `);
+    database.close();
+    new SqliteProcessInstanceRepository(databaseFile).close();
+    const opened = new DatabaseSync(databaseFile);
+    try {
+      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 10);
+      assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 0]);
+      assert.deepEqual(opened.prepare("SELECT process_instance_id, status, head_revision FROM flow_node_occurrence_publications ORDER BY 1").all()
+        .map((row) => Object.values(row)), [["a", "unavailable", 2], ["b", "healthy", 4]]);
+    } finally {
+      opened.close();
+    }
   });
 });
 
@@ -240,10 +279,28 @@ function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTa
       PRAGMA user_version = ${epoch};
     `);
     database.exec(withoutStatistics);
+    database.exec(withoutGaps);
   } finally {
     database.close();
   }
 }
+
+/** The tables of the epochs without gaps. */
+const withoutGaps = `
+  DROP TABLE execution_history_gaps;
+  DROP TABLE flow_node_occurrence_publications;
+  CREATE TABLE flow_node_occurrence_publications (
+    process_instance_id TEXT PRIMARY KEY NOT NULL,
+    identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
+    status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
+    head_revision INTEGER NOT NULL CHECK (
+      head_revision >= 0 AND head_revision <= 9007199254740991
+    ),
+    producer_head_revision INTEGER CHECK (
+      producer_head_revision >= head_revision
+      AND producer_head_revision <= 9007199254740991
+    )
+  ) STRICT`;
 
 const withoutStatistics = "DROP TABLE step_contributions; DROP TABLE step_population_totals; DROP TABLE step_totals";
 

@@ -3,6 +3,7 @@ import {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   cancelEngineProcess,
+  engineHistoryRetentionMs,
   engineInstanceTooLargeCode,
   failingEngineInstances,
   observeEngineProcessIncidents,
@@ -184,6 +185,11 @@ export class BpmnProcessOperationsGateway {
   /** The instances and the engine's own Workflows whose step the engine fails to carry out again and again; none of them is asked. */
   failingInstances(): Promise<EngineFailing> {
     return failingEngineInstances(this.#host);
+  }
+
+  /** For how long the engine can still tell the steps of a section of an instance that ended, `null` where it does not say. */
+  historyRetentionMs(): Promise<number | null> {
+    return engineHistoryRetentionMs(this.#host);
   }
 
   /** Ends the hosting instance with everything in it, sent before `sendBeforeEpochMs` or not at all. A lost answer is thrown. */

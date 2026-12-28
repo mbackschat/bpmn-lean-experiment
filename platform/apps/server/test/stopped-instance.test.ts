@@ -54,6 +54,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     observation: (id: string) => processes.observation(id),
     hostView: (id: string) => processes.hostView(id),
     failing: (taskQueue: string) => processes.failing(taskQueue),
+    retentionMs: () => processes.retentionMs(),
     publication: async (...given: Parameters<typeof processes.publication>) => {
       if (retained === "endedUnreadable") throw new EndedUnreadableError(given[0], new Error("its Workflow Task kept failing"));
       if (retained === "silent") throw new Error("no Worker answers");
@@ -114,11 +115,11 @@ const review = (counts: object) => ({ frequency: 1, running: 0, completed: 0, ca
 test("an instance ended outside the engine keeps its last state with a mark, and its open step counts as stopped", async () => {
   await withPlatform(async ({ engine, send, start, metrics }) => {
     const processInstanceId = await start();
-    assert.deepEqual(await metrics(), { population: { processInstances: 1, stopped: running, withoutSteps: 0, notYetCounted: 0 }, review: review({ running: 1 }) });
+    assert.deepEqual(await metrics(), { population: { processInstances: 1, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 0 }, review: review({ running: 1 }) });
     assert.equal(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.length, 1);
 
     engine("endedOutside");
-    const ended = { population: { processInstances: 1, stopped: { ...running, endedOutsideEngine: 1 }, withoutSteps: 0, notYetCounted: 0 }, review: review({ stopped: 1 }) };
+    const ended = { population: { processInstances: 1, stopped: { ...running, endedOutsideEngine: 1 }, withoutSteps: 0, notYetCounted: 0, withGap: 0 }, review: review({ stopped: 1 }) };
     assert.deepEqual(await metrics(), ended);
     assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, []);
     assert.equal((await send("GET", workTaskPath({ processInstanceId, elementId: "Review", activation: 1 }))).status, 404);
@@ -137,7 +138,7 @@ test("an instance that was ended and can be read no more keeps no statistics fro
     assert.equal(await metrics(), null, "it may still run");
 
     engine("endedUnreadable");
-    const ended = { population: { processInstances: 2, stopped: { ...running, endedOutsideEngine: 2 }, withoutSteps: 1, notYetCounted: 0 }, review: review({ stopped: 1 }) };
+    const ended = { population: { processInstances: 2, stopped: { ...running, endedOutsideEngine: 2 }, withoutSteps: 1, notYetCounted: 0, withGap: 0 }, review: review({ stopped: 1 }) };
     assert.deepEqual(await metrics(), ended, "of the second nothing was read");
     for (const later of ["silent", "forgotten"] as const) {
       engine(later);
@@ -145,7 +146,7 @@ test("an instance that was ended and can be read no more keeps no statistics fro
     }
 
     engine("open");
-    assert.deepEqual(await metrics(), { population: { processInstances: 2, stopped: running, withoutSteps: 0, notYetCounted: 0 }, review: review({ frequency: 2, running: 2 }) },
+    assert.deepEqual(await metrics(), { population: { processInstances: 2, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 0 }, review: review({ frequency: 2, running: 2 }) },
       "a later reading replaces the mark");
   });
 });

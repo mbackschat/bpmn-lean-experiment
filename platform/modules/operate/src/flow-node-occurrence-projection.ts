@@ -29,6 +29,11 @@ export enum FlowNodeOccurrenceProjectionStatus {
   Unavailable = "unavailable",
   /** As `ExecutionPublicationProjectionStatus.EndedOutside`. */
   EndedOutside = "endedOutside",
+  /**
+   * The steps after the head can no longer be reached, so the occurrences stop there for good, also where the execution went
+   * on after the gap: an occurrence may have begun or ended in between. Nobody asks for them again or waits for them.
+   */
+  Lost = "lost",
 }
 
 /**
@@ -56,7 +61,8 @@ export interface FlowNodeOccurrenceRepository {
   get(processInstanceId: string): Promise<FlowNodeOccurrenceProjectionImage | null>;
   /**
    * Admits one page onto what is retained when it is written. A page that another call has overtaken must equal the
-   * retained batches it covers, and the answer is then what is retained. A retained gap admits no page.
+   * retained batches it covers, and the answer is then what is retained. A retained gap admits no page, and one onto
+   * occurrences that are `Lost` changes nothing.
    */
   applyPage(
     registration: OperateProcessRegistration,
@@ -149,12 +155,13 @@ export function isCompleteExecution(execution: ExecutionPublicationProjectionIma
 
 /**
  * Whether `occurrences` are whole up to `revision`, as far as their producer knew. The batches were judged when they were
- * stored, so that the engine did not answer since says nothing against them; only a gap does.
+ * stored, so that the engine did not answer since says nothing against them; only a gap does, or that they stop for good.
  */
 export function areWholeAt(
   occurrences: FlowNodeOccurrenceProjectionImage | null, revision: number,
 ): occurrences is FlowNodeOccurrenceProjectionImage {
   return occurrences !== null && occurrences.status !== FlowNodeOccurrenceProjectionStatus.Gap &&
+    occurrences.status !== FlowNodeOccurrenceProjectionStatus.Lost &&
     occurrences.headRevision === revision && occurrences.producerHeadRevision === revision;
 }
 

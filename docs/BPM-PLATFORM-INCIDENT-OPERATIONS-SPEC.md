@@ -331,6 +331,44 @@ The engine also runs [Workflows of its own](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#t
 
 The engine can stand without failing at a step, as where it waits for a part that no Worker can replay. So the same request [asks it for that](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself), and `ingress` tells its answer: what takes Messages ended or never was, a part was lost, a call fails for good, or a step or a new deployment has taken more than 15 minutes. The page says each in words, with what an operator can do and, for a lost part, the one Reset that is right. Where the engine gives no answer within five seconds, the page says that it is not known whether Messages and new starts go on, and tells the rest. An absent section is still no proof that they do: the first 15 minutes, a broken part that nothing has asked yet, and a direct start that waits for one stay [silent](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
 
+### Incomplete histories
+
+Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are not read on, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
+
+```ts
+/** How many instances there are, and the first 50 of them. */
+type PublicHistoryInstances = DeepReadonly<{ count: number; first: PublicProcessInstanceIdentity[] }>;
+
+type PublicHistoryLosses = DeepReadonly<{
+  /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
+  withGap: PublicHistoryInstances;
+  /** What only recovery Workers have. An instance is in one of the three at most. */
+  recovery: {
+    atRisk: {
+      /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
+      instances: number;
+      oldestReadAt: string | null;
+    };
+    /** Instances the engine does not know, the one missed last first. They are asked for again and again. */
+    unknown: PublicHistoryInstances;
+    /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
+    givenUp: PublicHistoryInstances;
+  } | null;
+  /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
+  retentionMs: number | null;
+}>;
+```
+
+Every number ends at 10,000, which stands for itself and every higher one, and each comes from an index that holds nothing but such instances. So a request never reads all instances. `atRisk` has no list, since a long outage puts every running instance there; the page opens the instances of the others.
+
+Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
+
+`unknown` is no loss yet. An instance is unknown after Temporal lost data or somebody deleted it there, and every instance is while the platform reaches another Temporal server, Namespace or Task Queue than before. So the page has the address checked first, and the platform reads on by itself once the engine knows the instance again. `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good).
+
+What can still be saved asks for an operator: `atRisk` stands above the incidents, and with `atRisk` or `unknown` the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
+
+An engine that cannot tell the period, or does not within five seconds, hides nothing: the period it told last since the server started is taken, otherwise the shortest one, and then the page says so. A failure to read the store is 500 `internalFailure`, never 0. Local mode has no recovery Workers, so `recovery` is `null` and the page says beside a gap that there is no warning.
+
 ### Cancelling an instance
 
 The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped. While the instance cannot be read there is no button, but a dialog already open stays, and the engine decides what a confirmation then does.
@@ -504,6 +542,7 @@ The public routes are:
 - `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
+- `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
 List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.

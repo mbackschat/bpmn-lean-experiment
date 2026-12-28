@@ -7,7 +7,7 @@ import {
   createEmptyFlowNodeOccurrenceProjection,
 } from "@bpmn-lean/platform-operate";
 import type { ExecutionPublicationProjectionImage, FlowNodeOccurrenceProjectionImage } from "@bpmn-lean/platform-operate";
-import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
+import type { ExecutionHistoryGap, ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
 import { identity, registration } from "./execution-publication-fixture.ts";
 
@@ -21,6 +21,13 @@ export function storedExecution(...pages: readonly ExecutionPublicationPage[]): 
 /** The occurrences that one page leaves stored under `execution`. */
 export function storedOccurrences(page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage): FlowNodeOccurrenceProjectionImage {
   return applyFlowNodeOccurrencePage(createEmptyFlowNodeOccurrenceProjection(identity), page, execution, "mayBeAhead");
+}
+
+/** The gaps as a statement reads them beside the batches. */
+export function storedGaps(gaps: readonly ExecutionHistoryGap[] = []): readonly unknown[] {
+  return gaps.map(({ afterRevision, throughRevision, noticedAtEpochMs, early }) => ({
+    after_revision: String(afterRevision), through_revision: String(throughRevision), noticed_at_epoch_ms: String(noticedAtEpochMs), early: early === true,
+  }));
 }
 
 /** The row in which one statement reads an instance's registration, execution and occurrences. */
@@ -44,6 +51,7 @@ export function storedPairRow(
     execution_head_revision: revision(execution?.headRevision),
     execution_producer_head_revision: revision(execution?.producerHeadRevision),
     execution_current_json: execution === null || execution.current === null ? null : canonical(execution.current),
+    execution_gaps: storedGaps(execution?.gaps),
     execution_batches: (execution?.batches ?? []).map((batch) => ({ ...stored(batch), batch_json: canonical(batch) })),
     execution_records: (execution?.batches ?? []).flatMap((batch) => batch.transitions.map((record) => ({
       revision: String(record.revision),

@@ -8,7 +8,7 @@ import {
   createSharedPlatformServer,
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
-import { decodePublicFailingInstances, failingInstancesPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicFailingInstances, decodePublicHistoryLosses, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -118,6 +118,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
   const readiness = fakeDatabase(statements, []);
   const engine = { ...fakeEngine([]), processOperations: {
     failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } }),
+    historyRetentionMs: async () => 604_800_000,
   } } as unknown as BpmnEngineGatewayRuntime;
   const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin }, {
     createSharedServer: (config) => createSharedPlatformServer(config, {
@@ -125,6 +126,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
         ...readiness,
         query: async (asked) => {
           const answer = await readiness.query(asked);
+          if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], not_known: "0", first_not_known: [], refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
         },
       }),
@@ -140,6 +142,13 @@ test("shared composition tells the instances the engine keeps failing at, and as
     assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
     assert.equal(statements.length, 1);
     assert.match(statements[0]!, /confirmed_process_instances/u);
+    const losses = await fetch(`${origin}${historyLossesPath()}`, { signal: AbortSignal.timeout(2_000) });
+    // 0 is a time that nobody knows; it comes out where the store was asked for half the retention period.
+    assert.deepEqual(decodePublicHistoryLosses(await losses.json()), {
+      withGap: { count: 0, first: [] }, retentionMs: 604_800_000,
+      recovery: { atRisk: { instances: 2, oldestReadAt: null }, unknown: { count: 0, first: [] }, givenUp: { count: 0, first: [] } },
+    });
+    assert.equal(statements.length, 2);
   } finally {
     await runtime.close();
   }
@@ -186,7 +195,7 @@ function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime
         rows: [{
           server_major: 18,
           epoch_rows: 1,
-          schema_epoch: 33,
+          schema_epoch: 34,
         } as unknown as Row],
         rowCount: 1,
       };

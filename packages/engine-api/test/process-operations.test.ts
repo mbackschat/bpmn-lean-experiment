@@ -187,7 +187,7 @@ function answeringAs(processes: EngineHost["processes"]): EngineHost["processes"
   return {
     start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id),
-    publication: (...given) => processes.publication(...given), describe: (id) => processes.describe(id), failing: (taskQueue) => processes.failing(taskQueue),
+    publication: (...given) => processes.publication(...given), describe: (id) => processes.describe(id), failing: (taskQueue) => processes.failing(taskQueue), retentionMs: () => processes.retentionMs(),
   };
 }
 

@@ -179,8 +179,8 @@ async function loadPage(): Promise<Page> {
   if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected instance page build result.");
   const chunk = built.output.find((entry) => entry.type === "chunk");
   if (chunk === undefined) throw new Error("The instance page test bundle is missing.");
-  let runnable = chunk.code.replaceAll(/import \{ (\w+) \} from ['"]([^'"]+)['"];/gu, (statement, name: string, source: string) =>
-    tabs.test(source) ? `const ${name} = () => null;` : statement);
+  let runnable = chunk.code.replaceAll(/import \{ ([\w, ]+) \} from ['"]([^'"]+)['"];/gu, (statement, names: string, source: string) =>
+    tabs.test(source) ? names.split(", ").map((name) => `const ${name} = () => null;`).join(" ") : statement);
   for (const dependency of dependencies) {
     for (const quote of ["'", '"']) {
       runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));

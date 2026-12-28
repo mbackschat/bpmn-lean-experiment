@@ -1,0 +1,35 @@
+/** What Product 2 is told of an instance without a committed step, and of one the engine does not know. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { BpmnEngineGateway, BpmnProcessExecutionPublicationGateway, BpmnProcessFlowNodeOccurrenceGateway, BpmnProcessWorkGateway } from "@bpmn-lean/platform-engine-gateway";
+
+import { limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
+
+test("an instance without a committed step is asked for again, and only one the engine does not know is not found", async () => {
+  const host = testHost();
+  const engine = new BpmnEngineGateway({ ...limits, host, profileRelations });
+  const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
+  const version = {
+    bytes, sourceId: "s", expectedSha256: await sha256(bytes), semanticProfile: standardProfile,
+    expectedProcessId: "Process_SequentialUserTask", version: 1,
+  };
+  await register(engine, version);
+  await engine.startDefinitionVersion({ ...version, processInstanceId: "started", initialVariables: [] });
+  const locators = new BpmnProcessWorkGateway(host);
+  const definition = {
+    ref: { definitionKey: version.expectedProcessId, version: 1, sha256: version.expectedSha256 }, profile: standardProfile, sourceOverlay: null,
+  };
+  for (const gateway of [new BpmnProcessExecutionPublicationGateway(host), new BpmnProcessFlowNodeOccurrenceGateway(host)]) {
+    const observe = async (processInstanceId: string) =>
+      await gateway.observe({ locator: locators.canonicalLocator(processInstanceId), definition, processInstanceId, afterRevision: 0 });
+    assert.equal((await observe("started")).kind, "available");
+    assert.deepEqual(await observe("unheard-of"), { kind: "notFound" });
+    const publication = host.processes.publication;
+    Object.defineProperty(host.processes, "publication", {
+      configurable: true, value: async () => ({ kind: "available", headRevision: 0, execution: [], occurrences: [] }),
+    });
+    assert.deepEqual(await observe("started"), { kind: "unavailable", paused: true });
+    Object.defineProperty(host.processes, "publication", { configurable: true, value: publication });
+  }
+});

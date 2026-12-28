@@ -7,6 +7,7 @@ import {
   decodeExecutionPublicationPage,
   decodeExecutionPublicationRequest,
   decodeExecutionPublicationResult,
+  decodePublicExecutionPublicationPage,
   ExecutionInputKind,
   ExecutionPublicationResultKind,
   ExecutionRoleKind,
@@ -91,9 +92,40 @@ test("decodes one exact page and every closed result arm", () => {
     kind: ExecutionPublicationResultKind.Available,
     page,
   }, context), { kind: "available", page });
-  for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"] as const) {
+  for (const kind of ["notFound", "unavailable", "integrityFailure"] as const) {
     assert.deepEqual(decodeExecutionPublicationResult({ kind }, context), { kind });
   }
+});
+
+test("a gap says after which revision the history is retained again, and whether it was gone early", () => {
+  const gap = { kind: "gap", retainedAfterRevision: 4, early: true };
+  assert.deepEqual(decodeExecutionPublicationResult(gap, context), gap);
+  for (const refused of [{ kind: "gap" }, { ...gap, early: undefined }, { ...gap, retainedAfterRevision: context.afterRevision }, { ...gap, headRevision: 9 }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
+test("a page of the platform always names what is missing between its batches, if only nothing, and one of the engine never does", () => {
+  const decodePublic = (page: unknown) => decodePublicExecutionPublicationPage(page, context);
+  const whole = { ...executionPublicationPage(), gaps: [] };
+  assert.deepEqual(decodePublic(whole), whole);
+  assert.throws(() => decodePublic(executionPublicationPage()), /public fields/u);
+  assert.throws(() => decodePage(whole), /public fields/u);
+  const { batches: [first], ...page } = executionPublicationPage();
+  const gap = { afterRevision: 3, throughRevision: 4, noticedAtEpochMs: 1_000, early: true } as const;
+  const across = { ...page, batches: [first!, completeBatch], gaps: [gap], pageThroughRevision: 7, headRevision: 9, current: null };
+  assert.deepEqual(decodePublic(across), across);
+  const only = { ...page, batches: [], gaps: [{ ...gap, afterRevision: 0, throughRevision: 3 }] };
+  assert.deepEqual(decodePublic(only), only, "the gap may reach to the head");
+  assert.throws(() => decodeExecutionPublicationResult({ kind: "available", page: across }, context), /public fields/u);
+  for (const gaps of [undefined, [], [{ ...gap, afterRevision: 2 }], [{ ...gap, throughRevision: 3 }], [gap, gap], [{ ...gap, early: false }], [{ ...gap, runId: "1" }]]) {
+    assert.throws(() => decodePublic({ ...across, gaps }), TypeError, JSON.stringify(gaps));
+  }
+  const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...rest } = only;
+  const exported = { ...rest, format: "bpmn-lean.execution-publication" };
+  assert.deepEqual(decodeExecutionPublicationExport(exported, publicationIdentity), exported);
+  const { gaps: _gaps, ...undeclared } = exported;
+  assert.throws(() => decodeExecutionPublicationExport(undeclared, publicationIdentity), TypeError);
 });
 
 test("only an unavailable result tells that the instance ended outside the engine, and no other reason", () => {
@@ -521,13 +553,13 @@ test("decodes a revision-zero export with the page rules and a required head", (
 
   const complete = completedExecutionPublicationPage();
   const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...body } = complete;
-  const full = { format: "bpmn-lean.execution-publication", ...body };
+  const full = { format: "bpmn-lean.execution-publication", ...body, gaps: [] };
   assert.deepEqual(decodeExecutionPublicationExport(full, publicationIdentity), full);
 
   const rejected: Array<[unknown, RegExp]> = [
     [{ ...publication, format: "bpmn-lean.execution-publication.v1" }, /unknown format/u],
     [{ ...publication, format: "bpmn-lean.operator-audit.v1" }, /unknown format/u],
-    [{ ...publication, batches: [] }, /batches must be nonempty/u],
+    [{ ...publication, batches: [] }, /contradicts its range/u],
     [{ ...publication, batches: [{ ...startBatch, fromRevision: 1 }] }, /not contiguous/u],
     [{ ...publication, headRevision: 4 }, /do not reach pageThroughRevision/u],
     [{ ...publication, headRevision: 2 }, /do not reach pageThroughRevision/u],
@@ -555,7 +587,7 @@ test("exports the whole history without the page's batch limit", () => {
   const long = manyBatchPage(101);
   const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...body } = long;
   const state = { ...completedState, status: "running" };
-  const full = { format: "bpmn-lean.execution-publication", ...body, current: { revision: 101, state } };
+  const full = { format: "bpmn-lean.execution-publication", ...body, gaps: [], current: { revision: 101, state } };
   assert.deepEqual(decodeExecutionPublicationExport(full, publicationIdentity), full);
 });
 

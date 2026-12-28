@@ -27,7 +27,7 @@ import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
 import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import { inputUpdateId } from "./population-address.js";
-import { EarlierRuns, runReads, type EarlierRunTerms } from "./earlier-runs.js";
+import { EarlierRuns, namespaceRetentionMs, runReads, type EarlierRunTerms } from "./earlier-runs.js";
 import { failingReason, readFailingChains } from "./failing-chains.js";
 import type { FailingChains } from "./failing-step.js";
 import { pendingSteps } from "./pending-steps.js";
@@ -454,6 +454,10 @@ export class ProcessClient implements ProcessHost {
 
   failing(taskQueue: string): Promise<FailingChains> {
     return readFailingChains(this.client, taskQueue);
+  }
+
+  retentionMs(): Promise<number | null> {
+    return namespaceRetentionMs(this.client);
   }
 
   private handle(workflowId: string): WorkflowHandle<ProcessWorkflow> {

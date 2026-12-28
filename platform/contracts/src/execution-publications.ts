@@ -186,7 +186,21 @@ export type CurrentCommittedExecution = Readonly<{
   stopped?: ProcessStop;
 }>;
 
-/** `current` is present exactly on the page that reaches the head, as the state committed there. */
+/**
+ * The steps after `afterRevision` and through `throughRevision`, which the platform had not read when it could still reach
+ * them. `early` is set where they were gone although the time for which the engine keeps them had not passed, or was not known.
+ */
+export type ExecutionHistoryGap = Readonly<{
+  afterRevision: number;
+  throughRevision: number;
+  noticedAtEpochMs: number;
+  early?: true;
+}>;
+
+/**
+ * A page as the engine answers it: `batches` follow on one another without a break, and `current` is present exactly on the
+ * page that reaches the head, as the state committed there.
+ */
 export type ExecutionPublicationPage = PublicationIdentity & Readonly<{
   requestedAfterRevision: number;
   pageThroughRevision: number;
@@ -194,6 +208,9 @@ export type ExecutionPublicationPage = PublicationIdentity & Readonly<{
   batches: readonly CommittedTransitionBatch[];
   current: CurrentCommittedExecution | null;
 }>;
+
+/** A page as the platform answers it: `batches` and `gaps`, which is always there, follow on one another without a break. */
+export type PublicExecutionPublicationPage = ExecutionPublicationPage & Readonly<{ gaps: readonly ExecutionHistoryGap[] }>;
 
 export const ExecutionPublicationResultKind = {
   Available: "available",
@@ -204,22 +221,25 @@ export const ExecutionPublicationResultKind = {
 } as const;
 
 /**
- * `notFound`: the engine holds no committed start for the instance; `gap`: the engine no longer retains the requested
- * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected; `unavailable`
- * with `stopped`: the instance was ended outside the engine and can be read no more, so what is retained of it is all
- * there is, unless a later reading succeeds; with `paused`: the engine could not read an earlier part of the history back
- * and tries again only after a minute or more.
+ * `notFound`: the engine does not know the instance; `gap`: the engine no longer reaches the requested
+ * revisions, but those after `retainedAfterRevision` (`early` as in `ExecutionHistoryGap`); `integrityFailure`: the
+ * instance's chain runs another definition or instance than expected; `unavailable` with `stopped`: the instance was ended
+ * outside the engine and can be read no more, so what is retained of it is all there is, unless a later reading succeeds;
+ * with `paused`: the engine could not read an earlier part of the history back and tries again only after a minute or more,
+ * or the instance has not committed a step yet.
  */
 export type ExecutionPublicationResult =
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Available; page: ExecutionPublicationPage }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.NotFound }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine; paused?: true }>
-  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Gap }>
+  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Gap; retainedAfterRevision: number; early: boolean }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.IntegrityFailure }>;
 
 export type ExecutionPublicationExport = PublicationIdentity & Readonly<{
   format: typeof executionPublicationExportFormat;
   headRevision: number;
-  batches: readonly [CommittedTransitionBatch, ...CommittedTransitionBatch[]];
+  /** Empty only where a gap reaches to the head. */
+  batches: readonly CommittedTransitionBatch[];
+  gaps: readonly ExecutionHistoryGap[];
   current: CurrentCommittedExecution;
 }>;

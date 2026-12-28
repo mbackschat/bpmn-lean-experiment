@@ -19,6 +19,7 @@ export const postgresqlStepStatisticsTables: StepStatisticsTables = {
 /** Where `stepContribution` of the stored headers `execution` and `occurrence`, the aliases of a statement, is not `null`. */
 export const countableHeadersSql = `(
   execution.status = 'endedOutside'
+  OR occurrence.status = 'lost'
   OR (
     execution.status = 'healthy' AND occurrence.status IN ('healthy', 'unavailable')
     AND occurrence.head_revision < execution.head_revision

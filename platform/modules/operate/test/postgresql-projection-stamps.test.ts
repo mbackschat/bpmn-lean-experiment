@@ -42,7 +42,7 @@ test("recovery stamps exactly a whole execution", async () => {
   const registered = {
     registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
     registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
-    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active",
+    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null,
     identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
     through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
   };
@@ -64,7 +64,7 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   const registered = {
     registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
     registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
-    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active",
+    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null, execution_gaps: [],
   };
   const rows = (status: string, state: object = current!) => batch!.transitions.map((record) => ({
     ...registered, identity_json: canonical(identity), status, head_revision: 2, producer_head_revision: 2, current_json: canonical(state),
@@ -110,7 +110,7 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   assert.deepEqual(await attempt(rows("endedOutside"), ended), ["undecided", []]);
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "unavailable" }), ["retry", []]);
-  assert.deepEqual(await attempt(rows("healthy"), { kind: "notFound" }), ["fail", []]);
+  assert.deepEqual(await attempt(rows("healthy"), { kind: "notFound" }), ["undecided", []], "no mark: the engine may know it again");
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "available", page: headOnlyPage(2, true) }),
     ["complete", [["healthy", 2, true, null]]], "a page answers it again");
 });
@@ -133,7 +133,7 @@ const finished: Row = (() => {
     execution_identity_json: canonical(identity), execution_status: "healthy", execution_head_revision: "3", execution_producer_head_revision: "3",
     execution_current_json: canonical(failedPage().current), execution_observed_at_epoch_ms: "900", current_process_status: "failed", current_stopped: null,
     occurrence_identity_json: JSON.stringify(identity), occurrence_status: "healthy", occurrence_head_revision: "3", occurrence_producer_head_revision: "3",
-    occurrence_observed_at_epoch_ms: "900",
+    occurrence_observed_at_epoch_ms: "900", execution_gaps: [],
     execution_batches: batches.map((batch) => ({ ...stored(batch), batch_json: canonical(batch) })),
     execution_records: batches.flatMap((batch) => batch.transitions.map((record) => ({
       revision: String(record.revision), batch_from_revision: String(batch.fromRevision), record_json: canonical(record) }))),
@@ -220,7 +220,24 @@ test("the metrics leave out an instance whose steps were never read and say so, 
   assert.equal(await read({ ...executed, occurrence_status: "healthy", occurrence_head_revision: "1", occurrence_producer_head_revision: "2" }), "unavailable", "a part of its steps was read");
 });
 
-const noTotals = { instances: "0", stopped_by_engine: "0", ended_outside_engine: "0", stopped_unknown: "0", without_steps: "0" };
+test("the metrics leave out an instance with a gap and say so, however long nobody has read its steps", async () => {
+  const lost = { occurrence_status: "lost", occurrence_head_revision: "2", occurrence_producer_head_revision: "2", occurrence_observed_at_epoch_ms: null };
+  const read = async (changed: Row) => {
+    const answer = await new PostgresqlFlowNodeMetricsReader({
+      runtime: { query: async () => ({ rows: [{ ...finished, ...lost, ...changed }] }) } as never, maxAgeMs: 1_000,
+    }).read(instance.definition);
+    if (answer.kind !== "available" || answer.read.value.kind !== "available") return answer.kind;
+    const { population: { processInstances, withGap, withoutSteps }, flowNodes } = answer.read.value.snapshot;
+    return [answer.read.freshness?.observedAfterEpochMs, processInstances, withGap, withoutSteps, flowNodes.length];
+  };
+  const counted = { ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":null,"gap":true}' };
+  assert.deepEqual(await read(counted), [1_000, 1, 1, 0, 0]);
+  assert.deepEqual(await read({ ...counted, now_epoch_ms: "900000", execution_status: "unavailable" }), [900_000, 1, 1, 0, 0]);
+  assert.deepEqual(await read({ population_totals: { ...noTotals, instances: "7", with_gap: "7" }, exact_population_count: "7", registration_ordinal: null }), [1_000, 7, 7, 0, 0]);
+  assert.equal(await read({ ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":null}' }), "unavailable", "no writer leaves it");
+});
+
+const noTotals = { instances: "0", stopped_by_engine: "0", ended_outside_engine: "0", stopped_unknown: "0", without_steps: "0", with_gap: "0" };
 
 test("the metrics add the running instances to the totals of the finished ones, of which there may be any number", async () => {
   const count = (elementId: string, open: number, completed: number, cancelled: number) => ({
@@ -243,7 +260,7 @@ test("the metrics add the running instances to the totals of the finished ones, 
   const nothing = await read(0);
   if (typeof nothing === "string") return assert.fail(nothing);
   assert.deepEqual(nothing.population, {
-    processInstances: 5_000, label: "allRetainedEvidence", stopped: { stoppedByEngine: 2, endedOutsideEngine: 1, stoppedUnknown: 0 }, withoutSteps: 1, notYetCounted: 0 });
+    processInstances: 5_000, label: "allRetainedEvidence", stopped: { stoppedByEngine: 2, endedOutsideEngine: 1, stoppedUnknown: 0 }, withoutSteps: 1, notYetCounted: 0, withGap: 0 });
   assert.deepEqual(nothing.flowNodes.map(({ elementId, frequency, running, stopped }) => [elementId, frequency, running, stopped]),
     [["\u0000 odd", 1, 0, 0], ["Task_1", 4_999, 0, 2]]);
   const full = await read(1_000);

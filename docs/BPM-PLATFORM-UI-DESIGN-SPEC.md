@@ -73,6 +73,10 @@ CIB Seven has no such state to show: a command that fails is rolled back and its
 
 What stands of the engine itself has a section of its own above the table of incidents, since it concerns the whole environment and no instance names it. Where the engine could not be asked, one sentence says it for both sections. What the engine says of itself stands there in sentences and not in the table, since each cause needs its own instruction. Its lines are kinds of parts, each with what waits for it in the operator's words, and no Temporal ID: nobody can act on a single one. [Its tests](../platform/apps/web/test/standing-engine.test.ts) lock its words.
 
+### Incomplete histories preflight
+
+CIB Seven has no such state to show: its engine writes the history in the transaction of the step, so nobody has to fetch it. Product 2 tells it on the Incidents page, where an operator looks first, as up to four numbers: the histories that may come to lack steps, with what to do and until when, the instances the engine does not know, the histories that are not read on, and the ones that lack steps. The last three name their first 50 instances behind a disclosure. The first has no list, since a long outage would put every instance there, and stands above the incidents, since it has a deadline. No text claims that steps are lost before they are. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) owns the contract and the [rendered section's tests](../platform/apps/web/test/history-losses.test.ts) lock its words.
+
 ## Technology and ownership
 
 React Aria Components owns accessible interaction behavior for controls. TanStack Query owns bounded HTTP state, and TanStack Table may own collection row modeling. `platform/ui-kit/` owns shared interaction components, one root-token and document-reset sheet, and co-located CSS Modules for every styled component. `platform/apps/web/` owns workspace composition and feature CSS Modules. A feature may place a shared component through its public `className`, but it may not restyle the component's internal structure or interaction state.

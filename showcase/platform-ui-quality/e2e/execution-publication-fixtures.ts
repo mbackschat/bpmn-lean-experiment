@@ -186,6 +186,7 @@ const pageBody = {
   pageThroughRevision: 5,
   headRevision: 5,
   batches: [batch],
+  gaps: [],
   current,
 } as const;
 
@@ -199,6 +200,7 @@ const exportBody = {
   ...publicationIdentity,
   headRevision: 5,
   batches: [batch],
+  gaps: [],
   current,
 } as const;
 

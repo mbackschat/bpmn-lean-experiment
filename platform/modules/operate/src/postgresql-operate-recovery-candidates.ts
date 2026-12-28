@@ -119,9 +119,9 @@ const newestInstances = 1_000;
 /** The scalar subquery is asked for each of the newest instances by its key; a join could read all of `table` instead. */
 function newestWithout(table: "operate_execution_publications" | "operate_flow_node_occurrence_publications"): string {
   return `(
-    SELECT process_instance_id, observation, population_ordinal
+    SELECT process_instance_id, observation, population_ordinal, unknown_to_engine_since_epoch_ms
     FROM (
-      SELECT process_instance_id, observation, population_ordinal
+      SELECT process_instance_id, observation, population_ordinal, unknown_to_engine_since_epoch_ms
       FROM ${allInstances} ORDER BY population_ordinal DESC LIMIT ${newestInstances}
     ) AS newest
     WHERE (SELECT true FROM bpmn_platform.${table} AS stored WHERE stored.process_instance_id = newest.process_instance_id) IS NULL
@@ -143,6 +143,7 @@ function executionCandidates(instances: string): string {
   `;
 }
 
+/** An instance the engine does not know is asked for by the execution's family alone, which finds out when it is known again. */
 function occurrenceCandidates(instances: string): string {
   return `
     SELECT process.process_instance_id AS candidate_key, process.population_ordinal
@@ -152,7 +153,8 @@ function occurrenceCandidates(instances: string): string {
      AND execution.status = 'healthy'
     LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
       ON occurrence.process_instance_id = process.process_instance_id
-    WHERE process.observation <> 'closed'
+    WHERE process.unknown_to_engine_since_epoch_ms IS NULL AND occurrence.status IS DISTINCT FROM 'lost' AND (
+      process.observation <> 'closed'
        OR (
          execution.current_json IS NOT NULL
          AND execution.head_revision = execution.producer_head_revision
@@ -170,6 +172,7 @@ function occurrenceCandidates(instances: string): string {
            ))
          )
        )
+    )
   `;
 }
 

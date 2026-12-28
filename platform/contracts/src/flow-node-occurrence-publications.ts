@@ -144,6 +144,6 @@ export type FlowNodeOccurrencePublicationResult = DeepReadonly<
     }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.NotFound }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine; paused?: true }
-  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Gap }
+  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Gap; retainedAfterRevision: number; early: boolean }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.IntegrityFailure }
 >;

@@ -138,6 +138,11 @@ async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
   }
 }
 
+/** For how long the engine can still tell the steps of a section of an instance that ended, `null` where it does not say. */
+export function engineHistoryRetentionMs(host: EngineHost): Promise<number | null> {
+  return host.processes.retentionMs();
+}
+
 /** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */
 export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest, sendBeforeEpochMs: number):
   Promise<EngineCommandResult> {

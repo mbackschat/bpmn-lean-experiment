@@ -58,7 +58,7 @@ const rolling = (host: EngineHost): EngineHost => {
     command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
     hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
-    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue),
+    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), retentionMs: () => processes.retentionMs(),
   };
   return { ...host, processes: bound };
 };
@@ -167,8 +167,19 @@ test("both observations read a chain of several Runs from revision 0, and a remo
   const another = engine();
   const later = await read(() => observeEngineProcessExecution({ ...request, host: another, afterRevision: firstEnd }));
   assert.equal(later.status === EnginePublicationStatus.Available ? later.batches[0]?.commandId : later.status, afterFirst);
-  // The same client where a Run counts as gone at the second look, however soon that is.
-  const hasty = new ProcessClient(environment.client, taskQueue, { secondLookMs: 0, goneEarlyMs: 0 });
-  assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "pending", paused: true });
-  assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "gap", retainedAfterRevision: firstEnd, headRevision: [...heads][0] });
+  /** What a client tells that counts a Run as gone at its second look, however soon that is. */
+  const goneFor = async (client: typeof environment.client) => {
+    const hasty = new ProcessClient(client, taskQueue, { secondLookMs: 0, goneEarlyMs: 0 });
+    assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "pending", paused: true });
+    return await hasty.publication(workflowId, 0);
+  };
+  const gap = { kind: "gap", retainedAfterRevision: firstEnd, headRevision: [...heads][0] };
+  // The Run closed seconds ago and somebody deleted it, long before the server would have by itself: that is early.
+  assert.ok((await new ProcessClient(environment.client, taskQueue).retentionMs())! >= 3_600_000, "the server tells how long it keeps a Run");
+  assert.deepEqual(await goneFor(environment.client), { ...gap, early: true });
+  // No Namespace keeps a Run so shortly that a test could wait for it, so only the period is told otherwise here.
+  const service = Object.create(environment.client.workflowService, { describeNamespace: {
+    value: async () => ({ config: { workflowExecutionRetentionTtl: { seconds: { toNumber: () => 0 } } } }) } });
+  const passed = Object.create(environment.client, { workflowService: { value: service } }) as typeof environment.client;
+  assert.deepEqual(await goneFor(passed), { ...gap, early: false });
 });

@@ -131,6 +131,7 @@ export function executionPublicationExport(): ExecutionPublicationExport {
     ...publicationIdentity,
     headRevision: 3,
     batches: [startBatch],
+    gaps: [],
     current: { revision: 3, state: runningState },
   };
 }

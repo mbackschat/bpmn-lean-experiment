@@ -4,7 +4,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as sendNodeRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
@@ -52,7 +51,7 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
         profiles, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
       },
       fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
-    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }) });
+    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), now: engine.now, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }) });
     await runtime.listen();
   };
   const send = (...sent: Sent) => request(port, ...sent);
@@ -92,12 +91,18 @@ function silenceable() {
   let unanswered = 0;
   let pageMs: number | null = null;
   let waitMs: number | undefined;
+  let nowMs = 0;
+  let pages = 0;
   const wrap = <Host extends object>(host: Host): Host => new Proxy(host, {
     get: (target, name) => {
       const value: unknown = Reflect.get(target, name);
       if (typeof value !== "function") return value;
       return (...given: unknown[]): unknown => {
-        if (pageMs !== null && name === "publication") return delay(pageMs).then(() => Reflect.apply(value, target, [given[0], given[1], 1]) as unknown);
+        if (pageMs !== null && name === "publication") {
+          nowMs += pageMs;
+          pages += 1;
+          return Reflect.apply(value, target, [given[0], given[1], 1]);
+        }
         if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
         unanswered += 1;
         return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
@@ -113,8 +118,10 @@ function silenceable() {
     },
     /** How long the server lets the engine read an earlier part of a publication back within one call. */
     earlierPublicationWaitMs: () => waitMs,
-    /** From now on a page of a publication holds one input and takes `ms`. */
+    /** From now on a page of a publication holds one input and takes `ms` on the clock `now`, which nothing else moves. */
     readSlowly: (ms: number) => { pageMs = ms; },
+    now: () => nowMs,
+    pagesRead: () => pages,
     /** From now on nothing that `asked` names is answered, by default nothing at all. */
     fallSilent: (asked: (name: string) => boolean = () => true) => {
       const { promise, resolve } = Promise.withResolvers<void>();

@@ -5,6 +5,7 @@ import {
   FailureDiagnosis,
   decodeExecutionPublicationExport,
   decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodeExecutionPublicationRequest,
   decodePublicProcessInstanceIdentity,
   executionPublicationExportFormat,
@@ -13,8 +14,9 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   CommittedTransitionBatch,
+  ExecutionHistoryGap,
   ExecutionPublicationExport,
-  ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -28,9 +30,9 @@ import {
   ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
-import { isOver } from "./execution-publication-projection.js";
-import { decodeRetainedCurrent } from "./execution-publication-storage.js";
-import { occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
+import { isOver, readOnWithGaps } from "./execution-publication-projection.js";
+import { decodeExecutionGaps, decodeRetainedCurrent, executionGapsSql } from "./execution-publication-storage.js";
+import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import {
   PostgresqlProjectionReadKind,
@@ -52,7 +54,8 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
 }>;
 
 /**
- * Reads one complete aligned E1 and occurrence projection from one statement snapshot.
+ * Reads one complete aligned E1 and occurrence projection from one statement snapshot. Occurrences that stopped for good at a
+ * gap (`FlowNodeOccurrenceProjectionStatus.Lost`) are not waited for: the execution then counts alone.
  *
  * `page` and `export` return `NotFound` only when the exact registered instance is absent.
  * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
@@ -76,11 +79,11 @@ export class PostgresqlExecutionProjectionReader {
   async page(
     processInstanceId: string,
     requestValue: ExecutionPublicationRequest,
-  ): Promise<PostgresqlProjectionRead<ExecutionPublicationPage>> {
+  ): Promise<PostgresqlProjectionRead<PublicExecutionPublicationPage>> {
     const request = decodeExecutionPublicationRequest(structuredClone(requestValue));
     const processId = exactText(processInstanceId, "processInstanceId");
     return await this.#read(processId, request, false) as
-      PostgresqlProjectionRead<ExecutionPublicationPage>;
+      PostgresqlProjectionRead<PublicExecutionPublicationPage>;
   }
 
   async export(
@@ -96,7 +99,7 @@ export class PostgresqlExecutionProjectionReader {
     request: ExecutionPublicationRequest,
     exported: boolean,
   ): Promise<
-    PostgresqlProjectionRead<ExecutionPublicationPage | ExecutionPublicationExport>
+    PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionPublicationExport>
   > {
     const result = await this.#runtime.query<ExecutionReadRow>({
       text: executionReadSql,
@@ -181,6 +184,7 @@ const executionReadSql = `
     e.last_complete_observed_at_epoch_ms::text,
     e.current_process_status,
     e.current_stopped,
+    ${executionGapsSql("p.process_instance_id")} AS execution_gaps,
     o.identity_json AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
@@ -220,7 +224,7 @@ function decodeRead(
   request: ExecutionPublicationRequest,
   exported: boolean,
   maxAgeMs: number,
-): PostgresqlProjectionRead<ExecutionPublicationPage | ExecutionPublicationExport> {
+): PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionPublicationExport> {
   const first = rows[0];
   if (first === undefined) throw new TypeError("projection read returned no context");
   const nowEpochMs = nonnegative(first.now_epoch_ms, "statement clock");
@@ -254,32 +258,33 @@ function decodeRead(
     producerHeadRevision: first.producer_head_revision,
     observedAtEpochMs: first.last_complete_observed_at_epoch_ms,
   }, current !== null);
-  const occurrence = decodeHeader("occurrence", identity, {
+  const lost = first.occurrence_status === FlowNodeOccurrenceProjectionStatus.Lost;
+  const occurrence = lost ? null : decodeHeader("occurrence", identity, {
     status: first.occurrence_status,
     headRevision: first.occurrence_head_revision,
     producerHeadRevision: first.occurrence_producer_head_revision,
     observedAtEpochMs: first.occurrence_observed_at_epoch_ms,
   }, true);
   // So are the batches: damage to what the statement selected lasts, however old the projection or behind it is.
-  const { batches, throughRevision, refusesCursor } = decodeSelection(
+  const { batches, gaps, throughRevision, refusesCursor } = decodeSelection(
     rows, identity, request, exported, first.head_revision === null ? 0 : nonnegative(first.head_revision, "execution head"));
   if (execution === null) throw new ProjectionNotCurrentError("the instance has no execution projection to read");
-  if (occurrence === null) throw new ProjectionNotCurrentError("the instance has no occurrence projection to read");
+  if (occurrence === null && !lost) throw new ProjectionNotCurrentError("the instance has no occurrence projection to read");
   const { headRevision } = execution;
   // Recovery takes no occurrence page over that knows of a later head than the execution it retains.
-  if (occurrence.producerHeadRevision > headRevision) throw new TypeError("occurrence head passed the execution head");
-  if (current === null || !execution.whole || !occurrence.whole || occurrence.headRevision !== headRevision) {
+  if (occurrence !== null && occurrence.producerHeadRevision > headRevision) throw new TypeError("occurrence head passed the execution head");
+  if (current === null || !execution.whole || (occurrence !== null && (!occurrence.whole || occurrence.headRevision !== headRevision))) {
     throw new ProjectionNotCurrentError("the projections have not reached one head yet");
   }
   const terminal = first.observation === "closed" && isOver(current);
-  const stamps = [execution.observedAtEpochMs, occurrence.observedAtEpochMs];
+  const stamps = [execution.observedAtEpochMs, ...(occurrence === null ? [] : [occurrence.observedAtEpochMs])];
   const observedAt = stamps.filter((stamp) => stamp !== null);
   const observedAfterEpochMs = terminal ? nowEpochMs : Math.min(...observedAt);
   if (observedAt.some((stamp) => stamp > nowEpochMs) ||
     (!terminal && (observedAt.length < stamps.length || nowEpochMs - observedAfterEpochMs > maxAgeMs))) {
     throw new ProjectionNotCurrentError("the last whole observation is unknown or not fresh");
   }
-  if (terminal && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
+  if (terminal && !lost && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
     throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
   }
   if (refusesCursor) throw new ExecutionPublicationCursorError();
@@ -290,14 +295,16 @@ function decodeRead(
         headRevision,
         batches,
         current,
+        gaps,
       }, identity)
-    : decodeExecutionPublicationPage({
+    : decodePublicExecutionPublicationPage({
         ...identity,
         requestedAfterRevision: request.afterRevision,
         pageThroughRevision: throughRevision,
         headRevision,
         batches,
         current: throughRevision === headRevision ? current : null,
+        gaps,
       }, { ...identity, ...request });
   return {
     kind: PostgresqlProjectionReadKind.Available,
@@ -313,7 +320,7 @@ function decodeRead(
 
 /**
  * The retained batches that answer the request, or that its cursor starts none of them, which a projection that is not
- * current cannot blame on the caller. Batches cover every revision up to the head, so what they leave out is lost.
+ * current cannot blame on the caller. Batches and gaps cover every revision up to the head, so what they leave out is damage.
  */
 function decodeSelection(
   rows: readonly ExecutionReadRow[],
@@ -321,22 +328,22 @@ function decodeSelection(
   { afterRevision, limit }: ExecutionPublicationRequest,
   exported: boolean,
   headRevision: number,
-): Readonly<{ batches: readonly CommittedTransitionBatch[]; throughRevision: number; refusesCursor: boolean }> {
+): Readonly<{
+  batches: readonly CommittedTransitionBatch[]; gaps: readonly ExecutionHistoryGap[]; throughRevision: number; refusesCursor: boolean;
+}> {
   const batches = decodeBatches(rows.filter((row) => row.lies_around === false), identity, headRevision);
-  const refused = { batches: [], throughRevision: afterRevision, refusesCursor: true };
-  if (afterRevision > headRevision) return refused;
-  const around = afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision
+  const gaps = decodeExecutionGaps(rows[0]!.execution_gaps);
+  const refused = { batches: [], gaps: [], throughRevision: afterRevision, refusesCursor: true };
+  if (afterRevision > headRevision || gaps.some((gap) => gap.afterRevision < afterRevision && afterRevision < gap.throughRevision)) return refused;
+  const around = afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision &&
+      !gaps.some((gap) => gap.afterRevision === afterRevision)
     ? batchAround(rows.filter((row) => row.lies_around === true), identity, afterRevision, headRevision)
     : null;
-  let throughRevision = around?.throughRevision ?? afterRevision;
-  for (const batch of batches) {
-    if (batch.fromRevision !== throughRevision) throw new TypeError("a retained execution batch is missing");
-    ({ throughRevision } = batch);
-  }
+  const { throughRevision, passed } = readOnWithGaps(around?.throughRevision ?? afterRevision, batches, gaps);
   if (throughRevision !== headRevision && (exported || throughRevision > headRevision || batches.length !== (limit ?? defaultPageLimit))) {
     throw new TypeError("the retained execution batches do not end at the head");
   }
-  return around === null ? { batches, throughRevision, refusesCursor: false } : refused;
+  return around === null ? { batches, gaps: passed, throughRevision, refusesCursor: false } : refused;
 }
 
 function decodeExactRegistration(row: ExecutionReadRow, populationHead: number) {
@@ -534,6 +541,7 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   last_complete_observed_at_epoch_ms: unknown;
   current_process_status: unknown;
   current_stopped: unknown;
+  execution_gaps: unknown;
   occurrence_identity_json: unknown;
   occurrence_status: unknown;
   occurrence_head_revision: unknown;

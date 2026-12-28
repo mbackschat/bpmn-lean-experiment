@@ -27,7 +27,7 @@ import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import { ProcessExecutionDetailLoadKind } from "./process-execution-detail-load.ts";
 import type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
 import { ProcessInstanceExecutionDiagram } from "./process-instance-execution-diagram.tsx";
-import { ProcessInstanceExecutionHistory } from "./process-instance-execution-history.tsx";
+import { missingRevisions, ProcessInstanceExecutionHistory } from "./process-instance-execution-history.tsx";
 import { occurrenceRoleLabel } from "./process-instance-position-identity.ts";
 import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
@@ -172,7 +172,7 @@ function ProcessInstanceExecutionDetail({
       }, {
         id: "history",
         label: "History",
-        content: <ProcessInstanceExecutionHistory batches={state.publication.batches} />,
+        content: <ProcessInstanceExecutionHistory batches={state.publication.batches} gaps={state.publication.gaps} />,
       }, {
         id: "diagram",
         label: "Diagram",
@@ -322,7 +322,7 @@ function demonstrationStatus({ state: { status }, stopped }: CurrentCommittedExe
   }
 }
 
-function ExecutionOverview({
+export function ExecutionOverview({
   busy,
   instance,
   onDownload,
@@ -349,12 +349,16 @@ function ExecutionOverview({
         <Fact label="Head revision" value={String(publication.headRevision)} />
         <Fact label="Current status" value={currentStatus(publication.current)} />
         <Fact label="Logical time" value={`${publication.current.state.logicalTimeMs} ms`} />
+        {publication.gaps.length === 0 ? null : (
+          <Fact label="History" value={`Incomplete: ${missingRevisions(publication.gaps)} missing (see the History tab)`} />
+        )}
       </dl>
       {publication.current.state.failure === undefined ? null : (
         <FailureDetails failure={publication.current.state.failure} />
       )}
       <MuePreviewAlphaProgress
         batches={publication.batches}
+        isWhole={publication.gaps.length === 0}
         current={publication.current}
         definition={instance.definition}
       />

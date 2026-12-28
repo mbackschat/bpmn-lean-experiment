@@ -48,19 +48,39 @@ export async function applyPreparedFlowNodeOccurrencePage(
 }
 
 /**
- * Marks that the steps of an instance that was ended outside the engine can be read no more. It writes nothing where they are
- * all of an instance that is over by now: the execution's own recovery may have stored the end while the engine was asked.
+ * Marks that the steps of an instance that was ended outside the engine can be read no more, or that those after the stored
+ * ones can no longer be reached. It writes nothing where they are all of an instance that is over by now: the execution's own
+ * recovery may have stored the end while the engine was asked.
  */
-export async function markFlowNodeOccurrencesEndedOutside(
+export async function markFlowNodeOccurrences(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: FlowNodeOccurrenceProjectionImage | null,
+  status: FlowNodeOccurrenceProjectionStatus.EndedOutside | FlowNodeOccurrenceProjectionStatus.Lost,
 ): Promise<void> {
   const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
   if (isFinalWith(prior, execution)) return;
-  const next = { ...prior, status: FlowNodeOccurrenceProjectionStatus.EndedOutside };
+  const next = { ...prior, status };
   await writePostgresqlOccurrenceHeader(session, next);
   await settle(session, expectedRegistration, execution, next);
+}
+
+/**
+ * Ends the occurrences at what is stored of them, in the transaction that enters a gap into the execution. They can stand
+ * before the gap, since they are read only once the execution is whole, and the steps between are then left out with it. The
+ * caller holds the instance's lock and settles its contribution.
+ */
+export async function loseFlowNodeOccurrences(session: PostgresqlSession, registration: OperateProcessRegistration): Promise<void> {
+  const identity = occurrenceIdentityFromRegistration(registration);
+  await session.query({
+    text: `
+      INSERT INTO bpmn_platform.operate_flow_node_occurrence_publications (
+        process_instance_id, identity_json, status, head_revision, producer_head_revision, last_complete_observed_at_epoch_ms
+      ) VALUES ($1, $2, $3, 0, NULL, NULL)
+      ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, last_complete_observed_at_epoch_ms = NULL
+    `,
+    values: [encodePostgresqlText(identity.processInstanceId), occurrenceIdentityText(identity), FlowNodeOccurrenceProjectionStatus.Lost],
+  });
 }
 
 async function settle(

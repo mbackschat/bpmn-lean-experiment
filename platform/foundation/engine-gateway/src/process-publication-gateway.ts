@@ -71,7 +71,7 @@ function pageFrame(
 function withoutPage(result: Exclude<EnginePublicationResult<never>, { status: EnginePublicationStatus.Available }>) {
   switch (result.status) {
     case EnginePublicationStatus.Gap:
-      return { kind: ExecutionPublicationResultKind.Gap };
+      return { kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: result.retainedAfterRevision, early: result.early };
     case EnginePublicationStatus.Unknown:
       return { kind: ExecutionPublicationResultKind.NotFound };
     case EnginePublicationStatus.Unavailable:
@@ -84,6 +84,9 @@ function withoutPage(result: Exclude<EnginePublicationResult<never>, { status: E
       return { kind: ExecutionPublicationResultKind.IntegrityFailure };
   }
 }
+
+/** The answer for a chain that has not committed a step: Temporal knows it, but there is no page to give. */
+const nothingCommitted = { kind: ExecutionPublicationResultKind.Unavailable, paused: true } as const;
 
 const processStops: Readonly<Record<EngineStop, ProcessStop>> = {
   [EngineStop.StoppedByEngine]: ProcessStop.StoppedByEngine,
@@ -109,8 +112,7 @@ export class BpmnProcessExecutionPublicationGateway {
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessExecutionPublicationObservationResult> {
     const result = await observeEngineProcessExecution(engineRequest(this.#host, request));
     if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
-    // A chain whose start never committed has published nothing, which the contract names as no instance.
-    if (result.headRevision === 0) return { kind: ExecutionPublicationResultKind.NotFound };
+    if (result.headRevision === 0) return nothingCommitted;
     const batches = structuredClone(result.batches) as unknown as CommittedTransitionBatch[];
     return {
       kind: ExecutionPublicationResultKind.Available,
@@ -133,7 +135,7 @@ export class BpmnProcessFlowNodeOccurrenceGateway {
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessFlowNodeOccurrenceObservationResult> {
     const result = await observeEngineProcessFlowNodeOccurrences(engineRequest(this.#host, request));
     if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
-    if (result.headRevision === 0) return { kind: FlowNodeOccurrencePublicationResultKind.NotFound };
+    if (result.headRevision === 0) return nothingCommitted;
     const batches = structuredClone(result.batches) as unknown as FlowNodeOccurrenceBatch[];
     return {
       kind: FlowNodeOccurrencePublicationResultKind.Available,

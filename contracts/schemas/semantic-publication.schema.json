@@ -395,6 +395,29 @@
         }
       ]
     },
+    "executionHistoryGap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "afterRevision",
+        "throughRevision",
+        "noticedAtEpochMs"
+      ],
+      "properties": {
+        "afterRevision": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        },
+        "throughRevision": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "noticedAtEpochMs": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        },
+        "early": {
+          "const": true
+        }
+      }
+    },
     "executionPublicationExport": {
       "type": "object",
       "additionalProperties": false,
@@ -404,6 +427,7 @@
         "processInstanceId",
         "headRevision",
         "batches",
+        "gaps",
         "current"
       ],
       "properties": {
@@ -421,9 +445,14 @@
         },
         "batches": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "$ref": "#/$defs/committedTransitionBatch"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/executionHistoryGap"
           }
         },
         "current": {

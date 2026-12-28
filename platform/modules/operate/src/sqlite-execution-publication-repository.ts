@@ -3,7 +3,7 @@ import type { SQLOutputValue } from "node:sqlite";
 
 import {
   decodeExecutionPublicationExport,
-  decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodePublicProcessInstanceIdentity,
   executionPublicationExportFormat,
   serializeCanonicalExecutionPublicationValue,
@@ -11,8 +11,10 @@ import {
 import type {
   CommittedTransitionBatch,
   CurrentCommittedExecution,
+  ExecutionHistoryGap,
   ExecutionPublicationExport,
   ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -34,8 +36,11 @@ import {
   isFinal,
   markedExecutionPublication,
   projectionIdentityFromRegistration,
+  readOnWithGaps,
+  replayStoredExecutionPublication,
+  withExecutionHistoryGap,
 } from "./execution-publication-projection.js";
-import { FlowNodeOccurrenceIntegrityError } from "./flow-node-occurrence-projection.js";
+import { FlowNodeOccurrenceIntegrityError, FlowNodeOccurrenceProjectionStatus, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { readSqliteOccurrences } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
@@ -84,15 +89,18 @@ export class SqliteExecutionPublicationRepository
   async applyPage(
     registration: OperateProcessRegistration,
     page: ExecutionPublicationPage,
+    gap?: ExecutionHistoryGap,
   ): Promise<ExecutionPublicationProjectionImage> {
     return this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = projectionIdentityFromRegistration(registration);
       const prior = SqliteExecutionPublicationRepository.#read(this.#database, registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
-      const next = applyExecutionPublicationPage(prior, page);
+      if (gap !== undefined && gap.afterRevision !== prior.headRevision) return prior;
+      const next = applyExecutionPublicationPage(gap === undefined ? prior : withExecutionHistoryGap(prior, gap), page);
       if (!sameJson(prior, next)) {
         this.#writeHeader(next);
+        if (gap !== undefined) this.#insertGap(next.identity, gap);
         this.#insertBatches(
           next.identity.processInstanceId,
           next.batches.slice(prior.batches.length),
@@ -152,7 +160,7 @@ export class SqliteExecutionPublicationRepository
   async page(
     processInstanceId: string,
     request: ExecutionPublicationRequest,
-  ): Promise<ExecutionPublicationPage | null> {
+  ): Promise<PublicExecutionPublicationPage | null> {
     const image = await this.get(processInstanceId);
     if (!isReadable(image)) return null;
     requireCursor(request.afterRevision, image);
@@ -161,14 +169,14 @@ export class SqliteExecutionPublicationRepository
     const batches = image.batches
       .filter(({ fromRevision }) => fromRevision >= request.afterRevision)
       .slice(0, limit);
-    const pageThroughRevision = batches.at(-1)?.throughRevision ??
-      request.afterRevision;
-    return decodeExecutionPublicationPage({
+    const { throughRevision: pageThroughRevision, passed: gaps } = readOnWithGaps(request.afterRevision, batches, image.gaps);
+    return decodePublicExecutionPublicationPage({
       ...image.identity,
       requestedAfterRevision: request.afterRevision,
       pageThroughRevision,
       headRevision: image.headRevision,
       batches,
+      gaps,
       current: pageThroughRevision === image.headRevision ? image.current : null,
     }, {
       ...image.identity,
@@ -181,14 +189,13 @@ export class SqliteExecutionPublicationRepository
     processInstanceId: string,
   ): Promise<ExecutionPublicationExport | null> {
     const image = await this.get(processInstanceId);
-    if (!isReadable(image) || image.batches.length === 0) return null;
-    const first = image.batches[0];
-    if (first === undefined) return null;
+    if (!isReadable(image)) return null;
     return decodeExecutionPublicationExport({
       format: executionPublicationExportFormat,
       ...image.identity,
       headRevision: image.headRevision,
-      batches: [first, ...image.batches.slice(1)],
+      batches: image.batches,
+      gaps: image.gaps,
       current: image.current,
     }, image.identity);
   }
@@ -246,36 +253,9 @@ export class SqliteExecutionPublicationRepository
     `).all(processInstanceId);
     requireExactRecordRows(batches, records);
 
-    let image = createEmptyExecutionPublicationProjection(identity);
-    if (headRevision > 0) {
-      if (producerHeadRevision === null) {
-        throw new TypeError("positive stored head has no producer head");
-      }
-      for (const batch of batches) {
-        const reachesProducer = batch.throughRevision === producerHeadRevision;
-        image = applyExecutionPublicationPage(image, decodeExecutionPublicationPage({
-          ...identity,
-          requestedAfterRevision: batch.fromRevision,
-          pageThroughRevision: batch.throughRevision,
-          headRevision: producerHeadRevision,
-          batches: [batch],
-          current: reachesProducer ? storedCurrent : null,
-        }, {
-          ...identity,
-          afterRevision: batch.fromRevision,
-          limit: 1,
-        }));
-      }
-    } else if (batches.length > 0 || producerHeadRevision !== null || storedCurrent !== null) {
-      throw new TypeError("revision-zero projection retained positive publication content");
-    }
-    if (
-      image.headRevision !== headRevision ||
-      !sameJson(image.current, storedCurrent)
-    ) {
-      throw new TypeError("stored publication projection columns disagree");
-    }
-    return { ...image, status };
+    return replayStoredExecutionPublication(
+      identity, { status, headRevision, producerHeadRevision, current: storedCurrent }, batches,
+      SqliteExecutionPublicationRepository.#readGaps(database, processInstanceId));
   }
 
   static #readBatches(database: DatabaseSync, processInstanceId: string): CommittedTransitionBatch[] {
@@ -299,6 +279,20 @@ export class SqliteExecutionPublicationRepository
       }
       return batch;
     });
+  }
+
+  static #readGaps(database: DatabaseSync, processInstanceId: string): ExecutionHistoryGap[] {
+    return database.prepare(`
+      SELECT after_revision, through_revision, noticed_at_epoch_ms, early
+      FROM execution_history_gaps
+      WHERE process_instance_id = ?
+      ORDER BY after_revision ASC
+    `).all(processInstanceId).map((row) => ({
+      afterRevision: requireNonnegative(row.after_revision, "after_revision"),
+      throughRevision: requirePositive(row.through_revision, "through_revision"),
+      noticedAtEpochMs: requireNonnegative(row.noticed_at_epoch_ms, "noticed_at_epoch_ms"),
+      ...(row.early === 1 ? { early: true } : {}),
+    }));
   }
 
   #requireRegistration(registration: OperateProcessRegistration): void {
@@ -371,6 +365,19 @@ export class SqliteExecutionPublicationRepository
     );
   }
 
+  /** Stores the gap, and ends the occurrences for good at what is stored of them, which can be less than the execution before it. */
+  #insertGap(identity: PublicationIdentity, { afterRevision, throughRevision, noticedAtEpochMs, early }: ExecutionHistoryGap): void {
+    this.#database.prepare(`
+      INSERT INTO execution_history_gaps (process_instance_id, after_revision, through_revision, noticed_at_epoch_ms, early)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(identity.processInstanceId, afterRevision, throughRevision, noticedAtEpochMs, early === true ? 1 : 0);
+    this.#database.prepare(`
+      INSERT INTO flow_node_occurrence_publications (process_instance_id, identity_json, status, head_revision, producer_head_revision)
+      VALUES (?, ?, ?, 0, NULL)
+      ON CONFLICT(process_instance_id) DO UPDATE SET status = excluded.status
+    `).run(identity.processInstanceId, occurrenceIdentityText(identity), FlowNodeOccurrenceProjectionStatus.Lost);
+  }
+
   #replace(image: ExecutionPublicationProjectionImage): void {
     const id = image.identity.processInstanceId;
     this.#writeHeader(image);
@@ -380,6 +387,7 @@ export class SqliteExecutionPublicationRepository
     this.#database.prepare(`
       DELETE FROM execution_publication_batches WHERE process_instance_id = ?
     `).run(id);
+    this.#database.prepare("DELETE FROM execution_history_gaps WHERE process_instance_id = ?").run(id);
     this.#insertBatches(id, image.batches);
   }
 
@@ -450,7 +458,8 @@ function requireCursor(
     afterRevision < 0 ||
     afterRevision > image.headRevision ||
     (afterRevision !== image.headRevision &&
-      !image.batches.some(({ fromRevision }) => fromRevision === afterRevision))
+      !image.batches.some(({ fromRevision }) => fromRevision === afterRevision) &&
+      !image.gaps.some((gap) => gap.afterRevision === afterRevision))
   ) {
     throw new ExecutionPublicationCursorError();
   }

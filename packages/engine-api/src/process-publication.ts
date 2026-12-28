@@ -43,7 +43,11 @@ export type EngineCommittedState = Readonly<{ revision: number; state: EngineSta
 
 export type EnginePublicationResult<B, Head = Readonly<Record<never, never>>> =
   | (Readonly<{ status: EnginePublicationStatus.Available; headRevision: number; batches: readonly B[] }> & Head)
-  | Readonly<{ status: EnginePublicationStatus.Gap; retainedAfterRevision: number; headRevision: number }>
+  /**
+   * What was published after the cursor and through `retainedAfterRevision` can no longer be reached; the rest can. `early`
+   * where it was gone although the time for which Temporal keeps it had not passed, or was not known.
+   */
+  | Readonly<{ status: EnginePublicationStatus.Gap; retainedAfterRevision: number; headRevision: number; early: boolean }>
   | Readonly<{ status: EnginePublicationStatus.Unknown }>
   /**
    * `stopped` where the chain was terminated and answers no Query any more, so that what a reader has of the instance is
@@ -147,7 +151,7 @@ async function observe<B>(
       case PageKind.Available:
         return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, batches: select(page), chain: described.chain };
       case PageKind.Gap:
-        return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision, headRevision: page.headRevision };
+        return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision, headRevision: page.headRevision, early: page.early };
       // No failure, so nobody is told: how a part could not be read is thrown once and then reported below.
       case "pending":
         return { status: EnginePublicationStatus.Unavailable, ...(page.paused ? { paused: true } : {}) };

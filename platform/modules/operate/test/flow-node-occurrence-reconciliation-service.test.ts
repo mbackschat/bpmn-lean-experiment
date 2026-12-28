@@ -126,7 +126,6 @@ test("keeps why nobody expected a result, and no cause for an engine that has no
   const cases: ReadonlyArray<readonly [what: string, answer: unknown, store: () => Promise<never>, kind: FlowNodeOccurrenceReconciliationKind, expected: (cause: unknown) => boolean]> = [
     ["a lost connection", lost, nothingStored, Unavailable, (cause) => cause === lost],
     ["a malformed page", { kind: "available", page: { ...occurrenceFirstPage(), requestedAfterRevision: 1 } }, nothingStored, Gap, (cause) => cause instanceof TypeError],
-    ["the engine's gap", { kind: "gap" }, nothingStored, Gap, refused],
     ["the engine's integrity failure", { kind: "integrityFailure" }, nothingStored, Gap, refused],
     ["a page that contradicts the store", page, async () => { throw contradiction; }, Gap, (cause) => cause === contradiction],
     ["an execution that is not that far", page, async () => { throw new FlowNodeOccurrenceAuthorityNotReadyError(); }, Unavailable, none],
@@ -271,7 +270,7 @@ test("waits, without marking anything, for an execution that is not whole or not
   }
 });
 
-const noTotals = { instances: 0, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, steps: [] } as const;
+const noTotals = { instances: 0, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, withGap: 0, steps: [] } as const;
 
 test("asks the engine again after it was away, from the head it had stored, and the metrics recover with it", async () => {
   await withProjections(async ({ databaseFile, executions, occurrences, registration }) => {
@@ -357,7 +356,7 @@ function contradictingFirstPage(): FlowNodeOccurrencePage {
   })) };
 }
 
-const { Available, Gap, Unavailable } = FlowNodeOccurrenceReconciliationKind;
+const { Available, Gap, Lost, Unavailable } = FlowNodeOccurrenceReconciliationKind;
 const available = (page: FlowNodeOccurrencePage) => ({ kind: "available", page });
 const atHead = available({ ...occurrenceSecondPage(), requestedAfterRevision: 3, batches: [] });
 
@@ -379,7 +378,7 @@ const overtakings: readonly Readonly<{
     slow: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())], quick: [available(occurrenceFirstPage(3)), { kind: "unavailable" }],
     come: { slow: Available, quick: Unavailable }, cursors: [0, 2], stored: "healthy" },
   { what: "the engine's own gap is asked again from the stored head", begun: false,
-    slow: [{ kind: "gap", retainedAfterRevision: 2 }, atHead], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    slow: [{ kind: "gap", retainedAfterRevision: 2, early: false }, atHead], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
     come: { slow: Available, quick: Available }, cursors: [0, 3], stored: "healthy" },
   { what: "an integrity failure is asked again and stands when the engine repeats it", begun: false,
     slow: [{ kind: "integrityFailure" }, { kind: "integrityFailure" }], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
@@ -397,11 +396,11 @@ const overtakings: readonly Readonly<{
     slow: [available(contradictingSecondPage())], quick: [available(occurrenceSecondPage())],
     come: { slow: Gap, quick: Available }, cursors: [2], stored: "gap" },
   { what: "a gap the other call found is not covered by a page that fits", begun: true,
-    slow: [available(occurrenceSecondPage())], quick: [{ kind: "gap", retainedAfterRevision: 3 }],
-    come: { slow: Gap, quick: Gap }, cursors: [2], stored: "gap" },
+    slow: [available(occurrenceSecondPage())], quick: [{ kind: "gap", retainedAfterRevision: 3, early: false }],
+    come: { slow: Lost, quick: Lost }, cursors: [2], stored: "lost" },
   { what: "a gap the other call found is not covered by a passing failure", begun: true,
-    slow: [{ kind: "unavailable" }], quick: [{ kind: "gap", retainedAfterRevision: 3 }],
-    come: { slow: Unavailable, quick: Gap }, cursors: [2], stored: "gap" },
+    slow: [{ kind: "unavailable" }], quick: [{ kind: "gap", retainedAfterRevision: 3, early: false }],
+    come: { slow: Lost, quick: Lost }, cursors: [2], stored: "lost" },
 ];
 for (const { what, begun, slow, quick, come, cursors, stored } of overtakings) {
   for (const slowBegins of [true, false]) {
@@ -450,7 +449,7 @@ test("a late answer takes nothing from the whole occurrences of an instance that
     ["no instance", { kind: "notFound" }],
     ["no answer", { kind: "unavailable" }],
     ["ended outside", { kind: "unavailable", stopped: "endedOutsideEngine" }],
-    ["a gap", { kind: "gap", retainedAfterRevision: 3 }],
+    ["a gap", { kind: "gap", retainedAfterRevision: 3, early: false }],
     ["another instance", { kind: "integrityFailure" }],
     ["nonsense", { kind: "nonsense" }],
   ];
@@ -493,7 +492,7 @@ test("whole occurrences marked unavailable before the instance was known to be o
   await withProjections(async ({ databaseFile, executions, occurrences, registration }) => {
     await executions.applyPage(registration, firstPage());
     await occurrences.applyPage(registration, occurrenceFirstPage());
-    const gateway = new QueueGateway([{ kind: "unavailable" }, { kind: "gap", retainedAfterRevision: 3 }]);
+    const gateway = new QueueGateway([{ kind: "unavailable" }, { kind: "gap", retainedAfterRevision: 3, early: false }]);
     const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway });
     assert.equal((await service.reconcile(registration)).kind, Unavailable);
     await executions.applyPage(registration, { ...headOnlyPage(2, true), current: { ...current(2), stopped: ProcessStop.StoppedByEngine } });
@@ -558,7 +557,7 @@ test("ends though another call moves the stored head before each of its answers"
   const gateway = { observe: async ({ afterRevision }: Readonly<{ afterRevision: number }>) => {
     cursors.push(afterRevision);
     headRevision += 1;
-    return { kind: "gap", retainedAfterRevision: headRevision };
+    return { kind: "gap", retainedAfterRevision: headRevision, early: false };
   } };
   const service = new FlowNodeOccurrenceReconciliationService({
     publications: publications as never,

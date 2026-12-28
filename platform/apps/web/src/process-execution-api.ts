@@ -1,7 +1,7 @@
 import {
   decodeCanonicalExecutionPublicationExport,
   decodeExecutionPublicationExport,
-  decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodePublicApiErrorResponse,
   executionPublicationExportFormat,
   executionPublicationExportPath,
@@ -13,6 +13,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   CommittedTransitionBatch,
+  ExecutionHistoryGap,
   ExecutionPublicationExport,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -96,6 +97,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
     const identity = publicationIdentityForPublicProcessInstance(instance);
     const generation = this.#publicationRequests.begin();
     const batches: CommittedTransitionBatch[] = [];
+    const gaps: ExecutionHistoryGap[] = [];
     let afterRevision = 0;
     let observedHead = 0;
     let movedHeadReads = 0;
@@ -112,7 +114,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
       this.#requireCurrent(this.#publicationRequests, generation);
       let page;
       try {
-        page = decodeExecutionPublicationPage(value, {
+        page = decodePublicExecutionPublicationPage(value, {
           ...identity,
           afterRevision,
           limit: publicationPageLimit,
@@ -133,12 +135,14 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         continue;
       }
       batches.push(...page.batches);
+      gaps.push(...page.gaps);
       if (page.current !== null) {
         const candidate = {
           format: executionPublicationExportFormat,
           ...identity,
           headRevision: page.headRevision,
           batches,
+          gaps,
           current: page.current,
         };
         try {

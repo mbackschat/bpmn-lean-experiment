@@ -57,7 +57,7 @@ export class SqliteStepStatisticsRepository {
       JOIN flow_node_occurrence_publications AS o USING (process_instance_id)
       WHERE ${exactVersion} AND ${notCounted} AND p.observation = 'closed'
         AND e.status = 'healthy' AND e.current_json IS NOT NULL AND e.producer_head_revision = e.head_revision
-        AND o.status <> 'gap' AND o.head_revision = e.head_revision AND o.producer_head_revision = e.head_revision
+        AND (o.status = 'lost' OR (o.status <> 'gap' AND o.head_revision = e.head_revision AND o.producer_head_revision = e.head_revision))
       ORDER BY p.ordinal LIMIT ${String(uncountedPerCut)}
     `).all(...exact).map(decodeRegistrationRow);
     for (const { instance } of uncounted) {
@@ -98,6 +98,7 @@ export class SqliteStepStatisticsRepository {
         [ProcessStop.StoppedUnknown]: count(stoppedColumns[ProcessStop.StoppedUnknown]),
       },
       withoutSteps: count("without_steps"),
+      withGap: count("with_gap"),
       steps: this.#database.prepare(`SELECT element_id, open_count, completed_count, cancelled_count FROM ${steps} AS p WHERE ${exactVersion}`)
         .all(...exact).map((row) => [
           new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(row.element_id as Uint8Array),

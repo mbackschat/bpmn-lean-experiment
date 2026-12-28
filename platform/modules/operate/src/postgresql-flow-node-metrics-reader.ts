@@ -18,6 +18,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
+import { executionGapsSql } from "./execution-publication-storage.js";
 import { unavailableFlowNodeMetrics } from "./flow-node-metrics-aggregation-service.js";
 import type { FlowNodeMetricsAnswer } from "./flow-node-metrics-aggregation-service.js";
 import { FlowNodeMetricsTally, noStepTotals } from "./flow-node-metrics-tally.js";
@@ -65,7 +66,8 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * comes with its stored contribution, whose steps must be whole at its revision and seen there within the maximum age, or,
  * where it was stored before the statistics were, with its history. So each counts at one moment of its own. An instance
  * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
- * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. An
+ * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. One of
+ * whose steps some can no longer be reached is only told of too, however long ago that was. An
  * empty exact population is available with empty metrics. Other missing, stale, future-dated, incomplete, corrupt, or
  * over-limit retained facts fail closed as `Unavailable`; a database query failure still propagates as infrastructure
  * failure. The result carries the cause of what nobody expects, a stored value no writer leaves, which is judged for
@@ -189,7 +191,8 @@ const metricsReadSql = `
         'stopped_by_engine', total.stopped_by_engine::text,
         'ended_outside_engine', total.ended_outside_engine::text,
         'stopped_unknown', total.stopped_unknown::text,
-        'without_steps', total.without_steps::text
+        'without_steps', total.without_steps::text,
+        'with_gap', total.with_gap::text
       )
       FROM ${population} AS total
       WHERE ${exactVersion}
@@ -229,6 +232,7 @@ const metricsReadSql = `
     p.occurrence_producer_head_revision::text,
     p.occurrence_observed_at_epoch_ms::text,
     history.process_instance_id IS NOT NULL AS with_history,
+    CASE WHEN history.process_instance_id IS NOT NULL THEN ${executionGapsSql("p.process_instance_id")} END AS execution_gaps,
     CASE WHEN history.process_instance_id IS NOT NULL THEN COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
         'from_revision', b.from_revision::text,
@@ -312,8 +316,8 @@ function decodeMetricsRead(
       tally.addUnread();
       continue;
     }
-    // Nothing can be added to a final instance, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
-    if (!contribution.final) {
+    // Nothing can be added to a final instance or to one with a gap, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
+    if (!contribution.final && contribution.gap === undefined) {
       observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentSteps(row, registration, contribution, nowEpochMs));
     }
     tally.add(contribution);
@@ -342,6 +346,7 @@ function decodeTotals(row: MetricsReadRow): StepTotals {
       [ProcessStop.StoppedUnknown]: nonnegative(total![stoppedColumns[ProcessStop.StoppedUnknown]]),
     },
     withoutSteps: nonnegative(total!.without_steps),
+    withGap: nonnegative(total!.with_gap),
     steps,
   };
 }

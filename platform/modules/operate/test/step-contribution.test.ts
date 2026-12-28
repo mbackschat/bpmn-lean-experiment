@@ -16,7 +16,7 @@ function store() {
   database.exec(`
     CREATE TABLE contributions (process_instance_id BLOB PRIMARY KEY, contribution_json TEXT);
     CREATE TABLE population (process_id BLOB, definition_version INTEGER, source_sha256 TEXT, instances INTEGER, stopped_by_engine INTEGER,
-      ended_outside_engine INTEGER, stopped_unknown INTEGER, without_steps INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256));
+      ended_outside_engine INTEGER, stopped_unknown INTEGER, without_steps INTEGER, with_gap INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256));
     CREATE TABLE steps (process_id BLOB, definition_version INTEGER, source_sha256 TEXT, element_id BLOB, open_count INTEGER,
       completed_count INTEGER, cancelled_count INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256, element_id));
   `);
@@ -32,6 +32,7 @@ function store() {
       }
       return statements.map(({ text }) => /(?:INTO|FROM) (\w+)/u.exec(text)?.[1]);
     },
+    withGap: () => database.prepare("SELECT with_gap FROM population").get()?.with_gap ?? 0,
     /** How many instances, for each reason and without steps, and the steps that count for anything. */
     totals: () => {
       const { instances = 0, stopped_by_engine: byEngine = 0, ended_outside_engine: outside = 0, without_steps: bare = 0 } =
@@ -106,6 +107,23 @@ test("a contribution counts the steps of the instance's own diagram alone", () =
     { occurrence: { processInstanceId: "one", elementId: "B", activation: 1, role: "multiInstanceBody" }, terminal: null },
   ];
   assert.deepEqual(contributed([execution, { ...occurrences!, occurrences: [...occurrences!.occurrences, ...more as never[]] }])?.steps, [["A", 0, 0, 1], ["B", 1, 1, 0]]);
+});
+
+test("an instance with a gap adds no steps, whatever is retained of them, and is counted apart from the stopped ones", () => {
+  const lost = { status: "lost" };
+  const gap = (final: boolean, stopped: string | null, headRevision = 2) => ({ headRevision, final, stopped, steps: null, gap: true });
+  assert.deepEqual(contributed(pair(3, "running", open, { occurrences: { ...lost, headRevision: 2 } })), gap(false, null));
+  assert.deepEqual(contributed(pair(3, "completed", ended, { occurrences: lost })), gap(true, null, 3), "also where they would be whole");
+  assert.deepEqual(contributed(pair(3, "running", open, { stopped: "stoppedByEngine", occurrences: { ...lost, headRevision: 2 } })), gap(true, "stoppedByEngine"));
+  assert.deepEqual(contributed(pair(3, "running", open, { execution: { status: "endedOutside" }, occurrences: { ...lost, headRevision: 2 } })), gap(true, "endedOutsideEngine"));
+  const { settle, totals, withGap } = store();
+  settle("one", contributed(pair(3, "running", open, { occurrences: lost })));
+  assert.deepEqual([totals(), withGap()], [[[0, 0, 0, 0], {}], 0], "it still runs");
+  settle("one", contributed(pair(3, "completed", ended, { occurrences: lost })));
+  settle("two", contributed(pair(3, "running", open, { stopped: "stoppedByEngine", occurrences: lost })));
+  assert.deepEqual([totals(), withGap()], [[[2, 1, 0, 0], {}], 2]);
+  settle("one", contributed(pair(3, "completed", ended)));
+  assert.equal(withGap(), 1);
 });
 
 test("the totals hold a finished instance once, however often and in whichever way it is read", () => {

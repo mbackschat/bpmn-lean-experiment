@@ -10,7 +10,7 @@ import {
 import type {
   CommittedTransitionBatch,
   CurrentCommittedExecution,
-  ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
@@ -95,19 +95,20 @@ function currentAt(revision: number): CurrentCommittedExecution {
   };
 }
 
-function page(): ExecutionPublicationPage {
+function page(): PublicExecutionPublicationPage {
   return {
     ...identity,
     requestedAfterRevision: 0,
     pageThroughRevision: 2,
     headRevision: 2,
     batches: [startBatch],
+    gaps: [],
     current,
   };
 }
 
 /** The head page as read while a new input committed between the publication read and the state read. */
-function movedHeadPage(): ExecutionPublicationPage {
+function movedHeadPage(): PublicExecutionPublicationPage {
   return { ...page(), current: null };
 }
 
@@ -158,6 +159,23 @@ test("re-reads the moved head from the same cursor without repeating its batches
   assert.deepEqual(result.batches, [startBatch, completeBatch]);
   assert.equal(result.current.revision, 3);
   assert.deepEqual(requests, ["?afterRevision=0&limit=100", "?afterRevision=0&limit=100"]);
+});
+
+test("collects what is missing from every page, where a page may hold nothing else", async () => {
+  const first = { afterRevision: 0, throughRevision: 2, noticedAtEpochMs: 1_000 };
+  const last = { afterRevision: 3, throughRevision: 9, noticedAtEpochMs: 2_000, early: true };
+  const responses = [
+    { ...page(), batches: [], gaps: [first], headRevision: 9, current: null },
+    { ...page(), requestedAfterRevision: 2, pageThroughRevision: 9, headRevision: 9, batches: [completeBatch], gaps: [last], current: currentAt(9) },
+  ];
+  const requests: string[] = [];
+  const api = new ProcessExecutionApiClient("https://platform.test", async (input) => {
+    requests.push(new URL(String(input)).search);
+    return jsonResponse(responses[requests.length - 1]);
+  });
+  const result = await api.getComplete(instance);
+  assert.deepEqual([result.batches, result.gaps, result.headRevision], [[completeBatch], [first, last], 9]);
+  assert.deepEqual(requests, ["?afterRevision=0&limit=100", "?afterRevision=2&limit=100"]);
 });
 
 test("reports the publication unavailable when the head keeps moving past the re-read bound", async () => {
@@ -219,6 +237,7 @@ test("validates canonical export metadata while returning untouched exact bytes"
     ...identity,
     headRevision: 2,
     batches: [startBatch],
+    gaps: [],
     current,
   } as const;
   const bytes = serializeExecutionPublicationExport(publication, identity);
@@ -261,6 +280,7 @@ function exportResponse(): Response {
     ...identity,
     headRevision: 2,
     batches: [startBatch],
+    gaps: [],
     current,
   }, identity);
   const body = new ArrayBuffer(bytes.byteLength);
