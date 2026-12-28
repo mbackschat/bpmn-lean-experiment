@@ -48,6 +48,7 @@ export { registryCapacity } from "./population-registry.js";
 export { historyBudget } from "./population-history.js";
 export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
+export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export {
   ChainState, EndedUnreadableError, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type ReleaseAnswer, type StartRequest,

@@ -64,6 +64,10 @@ test("no setting's sentence quotes its value or takes a second line, whatever th
     ].map((name) => ({ [name]: value })),
     { PLATFORM_FAKE_ACTOR_GROUPS_JSON: JSON.stringify([value, value]) },
     { PLATFORM_OPERATIONS_GROUP_ID: `${value}\ud800` },
+    { PLATFORM_TEMPORAL_ADDRESS: value },
+    { PLATFORM_TEMPORAL_API_KEY: value },
+    ...["PLATFORM_TEMPORAL_TLS_CA_FILE", "PLATFORM_TEMPORAL_TLS_CERT_FILE", "PLATFORM_TEMPORAL_TLS_KEY_FILE", "PLATFORM_TEMPORAL_API_KEY_FILE"]
+      .flatMap((name) => ["off", "on"].map((mode) => ({ PLATFORM_TEMPORAL_TLS: mode, [name]: value }))),
     { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, profiles: { [value]: false } }) },
     { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, [value]: value }) },
   ];
@@ -85,6 +89,7 @@ test("a foreign error behind the deployment reader is not told as a setting", as
 for (const [name, settings, sentence] of [
   ["blank PostgreSQL address", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: " \t", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_POSTGRESQL_RUNTIME_URL must not be blank"],
   ["blank engine address", { PLATFORM_TEMPORAL_ADDRESS: " " }, "PLATFORM_TEMPORAL_ADDRESS must not be blank"],
+  ["engine address without a word on TLS", { PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" }, "PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server"],
   ["empty web root", { PLATFORM_WEB_ASSET_DIRECTORY: "" }, "PLATFORM_WEB_ASSET_DIRECTORY must not be blank"],
 ] as const) {
   test(`a ${name} is a wrong setting`, async () => {

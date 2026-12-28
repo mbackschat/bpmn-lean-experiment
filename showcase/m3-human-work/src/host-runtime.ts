@@ -52,6 +52,7 @@ export async function runShowcaseHost(effects: readonly EffectRegistration[]): P
       ...configured,
       dataDirectory,
       temporalAddress: environment.address,
+      temporalTls: null,
       temporalNamespace: environmentNamespace(environment),
     });
     const origin = await withDeadline(

@@ -30,6 +30,7 @@ const patch = [{ name: "receipt", value: { kind: "string", value: "r-1" } }];
 
 const environment: Record<string, string> = {
   BPMN_TEMPORAL_ADDRESS: "temporal:7233",
+  BPMN_TEMPORAL_TLS: "off",
   BPMN_TEMPORAL_NAMESPACE: "evaluation",
   BPMN_TEMPORAL_TASK_QUEUE: "bpmn-semantic",
   BPMN_WORKER_IDENTITY: "evaluation-bpmn-worker",
@@ -61,6 +62,8 @@ const context = { idempotencyKey: "k", cancellationSignal: new AbortController()
 test("a complete environment is the configuration, and other variables are not read", () => {
   const config = loadEvaluationWorkerConfig({ ...environment, PATH: "/bin", BPMN_EVALUATION_NAMESPACE: "ignored" });
   assert.equal(config.address, "temporal:7233");
+  assert.equal(config.tls, null);
+  assert.deepEqual(loadEvaluationWorkerConfig({ ...environment, BPMN_TEMPORAL_TLS: "on", BPMN_TEMPORAL_TLS_SERVER_NAME: "t" }).tls, { serverName: "t" });
   assert.equal(config.namespace, "evaluation");
   assert.equal(config.taskQueue, "bpmn-semantic");
   assert.equal(config.identity, "evaluation-bpmn-worker");
@@ -81,11 +84,12 @@ test("each missing variable is refused by name", () => {
 test("a variable of the Worker's namespaces that the contract does not declare is refused", () => {
   assert.throws(() => loadEvaluationWorkerConfig({ ...environment, BPMN_WORKER_EFFECT_JSON: "[]" }), /BPMN_WORKER_EFFECT_JSON/u);
   assert.throws(() => loadEvaluationWorkerConfig({ ...environment, BPMN_TEMPORAL_RETRIES: "3" }), /BPMN_TEMPORAL_RETRIES/u);
+  assert.throws(() => loadEvaluationWorkerConfig({ ...environment, BPMN_TEMPORAL_API_KEY: "k" }), /BPMN_TEMPORAL_API_KEY is no setting/u);
 });
 
 test("a malformed scalar is refused by name", () => {
   const bad: ReadonlyArray<readonly [string, string]> = [
-    ["BPMN_TEMPORAL_ADDRESS", ""], ["BPMN_TEMPORAL_NAMESPACE", " padded "], ["BPMN_TEMPORAL_TASK_QUEUE", "\ud800"],
+    ["BPMN_TEMPORAL_TLS", "yes"], ["BPMN_TEMPORAL_ADDRESS", ""], ["BPMN_TEMPORAL_NAMESPACE", " padded "], ["BPMN_TEMPORAL_TASK_QUEUE", "\ud800"],
     ["BPMN_TEMPORAL_TASK_QUEUE", "q".repeat(256)], ["BPMN_TEMPORAL_TASK_QUEUE", '["bpmn-lean-effect","q","p","o"]'],
     ["BPMN_WORKER_HEALTH_PORT", "0"], ["BPMN_WORKER_HEALTH_PORT", "65536"], ["BPMN_WORKER_HEALTH_PORT", "80.5"],
     ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "-1"], ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "2147483648"],

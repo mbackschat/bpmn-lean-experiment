@@ -15,11 +15,12 @@ const ship = { protocol: "p", operation: "ship", handler };
 test("handlers that no process can serve together, or none at all, are refused before anything connects", async () => {
   // Nothing listens at the address, which would be the error had it connected.
   const started = (change: Partial<Parameters<typeof createHandlerWorker>[0]>) =>
-    createHandlerWorker({ address: "127.0.0.1:1", namespace: "n", engineTaskQueue: "q", handlers: [ship], ...change });
+    createHandlerWorker({ address: "127.0.0.1:1", tls: null, namespace: "n", engineTaskQueue: "q", handlers: [ship], ...change });
   await assert.rejects(started({ handlers: [] }), /serves nothing/u);
   await assert.rejects(started({ handlers: [ship, { ...ship }] }), /twice/u);
   await assert.rejects(started({ engineTaskQueue: "" }), /nonempty/u);
   await assert.rejects(started({ callsPerHandler: 0 }), /positive integer/u);
+  await assert.rejects(started({ tls: { caFile: "/nowhere" } }), /^TemporalSettingsError: tls\.caFile names a file that cannot be read/u);
 });
 
 test("a handler has the same Task Queue and places in a process of its own as beside the engine's Worker", () => {

@@ -63,6 +63,8 @@ services:
       target: bpmn-worker
     environment:
       BPMN_TEMPORAL_ADDRESS: temporal:7233
+      # The development server above offers no TLS; it is reached on this project's own network alone.
+      BPMN_TEMPORAL_TLS: "off"
       # Not the server's own `default`, which exists from its first start on, so that `initialize-fresh-namespace` would refuse it.
       BPMN_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       BPMN_TEMPORAL_TASK_QUEUE: bpmn-semantic
@@ -105,6 +107,7 @@ services:
       PLATFORM_PUBLIC_ORIGIN: ${BPMN_EVALUATION_ORIGIN:-http://localhost:3000}
       PLATFORM_STORAGE_MODE: shared
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
+      PLATFORM_TEMPORAL_TLS: "off"
       PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
       PLATFORM_WEB_ASSET_DIRECTORY: /app/platform-web
@@ -138,6 +141,7 @@ services:
       PLATFORM_PROJECTION_REFRESH_AFTER_MS: ${BPMN_EVALUATION_PROJECTION_REFRESH_AFTER_MS:-5000}
       PLATFORM_RECOVERY_WORKER_ID: evaluation-recovery-worker
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
+      PLATFORM_TEMPORAL_TLS: "off"
       PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
     depends_on:

@@ -237,6 +237,25 @@ test("keeps handler code to the handler package: nothing else of the engine and 
   ]);
 });
 
+test("lets one module open each kind of connection, so that no process goes past the settings of a secured one", async () => {
+  const root = await createValidHostFixture();
+  await writeSource(root, "src/host-runtime.ts", 'import { Client, Connection } from "@temporalio/client";\n');
+  await writeSource(root, "src/worker-connection.ts", 'import { NativeConnection } from "@temporalio/worker";\n');
+  await writeSource(root, "src/sdk-worker.ts", 'import { Worker, type NativeConnection } from "@temporalio/worker";\nimport type { Connection } from "@temporalio/client";\n');
+  await writeSource(root, "test/own.ts", 'import { NativeConnection } from "@temporalio/worker";\n');
+  assert.deepEqual(await assessTemporalPackageBoundary(root), []);
+
+  await writeSource(root, "src/worker-connection.ts", 'import { NativeConnection } from "@temporalio/worker";\nimport { Connection } from "@temporalio/client";\n');
+  await writeSource(root, "src/worker.ts", 'import {\n  Worker, // NativeConnection\n  NativeConnection as Native,\n} from "@temporalio/worker";\n');
+  await writeSource(root, "src/all.ts", 'import * as sdk from "@temporalio/worker";\nexport { Connection } from "@temporalio/client";\n');
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/temporal-host/src/all.ts: only packages/temporal-host/src/host-runtime.ts opens a Connection",
+    "packages/temporal-host/src/all.ts: only packages/temporal-host/src/worker-connection.ts opens a NativeConnection",
+    "packages/temporal-host/src/worker-connection.ts: only packages/temporal-host/src/host-runtime.ts opens a Connection",
+    "packages/temporal-host/src/worker.ts: only packages/temporal-host/src/worker-connection.ts opens a NativeConnection",
+  ]);
+});
+
 async function createValidHostFixture(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "temporal-package-boundary-"));
   await writeManifest(path.join(root, "packages/temporal-host/package.json"), {

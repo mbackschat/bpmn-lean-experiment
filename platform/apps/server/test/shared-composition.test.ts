@@ -208,6 +208,7 @@ function sharedConfig() {
     maxSourceBytes: 1_024,
     parserDeadlineMs: 1_000,
     temporalAddress: "127.0.0.1:7233",
+    temporalTls: null,
     temporalNamespace: "default",
     temporalTaskQueue: "bpmn-semantic",
     temporalConnectTimeoutMs: 5_000,

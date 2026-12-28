@@ -10,6 +10,9 @@
  * Whoever writes an effect's handler sees one package, `@bpmn-lean/effect-handlers`, whose two entries only pass on two of the
  * host's. It stays private while the form of a handler's request is open, and a package that depends on it reaches nothing
  * else of the engine.
+ *
+ * One module of the host opens each kind of connection to the server. Three did on their own before, each by the address alone, so none
+ * could reach a secured server.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
@@ -102,6 +105,12 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
   },
 };
 
+/** The one module that may use each of the SDK's connection classes as a value. */
+const connections = [
+  { name: "Connection", sdk: "@temporalio/client", owner: `${hostRoot}/src/host-runtime.ts` },
+  { name: "NativeConnection", sdk: "@temporalio/worker", owner: `${hostRoot}/src/worker-connection.ts` },
+] as const;
+
 export async function assessTemporalPackageBoundary(
   repositoryRoot: string,
 ): Promise<ReadonlyArray<string>> {
@@ -114,6 +123,7 @@ export async function assessTemporalPackageBoundary(
   await assessHandlerCode(repositoryRoot, findings);
   await assessProduct2TemporalReach(repositoryRoot, findings);
   await assessHostQueryReaders(repositoryRoot, findings);
+  await assessConnections(repositoryRoot, findings);
   return findings.sort(compareCodeUnits);
 }
 
@@ -139,6 +149,19 @@ async function assessHostQueryReaders(repositoryRoot: string, findings: string[]
       if (named.length > 0) {
         findings.push(`${relative(repositoryRoot, sourcePath)}: queries the paged host Query ${[...new Set(named)].sort(compareCodeUnits).join(", ")} by name; read through ${hostPackageName}/client`);
       }
+    }
+  }
+}
+
+/** Test code may connect as it likes; Product 2 and handler code reach no Temporal SDK at all. */
+async function assessConnections(repositoryRoot: string, findings: string[]): Promise<void> {
+  for (const sourcePath of await filesNamed(path.join(repositoryRoot, hostRoot, "src"), isSource)) {
+    const label = relative(repositoryRoot, sourcePath);
+    const source = (await readFile(sourcePath, "utf8")).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, "");
+    const taken = [...source.matchAll(/\b(?:import|export)\s+(\*|\{[^{}]*\})[^;"]*from\s*"([^"]+)"/gu)];
+    for (const { name, sdk, owner } of connections) {
+      const uses = taken.some(([, names, from]) => sdkPackage(from!) === sdk && (names === "*" || new RegExp(`[{,]\\s*${name}\\b`, "u").test(names!)));
+      if (uses && label !== owner) findings.push(`${label}: only ${owner} opens a ${name}`);
     }
   }
 }
