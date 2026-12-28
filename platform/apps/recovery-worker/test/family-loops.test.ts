@@ -274,6 +274,7 @@ function binding(family: string) {
 
 function loopOptions() {
   return {
+    sendingBefore: <T>(_epochMs: number, work: () => Promise<T>) => work(),
     store: {
       claimCandidates: async () => [],
       applyWhileOwned: async () => LeaseMutationResult.LeaseLost,

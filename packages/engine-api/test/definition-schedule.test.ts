@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { timerInstanceId } from "@bpmn-lean/kernel";
-import { ChainState, processInstanceWorkflowId } from "@bpmn-lean/temporal-host/host";
+import { ChainState, processInstanceWorkflowId, sendLimitEpochMs, sendingBefore } from "@bpmn-lean/temporal-host/host";
 import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionScheduleIntegrityCode,
@@ -238,6 +238,20 @@ test("a stopped Schedule whose instant the service has not passed is kept, whate
   host.schedules.stored = (created) => pendingSchedule(created, host.taskQueue, true);
   assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId: selected.scheduleId }), false);
   assert.deepEqual(host.schedules.deleted, []);
+});
+
+test("a caller whose time ends creates no Schedule after it, and removes one nobody needs all the same", async () => {
+  const host = testHost();
+  const limits: string[] = [];
+  const telling = Object.assign(Object.create(host.schedules), Object.fromEntries((["create", "pause", "delete"] as const).map((sent) =>
+    [sent, (request: never) => { limits.push(`${sent} ${String(sendLimitEpochMs())}`); return host.schedules[sent](request); }]))) as typeof host.schedules;
+  const selected = { ...await request(host), host: { ...host, schedules: telling } };
+  await sendingBefore(7, async () => {
+    await recoverBpmnDefinitionSchedule(selected);
+    await deleteBpmnDefinitionSchedule(selected);
+    await holdBpmnDefinitionSchedule(selected);
+  });
+  assert.deepEqual(limits, ["create 7", "delete Infinity", "create 7"]);
 });
 
 test("a missing Schedule is created only while the deployment serves the registered program", async () => {

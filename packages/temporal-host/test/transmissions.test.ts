@@ -10,6 +10,8 @@ import { Connection } from "@temporalio/client";
 const { Transmissions, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
 
+const { sendingBefore } = await import(new URL("../dist/send-limit.js", import.meta.url).href) as typeof import("../src/send-limit.ts");
+
 type Listener = Readonly<{ onReceiveMessage(message: unknown): void; onReceiveStatus(status: unknown): void }>;
 type Interceptor = Parameters<typeof recordingRetries>;
 const [unknown, resourceExhausted, unavailable] = [2, 8, 14];
@@ -155,6 +157,23 @@ test("a request that its call comes to only after its time is not sent", async (
       await new Promise((resolve) => setTimeout(resolve, 60));
       return connection.workflowService.getSystemInfo({});
     }), (error: Error) => /no longer waits/u.test(`${error.message} ${String(error.cause)}`));
+  } finally {
+    await connection.close();
+  }
+});
+
+test("work with a time bounds every request that it comes to, a call's own time only shortens it, and the innermost holds", async (context) => {
+  context.mock.method(Math, "random", () => 0);
+  const now = Date.now();
+  const [work, call] = [now + 60_000, now + 30_000];
+  const endOf = async (limitEpochMs: number, own?: number) =>
+    (await sendingBefore(limitEpochMs, () => requestOf(new Transmissions(own)))).deadlines[0];
+  assert.deepEqual([await endOf(work), await endOf(work, call), await endOf(call, work)], [work, call, call]);
+  assert.equal(await sendingBefore(now, () => endOf(Infinity)), undefined);
+  const connection = Connection.lazy({ address: "127.0.0.1:1", interceptors: [recordingRetries] });
+  try {
+    await assert.rejects(sendingBefore(now, () => connection.workflowService.getSystemInfo({})),
+      (error: Error) => /no longer waits/u.test(`${error.message} ${String(error.cause)}`), "a request without a call's record");
   } finally {
     await connection.close();
   }

@@ -26,6 +26,7 @@ import {
   messageStartPublicationCommandId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
+  sendingBefore,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   BpmnEngineGatewayRuntime,
@@ -201,6 +202,7 @@ function createDomainRecoveryLoops(
   return createRecoveryLoops({
     store,
     bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
+    sendingBefore,
     workerId: new TextEncoder().encode(config.workerId),
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,

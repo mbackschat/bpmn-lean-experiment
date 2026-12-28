@@ -11,6 +11,7 @@ import {
   capacityCode,
   chainCapacity,
   populationStarted,
+  sendingBefore,
   workflowType,
   ChainState,
   type ProcessDescription,
@@ -173,6 +174,9 @@ export function unreadyStart(kind: "rejected" | "integrityFailure", failure: Eng
  * is a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
  * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle; so does one
  * whose taken address shows no chain, since evidence that is missing says nothing about who holds it.
+ *
+ * Whoever goes on in the caller's place only looks for a start that may have been sent. One cut off with the caller's time
+ * would then be missing for good, and a late one is found, so `send` ends with no caller's time.
  */
 export function sendableStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
   StartRefusal | Readonly<{ send: () => Promise<StartDispatch> }> {
@@ -187,7 +191,7 @@ export function sendableStart(host: EngineHost, prepared: PreparedStart, deploym
     };
   }
   const changed = programChanged(deployment, prepared.programSha256);
-  return changed === null ? { send: async () => await sendStart(host, prepared, deployment) }
+  return changed === null ? { send: async () => await sendingBefore(Infinity, () => sendStart(host, prepared, deployment)) }
     : { kind: StartDispatchKind.Rejected, failure: changed };
 }
 
