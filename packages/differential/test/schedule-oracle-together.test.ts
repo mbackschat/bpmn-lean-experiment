@@ -5,11 +5,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { end, gateway, scope, start, type Json } from "../../kernel/test/admission-refusal-support.ts";
+import { activity, callWork, end, eventSubProcess, gateway, scope, start, text, type Json } from "../../kernel/test/admission-refusal-support.ts";
 import { entryWitnesses } from "../../kernel/test/entry-witnesses.ts";
 import { along, begun, modelOf, user } from "../../kernel/test/occurrence-race-witnesses.ts";
+import { given, present, processOf } from "./schedule-oracle-occurrences.ts";
 import { apartIn, begunUnnamed, claimsOf, type Claims, type Together } from "./schedule-oracle-together.ts";
-import { programOf, stateAfter } from "./schedule-oracle.ts";
+import { programOf, stateAfter, waitsAfter } from "./schedule-oracle.ts";
 
 const inside = [scope("P", "embedded"), start("Ps", null, [], "P"), user("B", "P"), end("Pe", "none", "P"), end("Pz")];
 /** `A` waits beside `B` in `P`. */
@@ -52,9 +53,24 @@ for (const [name, program, stimuli, id, wrong, breach] of rows) {
   });
 }
 
-test("schedule oracle together: an entry that begins what its rule leaves out", () => {
-  const { claims, state } = read(looped.program, looped.stimuli);
-  const program = programOf(looped.program);
-  assert.deepEqual(begunUnnamed(program, claims, state), []);
-  assert.deepEqual(begunUnnamed(program, falsified(claims, "P", { begins: without(claims("P")!.begins, "N") }), state), ["N began in P, whose entry the rule says does not begin it"]);
-});
+/** `C` calls `L`, whose User Task `Lu` waits beside the Event Sub-Process `N` until `x` is written. */
+const called = modelOf([start("S"), activity("C", callWork({ calledElement: text("L"), outputs: [] })), end("E"), start("Ls"), user("Lu"), end("Le"),
+  scope("N", eventSubProcess(present("x"), false)), start("Ns", present("x"), [], "N"), user("Nu", "N"), end("Ne", "none", "N")], along("S>C C>E Ls>Lu Lu>Le Ns>Nu Nu>Ne"), ["x"],
+  [{ ...processOf("L", ["Ls", "Lu", "Le", "N"]), variables: ["x"] }]);
+const waiting = waitsAfter(called, [begun]).find(({ id }) => id.elementId === "Lu")!;
+const writesInside: Json = { kind: "command", occurrence: waiting.id, action: { kind: "setVariables", values: given(["x"]) }, conditionChoices: [] };
+
+const entries: ReadonlyArray<readonly [name: string, program: Json, stimuli: readonly Json[], opener: string, begins: string]> = [
+  ["a Scope", looped.program, looped.stimuli, "P", "N"],
+  ["a Call", called, [begun], "C", "Ls"],
+  ["a Call, whose Event Sub-Process fires in a later closure", called, [begun, writesInside], "C", "N"],
+];
+
+for (const [name, json, stimuli, opener, begins] of entries) {
+  test(`schedule oracle together: the rule leaves out what the entry begins, ${name}`, () => {
+    const { claims, state } = read(json, stimuli);
+    const program = programOf(json);
+    assert.deepEqual(begunUnnamed(program, claims, state), []);
+    assert.deepEqual(begunUnnamed(program, falsified(claims, opener, { begins: without(claims(opener)!.begins, begins) }), state), [`${begins} began in ${opener}, whose entry the rule says does not begin it`]);
+  });
+}

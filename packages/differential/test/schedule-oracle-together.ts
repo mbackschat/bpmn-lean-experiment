@@ -9,11 +9,14 @@
  * to that of an element alone in its level.
  *
  * The journal of the state's last closure is held to a fourth claim, what the entry of an element begins: what starts in a level
- * although no flow, link or throw leads to it and it waits for nothing the entry does not evaluate is begun by the entry.
+ * although no flow, link or throw leads to it and it waits for nothing the entry does not evaluate is begun by the entry. The journal
+ * names no parent at a called process's level, so there the Call is the caller of the instance, by its fact in the journal or its scope
+ * occurrence in the state. Not covered are the level of the root process, which no element's entry opens, and what starts at the level of
+ * a called instance that began in an earlier closure and is gone at the end of this one.
  */
 // guard-exception(16): lean-law Kernel.AdmissionRegistry.standingTogether: holds the states the schedule oracle reaches under every choice, which Lean's runner never runs beyond the default, to the rules both kernels state
 import {
-  ElementTag, EventRoleTag, ScopeKindTag, TriggerTag, elementHeader, elementScope, occurrenceList, parkedList, programElement, scopeList, scopeParent, standingPlaces, standingTogether,
+  ElementTag, EventRoleTag, ScopeKindTag, TriggerTag, elementHeader, elementScope, instanceText, occurrenceList, parkedList, programElement, scopeList, scopeParent, standingPlaces, standingTogether,
   type Element, type Occurrence, type Program, type ScopeOccurrenceId, type State,
 } from "@bpmn-lean/kernel";
 
@@ -72,9 +75,14 @@ export function begunUnnamed(program: Program, claims: Claims, state: State): st
     return led.has(id) || handlers.has(id) || (element.tag === ElementTag.Event && element.payload.role.tag === EventRoleTag.LinkCatch) ||
       (kind?.tag === ScopeKindTag.EventSubProcess && kind.start.trigger.tag !== TriggerTag.Condition);
   };
+  const callers = new Map<string, string | null>([
+    ...scopeList(state.scopes).flatMap(({ calledInstance, element }) => calledInstance === null ? [] : [[instanceText(calledInstance), element] as const]),
+    ...state.journal.flatMap(({ instances }) => instances ?? []).map(({ processInstanceId, caller }) => [instanceText(processInstanceId), caller?.element ?? null] as const),
+  ]);
   return state.journal.flatMap(({ started }) => started).flatMap(({ occurrence, parent }) => {
     const element = programElement(program, occurrence.element);
-    if (element === null || parent === null || parent.element === occurrence.element || elsewhere(element)) return [];
-    return claims(parent.element)?.begins.has(occurrence.element) === true ? [] : [`${occurrence.element} began in ${parent.element}, whose entry the rule says does not begin it`];
+    const opener = parent?.element ?? callers.get(instanceText(occurrence.processInstanceId)) ?? null;
+    if (element === null || opener === null || opener === occurrence.element || elsewhere(element)) return [];
+    return claims(opener)?.begins.has(occurrence.element) === true ? [] : [`${occurrence.element} began in ${opener}, whose entry the rule says does not begin it`];
   });
 }
