@@ -366,8 +366,8 @@ test("a request that waits for a lost deployment becomes free once its Activity 
   let old = true;
   /** The scan as it was before it could tell a lost deployment: it only failed, and was asked again. */
   const world: World = await hosted(byMessage, { changed: (real) => ({ ...real,
-    scanPopulation: (request) => old && request.action.kind === "scanMessageStarts" && request.action.deployments.includes(1)
-      ? Promise.reject(new WorkflowNotFoundError("workflow not found", first, undefined)) : real.scanPopulation(request) }) });
+    scanReceivers: (request) => old && request.action.kind === "scanMessageStarts" && request.action.deployments.includes(1)
+      ? Promise.reject(new WorkflowNotFoundError("workflow not found", first, undefined)) : real.scanReceivers(request) }) });
   const { answer, deploy, publish, settles } = world;
   deleted(world);
   const stuck = publish("one", "M");

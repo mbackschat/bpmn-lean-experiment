@@ -10,7 +10,7 @@
  * execution's eleventh unfinished one until another finishes: so at most `populationCapacity.commandsWaiting` command
  * handlers wait, every further one answers `pending` in the Workflow Task that queued its command, and the other places
  * are held, but for that one question, only by Updates that end without the main loop. A chain's registration waits on its
- * registry shard's Update, which waits on nothing, on the chain's registration before it (`registration-order.ts`), and
+ * registry shard's opening and Update, which wait on nothing, on the chain's registration before it (`registration-order.ts`), and
  * near the population's count on the registrations already at their shards. A deployment's
  * registration is serialized with every other: it reads the key and name records it registers over from the key shards
  * and its request's record from its shard, takes the next ordinal, starts the deployment's Workflow, only then becomes
@@ -47,6 +47,11 @@
  * still end it. A request beyond the server's `limit.blobSize.error` does not: the SDK fails the Workflow Task instead, again
  * and again (1.27.0, `sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `make_payloads_too_large_failure`), so the
  * ingress would answer nobody. What it sends stays below about 1 MiB (`scanPageBytes`), which that limit must allow.
+ *
+ * It stands as well while a shard is lost that it opened (`shardLostCode`, `population-shards.ts`), and then one Activity,
+ * repeated in the same way, looks for the shard; once it is back only the step at the shard is made again. A shard a scan or
+ * a registration met is waited for within that work, so the rollover waits as well; of one that only a refused deployment
+ * met the next Run knows nothing until it meets the shard.
  *
  * When its history suggests Continue-As-New the ingress releases every waiting command handler with `pending`, waits
  * for the handlers to finish and carries its state, the item in flight included: it may continue between two receivers
@@ -150,7 +155,10 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer } from "./population-record.js";
-import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict } from "./population-registry.js";
+import {
+  emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
+} from "./population-registry.js";
+import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
@@ -176,6 +184,10 @@ import {
   populationDeploymentsQuery,
   populationResultQuery,
   openPopulationSignal,
+  openShardUpdate,
+  populationShardQuery,
+  shardClosed,
+  shardOpenedQuery,
   registerDeploymentUpdate,
   registryIdentityLookupQuery,
   registryLookupQuery,
@@ -219,32 +231,48 @@ const standsMs = 60_000;
 /** Whether an Activity failed as no retry of Temporal's repeats it. The cancellation of the ingress itself is none. */
 const failedForGood = (error: unknown): boolean => error instanceof ActivityFailure && !isCancellation(error);
 
-/** The key shards' records of `ask`, one read for each shard it spreads to. */
-async function readAsked(calls: Calls, population: string, ask: RegistryAsk): Promise<RegistryRecords> {
-  const found = await Promise.all(askByShard(ask, keyShardOf).map(([shard, part]) => calls.readKeyShard({ population, shard, ask: part })));
+/** The ingress's way to its shards: whether it opened one, and what a step answers there once no shard it meets is lost. */
+interface Shards {
+  readonly opened: (name: ShardName) => boolean;
+  /** The registry shards' bits, for a read that goes over all of them. */
+  readonly registry: () => string;
+  readonly at: <T>(step: () => Promise<AtShard<T>>) => Promise<T>;
+}
+
+/** The key shards' records of `ask`, one read for each shard it spreads to that was opened. */
+async function readAsked(calls: Calls, shards: Shards, population: string, ask: RegistryAsk): Promise<RegistryRecords> {
+  const found = await Promise.all(askByShard(ask, keyShardOf).filter(([shard]) => shards.opened({ kind: "keys", shard }))
+    .map(([shard, part]) => shards.at(() => calls.readShardRecords({ population, shard, ask: part }))));
   return found.reduce(withRecords, noRecords);
 }
 
 /** Every record a registration reading `wanted` needs, read round by round (`registrationReads`). */
-async function readRegistration(population: string, wanted: RegistryAsk): Promise<RegistryRecords> {
+async function readRegistration(shards: Shards, population: string, wanted: RegistryAsk): Promise<RegistryRecords> {
   const reads = registrationReads(wanted);
   let step = reads.next();
-  while (step.done !== true) step = reads.next(await readAsked(activities, population, step.value));
+  while (step.done !== true) step = reads.next(await readAsked(activities, shards, population, step.value));
   return step.value;
 }
 
 /** The first refusal a key shard would give `writes`, `null` when every shard it changes has room. */
-async function keysRoom(population: string, writes: KeyWrites | null): Promise<string | null> {
+async function keysRoom(shards: Shards, population: string, writes: KeyWrites | null): Promise<string | null> {
   if (writes === null) return null;
-  const rooms = await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
-    activities.keyShardRoom({ population, shard, writes: part })));
+  const rooms = await Promise.all(writesByShard(writes, keyShardOf).map(async ([shard, part]) => shards.opened({ kind: "keys", shard })
+    ? shards.at(() => activities.measureKeyShard({ population, shard, writes: part })) : keyShardRoom(emptyKeyShard, part)));
   return rooms.find((room) => room !== null) ?? null;
+}
+
+/** The refusal of a deployment that met the lost `shard` before anything of it was taken. */
+class LostBefore extends Error {
+  constructor(readonly shard: ShardName) {
+    super(shardLostCode);
+  }
 }
 
 const isScan = ({ kind }: Action): boolean => kind === "scanSignal" || kind === "scanSnapshot" || kind === "scanMessage" || kind === "scanMessageStarts" || kind === "scanConditionalStarts";
 
 /** What an instance reached answers, once `collected` made the registration it handed over. */
-async function perform(calls: Calls, population: PopulationIngressArgs, action: Action, run: ScanRun,
+async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun,
   reach: string, collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
@@ -264,14 +292,14 @@ async function perform(calls: Calls, population: PopulationIngressArgs, action: 
     case "scanMessageStarts":
     case "scanConditionalStarts":
       return budgetedScan(population.population, action, run, {
-        page: (scan, from) => calls.scanPopulation({ population: population.population, action: scan, from }),
-        snapshot: (scan, from, want) => calls.scanSnapshot({ population: population.population, action: scan, from, want }),
-        closing: calls.firstReceiver,
+        page: (scan, from) => shards.at(() => calls.scanReceivers({ population: population.population, action: scan, from, openShards: shards.registry() })),
+        snapshot: (scan, from, want) => shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry() })),
+        closing: (request) => shards.at(() => calls.findFirstReceiver({ ...request, openShards: shards.registry() })),
       });
     case "readDeployment":
       return { kind: "deployment", summary: await calls.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
     case "readRegistry":
-      return { kind: "registry", records: await readAsked(calls, population.population, action.ask) };
+      return { kind: "registry", records: await readAsked(calls, shards, population.population, action.ask) };
     case "deliver":
       return { kind: "reached", outcome: await collected(await calls.deliverPopulation({ ...action, reach })) };
     case "start":
@@ -332,16 +360,65 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (failed) standing -= 1;
     }
   };
+  /** The shards that are lost, by their names, each with the wait for its return. */
+  const lost = new Map<string, Promise<void>>();
+  /** The code with which the ingress stands, `null` while it goes on. */
+  const standsWith = (): string | null => lost.size > 0 ? shardLostCode : standing > 0 ? actionFailedCode : null;
+  /** What `work` under way for the shard of `name` comes to, begun once however many wait for it. */
+  const once = (under: Map<string, Promise<void>>, { kind, shard }: ShardName, work: () => Promise<void>): Promise<void> => {
+    const name = `${kind} ${String(shard)}`;
+    const begun = under.get(name) ?? work().finally(() => { under.delete(name); });
+    under.set(name, begun);
+    return begun;
+  };
+  /** Waits until the lost shard `name` is back, for which the ingress stands. */
+  const returned = (name: ShardName): Promise<void> => once(lost, name, () => lasting((calls) => calls.findShard({ population: args.population, ...name })));
+  const shards: Shards = {
+    opened: ({ kind, shard }) => isOpen(state.shards[kind], shard),
+    registry: () => state.shards.registry,
+    at: async (step) => {
+      for (;;) {
+        const answer = await step();
+        if (!isLost(answer)) return answer;
+        await returned(answer.lostShard);
+      }
+    },
+  };
+  /** The same for a deployment of which nothing was taken yet: it is refused rather than wait. */
+  const refusedAt: Shards = { ...shards, at: async (step) => {
+    const answer = await step();
+    if (isLost(answer)) throw new LostBefore(answer.lostShard);
+    return answer;
+  } };
+  const openings = new Map<string, Promise<void>>();
+  /**
+   * Opens the shard `name` unless it is open. A shard is first started and then opened by the first Run that the start
+   * told, in two Activities: an attempt that did both could come late, start a second shard in place of a lost one and open
+   * it. Where the opening finds no such shard, nothing was written to it yet, and another is started.
+   */
+  const open = async (name: ShardName): Promise<void> => {
+    if (shards.opened(name)) return;
+    await once(openings, name, async () => {
+      const shard = { population: args.population, ...name };
+      for (let pauseMs = 1_000; ; pauseMs = Math.min(standsMs, 2 * pauseMs)) {
+        const firstRunId = await lasting((calls) => calls.startShard(shard));
+        if (await lasting((calls) => calls.openShard({ ...shard, firstRunId }))) break;
+        await sleep(pauseMs);
+      }
+      state = { ...state, shards: withOpen(state.shards, name) };
+    });
+  };
   /** `register` in its turn, or the refusal once the ingress stands before that turn came. */
   const inTurn = async (register: () => Promise<DeploymentAnswer>): Promise<DeploymentAnswer> => {
     let [begun, left] = [false, false];
     const turn = serialized(async (): Promise<DeploymentAnswer> => {
       begun = true;
-      return left || standing > 0 ? { refused: actionFailedCode } : register();
+      const code = standsWith();
+      return left || code !== null ? { refused: code ?? actionFailedCode } : register();
     });
-    await condition(() => begun || standing > 0);
+    await condition(() => begun || standsWith() !== null);
     left = !begun;
-    return left ? { refused: actionFailedCode } : turn;
+    return left ? { refused: standsWith() ?? actionFailedCode } : turn;
   };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
   let waiting: readonly EmitReference[] = [];
@@ -386,7 +463,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   const senderOf = (workflowId: string): Sender =>
     state.current?.routes.some(([, held]) => held === workflowId) === true && !earlyChains().has(workflowId) ? "receiver" : "other";
   /** Whether the Run takes an Update of `sender` with `load` that leaves `next`, and that the chain being reached does not send. */
-  const takes = (next: IngressState<M>, load: Load, sender: Sender = "other"): boolean => opened && !rolling && standing === 0 &&
+  const takes = (next: IngressState<M>, load: Load, sender: Sender = "other"): boolean => opened && !rolling && standsWith() === null &&
     !(resumed && !acted && fence.acceptedUpdates >= updateBudget.resumed) && fence.admits(next, load, sender, admission);
 
   /**
@@ -401,7 +478,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
 
   setHandler(populationResultQuery, (commandId, digest) => opened
-    ? populationResult(state, commandId, digest, standing > 0 ? actionFailedCode : null) : { kind: "absent" });
+    ? populationResult(state, commandId, digest, standsWith()) : { kind: "absent" });
+  setHandler(populationShardQuery, (name) => opened ? shards.opened(name) : null);
   setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
   setHandler(populationBacklogQuery, () => opened ? state.queue.length + (state.current === null ? 0 : 1) + waiting.length : null);
 
@@ -414,14 +492,15 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
       const atMs = Date.now();
-      const records = "summary" in candidate ? await readRegistration(args.population, port.registryReads(candidate.summary)) : noRecords;
+      const records = "summary" in candidate ? await readRegistration(refusedAt, args.population, port.registryReads(candidate.summary)) : noRecords;
       const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       // The room is measured for the writes the request leaves whatever the ingress's own room, which other inputs change
       // during the awaits: an evaluation refused for that room before them may be taken after them.
       const measured = deploymentWrites(port, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       const [known, keysRefusal] = await Promise.all([
-        activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId }),
-        keysRoom(args.population, measured),
+        shards.opened({ kind: "keys", shard: keyShardOf("request", request.deploymentRequestId) })
+          ? refusedAt.at(() => activities.findDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId })) : null,
+        keysRoom(refusedAt, args.population, measured),
       ]);
       // Only deployments change the key shards' records, the readings and the ordinal, and they are serialized here, so
       // evaluating again after the reads gives the records the shards measured, over the state the ingress holds now.
@@ -454,7 +533,10 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         const refusals: (string | null)[] = [];
         for (const group of [parts.filter(([, part]) => part.requests.length === 0), parts.filter(([, part]) => part.requests.length > 0)]) {
           if (refusals.some((refusal) => refusal !== null)) break;
-          refusals.push(...await Promise.all(group.map(([shard, part]) => lasting((calls) => calls.writeKeyShard({ population: args.population, shard, writes: part })))));
+          refusals.push(...await Promise.all(group.map(async ([shard, part]) => {
+            await open({ kind: "keys", shard });
+            return shards.at(() => lasting((calls) => calls.writeShardRecords({ population: args.population, shard, writes: part })));
+          })));
         }
         // The shards measured these writes and only serialized deployments write, so a refusal marks a broken invariant:
         // the shard kept its records, and the ingress fails closed rather than hold a deployment whose records are missing.
@@ -464,6 +546,11 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // A new version frees the Timer start ledger entries of the deployment it supersedes.
       admitNow();
       return registered.answer;
+    }).catch((error: unknown): DeploymentAnswer => {
+      if (!(error instanceof LostBefore)) throw error;
+      // The ingress stands from here on. Its cancellation ends the wait, as it ends everything.
+      void returned(error.shard).catch(() => undefined);
+      return { refused: shardLostCode };
     });
   }), {
     validator: (request) => {
@@ -476,14 +563,15 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (!port.publishedWithinBound(received.read)) {
         throw rejection(capacityCode(CapacityBound.ElementIdentifier));
       }
-      if (standing > 0) throw rejection(actionFailedCode);
+      const stands = standsWith();
+      if (stands !== null) throw rejection(stands);
       if (!takes(state, loads.registerDeployment(request))) throw rejection(nextRunCode);
     },
   });
 
   /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
   let pending: PendingRegistrations = { registrations: 0, keys: 0 };
-  const registerInShard = async (registration: KeyedRegistration): Promise<RegistrationVerdict> => {
+  const registerAtShard = async (registration: KeyedRegistration): Promise<RegistrationVerdict> => {
     const refused = registrationRefusal(state, registration);
     if (refused !== null) return { kind: "refused", code: refused };
     // Near either count a registration waits for those at their shards, so concurrent ones never pass a count.
@@ -495,15 +583,17 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     pending = { registrations: pending.registrations + 1, keys: pending.keys + keys };
     try {
       // Made again here: a registration keeps the first word on it (`RegistrationOrder`), which must not be this failure.
-      const outcome = await lasting((calls) => calls.registerInShard({ population: args.population, registration, admitsNew, keyRoom }));
-      state = withRegistered(state, outcome.shard, outcome);
+      const shard = registryShardOf(registration.workflowId, registryCapacity.shards);
+      await open({ kind: "registry", shard });
+      const outcome = await shards.at(() => lasting((calls) => calls.registerAtShard({ population: args.population, shard, registration, admitsNew, keyRoom })));
+      state = withRegistered(state, shard, outcome);
       return outcome.verdict;
     } finally {
       pending = { registrations: pending.registrations - 1, keys: pending.keys - keys };
     }
   };
   // Before the handlers that use it: one of them runs at once for an Update that was there first (`setHandler`, SDK 1.27.0).
-  const order = new RegistrationOrder(registerInShard, () => reaching?.workflowId ?? null, populationCapacity.receivers);
+  const order = new RegistrationOrder(registerAtShard, () => reaching?.workflowId ?? null, populationCapacity.receivers);
   /**
    * The outcome a chain answered. It handed the registration of its waits over with it, so the ingress makes that first and
    * tells the chain of a refusal: no later command misses a wait the outcome opened, though nobody waited for it at the
@@ -584,7 +674,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (ticket === null || commandsWaiting >= populationCapacity.commandsWaiting) return { kind: "pending" };
     commandsWaiting += 1;
     try {
-      await condition(() => rolling || standing > 0 || state.answers.some(([held]) => held === ticket));
+      await condition(() => rolling || standsWith() !== null || state.answers.some(([held]) => held === ticket));
     } finally {
       commandsWaiting -= 1;
     }
@@ -599,7 +689,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (conflict !== null) throw rejection(conflict);
       const received = readOrRefusal("malformed-command", () => port.decodeCommand(request.kind, request.command));
       if ("refused" in received) throw rejection(received.refused);
-      if (standing > 0) throw rejection(actionFailedCode);
+      const stands = standsWith();
+      if (stands !== null) throw rejection(stands);
       const judged = accept(request);
       if (rolling || !("refused" in judged) && !takes(judged.state, loads.command(request))) throw rejection(nextRunCode);
       if ("refused" in judged) throw rejection(judged.refused);
@@ -712,7 +803,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     // the records read agree with the current deployments the ingress holds when it applies them.
     const work = async (): Promise<Answer | null | "failed" | "failed again"> => {
       try {
-        return await perform(stands ? unending : activities, args, action, scanRun, reach(), collected);
+        return await perform(stands ? unending : activities, shards, args, action, scanRun, reach(), collected);
       } catch (error) {
         if (!failedForGood(error)) throw error;
         // Within the turn of the work, so that no deployment behind it begins.
@@ -723,7 +814,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       }
     };
     // A scan tells what each of its pages may write (`budgetedScan`).
-    const answered = await fence.holding(isScan(action) ? noLoad : fence.actionLoad(action), () => action.kind === "readRegistry" ? serialized(work) : work());
+    const answered = await fence.holding(isScan(action) ? noLoad : fence.actionLoad(action, state), () => action.kind === "readRegistry" ? serialized(work) : work());
     reaching = null;
     if (answered === "failed" || answered === "failed again") {
       if (answered === "failed again") await sleep(standsMs);
@@ -768,9 +859,23 @@ export function createRunDeployment<P, S, I, M>(
   };
 }
 
+/**
+ * What a shard is until the ingress opens it by its first Run (`population-shards.ts`); answers whether it is open. Only an
+ * open one continues as new, so a later Run is.
+ */
+function closedShard(carried: unknown): () => boolean {
+  let opened = carried !== null;
+  setHandler(openShardUpdate, () => { opened = true; }, { validator: (firstRunId) => {
+    if (workflowInfo().firstExecutionRunId !== firstRunId) throw rejection(shardClosed);
+  } });
+  setHandler(shardOpenedQuery, () => opened);
+  return () => opened;
+}
+
 /** The key shard Workflow: only deployments write its records, and it continues as new when its history asks. */
 export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
   return async (args) => {
+    const opened = closedShard(args.carried);
     let state = args.carried ?? emptyKeyShard;
     let rolling = false;
     setHandler(keyShardWriteUpdate, (writes) => {
@@ -780,13 +885,14 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
     }, {
       // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
       validator: (_writes: KeyWrites) => {
+        if (!opened()) throw rejection(shardClosed);
         if (rolling) throw rollingOver("the key shard");
       },
     });
-    setHandler(keyShardReadQuery, (ask) => keyShardRead(state, ask));
-    setHandler(keyShardRoomQuery, (writes) => keyShardRoom(state, writes));
-    setHandler(keyShardRequestQuery, (deploymentRequestId) => keyShardRequest(state, deploymentRequestId));
-    await condition(() => workflowInfo().continueAsNewSuggested);
+    setHandler(keyShardReadQuery, (ask) => opened() ? keyShardRead(state, ask) : null);
+    setHandler(keyShardRoomQuery, (writes) => opened() ? { refused: keyShardRoom(state, writes) } : null);
+    setHandler(keyShardRequestQuery, (deploymentRequestId) => opened() ? { record: keyShardRequest(state, deploymentRequestId) } : null);
+    await condition(() => opened() && workflowInfo().continueAsNewSuggested);
     rolling = true;
     await condition(allHandlersFinished);
     return continueAsNew<(next: KeyShardArgs) => Promise<void>>({ ...args, carried: state });
@@ -797,10 +903,12 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
 export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<void> {
   return async (args) => {
     const frame = { population: args.population, shard: args.shard };
+    const opened = closedShard(args.carried);
     let state = args.carried ?? emptyShard;
     let rolling = false;
     // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
     const validator = (_input: unknown): void => {
+      if (!opened()) throw rejection(shardClosed);
       if (rolling) throw rollingOver("the registry shard");
     };
     setHandler(registryRegisterUpdate, ({ registration, admitsNew, keyRoom }) => {
@@ -808,9 +916,9 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
       state = next;
       return outcome;
     }, { validator });
-    setHandler(registryLookupQuery, (lookup, after) => shardLookup(state, lookup, after));
-    setHandler(registryIdentityLookupQuery, (lookup, after, limit) => shardIdentityLookup(state, lookup, after, limit));
-    await condition(() => workflowInfo().continueAsNewSuggested);
+    setHandler(registryLookupQuery, (lookup, after) => opened() ? shardLookup(state, lookup, after) : null);
+    setHandler(registryIdentityLookupQuery, (lookup, after, limit) => opened() ? shardIdentityLookup(state, lookup, after, limit) : null);
+    await condition(() => opened() && workflowInfo().continueAsNewSuggested);
     rolling = true;
     await condition(allHandlersFinished);
     return continueAsNew<(next: RegistryShardArgs) => Promise<void>>({ ...args, carried: state });

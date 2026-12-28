@@ -20,7 +20,7 @@ export class PopulationGoneError extends Error {
 }
 
 /**
- * The ingress took the command and stands (`actionFailedCode`): it settles the command, once, when it goes on, which may
+ * The ingress took the command and stands (`actionFailedCode`, `shardLostCode`): it settles the command, once, when it goes on, which may
  * take until an operator acted, so nobody waits for the answer meanwhile.
  */
 export class PopulationStandsError extends Error {

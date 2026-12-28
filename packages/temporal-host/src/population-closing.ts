@@ -16,6 +16,7 @@ import type { Action } from "./population.js";
 import { isCount, isRecord, type Attempt } from "./population-attempt.js";
 import { bothLost, mostLost, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { scanPageBytes, scanReceivers, unpackScanAnswer } from "./population-scan.js";
+import { openShardsBytes } from "./population-shards.js";
 import { isSnapshotPlace, type SnapshotCursor, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 
 type SnapshotAction = Extract<Action, { readonly kind: "scanSnapshot" }>;
@@ -102,7 +103,7 @@ export function closingParts(signals: readonly ThrownSignal[]): readonly (readon
 /** What the requests of a closing read of `signals` record, and the answers of its parts that hold no receiver. */
 export function closingBytes(population: string, deployments: readonly number[], signals: readonly ThrownSignal[]): number {
   if (signals.length === 0) return 0;
-  const shell = canonicalBytes({ population, deployments: [], signals: [] }) + bytesOf(deployments) + emptyAnswerBytes();
+  const shell = canonicalBytes({ population, deployments: [], signals: [] }) + openShardsBytes + bytesOf(deployments) + emptyAnswerBytes();
   return closingParts(signals).length * shell + signals.reduce((total, signal) => total + bytesOf(signal) + 1, 0);
 }
 

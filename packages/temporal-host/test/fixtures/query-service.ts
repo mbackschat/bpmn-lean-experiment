@@ -26,7 +26,7 @@ interface QueryRequest {
 
 /** `temporal.api.enums.v1.QueryRejectCondition`. */
 const conditions: ReadonlyMap<number, boolean> = new Map([[1, false], [2, true]]);
-const notFound = { code: 5, details: "workflow not found", metadata: {} };
+const notFound = { code: 5, details: "workflow not found", metadata: { get: () => [] } };
 
 /** `workflow` with the connection and options the SDK's client is made from; `serve` answers the Queries sent over it. */
 export function overQueryService<W extends object>(workflow: W, serve: (query: ServedQuery) => Promise<QueryAnswer>): W {

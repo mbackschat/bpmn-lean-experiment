@@ -11,7 +11,7 @@ import { compareStrings } from "@bpmn-lean/kernel";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import type { JsonValue, WaitAddressView } from "./port.js";
-
+import { shardOf } from "./shard-spread.js";
 
 /** Host restrictions of one registry shard, each refused with a stable code, never a meaning of the construct. */
 export const registryCapacity = {
@@ -36,6 +36,9 @@ export const registryCapacity = {
   /** Matching chains one lookup page answers at most. */
   pageEntries: 256,
 } as const;
+
+/** The registry shard a chain's registration lives in, spread by its Workflow ID, so no address gathers its chains in one shard (HD2). */
+export const registryShardOf = (workflowId: string, shards: number): number => shardOf(canonicalJson(["registryShard", workflowId]), shards);
 
 /** A registration its shard has no room for, though the population's count would take it. */
 export const registryShardFullCode = "host.population.registryShardFull";

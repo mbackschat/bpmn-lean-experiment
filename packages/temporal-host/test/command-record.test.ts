@@ -235,7 +235,7 @@ const faults: readonly (Readonly<{ what: string; name: string } & ({ loses: stri
   { what: "the Run ends before the look", name: "M", endsAfter: "" },
   { what: "the Run ends after the look", name: "M", endsAfter: "readCommandRecord of Ingress" },
   { what: "the Run ends between the delivery and the write", name: "M", endsAfter: "deliverPopulation of Ingress" },
-  { what: "the Run ends with the answer still to be written", name: "nobody", endsAfter: "scanPopulation of Ingress" },
+  { what: "the Run ends with the answer still to be written", name: "nobody", endsAfter: "scanReceivers of Ingress" },
   { what: "the Run ends after the write", name: "M", endsAfter: "writeCommandRecord of Ingress" },
 ];
 

@@ -23,7 +23,8 @@ const { ChainState } = await import(new URL("../dist/process-port.js", import.me
   typeof import("../src/process-port.ts");
 const { PageKind } = await import(new URL("../dist/publication.js", import.meta.url).href) as
   typeof import("../src/publication.ts");
-const { inputUpdateId, processInstanceWorkflowId, registryShardOf } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { registryShardOf } = await import(new URL("../dist/population-registry.js", import.meta.url).href) as typeof import("../src/population-registry.ts");
+const { inputUpdateId, processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
 const durable: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };

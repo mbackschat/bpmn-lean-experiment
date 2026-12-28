@@ -14,6 +14,7 @@ import { populationCapacity, type Answer } from "./population.js";
 import {
   scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
 } from "./population-scan.js";
+import { openShardsBytes } from "./population-shards.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 const MiB = 1_048_576;
@@ -66,9 +67,9 @@ export function historyRoom(budgetBytes: number, usage: HistoryUsage, bytes: num
   return usage.bytes + bytes <= budgetBytes && usage.events + events <= historyBudget.events;
 }
 
-/** The most one scan page adds to the history: its request, recorded when scheduled, and its result. */
+/** The most one scan page adds to the history: its request, recorded when scheduled with the open shards, and its result. */
 export function scanPageCost(request: unknown): number {
-  return canonicalBytes(request) + scanPageBytes + scanPageEnvelopeBytes;
+  return canonicalBytes(request) + openShardsBytes + scanPageBytes + scanPageEnvelopeBytes;
 }
 
 /**

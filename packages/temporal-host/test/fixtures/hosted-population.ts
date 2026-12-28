@@ -50,11 +50,11 @@ export async function hosted(asReceiver: JsonValue = receiver) {
   const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, pick, loses: (move) => lost(move), suggests: ({ actor }) => actor === rolling }, activities: { ...real,
     registerPopulation: (request: Parameters<typeof real.registerPopulation>[0]) =>
       registering !== null && request.registration.workflowId === chainOf("R") ? registering(() => real.registerPopulation(request)) : real.registerPopulation(request),
-    registerInShard: async (request: Parameters<typeof real.registerInShard>[0]) => {
+    registerAtShard: async (request: Parameters<typeof real.registerAtShard>[0]) => {
       const { registration } = request;
       const refused = await refusing(registration);
-      const outcome = refused === null ? await real.registerInShard(request) : { shard: 0, count: 0, keys: 0, version: 0, verdict: { kind: "refused", code: refused } as const };
-      atShard.push([registration.workflowId, registration.revision, registration.addresses.length, outcome.verdict]);
+      const outcome = refused === null ? await real.registerAtShard(request) : { count: 0, keys: 0, version: 0, verdict: { kind: "refused", code: refused } as const };
+      if ("verdict" in outcome) atShard.push([registration.workflowId, registration.revision, registration.addresses.length, outcome.verdict]);
       return outcome;
     } } });
   const processes = new ProcessClient(temporal.client(), "q");

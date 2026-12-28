@@ -1,8 +1,11 @@
 /** Names two states of the engine's population that only an operator ends, where the engine itself only throws or refuses. */
-import { NotTakenError, PopulationGoneError, PopulationStandsError, enginePopulationStandsCode, type EngineHost } from "@bpmn-lean/engine-api";
+import { NotTakenError, PopulationGoneError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 type Population = EngineHost["population"];
+
+/** The codes with which a population that stands refuses a request. */
+const standing: ReadonlySet<string> = new Set([enginePopulationStandsCode, engineShardLostCode]);
 
 /**
  * `population`, whose errors say so when it was never created, ended or stands; every other failure stays as it is. A
@@ -16,7 +19,7 @@ export function diagnosedPopulation(population: Population, reportFailure: (erro
       if (error instanceof PopulationGoneError) throw new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone, { cause: error });
       const stands = (): DiagnosedFailure => new DiagnosedFailure(FailureDiagnosis.EnginePopulationStands, { cause: error });
       if (error instanceof PopulationStandsError) throw stands();
-      if (error instanceof NotTakenError && error.code === enginePopulationStandsCode) reportFailure(stands());
+      if (error instanceof NotTakenError && standing.has(error.code)) reportFailure(stands());
       throw error;
     }
   };

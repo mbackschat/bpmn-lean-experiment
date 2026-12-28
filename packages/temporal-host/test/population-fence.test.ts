@@ -17,6 +17,7 @@ const { closingBytes } = await load("population-closing") as typeof import("../s
 const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort: port } = await load("population-port") as typeof import("../src/population-port.ts");
+const { noShards } = await load("population-shards") as typeof import("../src/population-shards.ts");
 const population = await load("population") as typeof import("../src/population.ts");
 const { withRegistered } = await load("population-registration") as typeof import("../src/population-registration.ts");
 const carry = await load("population-carry") as typeof import("../src/population-carry.ts");
@@ -26,6 +27,8 @@ const { fanOutCapacityCode, historyBudgetCode, populationCapacity } = population
 
 const frame = { population: "P", config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 60_000, historyEventBudget: null },
   rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
+/** The ingress with every registry shard open, as after its first few hundred instances. */
+const idle = { ...population.emptyIngress, shards: { ...noShards, registry: noShards.registry.replace(/./gu, "_") } };
 type State = Extract<ReturnType<typeof population.enqueueCommand<ReturnType<typeof port.machineOf>>>, { state: unknown }>["state"];
 
 const digest = "d".repeat(64);
@@ -44,7 +47,7 @@ const enqueue = (state: State, commandId: string, kind: "broadcast" | "evaluateC
 
 /** The ingress about to scan for `command`, beside a queue filled with what it admits. */
 function scanning(identityBytes: number, command: { readonly commandId: string } & JsonValue = recall, kind: "broadcast" | "evaluateConditions" = "broadcast"): State {
-  const first = enqueue({ ...population.emptyIngress, deployments: 1, currentIds: [1], identityBytes, identifierBytes: 20 }, command.commandId, kind, command);
+  const first = enqueue({ ...idle, deployments: 1, currentIds: [1], identityBytes, identifierBytes: 20 }, command.commandId, kind, command);
   assert.ok("state" in first);
   let [state] = advancedPastRecords(population, port, frame, first.state, 1);
   for (let bytes = 60_000, index = 0; bytes >= 1;) {
@@ -377,7 +380,7 @@ test("a page is read and a receiver reached exactly while the history holds the 
 });
 
 test("without a fan-out too an Update is taken exactly while the history holds it beside all that is under way", async () => {
-  const state = { ...population.emptyIngress, deployments: 1, currentIds: [1] };
+  const state = { ...idle, deployments: 1, currentIds: [1] };
   const deployment = { bytes: 361_413, events: 480 };
   const admits = (bytes: number, events: number) => fenceOf(state, { bytes, events }).admits(state, deployment, "other");
   const [bytes, events] = [historyBudget.bytes - deployment.bytes - closingBytes(frame.population, state.currentIds, []), historyBudget.events - deployment.events];
@@ -419,6 +422,30 @@ test("a fresh Run holds 203 receivers of a 64 KiB broadcast, the addresses of a 
     return fence.lacks({ ...state, current: { ...current, item } }, 0, noLoad, "receiver");
   };
   assert.deepEqual([lacks(most), lacks(most + 1)], [null, historyBudgetCode]);
+});
+
+test("the Run's history is kept for opening the registry shard of each receiver still needed, as far as there are any not open", () => {
+  const open = scanned(36, 85);
+  const receivers = needed(fenceOf(open), open);
+  /** The most of `kind` the Run may have written and still hold `state`'s fan-out, and its next receiver. */
+  const most = (state: State, kind: "bytes" | "events", lacks: (fence: Fence) => string | null) => {
+    let [held, refused]: [number, number] = [0, historyBudget[kind]];
+    while (refused - held > 1) {
+      const middle = Math.floor((held + refused) / 2);
+      if (lacks(fenceOf(state, { ...noLoad, [kind]: middle })) === null) held = middle;
+      else refused = middle;
+    }
+    return held;
+  };
+  for (const kind of ["bytes", "events"] as const) {
+    for (const closed of [1, 4]) {
+      const state = { ...open, shards: { ...open.shards, registry: open.shards.registry.slice(0, -1) + (closed === 1 ? "H" : "A") } };
+      const fanOut = most(open, kind, (fence) => fence.lacks(open, 0, noLoad, "receiver")) - most(state, kind, (fence) => fence.lacks(state, 0, noLoad, "receiver"));
+      assert.equal(fanOut, Math.min(receivers, closed) * receiverLoad.opening[kind], `${String(closed)} closed, ${kind}`);
+      const next = most(open, kind, (fence) => fence.lacksNext({}, open)) - most(state, kind, (fence) => fence.lacksNext({}, state));
+      assert.equal(next, receiverLoad.opening[kind], `the next receiver, ${kind}`);
+    }
+  }
 });
 
 test("the widest registration a population holds stands within the addresses kept for it", () => {

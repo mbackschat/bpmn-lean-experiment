@@ -72,6 +72,7 @@ import type { JsonValue } from "./port.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
+import { shardLostCode } from "./population-shards.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import type { PopulationHost } from "./process-port.js";
@@ -82,6 +83,7 @@ import {
   populationCommandUpdate,
   populationDeploymentsQuery,
   populationResultQuery,
+  populationShardQuery,
   registerDeploymentUpdate,
   rejectionType,
 } from "./protocol.js";
@@ -288,15 +290,23 @@ export class PopulationClient implements PopulationHost {
     return this.recordedRequest(deploymentRequestId);
   }
 
-  /** The request's record, `null` without one or when its shard never started. */
+  /**
+   * The request's record, `null` without one. Where its shard is missing or not open the ingress tells whether it ever
+   * opened it; one it did may have been opened since the look, and is lost if a second look finds none either.
+   */
   private async recordedRequest(deploymentRequestId: string): Promise<DeploymentRequestRecord | null> {
-    try {
-      return await this.client.workflow.getHandle(keyShardWorkflowId(this.population, keyShardOf("request", deploymentRequestId)))
-        .query(keyShardRequestQuery, deploymentRequestId);
-    } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return null;
-      throw error;
-    }
+    const shard = keyShardOf("request", deploymentRequestId);
+    const look = () => this.client.workflow.getHandle(keyShardWorkflowId(this.population, shard)).query(keyShardRequestQuery, deploymentRequestId)
+      .catch((error: unknown) => {
+        if (error instanceof WorkflowNotFoundError) return null;
+        throw error;
+      });
+    const first = await look();
+    if (first !== null) return first.record;
+    if (!await this.asked(() => this.ingress().query(populationShardQuery, { kind: "keys", shard }))) return null;
+    const second = await look();
+    if (second === null) throw new NotTakenError(shardLostCode);
+    return second.record;
   }
 
   /**

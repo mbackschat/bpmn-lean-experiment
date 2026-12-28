@@ -14,6 +14,7 @@ import { MockActivityEnvironment } from "@temporalio/testing";
 import type { PopulationActivities } from "../src/population-contract.ts";
 import { hosted } from "./fixtures/hosted-population.ts";
 import { requests } from "./fixtures/population-requests.ts";
+import { overQueryService } from "./fixtures/query-service.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
@@ -90,7 +91,7 @@ test("an Activity that sends the ingress an Update has the waiting queue, and ev
 
 test("what the ingress needs to answer them has the engine's queue: it schedules no Activity that waits for it", () => {
   const scheduled = [...new Set([...sourceOf("population-ingress.ts").matchAll(/\b(?:activities|calls)\.(\w+)/gu)].map(([, name]) => name!))].sort();
-  assert.ok(scheduled.includes("registerInShard") && scheduled.every((name) => names.includes(name as Name)), scheduled.join());
+  assert.ok(scheduled.includes("registerAtShard") && scheduled.every((name) => names.includes(name as Name)), scheduled.join());
   assert.deepEqual(scheduled.filter((name) => waiting.includes(name as Name)), []);
   // Nor do these wait for an Activity: the handler of every Update they send waits for none.
   for (const name of scheduled) {
@@ -112,7 +113,7 @@ async function asked(name: Name, taskQueue: string, closed = false) {
     throw refused;
   };
   type Start = { readonly startWorkflowOperation: { readonly options: { readonly workflowId: string; readonly taskQueue: string } } };
-  const workflow = {
+  const workflow = overQueryService({
     getHandle: (workflowId: string) => ({ query: async () => ({}),
       describe: async () => ({ runId: "last", status: { name: "TERMINATED", code: 5 }, raw: { workflowExecutionInfo: { firstRunId: "first" } } }),
       executeUpdate: async (update: { readonly name: string }) => send(workflowId, update) }),
@@ -124,7 +125,7 @@ async function asked(name: Name, taskQueue: string, closed = false) {
       started.push(options.taskQueue);
       throw refused;
     },
-  };
+  }, async () => { throw refused; });
   const client = { withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow } as unknown as Client;
   await new MockActivityEnvironment({ taskQueue }, { client }).run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name])
     .catch(() => undefined);
@@ -152,7 +153,7 @@ test("every Workflow an Activity starts runs on the engine's queue, whichever qu
     assert.ok(started.every((queue) => queue === "q"), name);
     if (started.length > 0) starting.push(name);
   }
-  assert.deepEqual(starting, ["registerInShard", "settlePopulationEmit", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
+  assert.deepEqual(starting, ["settlePopulationEmit", "startDeployment", "startPopulation", "startShard", "writeCommandRecord"]);
 });
 
 test("the Workflows send each Activity to the queue that serves it", async () => {
@@ -166,6 +167,6 @@ test("the Workflows send each Activity to the queue that serves it", async () =>
   for (const { scheduled } of [...temporal.executions.values()].flat()) {
     for (const [name, , queue] of scheduled) sent.set(name, (sent.get(name) ?? new Set()).add(queue));
   }
-  for (const name of [...waiting, "deliverPopulation", "registerInShard"]) assert.ok(sent.has(name), `nothing scheduled ${name}`);
+  for (const name of [...waiting, "deliverPopulation", "registerAtShard"]) assert.ok(sent.has(name), `nothing scheduled ${name}`);
   for (const [name, queues] of sent) assert.deepEqual([...queues], [waiting.includes(name as Name) ? waitingQueue("q") : "q"], name);
 });

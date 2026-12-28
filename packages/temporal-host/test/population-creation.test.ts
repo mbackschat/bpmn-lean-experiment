@@ -98,11 +98,7 @@ test("an ingress that was started and not opened serves nobody, and creating the
   const { temporal, population, answered, create } = hosted({ loses: (move) => dies && opening(move) });
   await assert.rejects(create());
   dies = false;
-  for (const [name, call] of Object.entries(calls(population))) {
-    // The record of a deployment request is at its key shard, and none was written.
-    if (name === "deployment") assert.equal(await answered(call), null);
-    else await assert.rejects(answered(call), absent, name);
-  }
+  for (const [name, call] of Object.entries(calls(population))) await assert.rejects(answered(call), absent, name);
   assert.equal(temporal.executions.size, 1);
   await create();
   assert.ok("deploymentId" in await answered(() => population.registerDeployment(request)));

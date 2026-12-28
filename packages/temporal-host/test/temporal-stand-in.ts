@@ -592,6 +592,25 @@ export class TemporalStandIn {
     this.endUpdates(run);
   }
 
+  /**
+   * Lets the Run of `workflowId` that was terminated go on where it stood. A Reset to its last Workflow Task begins another Run
+   * instead, under the same first one, which replays what this one keeps in memory: the hosted tests make a real one.
+   */
+  reset(workflowId: string): void {
+    const run = this.known(workflowId);
+    if (run.status !== "TERMINATED") throw new Error(`${workflowId} was not terminated`);
+    run.status = "RUNNING";
+    run.closed = null;
+  }
+
+  /** The server knows nothing of `workflowId` any more, as once its retention passed, until what this returns puts it back. */
+  remove(workflowId: string): () => void {
+    this.known(workflowId);
+    const runs = this.executions.get(workflowId)!;
+    this.executions.delete(workflowId);
+    return () => { this.executions.set(workflowId, runs); };
+  }
+
   /** From now on the Worker cannot run the chain `workflowId`, as one whose new code does not replay its history. */
   breaks(workflowId: string): void {
     this.broken.set(workflowId, new Error("the Worker cannot run the chain"));
