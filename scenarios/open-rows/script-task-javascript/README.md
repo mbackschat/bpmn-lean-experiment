@@ -50,7 +50,7 @@ Three models hand a Script Task a `java.util.Date`, 1,500 ms after the clock's s
 
 | Schedule | Case it separates |
 |---|---|
-| [date-read](date-read.scenario.json) | [script-date.bpmn](script-date.bpmn): what a script sees of the Date. Predicted CIB answer: an `object` that is no JavaScript `Date`, with the text `Thu Jan 01 00:00:01 UTC 1970` and 1500 from `getTime()`; no source settles the comparison with a number, predicted `true`. |
+| [date-read](date-read.scenario.json) | [script-date.bpmn](script-date.bpmn): what a script sees of the Date. Predicted CIB answer: an `object` that is no JavaScript `Date`, with the text `Thu Jan 01 00:00:01 UTC 1970` and 1500 from `getTime()`; no source settles the comparison with a number, predicted `true`. CIB's answer (run 52244382387) differs in the text, which is `1500`, the milliseconds and not Java's date text; the kind, `getTime()` and the comparison are as predicted. |
 | [date-unchanged](date-unchanged.scenario.json) | [script-date-unchanged.bpmn](script-date-unchanged.bpmn): the Date returned unchanged. Predicted CIB answer: the same Date is stored. |
 | [date-made](date-made.scenario.json) | [script-date-made.bpmn](script-date-made.bpmn): a JavaScript `Date` as the result. Predicted CIB answer: the start is rolled back, since the value reaches CIB as a script object that no serializer takes; no source settles it. |
 
