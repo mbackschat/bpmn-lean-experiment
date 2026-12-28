@@ -350,7 +350,7 @@ type PublicHistoryLosses = DeepReadonly<{
       oldestReadAt: string | null;
     };
     /** Instances the engine does not know, the one missed last first, and since when the first of all. They are asked for again and again. */
-    unknown: PublicHistoryInstances & { since: string | null };
+    unknown: { count: number; first: PublicProcessInstanceIdentity[]; since: string | null };
     /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;

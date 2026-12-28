@@ -53,7 +53,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   }
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
-  const { unknown, givenUp } = recovery ?? { unknown: { ...nobody, since: null }, givenUp: nobody };
+  const { unknown, givenUp } = recovery ?? withoutRecovery;
   if (!mayLoseSteps(view) && unknown.count + givenUp.count + withGap.count === 0) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
@@ -99,9 +99,11 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   );
 }
 
-const nobody: PublicHistoryInstances = { count: 0, first: [] };
+type Recovery = NonNullable<PublicHistoryLosses["recovery"]>;
 
-type AtRiskProps = Readonly<{ atRisk: NonNullable<PublicHistoryLosses["recovery"]>["atRisk"]; retentionMs: number | null }>;
+const withoutRecovery: Pick<Recovery, "unknown" | "givenUp"> = { unknown: { count: 0, first: [], since: null }, givenUp: { count: 0, first: [] } };
+
+type AtRiskProps = Readonly<{ atRisk: Recovery["atRisk"]; retentionMs: number | null }>;
 
 function AtRisk({ atRisk: { instances: count, oldestReadAt }, retentionMs }: AtRiskProps) {
   const kept = retentionMs ?? assumedRetentionMs;
