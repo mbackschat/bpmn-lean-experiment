@@ -128,7 +128,7 @@ test("each Multi-Instance instance of the declaring Scope holds its own item", (
   assert.deepEqual(open(state), ["B", "B"]);
 });
 
-test("a variable command naming an item from outside its declaring Scope acts by name, never on the item", () => {
+test("a variable command naming an item from outside its declaring Scope is unsupported, as is its removal", () => {
   // `S → W → T → E`: the root User Task `W` waits before `T`, which declares `P` and whose `B` reads it.
   const shaped = withFlows(
     append(replace(base(), "T", scope("T", "embedded", { items: ["P"] })), activity("W", userWork()),
@@ -141,10 +141,12 @@ test("a variable command naming an item from outside its declaring Scope acts by
     kind: "command", occurrence: { processInstanceId: "I", elementId: "W", activation: 1 },
     action: { kind: "setVariables", values: [{ name: "P", value: str("outside") }] },
   };
-  // CIB's `setVariable` creates an undeclared name at the instance root; the standards reading refuses it.
-  const created = committed(run(program("atInstanceRoot"), [begin, set, complete("W")]));
-  assert.deepEqual(bindings(created, "P"), { root: { tag: "string", value: "outside" } });
-  assert.deepEqual(open(created), [], "the root binding never stands in for `T`'s unset item, so `B` is held");
-  assert.deepEqual(valuesOf(created.slots.held).length, 1);
-  assert.deepEqual(run(program("refused"), [begin, set]), { ok: false, failure: { tag: "semanticFailure", code: "undeclared-write", cause: "model" } });
+  // CIB, whose processes have one variable of a name, sets it at the instance root; no frame would show it there.
+  const refused = { ok: false, failure: { tag: "unsupported", code: "item-outside-its-scope" } };
+  const removed: Json = { ...set, action: { kind: "removeVariables", names: ["P"] } };
+  for (const undeclaredWrite of ["atInstanceRoot", "refused"]) {
+    assert.deepEqual(run(program(undeclaredWrite), [begin, set]), refused);
+    assert.deepEqual(run(program(undeclaredWrite), [begin, removed]), refused);
+  }
+  assert.deepEqual(open(committed(run(program("atInstanceRoot"), [begin, complete("W")]))), [], "`B` is held for the unset item");
 });

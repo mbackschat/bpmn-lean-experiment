@@ -122,7 +122,7 @@ function takenPlace(
   };
 }
 
-/** Lean's `removedHolds`: whether the removed `frame` holds `name`, as `shows` and Data's `itemOwner` read a standing one. */
+/** Lean's `removedHolds`: whether the removed `frame` holds `name`, as `shows` and Data's `nameHolder` read a standing one. */
 function removedHolds(program: Program, frame: RemovedFrame, name: string): boolean {
   // A called instance's root is the top of that instance's variables: no write from inside it reaches its caller.
   if (frame.entry.calledInstance !== null) return true;

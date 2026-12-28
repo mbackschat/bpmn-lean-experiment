@@ -175,25 +175,33 @@ def construct (evaluate : EvalContext → Expression → Evaluation) (context : 
       -- dynamic-only(capacity CIB-LIM-0084): a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
       else .unsupported "mapping.valueOutsideDomain"
 
-/-- Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest
-occurrence of that Scope (`State.declaring?`), set or unset, never another frame's binding of the identifier
-([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); `none` for any other name, or for a site no
-occurrence of the declaring Scope encloses, which admission refuses for a Data Association (`data.itemInaccessible`,
-`data.scopedItem`) and which then acts by name. -/
-def itemOwner? (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (name : String) : Option ScopeOccurrenceId :=
-  (ctx.program.itemScope? name).bind (state.declaring? scope)
+/-- The scope occurrence a write or removal of `name` from `scope` outward finds the name in, `none` where none does. An
+item a Scope declares is found by element identity, in the nearest occurrence of that Scope (`State.declaring?`), set or
+unset, never as another frame's binding of the identifier ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)).
+Where no occurrence of that Scope encloses `scope`, the name reaches nothing there, and acting on another variable of it
+would lose the value without a word, since no frame shows such a binding (`State.shows`); it is `unsupported`. -/
+def nameHolder (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (name : String) :
+    Except Failure (Option ScopeOccurrenceId) :=
+  match ctx.program.itemScope? name with
+  | none => .ok (state.owner? scope name)
+  | some element =>
+    match state.declaring? scope element with
+    | some owner => .ok (some owner)
+    -- dynamic-only(mechanism CIB-LIM-0213): which names a caller, a script or a copy of all variables writes is the run's
+    | none => .error (.unsupported "item-outside-its-scope")
 
-/-- The scope occurrence one write seen from `scope` lands in. Outward, an item a Scope declares goes to its declaring
-occurrence (`itemOwner?`); a name no scope binds goes to the instance root when the instance's process declares it, since
-a target is a declared item ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); any other name is the
+/-- The scope occurrence one write seen from `scope` lands in. Outward, a name found (`nameHolder`) goes where it is, an
+item a Scope declares so to its declaring occurrence; a name no scope binds goes to the instance root when the instance's
+process declares it, since a target is a declared item
+([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); any other name is the
 profile's choice: refused, or created at the instance root as CIB does (`UndeclaredWrite`,
 `AbstractVariableScope.setVariable`). -/
 def landing (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : State) (name : String) :
     Except Failure ScopeOccurrenceId :=
   match rule with
   | .own => .ok scope
-  | .outward =>
-    match itemOwner? ctx state scope name <|> state.owner? scope name with
+  | .outward => do
+    match ← nameHolder ctx state scope name with
     | some owner => .ok owner
     | none =>
       let root := state.instanceRoot scope
@@ -240,11 +248,11 @@ def removeAt (source : WriteSource) (state : State) (name : String) : Option Sco
     (if state.transients.contains (owner, name) then state else state.recordWrite owner name none source).removeVariable owner name
   | none => state
 
-/-- `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner?`),
-else from the innermost scope that declares it; an undeclared name is nothing to delete (`removeAt`). -/
+/-- `Hooks.removeVariables`: delete each name where it is found (`nameHolder`), a Scope's item from its declaring occurrence
+and any other from the innermost scope that declares it; an undeclared name is nothing to delete (`removeAt`). -/
 def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (source : WriteSource)
     (state : State) : Outcome :=
-  .ok <| names.foldl (fun state name => removeAt source state name (itemOwner? ctx state scope name <|> state.owner? scope name)) state
+  names.foldlM (fun state name => (nameHolder ctx state scope name).map (removeAt source state name)) state
 
 /-- One operation of `applyOps`, on the frames `held` carries and the state the earlier ones left. -/
 def applyOp {α : Type} (held : α → String → Option Value → Option α) (ctx : Ctx) (start : ScopeOccurrenceId)
@@ -268,7 +276,7 @@ def applyOp {α : Type} (held : α → String → Option Value → Option α) (c
   | .remove name =>
     match held carried name none with
     | some kept => .ok (kept, state)
-    | none => .ok (carried, removeAt source state name (itemOwner? ctx state start name <|> state.owner? start name))
+    | none => (nameHolder ctx state start name).map fun owner => (carried, removeAt source state name owner)
   | .removeLocal name => do
     match ← own () with
     | none => .ok (carried, state)

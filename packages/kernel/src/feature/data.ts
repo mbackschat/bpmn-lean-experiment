@@ -326,19 +326,23 @@ export function construct(evaluate: Ctx["evaluate"], context: EvalContext, nodes
 }
 
 /**
- * Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest
- * occurrence of that Scope (`declaring`), set or unset, never another frame's binding of the identifier (BPMN 2.0.2
- * §10.4.1); `null` for any other name, or for a site no occurrence of the declaring Scope encloses, which admission
- * refuses for a Data Association (`data.itemInaccessible`, `data.scopedItem`) and which then acts by name.
+ * The scope occurrence a write or removal of `name` from `scope` outward finds the name in, `null` where none does. An item
+ * a Scope declares is found by element identity, in the nearest occurrence of that Scope (`declaring`), set or unset, never
+ * as another frame's binding of the identifier (BPMN 2.0.2 §10.4.1). Where no occurrence of that Scope encloses `scope`, the
+ * name reaches nothing there, and acting on another variable of it would lose the value without a word, since no frame
+ * shows such a binding (`shows`); it is `unsupported`.
  */
-function itemOwner(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: string): ScopeOccurrenceId | null {
+function nameHolder(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: string): Result<ScopeOccurrenceId | null> {
   const element = programItemScope(ctx.program, name);
-  return element === null ? null : declaring(state, scope, element);
+  if (element === null) return committed(owner(state, scope, name));
+  const found = declaring(state, scope, element);
+  // dynamic-only(mechanism CIB-LIM-0213): which names a caller, a script or a copy of all variables writes is the run's
+  return found === null ? failed(FailureTag.Unsupported, "item-outside-its-scope") : committed(found);
 }
 
 /**
- * The scope occurrence one write seen from `scope` lands in. Outward, an item a Scope declares goes to its declaring
- * occurrence (`itemOwner`); a name no scope binds goes to the instance root when the instance's process declares it, since a
+ * The scope occurrence one write seen from `scope` lands in. Outward, a name found (`nameHolder`) goes where it is, an item a
+ * Scope declares so to its declaring occurrence; a name no scope binds goes to the instance root when the instance's process declares it, since a
  * target is a declared item (BPMN 2.0.2 §10.4.1); any other name is the profile's choice: refused, or created at the instance
  * root as CIB does (`UndeclaredWrite`, `AbstractVariableScope.setVariable`).
  */
@@ -347,8 +351,9 @@ function landing(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: Sta
     case WriteRule.Own:
       return committed(scope);
     case WriteRule.Outward: {
-      const target = itemOwner(ctx, state, scope, name) ?? owner(state, scope, name);
-      if (target !== null) return committed(target);
+      const found = nameHolder(ctx, state, scope, name);
+      if (!found.ok) return found;
+      if (found.value !== null) return committed(found.value);
       const root = instanceRoot(state, scope);
       const definition = orderedGet(state.slots.instances, root, compareScopeOccurrenceId)?.definition ?? null;
       if (programDeclares(ctx.program, definition, name)) return committed(root);
@@ -402,13 +407,18 @@ export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonl
 }
 
 /**
- * `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner`), else
- * from the innermost scope that declares it; an undeclared name is nothing to delete, and a transient one's removal is no
+ * `Hooks.removeVariables`: delete each name where it is found (`nameHolder`), a Scope's item from its declaring occurrence and
+ * any other from the innermost scope that declares it; an undeclared name is nothing to delete, and a transient one's removal is no
  * journal fact, as its write is none (`write`).
  */
 export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], source: WriteSource, state: State): Outcome {
-  return committed(names.reduce(
-    (current, name) => removeAt(source, current, name, itemOwner(ctx, current, scope, name) ?? owner(current, scope, name)), state));
+  let current = state;
+  for (const name of names) {
+    const found = nameHolder(ctx, current, scope, name);
+    if (!found.ok) return found;
+    current = removeAt(source, current, name, found.value);
+  }
+  return committed(current);
 }
 
 /** Lean's `removeAt`: `name` deleted from `target`, `null` deleting nothing; a transient one's removal is no journal fact. */
@@ -452,9 +462,9 @@ function applyOp<A>(
     case VariableOpTag.Remove: {
       const kept = held(carried, op.name, null);
       if (kept !== null) return committed([kept, state] as const);
-      return committed([
-        carried, removeAt(source, state, op.name, itemOwner(ctx, state, start, op.name) ?? owner(state, start, op.name)),
-      ] as const);
+      const found = nameHolder(ctx, state, start, op.name);
+      if (!found.ok) return found;
+      return committed([carried, removeAt(source, state, op.name, found.value)] as const);
     }
     case VariableOpTag.RemoveLocal: {
       const target = own();

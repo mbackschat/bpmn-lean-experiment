@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 66 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 152 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 153 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -3065,6 +3065,20 @@ BPMN 2.0.2 names no moment for the receipt. A published trigger "MAY be received
 **Evidence:** Pinned `bpmn/behavior/ThrowSignalEventActivityBehavior.java:53-61`, `persistence/entity/EventSubscriptionManager.java:111-126` and `cfg/ProcessEngineConfigurationImpl.java:1725-1733`, read and not run. `packages/differential/test/interleaving-known.ts`, "CIB-LIM-0212", runs the compiled host over a stand-in for Temporal: both instances reach the task behind their wait (2026-12-28). `packages/differential/test/host-interleavings.test.ts`, "two instances that wait for each other's Signal …", holds the rest on the same stand-in: one after the other the second is left waiting, and with the wait beside the task both go on, together and in either order. By one run each (2026-12-28), not retained: the Message that overtakes the answer, and the memory host, which left the second waiting also when both completions were sent at once.
 
 **Boundary:** Signals thrown by an input of an instance of a Temporal-hosted population, while another instance or the thrower takes an input before the Signal is performed. What a scan misses while it runs is [CIB-LIM-0205](#cib-lim-0205--the-temporal-host-reads-a-populations-receivers-at-different-instants). The memory host performs a Signal within the input that threw it and has no gap. The order search reports such a run as `unexplained`: the kernel's runner cannot perform a Signal later than its throw, and an excuse for every late receipt would also hide a Signal delivered twice. A cure needs the step and the search for its receivers to hold at one instant, which CIB-LIM-0205 lacks too.
+
+### CIB-LIM-0213 — a write or removal of a Sub-Process's Property or Data Object by name from outside it is refused
+
+**Status:** Limitation under every profile; not a deviation
+
+BPMN 2.0.2 makes a Property or Data Object of a Sub-Process accessible only to that Sub-Process and what it contains (§10.4.1), and each of its occurrences has its own. CIB Seven `2.2.0` reads the Properties of User Tasks alone (`BpmnParse.java:2801`, `:4195-4247`) and has one variable of a name, so a write from outside creates or changes the process's variable, which steps inside and outside then read.
+
+The kernel shows such a name only inside an occurrence of the declaring Sub-Process ([`State.shows`](../Kernel/State.lean)). A write from outside would therefore store a value nothing reads. [`Data.nameHolder`](../Kernel/Feature/Data.lean), which finds the place of every outward write and removal, answers `unsupported` instead (`item-outside-its-scope`), and nothing of the input is kept. The value of a Signal is written from its receiver, so a receiver inside the Sub-Process gets it.
+
+**Remedy:** Give the Property or Data Object another `id`, or the variable another name.
+
+**Evidence:** The cited source and clauses; [`scope-items.test.ts`](../packages/kernel/test/scope-items.test.ts) holds both refusals in both kernels.
+
+**Boundary:** Writes and removals that search outward from their site. The variables a start, a Call or an input mapping installs are stored where they are installed, and a read outside the Sub-Process does not see one of such a name.
 
 ### CIB-LIM-0214 — a caller cannot set or remove a step's own variable
 

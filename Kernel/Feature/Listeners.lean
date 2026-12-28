@@ -74,7 +74,7 @@ def occurrencePlace (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrenc
     own := fun _ => hooks.ownTarget ctx (some (occurrence.element, occurrence.id)) occurrence.scope state
     source := .occurrence (state.keyOf occurrence) }
 
-/-- Whether the removed `frame` holds `name` for a write or read from inside it, as `State.shows` and `Data.itemOwner?`
+/-- Whether the removed `frame` holds `name` for a write or read from inside it, as `State.shows` and `Data.nameHolder`
 read a standing one: an item a Scope declares only in an occurrence of that Scope, set or unset; any other name where it
 is bound. -/
 def removedHolds (program : Program) (frame : RemovedFrame) (name : String) : Bool :=

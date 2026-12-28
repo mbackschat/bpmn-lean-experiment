@@ -67,7 +67,8 @@ def WritesNearest (root scope : ScopeOccurrenceId) (name : String) (value : Valu
     (before after : State) : Prop :=
   NearestOwner before root scope name owner → HoldsOnly after owner name value ∧ OthersKept before after owner
 
-/-- A write of a name no frame of the instance declares goes to the instance root when its process declares the name
+/-- A write of a name that is no Scope's item and that no frame of the instance declares goes to the
+instance root when its process declares the name
 (`declared`, §10.4.1); otherwise the profile's `UndeclaredWrite` refuses it (`refused`, `undeclared-write`) or creates
 it at the root as CIB does. -/
 def UndeclaredWrite (declared refused : Bool) (root scope : ScopeOccurrenceId) (name : String) (value : Value)
@@ -193,6 +194,19 @@ private theorem write_noted {ctx : Ctx} {writer : Writer} {scope : ScopeOccurren
   · exact .held _ _
   · exact .recorded _
 
+/-- What `Feature.Data.nameHolder` finds: the declaring occurrence of the name's item when the item's Scope has one on the way
+out, else the nearest scope occurrence that binds the name. -/
+private theorem nameHolder_ok {ctx : Ctx} {state : State} {scope : ScopeOccurrenceId} {name : String}
+    {owner : Option ScopeOccurrenceId} (found : Feature.Data.nameHolder ctx state scope name = .ok owner) :
+    owner = ((ctx.program.itemScope? name).bind (state.declaring? scope) <|> state.owner? scope name) := by
+  unfold Feature.Data.nameHolder at found
+  split at found
+  · next unscoped => cases found; first | (simp [unscoped]; done) | (rw [unscoped]; rfl)
+  · next element scoped =>
+    split at found
+    · next standing => cases found; first | (simp [scoped, standing]; done) | (rw [scoped, Option.bind_some, standing]; rfl)
+    · cases found
+
 /-- One write lands on a scope occurrence that stands: an outward write on an owner or an instance root, whether or not
 the scope occurrence it writes from stands. -/
 private theorem landing_stands {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {rule : WriteRule}
@@ -206,22 +220,27 @@ private theorem landing_stands {inv : State → Prop} (ops : StateOps inv) {ctx 
   unfold Feature.Data.landing at lands
   split at lands
   · cases lands; exact stands rfl
-  · cases item : Feature.Data.itemOwner? ctx state scope name with
-    | some owner =>
-      simp only [item] at lands
-      unfold Feature.Data.itemOwner? at item
-      obtain ⟨_, _, declared⟩ := Option.bind_eq_some_iff.mp item
-      cases lands
-      exact ops.declaring _ _ _ _ declared
-    | none =>
-      simp only [item] at lands
-      cases nearest : state.owner? scope name with
+  · cases found : Feature.Data.nameHolder ctx state scope name with
+    | error failure => simp [found, bind, Except.bind] at lands
+    | ok place =>
+      cases place with
       | some owner =>
-        simp only [nearest] at lands
-        cases lands
-        exact ops.housed state holds _ (ops.owner _ _ _ _ nearest)
+        simp only [found, bind, Except.bind] at lands
+        have landed : owner = target := Except.ok.inj lands
+        have same := nameHolder_ok found
+        rw [landed] at same
+        cases item : (ctx.program.itemScope? name).bind (state.declaring? scope) with
+        | some declaring =>
+          rw [item] at same
+          have there : target = declaring := Option.some.inj same
+          obtain ⟨_, _, declared⟩ := Option.bind_eq_some_iff.mp item
+          rw [there]
+          exact ops.declaring _ _ _ _ declared
+        | none =>
+          rw [item] at same
+          exact ops.housed state holds _ (ops.owner _ _ _ _ same.symm)
       | none =>
-        simp only [nearest] at lands
+        simp only [found, bind, Except.bind] at lands
         repeat' split at lands
         all_goals first | (cases lands; exact root) | (simp at lands; done) | (simp_all; done)
 
@@ -380,12 +399,15 @@ theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx :
     {names : List String} {source : WriteSource} {state after : State} (holds : inv state)
     (ran : Feature.Data.removeVariables ctx scope names source state = .ok after) : inv after := by
   unfold Feature.Data.removeVariables at ran
-  cases ran
   induction names generalizing state with
-  | nil => exact holds
+  | nil => simp only [List.foldlM_nil, pure, Except.pure] at ran; cases ran; exact holds
   | cons name rest ih =>
-    simp only [List.foldl_cons]
-    exact ih (removeAt_keeps ops holds).1
+    simp only [List.foldlM_cons, bind, Except.bind] at ran
+    cases found : Feature.Data.nameHolder ctx state scope name with
+    | error failure => simp [found, Except.map] at ran
+    | ok place =>
+      simp only [found, Except.map] at ran
+      exact ih (removeAt_keeps ops holds).1 ran
 
 /-- One write is the list write of it alone. -/
 theorem writeOutputs_single {ctx : Ctx} {scope : ScopeOccurrenceId} {binding : String × Value} {writer : Writer}
@@ -461,7 +483,10 @@ theorem applyOps_induction {α : Type} {held : α → String → Option Value �
         | remove name =>
           cases kept : held carried name none with
           | some => simp [kept] at stepped; cases stepped; exact holds
-          | none => simp [kept] at stepped; cases stepped; exact removed _ _ _ holds
+          | none =>
+            cases found : Feature.Data.nameHolder ctx state start name with
+            | error => simp [kept, found, Except.map] at stepped
+            | ok => simp [kept, found, Except.map] at stepped; cases stepped; exact removed _ _ _ holds
         | removeLocal name =>
           cases target : own () with
           | error => simp [target, bind, Except.bind] at stepped
@@ -554,14 +579,18 @@ theorem write_outward {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (St
         cases rule : writer.rule with
         | own => simp only [rule] at lands; exact (Except.ok.inj lands).symm
         | outward =>
-          simp only [rule, Feature.Data.itemOwner?] at lands
+          simp only [rule] at lands
           dsimp only
-          cases found : ((ctx.program.itemScope? binding.1).bind (state.declaring? scope) <|> state.owner? scope binding.1) with
-          | some owner => simp only [found] at lands; exact (Except.ok.inj lands).symm
-          | none =>
-            simp only [found] at lands
-            repeat' split at lands
-            all_goals first | (simp at lands; done) | exact (Except.ok.inj lands).symm
+          cases found : Feature.Data.nameHolder ctx state scope binding.1 with
+          | error failure => simp [found, bind, Except.bind] at lands
+          | ok place =>
+            rw [← nameHolder_ok found]
+            cases place with
+            | some owner => simp only [found, bind, Except.bind] at lands; exact (Except.ok.inj lands).symm
+            | none =>
+              simp only [found, bind, Except.bind] at lands
+              repeat' split at lands
+              all_goals first | (simp at lands; done) | exact (Except.ok.inj lands).symm
       subst same
       rfl
 
