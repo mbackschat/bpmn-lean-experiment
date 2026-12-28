@@ -184,7 +184,9 @@ const metricsReadSql = `
     CASE WHEN COALESCE(p.place, 1) = 1 THEN (
       SELECT jsonb_build_object(
         'instances', total.instances::text,
-        ${Object.values(stoppedColumns).map((column) => `'${column}', total.${column}::text,`).join(" ")}
+        'stopped_by_engine', total.stopped_by_engine::text,
+        'ended_outside_engine', total.ended_outside_engine::text,
+        'stopped_unknown', total.stopped_unknown::text,
         'without_steps', total.without_steps::text
       )
       FROM ${population} AS total
