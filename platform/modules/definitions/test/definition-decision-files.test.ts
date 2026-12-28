@@ -30,6 +30,8 @@ import {
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 
+import type { DefinitionReference } from "@bpmn-lean/platform-definitions";
+
 import { byMessage, byTimer, decisionPlatform, files, profile, ruleProcess, sha256, table, text } from "./support/decision-file-platform.ts";
 import { recoveryRuntime, rowRuntime, workerPass } from "./support/local-recovery-runtime.ts";
 
@@ -140,6 +142,17 @@ test("a restored store that deploys a version again with another table is refuse
   assert.equal((await again.deploy(ruleProcess("P"))).status, DefinitionDeploymentStatus.Deployed);
   assert.equal((await storedVersionRegistration(again.definitions, "P", 1))?.registration, "registered");
   assert.equal(await storedVersionRegistration(again.definitions, "P", 2), null);
+});
+
+test("a version is told although another one of its process cannot be read", async () => {
+  const { definitions, deploy } = decisionPlatform();
+  await deploy(ruleProcess("P"));
+  const one = {
+    get: async (reference: DefinitionReference) => reference.version === 1 ? await definitions.get(reference) : assert.fail("another version was read"),
+    engineRegistration: async (reference: DefinitionReference) => await definitions.engineRegistration(reference),
+    listVersions: async () => assert.fail("every version was read"),
+  };
+  assert.equal((await storedVersionRegistration(one, "P", 1))?.registration, "registered");
 });
 
 test("a missing or changed file stops a start before anything is sent", async () => {

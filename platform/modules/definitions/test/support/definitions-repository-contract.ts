@@ -86,6 +86,19 @@ export function registerDefinitionsRepositoryContract(
       assert.deepEqual(await elsewhere(1), [], "a refused version holds nothing");
     } finally { await fixture.dispose(); }
   });
+  test(`${label}: the engine's answer is read of one version alone`, async () => {
+    await usingFixture(createFixture, async ({ definitions }) => {
+      const { processId } = await definitions.allocateNext(metadata("Answers"), null, []);
+      await definitions.allocateNext(metadata(processId), null, []);
+      await definitions.allocateNext(metadata(processId), null, []);
+      await definitions.recordEngineRegistration({ processId, version: 1 }, { state: "registered" });
+      await definitions.recordEngineRegistration({ processId, version: 2 }, { state: "refused", code: "x" });
+      const answers = [];
+      for (const version of [1, 2, 3, 4]) answers.push(await definitions.engineRegistration({ processId, version }));
+      assert.deepEqual(answers, [{ state: "registered" }, { state: "refused", code: "x" }, null, null]);
+      assert.equal(await definitions.engineRegistration({ processId: "Other", version: 1 }), null);
+    });
+  });
   test(`${label}: nonnull overlay identities remain detached and distinct across exact versions and snapshots`, async () => {
     await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
       const candidate = { ...metadata("Overlay_Process"), sourceOverlay: { ...overlayIdentity } };
