@@ -5,7 +5,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage, SnapshotTables } from "@bpmn-lean/platform-recovery-runtime";
 
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 
@@ -13,6 +13,14 @@ const maximumCandidateLimit = 1_000;
 
 /** How long an instance may leave its question unanswered before the list goes on without it, so that a short absence marks nothing. */
 export const unansweredGraceMs = 10_000;
+
+/** The tables of the incident list, whose replaced generations the shared clean-up deletes. */
+export const incidentSnapshotTables: SnapshotTables = {
+  control: "bpmn_platform.operate_incident_snapshot_control",
+  generations: "bpmn_platform.operate_incident_snapshot_generations",
+  items: "bpmn_platform.operate_incident_snapshot_generation_items",
+  contents: "bpmn_platform.operate_incident_snapshot_incidents",
+};
 
 /** Owns bounded incident generation creation, materialization, and pointer swaps. */
 export class PostgresqlIncidentSnapshotGeneration {

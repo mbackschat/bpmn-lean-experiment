@@ -18,6 +18,7 @@ export {
   PostgresqlWorkSnapshotGeneration,
   PostgresqlWorkSnapshotStoredValueError,
   unansweredTasksGraceMs,
+  workSnapshotTables,
 } from "./postgresql-work-snapshot-generation.js";
 export {
   PostgresqlWorkSnapshotReader,

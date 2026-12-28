@@ -5,7 +5,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage, SnapshotTables } from "@bpmn-lean/platform-recovery-runtime";
 
 import { WorkRepositoryIntegrityError } from "./work-contracts.js";
 import {
@@ -20,6 +20,14 @@ const maximumCandidateLimit = 1_000;
 
 /** How long an instance may leave its question unanswered before the list goes on without it, so that a short absence marks nothing. */
 export const unansweredTasksGraceMs = 10_000;
+
+/** The tables of the Work list, whose replaced generations the shared clean-up deletes. */
+export const workSnapshotTables: SnapshotTables = {
+  control: "bpmn_platform.work_snapshot_control",
+  generations: "bpmn_platform.work_snapshot_generations",
+  items: "bpmn_platform.work_snapshot_generation_items",
+  contents: "bpmn_platform.work_snapshot_tasks",
+};
 
 /** Owns bounded Work snapshot generation creation, materialization, and pointer swaps. */
 export class PostgresqlWorkSnapshotGeneration {
