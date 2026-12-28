@@ -219,8 +219,8 @@ export function ProcessInstanceSearchPanel({
         onBack={backToCollection}
         onReadAgain={async (shown) => await detailLoader.current.readAgain(shown, executionApi, setDetail)}
         onUnavailable={(requested, cause) => {
-          executionApi.invalidate();
-          setDetail(failedLoad(requested, cause));
+          detailLoader.current.invalidate(executionApi);
+          setDetail(failedLoad(requested, cause, { asked: true }));
         }}
         state={detail}
         {...(navigation === undefined ? {} : { navigation })}

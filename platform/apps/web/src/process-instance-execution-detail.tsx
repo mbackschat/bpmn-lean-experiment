@@ -122,7 +122,6 @@ function ProcessInstanceExecutionDetail({
     ? "overview" : navigation.search.view ?? "overview";
   const [downloadStatus, setDownloadStatus] = useState<"pending" | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const interactiveFocusClaimed = useRef(false);
   // The loading status takes it, or the heading where the publication arrives before the frame the status waits for, as
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
@@ -130,16 +129,7 @@ function ProcessInstanceExecutionDetail({
   const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, onReadAgain);
 
   useEffect(() => {
-    interactiveFocusClaimed.current = false;
-  }, [instance]);
-
-  useEffect(() => {
-    if (
-      state.kind === ProcessExecutionDetailLoadKind.Current &&
-      !interactiveFocusClaimed.current
-    ) {
-      queueFocus(heading.current, focusOwed);
-    }
+    if (state.kind === ProcessExecutionDetailLoadKind.Current) queueFocus(heading.current, focusOwed);
   }, [instance, state.kind]);
 
   useEffect(() => {
@@ -172,6 +162,15 @@ function ProcessInstanceExecutionDetail({
     if (navigation !== undefined && (next === "overview" || next === "history" || next === "diagram" || next === "operator-history")) {
       navigation.navigate({ ...navigation.search, view: next });
     }
+  }
+
+  /**
+   * Operator history stands selected while it is the only tab, so choosing it changes no selection. Its focus is no
+   * choice: it also gets that when the tab the reader was at goes with a failed read.
+   */
+  function chooseLoneTab(target: EventTarget): void {
+    if (state.kind === ProcessExecutionDetailLoadKind.Current || tab === "operator-history") return;
+    if ((target as HTMLElement).closest('[data-key="operator-history"]') !== null) selectTab("operator-history");
   }
 
   const semanticTabs = state.kind === ProcessExecutionDetailLoadKind.Current
@@ -222,19 +221,8 @@ function ProcessInstanceExecutionDetail({
       data-ui="process-execution-detail"
       data-instance-id={instance.processInstanceId}
       aria-labelledby="process-execution-detail-heading"
-      onFocusCapture={(event) => {
-        const target = event.target as HTMLElement;
-        const role = target.getAttribute("role");
-        if (target !== heading.current && role !== "status" && role !== "alert") {
-          interactiveFocusClaimed.current = true;
-        }
-        if (
-          state.kind !== ProcessExecutionDetailLoadKind.Current &&
-          target.closest('[data-key="operator-history"]') !== null
-        ) {
-          if (tab !== "operator-history") selectTab("operator-history");
-        }
-      }}
+      onClickCapture={(event) => { chooseLoneTab(event.target); }}
+      onKeyDownCapture={(event) => { if (event.key === "Enter" || event.key === " ") chooseLoneTab(event.target); }}
     >
       <div className={styles.header}>
         <div>
@@ -427,19 +415,21 @@ function ExecutionAvailability({ state, focusOwed }: Readonly<{
   focusOwed: RefObject<FocusOwed | null>;
 }>) {
   const status = useRef<HTMLParagraphElement>(null);
-  // A failure read again keeps its requested instance, so only the first of a row takes the focus.
+  // A failure read again keeps its requested instance, so only the first of a row asks for the focus. It is owed only what
+  // the reader asked for: a page that reads by itself takes it from no control the reader is at.
   const awaited = state.kind === ProcessExecutionDetailLoadKind.Current ? null : state.requested;
+  const asked = state.kind !== ProcessExecutionDetailLoadKind.Failed || state.asked;
   useEffect(() => {
     if (awaited === null) return;
-    focusOwed.current = owedFocus();
+    if (asked) focusOwed.current = owedFocus();
     queueFocus(status.current, focusOwed);
-  }, [focusOwed, awaited, state.kind]);
+  }, [asked, focusOwed, awaited, state.kind]);
   switch (state.kind) {
     case ProcessExecutionDetailLoadKind.Current:
       return null;
     case ProcessExecutionDetailLoadKind.Pending:
       return <p className={styles.status} ref={status} role="status" tabIndex={-1}>Loading the complete committed execution publication… Operator history remains independent.</p>;
     case ProcessExecutionDetailLoadKind.Failed:
-      return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.{state.temporary ? " This page reads it again by itself." : null}</p>;
+      return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.{state.again !== null ? " This page reads it again by itself." : null}</p>;
   }
 }
