@@ -21,6 +21,11 @@
  * a stretch is judged as if all of them committed and ends with the answer's room for that, so it may be longer; and a
  * chain that commits about `margin` further inputs during one delivery.
  *
+ * What a hand-off interrupts (`InFlight.resumes`) goes on in the same Run where it cannot be carried, so the walk leads
+ * from the last receiver of one item to the first that the item behind it has still to reach. Whom the hand-off reaches is
+ * known only once it is under way, like what a receiver throws: it may take what others were refused, one Update for each
+ * receiver still needed and the margin, and what a longer one takes beyond that, the items behind it lack.
+ *
  * What receivers threw is looked up beside that, and where the Run's history ends first, the cascade ends with one read of
  * all it has still to look up (`population-closing.ts`). The Run holds the room for that read from the scan to the last
  * receiver: a page is read, and a receiver reached, only where the read's requests still fit after it (`scanHolds`,
@@ -39,7 +44,7 @@ import { canonicalBytes } from "./capacity.js";
 import { closingBytes } from "./population-closing.js";
 import { besideFanOutBytes, carriedItem, fanOutWalk, widestCounts, type FanOutWalk, type IngressFrame } from "./population-carry.js";
 import { historyRoom, type HistoryUsage } from "./population-history.js";
-import { fanOutCapacityCode, historyBudgetCode, populationCapacity, thrownAhead, type InFlight, type IngressState } from "./population.js";
+import { allInFlight, fanOutCapacityCode, historyBudgetCode, itemsInFlight, populationCapacity, thrownAhead, type InFlight, type IngressState } from "./population.js";
 import { closedRegistryShards } from "./population-shards.js";
 import type { PopulationPort } from "./port.js";
 
@@ -149,10 +154,9 @@ interface Stretches {
   readonly later: number;
 }
 
-/** The stretches of a fan-out that has freed `freed` bytes, and `ahead` after each further receiver, where the ingress can carry it once `excess` are. */
+/** The stretches of a walk that has freed `freed` bytes, and `ahead` after each further receiver, where the ingress can carry it once `excess` are. */
 function stretches(freed: number, ahead: readonly number[], excess: number): Stretches {
   let carried = excess <= freed;
-  if (ahead.length === 0) return { now: carried ? 0 : 1, later: 0 };
   let [now, later, receivers] = [0, 0, 0];
   for (const [index, sum] of ahead.entries()) {
     const carries = excess <= sum;
@@ -170,9 +174,9 @@ function stretches(freed: number, ahead: readonly number[], excess: number): Str
 }
 
 /**
- * Where the fan-out in flight stands on the walk made of it. The walk takes every receiver for one that commits, so it
- * may end where the answer has no more room for such entries, while the fan-out goes on because some passed or failed:
- * past its last receiver the walk tells nothing and is made anew.
+ * Where the item in flight stands on the walk made of it, which goes on through what it interrupts. The walk takes every
+ * receiver for one that commits, so it may end where the answer has no more room for such entries, while the fan-out goes
+ * on because some passed or failed: past the item's last receiver the walk tells nothing and is made anew.
  */
 interface Walked<M> {
   readonly current: InFlight<M>;
@@ -181,6 +185,8 @@ interface Walked<M> {
   /** The bytes gone since, as the walk told, and those gone after each receiver it still tells of. */
   readonly freed: number;
   readonly ahead: readonly number[];
+  /** How many of those ahead are the item's own; the others are of what it interrupts. */
+  readonly own: number;
   /** What the item weighs beyond that, `null` until measured. */
   readonly beyond: number | null;
 }
@@ -224,9 +230,22 @@ export class RunFence<P, S, M> {
   private walkOf(current: InFlight<M>): Walked<M> {
     if (this.walked?.current !== current) {
       const { bytes, freed } = fanOutWalk(this.port, this.frame, current);
-      this.walked = { current, bytes, freed: 0, ahead: freed, beyond: 0 };
+      this.walked = { current, bytes, freed: 0, ahead: this.walkOn(current, bytes, freed), own: freed.length, beyond: 0 };
     }
     return this.walked;
+  }
+
+  /** `freed`, the walk of `current`, whose carry has `bytes`, and what is gone after each receiver of what it interrupts. An item that tells of none counts as one. */
+  private walkOn(current: InFlight<M>, bytes: number, freed: readonly number[]): readonly number[] {
+    const ahead = freed.length === 0 ? [0] : [...freed];
+    for (let { resumes } = current; resumes !== null; { resumes } = resumes) {
+      const behind = fanOutWalk(this.port, this.frame, resumes);
+      // After its last receiver the item settles, which leaves the one it interrupted.
+      const settled = bytes - behind.bytes;
+      ahead[ahead.length - 1] = settled;
+      ahead.push(...(behind.freed.length === 0 ? [0] : behind.freed).map((sum) => settled + sum));
+    }
+    return ahead;
   }
 
   /** The bytes the item in flight must have freed on its walk before the ingress could carry `state`. */
@@ -269,9 +288,10 @@ export class RunFence<P, S, M> {
     const current = state.current;
     if (walked === null || walked.current !== before.current || current?.phase.kind !== "fanOut") return;
     const [[freed], ahead] = [walked.ahead, walked.ahead.slice(1)];
+    const own = walked.own - 1;
     // Nor does the walk tell of a fan-out that stopped here, which reaches none of those ahead.
-    this.walked = freed === undefined || ahead.length === 0 || current.phase.stop !== null ? null
-      : { ...walked, current, freed, ahead, beyond: committed ? walked.beyond : null };
+    this.walked = freed === undefined || own <= 0 || current.phase.stop !== null ? null
+      : { ...walked, current, freed, ahead, own, beyond: committed ? walked.beyond : null };
   }
 
   /**
@@ -305,11 +325,11 @@ export class RunFence<P, S, M> {
       ? null : historyBudgetCode;
   }
 
-  /** What reaching `receivers` of `state`'s fan-out may write, and the record after them. */
+  /** What reaching `receivers` of `state`'s fan-out may write, each as much as the widest item in flight takes, and the record after them. */
   private fanOutLoad(state: IngressState<M>, receivers: number): Load {
     const record = recordLoad(this.frame);
     const opened = opening(state, receivers);
-    return { bytes: record.bytes + receiverLoad.addresses + receivers * (canonicalBytes(state.current?.item) + receiverLoad.each.bytes) + opened.bytes,
+    return { bytes: record.bytes + receiverLoad.addresses + receivers * (Math.max(0, ...itemsInFlight(state).map(canonicalBytes)) + receiverLoad.each.bytes) + opened.bytes,
       events: record.events + receivers * receiverLoad.each.events + opened.events };
   }
 
@@ -318,13 +338,14 @@ export class RunFence<P, S, M> {
     return historyRoom(this.frame.historyBytes, this.history(), this.owed.bytes + bytes, this.owed.events + events);
   }
 
-  /** Whether the history has room for a scan's `bytes` and `events` beside the read that would close `state`'s cascade. */
+  /** Whether the history has room for a scan's `bytes` and `events` beside the reads that would close `state`'s cascades. */
   scanHolds(state: IngressState<M>, bytes: number, events: number): boolean {
     return this.historyHolds(bytes + this.closing(state), events);
   }
 
+  /** One read for each cascade in flight, since one that is interrupted may have Signals to look up as well. */
   private closing(state: IngressState<M>): number {
-    return closingBytes(this.frame.population, state.currentIds, thrownAhead(this.port, state));
+    return allInFlight(state).reduce((bytes, current) => bytes + closingBytes(this.frame.population, state.currentIds, thrownAhead(this.port, { current })), 0);
   }
 
   /** Whether the Run takes no Update any more, though it needs none for a fan-out. */

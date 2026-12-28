@@ -225,11 +225,16 @@ export interface InFlight<M> {
   readonly resumes: InFlight<M> | null;
 }
 
-/** The items in flight: the one under way, then what it interrupts, and last the one taken from the queue. */
-export function itemsInFlight<M>({ current }: Pick<IngressState<M>, "current">): readonly Queued[] {
-  const items: Queued[] = [];
-  for (let each = current; each !== null; each = each.resumes) items.push(each.item);
-  return items;
+/** All that is in flight: what is under way, then what it interrupts, and last what was taken from the queue. */
+export function allInFlight<M>({ current }: Pick<IngressState<M>, "current">): readonly InFlight<M>[] {
+  const all: InFlight<M>[] = [];
+  for (let each = current; each !== null; each = each.resumes) all.push(each);
+  return all;
+}
+
+/** The items of all that is in flight, in that order. */
+export function itemsInFlight<M>(state: Pick<IngressState<M>, "current">): readonly Queued[] {
+  return allInFlight(state).map(({ item }) => item);
 }
 
 export interface FanningOut<M> extends InFlight<M> {
@@ -593,14 +598,16 @@ function emitInFlight<M>(item: Extract<Queued, { kind: "emit" }>, atMs: number):
 /**
  * `state` with the hand-off `emit` that the chain `workflowId` owes performed before the item in flight goes on, whether
  * the ingress has accepted it, deferred it or not heard of it yet. Its chain never names one that is in flight already
- * (`performingOf`), so each interrupts at most once.
+ * (`performingOf`), so each interrupts at most once. A Message is looked up again afterwards, having reached nobody yet:
+ * what the hand-off brings about may close the wait it was going to, or open another.
  */
 function interrupted<M>(state: IngressState<M>, workflowId: string, { revision, commandId, count }: OwedEmit): IngressState<M> {
   const current = inFlight(state);
   const reference: EmitReference = { workflowId, revision, commandId, count, digest: "" };
   const queued = state.queue.find((item) => item.kind === "emit" && sameEmit(item.reference, reference));
   const item = queued?.kind === "emit" ? queued : { kind: "emit", ticket: null, reference } as const;
-  return { ...state, queue: state.queue.filter((held) => held !== queued), current: { ...emitInFlight<M>(item, current.atMs), resumes: current } };
+  const resumes = current.phase.kind === "messageDeliver" ? { ...current, phase: { kind: "messageScan" } as const } : current;
+  return { ...state, queue: state.queue.filter((held) => held !== queued), current: { ...emitInFlight<M>(item, current.atMs), resumes } };
 }
 
 /** The newest hand-off of the chain `workflowId` among the items in flight, by its revision, `null` for none. */
@@ -726,7 +733,7 @@ const thrownSignals = new WeakMap<object, ThrownSignal>();
  * The Signals the fan-out in flight has still to look up before a receiver it already holds (`PopulationPort.fanOutThrown`),
  * which a cascade that stops for its Run's history looks up in one read.
  */
-export function thrownAhead<P, S, M>(port: PopulationPort<P, S, M>, { current }: IngressState<M>): readonly ThrownSignal[] {
+export function thrownAhead<P, S, M>(port: PopulationPort<P, S, M>, { current }: Pick<IngressState<M>, "current">): readonly ThrownSignal[] {
   if (current?.phase.kind !== "fanOut") return [];
   return port.fanOutThrown(current.phase.machine).map((step) => {
     const signal = thrownSignals.get(step) ?? thrownSignal(port, step);

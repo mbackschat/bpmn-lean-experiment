@@ -205,3 +205,44 @@ export async function throwingInOrder(): Promise<Readonly<Record<string, JsonVal
     waits: await inLine(["First", "Second"], ["C1", caught("C1", "First")], ["C2", caught("C2", "Second")], ["Done", task("Done")]),
   };
 }
+
+/**
+ * A Process that throws `S` after its task and then waits at `W` for the Message `M`, upon which it throws `N`, or for the
+ * Signal `R`, and one that answers `S` with `R`: what the first threw brings about that it no longer waits for the Message.
+ */
+export async function answeredAway(): Promise<Readonly<Record<string, JsonValue>>> {
+  const flow = (id: string, from: string, to: string): string => `<bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}"/>`;
+  const boundary = (id: string, event: string, name: string, then: string): string =>
+    `<bpmn:boundaryEvent id="${id}" attachedToRef="W"><bpmn:${event}EventDefinition id="${id}D" ${event}Ref="${name}"/></bpmn:boundaryEvent>${then}`;
+  return {
+    throws: await wireProgram("signal", ["S", "N", "R"], [task("T"), thrown("E1", "S"), task("W"), flow("F0", "Start", "T"), flow("F1", "T", "E1"), flow("F2", "E1", "W"), flow("F3", "W", "End"),
+      boundary("ByM", "message", "M", thrown("E2", "N")), flow("F4", "ByM", "E2"), flow("F5", "E2", "End"),
+      boundary("ByR", "signal", "R", task("Left")), flow("F6", "ByR", "Left"), flow("F7", "Left", "End")].join(""), null, { beside: `<bpmn:message id="M" name="M"/>` }),
+    answers: await inLine(["S", "R"], ["C", caught("C", "S")], ["E", thrown("E", "R")]),
+  };
+}
+
+/**
+ * A Process that throws `S1`, `S2` and `S3` after a task each and beside them answers `R1` and `R2`, each with a Signal of its
+ * own, and those that `S1` and `S2` make throw these: it is reached inside its first hand-off while it owes the other two, and
+ * inside its second while it owes the third. The others hear `S1` twice, `S2` twice, and `S2` and then `S3`.
+ */
+export async function reachedWithinItsOwn(): Promise<Readonly<Record<string, JsonValue>>> {
+  const names = ["S1", "S2", "S3", "R1", "R2", "N1", "N2"];
+  const branches = [
+    ["T1", task("T1"), "E1", thrown("E1", "S1"), "T2", task("T2"), "E2", thrown("E2", "S2"), "T3", task("T3"), "E3", thrown("E3", "S3")],
+    ["C1", caught("C1", "R1"), "E4", thrown("E4", "N1")], ["C2", caught("C2", "R2"), "E5", thrown("E5", "N2")],
+  ];
+  const line = (nodes: readonly string[], index: number): string => {
+    const ids = ["Fork", ...nodes.filter((_, at) => at % 2 === 0), "Join"];
+    return `${nodes.filter((_, at) => at % 2 === 1).join("")}${ids.slice(1).map((to, at) => `<bpmn:sequenceFlow id="F${String(index)}${String(at)}" sourceRef="${ids[at]!}" targetRef="${to}"/>`).join("")}`;
+  };
+  const hears = (first: string, second: string) => inLine(names, ["C1", caught("C1", first)], ["C2", caught("C2", second)], ["Done", task("Done")]);
+  const answers = (heard: string, answer: string) => inLine(names, ["C", caught("C", heard)], ["E", thrown("E", answer)]);
+  return {
+    throws: await wireProgram("signal", names, `<bpmn:parallelGateway id="Fork"/><bpmn:parallelGateway id="Join"/>${branches.map(line).join("")}
+      <bpmn:sequenceFlow id="In" sourceRef="Start" targetRef="Fork"/><bpmn:sequenceFlow id="Out" sourceRef="Join" targetRef="End"/>`),
+    hearsFirst: await hears("S1", "S1"), hearsSecond: await hears("S2", "S2"), hearsInOrder: await hears("S2", "S3"),
+    answersFirst: await answers("S1", "R1"), answersSecond: await answers("S2", "R2"),
+  };
+}

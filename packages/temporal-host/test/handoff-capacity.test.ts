@@ -128,6 +128,8 @@ test("a hand-off that goes before its turn is performed by an ingress too full t
   assert.deepEqual(queued.queue, [], "one that is queued leaves the queue");
   assert.deepEqual([begun.current?.item, begun.current?.resumes, begun.queue], [{ kind: "emit", ticket: null, reference: early }, state.current, state.queue]);
   assert.equal(accepted(population.enqueueEmit(frame, begun, early, [])), begun, "its chain's offer is no second hand-off");
+  // What it interrupts still counts as the queue entry it was admitted as.
+  assert.deepEqual([queued, begun].map(ingressBytes), [ingressBytes(state), ingressBytes(state) + canonicalBytes(begun.current!.item) + 1]);
   assert.equal(population.admitWaiting(frame, begun, [early]).state, begun, "nor is one that waited");
   const room = carry.answerRoom(frame, begun.current!);
   const after = settled({ ...begun, current: { ...begun.current!, phase: { kind: "settleEmit", entries: largestEntries(early, room) } } });

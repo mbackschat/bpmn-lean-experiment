@@ -5,7 +5,7 @@
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import { nothing } from "./host-interleavings.ts";
 import type { Failing } from "./interleaving-shrink.ts";
-import { answeringEachOther, broadcast, complete, ownWorkload, publish, start, throwingInOrder } from "./interleaving-workloads.ts";
+import { answeredAway, answeringEachOther, broadcast, complete, ownWorkload, publish, start, throwingInOrder } from "./interleaving-workloads.ts";
 
 const moving = async (event: "message" | "signal", interrupting: boolean) =>
   ({ moving: await boundarySequence(event, interrupting, ["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []]) });
@@ -67,6 +67,15 @@ export const cured: readonly { readonly what: string; readonly failing: () => Pr
         [start("one", "A"), start("other", "B"), start("hearsOne", "C"), start("hearsOther", "D"),
           complete("one", "A", "T"), complete("other", "B", "T"), broadcast("send")], 4, 7, { registry }),
       plan: { ...nothing, suggested: ["task Ingress #53"] },
+    }),
+  },
+  {
+    // A Message whose delivery was refused so is looked up again (`interrupted` in `population.ts`).
+    what: "a Message is not sent on to a wait that a hand-off which goes before it made its receiver leave",
+    failing: async () => ({
+      workload: ownWorkload("answered away", await answeredAway(),
+        [start("throws", "A"), start("answers", "B"), complete("throws", "A", "T"), publish("send")], 2, 4, { registry }),
+      plan: nothing,
     }),
   },
 ];

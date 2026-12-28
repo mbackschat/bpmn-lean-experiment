@@ -116,6 +116,7 @@ import {
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
+  allInFlight,
   itemsInFlight,
   nextRunCode,
   populationCapacity,
@@ -500,15 +501,15 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /** The name of the action under way, which a chain's answer to it repeats (`HandOver`). */
   let performed = 0;
   const reach = (): string => `${workflowInfo().runId}:${String(performed)}`;
-  /** The item in flight, and the chains it has still to reach that registered meanwhile, which each may once. */
+  /** The item taken from the queue, and the chains it or a hand-off within it has still to reach that registered meanwhile, which each may once. */
   let early: { readonly item: Queued | null; readonly chains: Set<string> } = { item: null, chains: new Set() };
   const earlyChains = (): Set<string> => {
-    const item = state.current?.item ?? null;
+    const item = itemsInFlight(state).at(-1) ?? null;
     if (early.item !== item) early = { item, chains: new Set() };
     return early.chains;
   };
   const senderOf = (workflowId: string): Sender =>
-    state.current?.routes.some(([, held]) => held === workflowId) === true && !earlyChains().has(workflowId) ? "receiver" : "other";
+    allInFlight(state).some(({ routes }) => routes.some(([, held]) => held === workflowId)) && !earlyChains().has(workflowId) ? "receiver" : "other";
   /** Whether the Run takes an Update of `sender` with `load` that leaves `next`, and that the chain being reached does not send. */
   const takes = (next: IngressState<M>, load: Load, sender: Sender = "other"): boolean => opened && !rolling && standsWith() === null &&
     !(resumed && !acted && fence.acceptedUpdates >= updateBudget.resumed) && fence.admits(next, load, sender, admission);
@@ -776,15 +777,16 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /**
    * The state once the scan `action` answered as `next`, which establishes the fence's invariant. If this Run lacks what
    * the fan-out needs and a fresh one holds more, the ingress rolls over and scans again; if none holds enough, a command is refused, having reached
-   * nothing, and a cascade, which nothing may refuse, goes on and stops where the Run's last Updates end.
+   * nothing, and a cascade, which nothing may refuse, goes on and stops where the Run's last Updates end. So does a
+   * hand-off that goes before a delivery (`interrupts`), which the next Run makes again, as its receiver took nothing.
    */
-  const scanned = (action: Action, next: IngressState<M>): IngressState<M> => {
-    if (next.current?.phase.kind !== "fanOut") return next;
+  const scanned = (action: Action, next: IngressState<M>, interrupts: boolean): IngressState<M> => {
+    if (next.current?.phase.kind !== "fanOut" && !interrupts) return next;
     const lacking = fence.lacks(next, 0, noLoad, "receiver", admission);
     if (lacking !== null) {
       rollsFirst = worthRolling() && carriable();
       if (rollsFirst) return state;
-      if (action.kind !== "scanSnapshot") return refuseUnreached(port, state, lacking);
+      if (action.kind !== "scanSnapshot" && !interrupts) return refuseUnreached(port, state, lacking);
     }
     return next;
   };
@@ -888,8 +890,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (reaches && answered.kind === "reached" && (answered.outcome.kind !== "committed" || answered.outcome.intents.length === 0)) {
       fence.reachedNext(state, next, answered.outcome.kind === "committed");
     }
+    const interrupts = answered.kind === "owes";
     const scans = action.kind === "scanSignal" || action.kind === "scanConditionalStarts" || action.kind === "scanSnapshot";
-    state = scans ? closed(() => scanned(action, next)) : next;
+    state = scans || interrupts ? closed(() => scanned(action, next, interrupts)) : next;
     if (rollsFirst) continue;
     stampSettled();
     admitNow();

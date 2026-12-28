@@ -8,13 +8,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
-import { exploring, nothing, numbers, run, seedsOf } from "./host-interleavings.ts";
+import { boundarySequence, boundarySequenceThrowing } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
+import { exploring, following, nothing, numbers, run, seedsOf } from "./host-interleavings.ts";
 import { cured } from "./interleaving-cured.ts";
 import { known } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
 import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
-import { anyWorkload, broadcast, cancel, complete, corpusWorkloads, drawn, ownWorkload, start } from "./interleaving-workloads.ts";
+import { anyWorkload, broadcast, cancel, complete, corpusWorkloads, drawn, ownWorkload, publish, reachedWithinItsOwn, start } from "./interleaving-workloads.ts";
 
 /** What fails the test: no order explains the run, or the judge or the run came to a bound counted in work. */
 const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Unfinished, Verdict.Stuck]);
@@ -67,6 +67,32 @@ test("a call whose answer does not arrive is made again under the same Update ID
   assert.equal(verdict, Verdict.Serial, why);
   assert.ok(history.includes("  repeated: answer of command Process One"));
   assert.ok(history.includes("command Process One #2"));
+});
+
+test("a delivery that throws nothing is taken at once, though its instance owes a hand-off", async () => {
+  const programs = { throws: await boundarySequenceThrowing("Z", ["T1", []], ["T2", ["M"]]), waits: await boundarySequence("signal", true, ["W", ["Z"]]) };
+  const { verdict, why, history } = await replay({ workload: ownWorkload("throws nothing", programs,
+    [start("throws", "One"), start("waits", "Two"), complete("throws", "One", "T1"), publish("send")], 2, 4), plan: nothing });
+  assert.equal(verdict, Verdict.Serial, why);
+  const at = (label: string): number => history.indexOf(label);
+  assert.ok(at("populationDeliver Process One") > 0 && at("populationDeliver Process One") < at("settlePopulationEmit of Ingress begins"), "it owes one");
+  assert.equal(at("populationDeliver Process One #2"), -1);
+});
+
+// The kernel's runner has no such order, since it finishes what one input throws before it takes the next.
+test("an instance reached inside its own hand-offs has each of its Signals performed once, in the order it threw them", async () => {
+  const instances = [["throws", "A"], ["hearsFirst", "B"], ["hearsSecond", "C"], ["hearsInOrder", "D"], ["answersFirst", "E"], ["answersSecond", "F"]] as const;
+  const steps = [...instances.map(([ref, id]) => start(ref, id)), ...["T1", "T2", "T3"].map((task) => complete("throws", "A", task))];
+  const workload = ownWorkload("reached within its own", await reachedWithinItsOwn(), steps, instances.length, steps.length,
+    { callers: steps.map(() => 0), registry: { shards: 1, pageEntries: 1 } });
+  const { states, history } = await run(workload, following(nothing).scheduler);
+  const read = history.filter((event) => /^readPopulationIntents of Ingress.* begins$/u.test(event)).length;
+  const refused = history.filter((event) => /^populationDeliver Process A(?: #\d+)?$/u.test(event)).length;
+  assert.deepEqual([read, refused], [3, 4], "it owes one inside each of its first two, for which it refuses a delivery");
+  const waits = new Map((states as readonly { readonly instanceId: string; readonly openWaits: readonly { readonly id: { readonly elementId: string } }[] }[])
+    .map(({ instanceId, openWaits }) => [instanceId, openWaits.map(({ id }) => id.elementId)]));
+  // Whoever waits for one Signal twice heard it once, and whoever waits for two heard them in their order.
+  assert.deepEqual(["A", "B", "C", "D", "E", "F"].map((id) => waits.get(id)), [[], ["C2"], ["C2"], ["Done"], [], []]);
 });
 
 test("some order explains a cancellation that meets a completion, a Signal its instance waits for and another cancellation", async () => {
