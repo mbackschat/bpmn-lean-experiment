@@ -4,8 +4,10 @@ import { test } from "node:test";
 
 import { IncidentSnapshotUnavailableError, PostgresqlIncidentSnapshotReader, PostgresqlIncidentSnapshotStoredValueError } from "@bpmn-lean/platform-operate";
 
-import { IncidentSnapshotObservationKind, applyPreparedIncidentSnapshot } from "../dist/postgresql-incident-snapshot-storage.js";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
+
+const { IncidentSnapshotObservationKind, applyPreparedIncidentSnapshot } = await import(new URL("../dist/postgresql-incident-snapshot-storage.js", import.meta.url).href) as
+  typeof import("../src/postgresql-incident-snapshot-storage.ts");
 
 const { instance } = processPublication("order-1");
 const columns = {
