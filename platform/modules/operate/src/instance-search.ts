@@ -293,10 +293,10 @@ export class InstanceSearchService {
 
   async #takeUpBegun(state: InstanceSearchState, found: readonly Readonly<{ processInstanceId: string; deploymentId: number }>[], sendBeforeEpochMs: number, deadlineEpochMs: number,
   ): Promise<Readonly<{ recorded: readonly string[]; failure: InstanceSearchStep["failure"] }>> {
-    const { engine, deployments } = this.options;
+    const { engine } = this.options;
     const nobody = { recorded: [], failure: null };
     if ((await this.#engine()).firstRunId !== state.firstRunId) return nobody;
-    const { versions, failure: untold } = await deployments.of(this.#numbering(state), [...new Set(found.map(({ deploymentId }) => deploymentId))], sendBeforeEpochMs);
+    const { versions, failure: untold } = await this.#versionsOf(state, [...new Set(found.map(({ deploymentId }) => deploymentId))], sendBeforeEpochMs);
     const committed: InstanceToTakeUp[] = [];
     await severalAtOnce(found, async ({ processInstanceId, deploymentId }) => {
       const version = await this.#heldVersion(versions.get(deploymentId));
@@ -409,7 +409,7 @@ export class InstanceSearchService {
     }
     if (waiting.deploymentIds.length === 0) return { definitions, deploymentIds: [], asksAtEpochMs: nowEpochMs };
     // Where the engine gives no number the round is through all the same, and the next one asks again.
-    const { versions } = await this.options.deployments.of(this.#numbering(state), waiting.deploymentIds, sendBeforeEpochMs);
+    const { versions } = await this.#versionsOf(state, waiting.deploymentIds, sendBeforeEpochMs);
     return { definitions, deploymentIds: [...versions.keys()], asksAtEpochMs: nowEpochMs };
   }
 
@@ -442,7 +442,7 @@ export class InstanceSearchService {
 
   async #ask(state: InstanceSearchState, nowEpochMs: number, sendBeforeEpochMs: number,
   ): Promise<Readonly<{ change: InstanceSearchChange; committed: readonly InstanceToTakeUp[]; unresolved: InstanceSearchStep["failure"] }>> {
-    const { repository, engine, recordedInstances, deployments } = this.options;
+    const { repository, engine, recordedInstances } = this.options;
     const nextRound = nextRoundAt(state, nowEpochMs);
     const due = await repository.due(nowEpochMs, askedPerStep);
     const { recorded, open } = await recordedInstances(due.map(({ processInstanceId }) => processInstanceId));
@@ -452,7 +452,7 @@ export class InstanceSearchService {
     const answered: { processInstanceId: string; committed: boolean; asksAtEpochMs: number }[] = [];
     const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId) && !open.has(processInstanceId));
     const numbers = [...new Set(unasked.flatMap(({ deploymentId }) => deploymentId === null ? [] : [deploymentId]))];
-    const { versions, failure: untold } = numbers.length === 0 ? { versions: new Map<number, never>(), failure: null } : await deployments.of(this.#numbering(state), numbers, sendBeforeEpochMs);
+    const { versions, failure: untold } = numbers.length === 0 ? { versions: new Map<number, never>(), failure: null } : await this.#versionsOf(state, numbers, sendBeforeEpochMs);
     let unresolved = untold;
     const sources = new Map<number, Promise<UnrecordedDeployment | null>>();
     /** What the engine tells of a deployment without a version here, asked once in a step. */
@@ -515,10 +515,10 @@ export class InstanceSearchService {
     return { firstRunId: look === EnginePopulationLook.Same ? known?.firstRunId ?? null : null, failure };
   }
 
-  /** The engine whose numbers are asked for, which has to be the one Temporal shows after the answers too. */
-  #numbering({ firstRunId }: InstanceSearchState): Parameters<DeploymentVersions["of"]>[0] {
+  /** The versions of an engine's numbers, which has to be the one Temporal shows after the answers too. A number without an answer leaves half of the time to the instances. */
+  async #versionsOf({ firstRunId }: InstanceSearchState, deploymentIds: readonly number[], sendBeforeEpochMs: number): ReturnType<DeploymentVersions["of"]> {
     if (firstRunId === null) throw new TypeError("an instance is stored without the engine that has it");
-    return { firstRunId, isShown: async () => (await this.#engine()).firstRunId === firstRunId };
+    return await this.options.deployments.of({ firstRunId, isShown: async () => (await this.#engine()).firstRunId === firstRunId }, deploymentIds, halfwayTo(sendBeforeEpochMs));
   }
 
   /** What a look means that did not find the engine: one without an answer says nothing of the round, which goes on where it is. */

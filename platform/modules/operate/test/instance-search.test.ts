@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 
 import { decodePublicInstanceSearch } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, EnginePopulationLook } from "@bpmn-lean/platform-contracts";
@@ -31,7 +31,8 @@ function platform({ pageSize = 500 } = {}) {
     starts: new Map<string, Start>(), versions: new Map<number, string>(), registrations: new Map<number, "refused" | "pending">(), listed: [] as (number | null)[], pages: [] as (string | null)[], broken: false, asked: [] as string[],
     ended: new Set<string>(), unregistered: null as null | { processId: string; version: number; registration: "pending" | "refused" }, taken: [] as InstanceToTakeUp[], refused: new Set<string>(),
     /** The version that the engine registered under a number, and whether it tells one. */
-    numbers: new Map<number, number>(), numberless: false, /** What the platform's list refuses, and how many entries the short round's page has. */
+    numbers: new Map<number, number>(), numberless: false, /** Numbers without an answer, for which the question takes all the time it has. */
+    silent: new Set<number>(), /** What the platform's list refuses, and how many entries the short round's page has. */
     listless: false, shortPage: 500, sources: [] as number[],
     /** The times from which the short rounds read the running instances. */
     short: [] as number[],
@@ -64,8 +65,9 @@ function platform({ pageSize = 500 } = {}) {
         at.meanwhile();
         return { instances: begun.slice(from, from + pageSize), foreign: at.foreign, next: from + pageSize < begun.length ? String(from + pageSize) : null };
       },
-      instanceStart: async (id) => {
+      instanceStart: async (id, _committed, sendBefore) => {
         at.asked.push(id);
+        if (Date.now() >= sendBefore) return { status: "undecided" };
         at.meanwhile();
         const status = at.starts.get(id) ?? "committed";
         return status === "committed" ? { status, directIntent: at.held.some(({ processInstanceId, definition }) => processInstanceId === id && definition === null) ? null : intent, ended: at.ended.has(id) } : { status };
@@ -85,10 +87,12 @@ function platform({ pageSize = 500 } = {}) {
     },
     deployments: {
       known: async (engine, number) => engine === "run-1" && at.numbers.has(number) ? { processId: "Order_Process", version: at.numbers.get(number)! } : null,
-      of: async ({ firstRunId }, numbers) => {
+      of: async ({ firstRunId }, numbers, sendBefore) => {
         assert.equal(firstRunId, at.run);
         if (at.numberless) return { versions: new Map(), failure: { error } };
-        return { versions: new Map(numbers.filter((number) => at.numbers.has(number)).map((number) => [number, { processId: "Order_Process", version: at.numbers.get(number)! }])), failure: null };
+        const silent = numbers.some((number) => at.silent.has(number));
+        if (silent) mock.timers.setTime(sendBefore);
+        return { versions: new Map(numbers.filter((number) => at.numbers.has(number) && !at.silent.has(number)).map((number) => [number, { processId: "Order_Process", version: at.numbers.get(number)! }])), failure: silent ? { error } : null };
       },
       unregistered: async () => at.unregistered,
     },
@@ -355,6 +359,26 @@ test("while the engine tells no numbers its own instances wait for the next roun
   at.now += 10 * minute;
   await round();
   assert.deepEqual(names(at.taken), ["by itself", "of a caller"]);
+});
+
+test("a number the engine never answers leaves time for the other instances, and the search rests after it", async () => {
+  mock.timers.enable({ apis: ["Date"], now: 100 * day });
+  try {
+    const { at, step, error } = platform();
+    at.versions = held;
+    at.numbers = new Map([[7, 4], [8, 4]]);
+    at.silent.add(8);
+    at.held = [byItself("of a silent number", at.now - day, 8), direct("of a caller", at.now - day)];
+    await step();
+    assert.deepEqual(await step(), { again: false, failure: { error } });
+    assert.deepEqual(names(at.taken), ["of a caller"]);
+    at.held.push(byItself("begun now, silent", at.now, 8), byItself("begun now", at.now));
+    at.now += minute;
+    assert.deepEqual(await step(), { again: false, failure: { error } });
+    assert.deepEqual(names(at.taken), ["begun now", "of a caller"], "the short round");
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("the instances of a version that arrives are taken up in the round after it, though they were asked for this day", async () => {
