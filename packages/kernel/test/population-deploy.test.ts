@@ -12,7 +12,11 @@ import { test } from "node:test";
 
 import { runPopulation } from "./lean-paired.ts";
 
-import { base, message, replace, start, text, wired, withOptions } from "./admission-refusal-support.ts";
+import {
+  activity, append, base, callWork, definitionRef, end, flow, mapping, message, replace, ruleWork, start, text, variable, wired, withFlows, withOptions,
+} from "./admission-refusal-support.ts";
+import { decision, lit, output, resource, rule, ruleProgram, table } from "./decision-support.ts";
+import { begin, populator } from "./population-support.ts";
 
 type Json = Record<string, unknown>;
 
@@ -101,4 +105,33 @@ test("a root Message start name another key's current deployment subscribes is r
   assert.deepEqual(result.map((entry) => entry.outcome), [
     { kind: "deployed" }, { kind: "deploymentRefused", code: "deployment.messageStartName" }, { kind: "deployed" },
   ]);
+});
+
+const answering = (label: string): Json =>
+  resource([decision("d", table("unique", [], [output("grade")], [rule("r1", [], [lit.str(label)])]))]);
+const taking = (binding: string): Json => ({ binding, resultVariable: "grade", resultMapping: "singleEntry" });
+/** A process `Graded` whose task takes `grade` from the decision `d` with `binding`; its one file answers `label`. */
+const graded = (binding: string, label: string): Json => rooted(wired(ruleProgram(taking(binding), [answering(label)])), "Graded", `${label}-sha`);
+/** The same with the task in a second process of the document, which the first calls and copies `grade` from. */
+const gradedInCalled = (binding: string, label: string): Json => {
+  const program = replace(graded(binding, label), "T", activity("T", callWork({ outputs: [mapping("grade", variable("grade"))] })));
+  return {
+    ...wired(withFlows(append(program, start("CS"), activity("CT", ruleWork(taking(binding))), end("CE")), flow("c1", "CS", "CT"), flow("c2", "CT", "CE"))),
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [],
+      priorities: { job: null, task: null }, listeners: [] }],
+  };
+};
+
+test("a registered version keeps the table it was deployed with, under the bindings latest and deployment, in the root and in a called process", () => {
+  for (const process of [graded, gradedInCalled]) {
+    for (const binding of ["latest", "deployment"]) {
+      const result = populator("population-decision-binding")([process(binding, "old"), process(binding, "new")], [
+        { kind: "deploy", definitionRef: "d1" }, { kind: "deploy", definitionRef: "d2" }, begin("d1", "Older"), begin("d2", "Newer"),
+      ]);
+      assert.deepEqual((result.deployments as Json[]).map(({ outcome }) => outcome), [{ kind: "deployed" }, { kind: "deployed" }], `${process.name} ${binding}`);
+      const grades = (result.processStates as { instanceId: string; variables: Json[] }[]).flatMap(({ instanceId, variables }) =>
+        variables.filter(({ name }) => name === "grade").map(({ value }) => [instanceId, (value as Json).value]));
+      assert.deepEqual(grades.sort(), [["Newer", "new"], ["Older", "old"]], `${process.name} ${binding}`);
+    }
+  }
 });

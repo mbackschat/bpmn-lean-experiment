@@ -7,11 +7,11 @@ public import Kernel.IL.Values
 /-! # Admission of Business Rule Tasks and the DMN decision tables they name
 
 The admitted subset of [decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md) items 1 to 4:
-a Business Rule Task naming a carried decision literally with the latest binding, no tenant and a result variable other
-than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL, admitted whole as CIB deploys and validates every
-resource in its deployment; one decision table per decision, with a selected hit policy, typed bare-name inputs, outputs
-that are named where there are several or a map shows the name, and entries in the FEEL unary-test subset whose kinds
-agree with their `typeRef`s. A refusal carries a stable code.
+a Business Rule Task naming a carried decision literally with the binding latest or deployment, no tenant and a result
+variable other than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL, admitted whole as CIB deploys and
+validates every resource in its deployment; one decision table per decision, with a selected hit policy, typed bare-name
+inputs, outputs that are named where there are several or a map shows the name, and entries in the FEEL unary-test
+subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
 -/
 
 public section
@@ -225,8 +225,9 @@ def resultKeys (work : RuleWork) (decision : Decision) : Option String :=
 /-- Item 1: a profile that selects decision tables (CIB-EXT-0032), since BPMN 2.0.2 §10.3.3 leaves a Business Rule
 Task's rule engine open; inputs and outputs only as `camunda:inputOutput` parameters, since CIB runs no Data
 Association on a decision task and the decision semantics give a DataOutput no source; a literal `decisionRef` the
-program carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
-`decisionResult` local (`DecisionEvaluationUtil.java:79-87`). -/
+program carries, the binding latest or deployment, which both mean the one decision of that key deployed with the process
+(CIB-LIM-0015), no tenant, and a result variable CIB does not write onto the task's transient `decisionResult` local
+(`DecisionEvaluationUtil.java:79-87`). -/
 def task (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope) : Option String :=
   if program.options.businessRuleTask == .refused then some "work.rule"
   else if (envelope.inputs ++ envelope.outputs).any (·.dialect == .dataAssociation) then some "work.rule.dataAssociation"
@@ -237,7 +238,7 @@ def task (program : Program) (header : Header) (work : RuleWork) (envelope : Env
     let binding : Option String :=
       match work.binding with
       | .latest => none
-      | .deployment => some "work.rule.binding"
+      | .deployment => none
       | .version _ => some "work.rule.binding"
       | .versionTag _ => some "work.rule.binding"
     binding <|>

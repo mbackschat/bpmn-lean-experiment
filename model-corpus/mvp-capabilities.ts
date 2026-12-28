@@ -796,7 +796,7 @@ export const mvpBpmnRestrictions: ReadonlyArray<MvpBpmnRestriction> = Object.fre
   refusal("work.call.tenant", "A Call's tenant, or a carried definition bound to a tenant.", "WORK-SEMANTICS-SPEC; CIB-LIM-0033"),
   refusal("work.handlerKeyName", "A declared name equal to a bound delegate token.", "WORK-SEMANTICS-SPEC; CIB-LIM-0017"),
   refusal("work.receive.instantiate", "A Receive Task with instantiate=\"true\", which pinned CIB never reads.", "FLOW-SEMANTICS-SPEC; CIB-LIM-0008"),
-  refusal("work.rule.binding", "A Business Rule Task that names its decision by the binding deployment, version or versionTag: only latest is admitted, which here is the decision deployed with the model.", "DECISION-SEMANTICS-SPEC; CIB-LIM-0015"),
+  refusal("work.rule.binding", "A Business Rule Task that names its decision by the binding version or versionTag. The bindings latest and deployment are admitted, and both mean the decision deployed with the model.", "DECISION-SEMANTICS-SPEC; CIB-LIM-0015"),
   refusal("work.rule.decisionMissing", "A decisionRef that no carried resource declares.", "DECISION-SEMANTICS-SPEC"),
   refusal("work.rule.outputName", "A Business Rule Task that stores the result as singleResult or resultList, the default, from a decision table whose only output has no name: CIB gives maps with the key null. With singleEntry or collectEntries the output needs no name.", "DECISION-SEMANTICS-SPEC; CIB-EXT-0032"),
   refusal("work.script.language", "A scriptFormat other than javascript, ecmascript or js, ignoring ASCII case, the absent one included.", "SCRIPT-SEMANTICS-SPEC"),

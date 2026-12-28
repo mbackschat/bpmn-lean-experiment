@@ -201,8 +201,9 @@ def registerSummary (registry : CompactRegistry) (deploymentId : Nat) (candidate
 PC-SCOPE-03). Each key it contains takes 1 + the number of registered deployments containing that key, so a refused
 deployment numbers nothing, as CIB registers none. A copy of another deployment's process stays only if that deployment
 is registered and no later than this one: a copy of a later or a refused deployment is removed, so no Call binds a
-callee deployed after its caller or never deployed. The rest are stamped (`stampCarried`); then admission runs, then the
-Message start names are checked. -/
+callee deployed after its caller or never deployed. The rest are stamped (`stampCarried`), and so is every DMN file, which
+is always this deployment's own (CIB-LIM-0036), so that a decision bound by deployment is found; then admission runs, then
+the Message start names are checked. -/
 def deploy (admission : Program → Option String) (registry : List Deployment) (refused : List Nat) (deploymentId : Nat)
     (definitionRef : String) (ref : DeploymentRef) (program : Program) (atMs : Nat) :
     DeploymentResult × Option Deployment :=
@@ -217,7 +218,9 @@ def deploy (admission : Program → Option String) (registry : List Deployment) 
   match carried.processes.mapM (stampCarried registry deploymentId versions) with
   | .error code => refusal code
   | .ok processes =>
-    let stamped := { carried with processes, identity := { carried.identity with deployment := some deploymentId } }
+    let decisionResources := carried.decisionResources.map fun entry => { entry with deployment := some deploymentId }
+    let stamped := { carried with
+      processes, decisionResources, identity := { carried.identity with deployment := some deploymentId } }
     match admission stamped <|> summaryClash summaries candidate with
     | some code => refusal code
     | none =>

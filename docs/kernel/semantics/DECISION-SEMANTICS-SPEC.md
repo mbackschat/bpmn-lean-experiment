@@ -64,7 +64,7 @@ The admitted Business Rule Task has:
 
 - a profile that selects decision tables (`ProfileOptions.businessRuleTask = decisionTable`, CIB-EXT-0032); the standards profile refuses every decision task (`work.rule`), since BPMN 2.0.2 §10.3.3 names no rule engine;
 - a literal `camunda:decisionRef` naming a decision the program carries;
-- the default (latest) binding and no tenant;
+- the binding `latest`, the default, or `deployment`, which both select the one decision of that key deployed with the process ([CIB-LIM-0015](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0015-a-latest-decision-reference-binds-at-program-assembly)), and no tenant;
 - `camunda:resultVariable` absent, or a name other than `decisionResult`;
 - an absent `mapDecisionResult` (meaning `resultList`) or one of the four mapper names; with a result variable, `singleResult` and `resultList` only over a decision whose outputs have names (`work.rule.outputName`), since CIB gives a nameless output the key `null`, which no Map value has;
 - `ioParameter` input and output mappings (PC-AUTO-08, [below](#mappings-on-a-decision-task)), no Data Association (`work.rule.dataAssociation`), and no Multi-Instance body. CIB's parser reads no Data Association (pinned `BpmnParse.java` has no such parse), and no item here gives a DataOutput a source.
@@ -320,7 +320,7 @@ structure DecisionResource where
   tenant : Option String := none                 -- its tenant; refused `process.definition.binding` (CIB-LIM-0033)
 -- A decision's definition identity is its id as the key with these fields (`Program.decisionDefinitions`); a Business
 -- Rule Task selects among them by its binding through the rule a Call's callee is selected by (`CallBinding.selects`,
--- `Program.decisionFor?`), the latest binding alone admitted (`work.rule.binding`, R-38).
+-- `Program.decisionFor?`), the bindings latest and deployment admitted (`work.rule.binding`, R-38).
 -- Program gains `decisionResources : List DecisionResource := []`.
 -- RuleWork gains `tenant : Option ValueSource := none` (refused `work.rule.tenant`).
 ```
@@ -334,7 +334,7 @@ Admission reports the first refusal of all DMN files together, without a place. 
 | `work.rule` | a decision task under a profile that selects no decision tables (`ProfileOptions.businessRuleTask = refused`) |
 | `work.rule.dataAssociation` | a Data Input or Output Association on a decision task |
 | `work.rule.decisionExpression` | a `decisionRef` given by an expression |
-| `work.rule.binding`, `work.rule.tenant` | a binding other than latest; a tenant |
+| `work.rule.binding`, `work.rule.tenant` | the binding `version` or `versionTag`; a tenant |
 | `work.rule.decisionMissing` | a `decisionRef` that no carried resource declares |
 | `work.rule.resultVariable` | `resultVariable="decisionResult"`, which CIB writes onto the transient task-local |
 | `work.rule.outputName` | a result variable that `singleResult` or `resultList` fills from a decision whose only output has no name |
@@ -496,7 +496,7 @@ Classification: CIB's per-use binding is the relation. The kernel's assembly bin
 2. **A key missing at assembly.** The kernel refuses the whole model (`work.rule.decisionMissing`), also for runs that never reach the task. CIB deploys it, runs those runs, and rolls back only the command that reaches the missing key. This holds whether the key is deployed later or never.
 3. **A key undeployed or deleted after assembly.** The kernel still evaluates the assembled decision; CIB rolls back the reaching command.
 
-The schedule `table-deployed-again-latest` of [decision-files](../../../scenarios/open-rows/decision-files/README.md) separates the readings: it deploys the key again while an instance waits, then starts an older version and a second process that shares the key. In CIB all three get the new table's answer (Verify run 52355247828), in the kernel the old one's.
+The schedule `table-deployed-again-latest` of [decision-files](../../../scenarios/open-rows/decision-files/README.md) separates the readings: it deploys the key again while an instance waits, then starts an older version and a second process that shares the key. In CIB all three get the new table's answer (Verify run 52355247828), in the kernel the old one's. With the binding `deployment` CIB keeps the old one's too (`table-deployed-again-own-deployment`, the same run).
 
 ### Mappings on a decision task
 

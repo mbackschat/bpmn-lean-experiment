@@ -2,11 +2,11 @@
  * Admission of Business Rule Tasks and the DMN decision tables they name, transcribed from
  * `Kernel/Admission/Work/Decision.lean`: the admitted subset of
  * [decision semantics](../../../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md) items 1 to 4. A Business Rule
- * Task names a carried decision literally with the latest binding, no tenant and a result variable other than CIB's
- * transient `decisionResult`; DMN 1.3 resources in FEEL are admitted whole, as CIB deploys and validates every resource
- * in its deployment; each decision is one table with a selected hit policy, typed bare-name inputs, outputs that are
- * named where there are several or a map shows the name, and entries in the FEEL unary-test subset whose kinds agree
- * with their `typeRef`s. A refusal carries a stable code.
+ * Task names a carried decision literally with the binding latest or deployment, no tenant and a result variable other
+ * than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL are admitted whole, as CIB deploys and validates
+ * every resource in its deployment; each decision is one table with a selected hit policy, typed bare-name inputs,
+ * outputs that are named where there are several or a map shows the name, and entries in the FEEL unary-test subset
+ * whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
   BusinessRuleTask, CallBindingTag, DecisionResultMapping, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
@@ -355,8 +355,9 @@ function hasNamelessOutput(logic: DecisionLogic): boolean {
  * Item 1: a profile that selects decision tables (CIB-EXT-0032), since BPMN 2.0.2 §10.3.3 leaves a Business Rule Task's
  * rule engine open; inputs and outputs only as `camunda:inputOutput` parameters, since CIB runs no Data Association
  * on a decision task and the decision semantics give a DataOutput no source; a literal `decisionRef` the program
- * carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
- * `decisionResult` local (`DecisionEvaluationUtil.java:79-87`).
+ * carries, the binding latest or deployment, which both mean the one decision of that key deployed with the process
+ * (CIB-LIM-0015), no tenant, and a result variable CIB does not write onto the task's transient `decisionResult` local
+ * (`DecisionEvaluationUtil.java:79-87`).
  */
 export function task(program: Program, header: Header, work: RuleWork, envelope: Envelope): string | null {
   if (program.options.businessRuleTask === BusinessRuleTask.Refused) return "work.rule";
@@ -380,8 +381,8 @@ export function task(program: Program, header: Header, work: RuleWork, envelope:
 function binding(work: RuleWork): string | null {
   switch (work.binding.tag) {
     case CallBindingTag.Latest:
-      return null;
     case CallBindingTag.Deployment:
+      return null;
     case CallBindingTag.Version:
     case CallBindingTag.VersionTag:
       return "work.rule.binding";

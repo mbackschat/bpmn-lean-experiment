@@ -1719,7 +1719,7 @@ CIB Seven `2.2.0` resolves a Business Rule Task's `latest` `camunda:decisionRef`
 
 A key deployed again takes effect in CIB at the next evaluation of every process that names it. In the kernel four groups keep the table their own deployment carried: a running instance, a decision task that one instance reaches again in a loop, a new instance of an older version of the process, and every other process that shares the table and was not deployed again. The last one shows nowhere: process A is deployed with a new table, and process B goes on with the old one. CIB's answer to the schedule `table-deployed-again-latest` of [decision-files](../scenarios/open-rows/decision-files/README.md) shows it for three of them (Verify run 52355247828): a running instance, a new instance of the older version and the other process all get the new table's 2, where the kernel gives the old table's 1.
 
-A `deployment` binding means the decision of the process's own deployment, which is the one the program carries, also where that key is missing: CIB then fails the evaluation, the kernel refuses the model. That binding and the bindings `version` and `versionTag` are refused (`work.rule.binding`), not read as `latest`. With the binding `deployment` CIB gives a running instance and a new one of the older version the old table's 1 (`table-deployed-again-own-deployment`, the same run). This entry owns the ledger entries of both schedules.
+A `deployment` binding means the decision of the process's own deployment, which is the one the program carries, also where that key is missing: CIB then fails the evaluation, the kernel refuses the model. With it CIB gives a running instance and a new one of the older version the old table's 1, as the kernel does (`table-deployed-again-own-deployment`, the same run). So `latest` and `deployment` mean the same here, and `deployment` is what CIB does with it. The bindings `version` and `versionTag` are refused (`work.rule.binding`), not read as `latest`. This entry owns the ledger entry of `table-deployed-again-latest`.
 
 **Boundary:** Decision references only; the Call Activity's version binding is PC-SCOPE-03's. A key undeployed or deleted after assembly is outside the claim.
 
@@ -1905,7 +1905,7 @@ BPMN 2.0.2 §10.3.6 makes a Call's Data Inputs and Outputs correspond to its cal
 
 **Status:** Profile limitation; not a deviation
 
-Under `BusinessRuleTask.decisionTable` (CIB-EXT-0032) a Business Rule Task names a decision among the DMN resources deployed with its own document. A deployment's program carries a copy of another deployment's called process, but not that deployment's DMN resources, so the kernel refuses a Business Rule Task in such a copy (`work.rule.acrossDeployments`). CIB Seven `2.2.0` resolves the decision when the task is reached, across deployments by key.
+Under `BusinessRuleTask.decisionTable` (CIB-EXT-0032) a Business Rule Task names a decision among the DMN resources deployed with its own document. A deployment's program carries a copy of another deployment's called process, but not that deployment's DMN resources, so the kernel refuses a Business Rule Task in such a copy, whatever its binding (`work.rule.acrossDeployments`). CIB Seven `2.2.0` resolves the decision when the task is reached, across deployments by key.
 
 **Evidence:** The kernel test `packages/kernel/test/admission-refusals-decision.test.ts`. No retained CIB answer yet.
 

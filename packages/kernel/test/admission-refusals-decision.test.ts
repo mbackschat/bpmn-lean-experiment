@@ -4,7 +4,7 @@
  * the subset reaches its stable code; each control is the same construct in its admitted form.
  */
 import {
-  activity, append, computed, conditionOn, definitionRef, end, flow, juel, mapping, refusalTests, ruleWork, start, task, userWork, variable,
+  activity, append, computed, conditionOn, definitionRef, end, flow, juel, mapping, refusalTests, ruleWork, start, task, text, userWork, variable,
   withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -75,7 +75,12 @@ const rows: Row[] = [
     control: withEnvelope({ outputs: [mapping("copy", variable("grade"))] }) },
   { code: "work.rule.decisionExpression", description: "a decisionRef given by an expression",
     mutate: withRule({ decision: computed(variable("key")) }), control: admitted },
-  { code: "work.rule.binding", description: "a decisionRef bound by deployment", mutate: withRule({ binding: "deployment" }), control: admitted },
+  { code: "work.rule.binding", description: "a decisionRef bound by version",
+    mutate: withRule({ binding: { version: { value: text("1") } } }), control: withRule({ binding: "deployment" }) },
+  { code: "work.rule.binding", description: "a decisionRef bound by version tag",
+    mutate: withRule({ binding: { versionTag: { value: text("spring") } } }), control: admitted },
+  { code: "work.rule.decisionMissing", description: "a decisionRef bound by deployment that no carried resource declares",
+    mutate: withRule({ binding: "deployment" }, []), control: withRule({ binding: "deployment" }) },
   { code: "work.rule.tenant", description: "a decisionRef with a tenant", mutate: withRule({ tenant: { literal: { value: "t" } } }), control: admitted },
   { code: "work.rule.decisionMissing", description: "a decisionRef no carried resource declares", mutate: withRule({}, []), control: admitted },
   { code: "work.rule.acrossDeployments", description: "a decision task in a copy of another deployment's process",
