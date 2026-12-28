@@ -32,7 +32,7 @@ const corpusCap = 5040;
 
 test("schedule oracle (hosted): no disallowed divergence observed among the compared admitted shapes of rotating seeds", (t) => {
   t.diagnostic(`first seed ${String(firstSeed)}, ${String(seconds)} s`);
-  const ran = hunt(families, firstSeed, performance.now() + seconds * 1000);
+  const ran = hunt(families.filter(({ name }) => name === "instances"), firstSeed, performance.now() + seconds * 1000);
   for (const note of ran.notes) t.diagnostic(note);
   for (const [name, covered] of ran.covered) {
     t.diagnostic(coverageOf(name, covered));

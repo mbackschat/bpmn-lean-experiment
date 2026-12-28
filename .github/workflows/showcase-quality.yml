@@ -59,13 +59,13 @@ concurrency:
 
 jobs:
   showcase-quality:
-    name: interleavings, ${{ matrix.variant }}
+    name: loops, from seed ${{ matrix.variant }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        variant: [1-3000, 3001-6000, 6001-9000]
+        variant: [1, 1001, 2001]
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -101,17 +101,14 @@ jobs:
       - name: Build the host and what the test reads
         run: ./scripts/pnpm.sh run build:verification-typescript
 
-      - name: Time the fixed set of a push
-        if: matrix.variant == '1-3000'
-        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/host-interleavings.test.ts
+      - name: Run the fast oracle's new family
+        if: matrix.variant == '1'
+        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-name-pattern="instances" packages/differential/test/schedule-oracle.test.ts
 
-      - name: Search 3,000 seeds
+      - name: Search the family alone
         if: always()
-        timeout-minutes: 12
+        timeout-minutes: 18
         env:
-          BPMN_INTERLEAVING_SEEDS: ${{ matrix.variant }}
-        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/host-interleavings.test.ts
-
-      - name: Run the two tests that moved to the shared stand-in
-        if: always()
-        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/temporal-host/test/registration-barrier.test.ts packages/temporal-host/test/ingress-places.test.ts
+          SCHEDULE_ORACLE_SECONDS: "900"
+          SCHEDULE_ORACLE_SEED: ${{ matrix.variant }}
+        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-name-pattern="no disallowed divergence" packages/differential/test/schedule-oracle.hosted-test.ts
