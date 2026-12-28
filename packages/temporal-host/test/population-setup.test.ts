@@ -10,7 +10,8 @@ const { setUpEnginePopulation, setUpFreshEnginePopulation } = await load("popula
 interface Server {
   /** What Temporal says of the ingress; none when absent. */
   readonly ingress?: string;
-  readonly workflows?: number;
+  /** The Task Queues of the Workflows that Temporal lists, one to a page. */
+  readonly workflows?: readonly string[];
   /** Whether another program begins the ingress, a Workflow more, once this one saw none. */
   readonly rival?: boolean;
   /** The Task Queue of each Schedule, by its identifier, and the type of the Workflow it starts. */
@@ -19,7 +20,7 @@ interface Server {
   readonly unknown?: number;
 }
 
-function served({ ingress, workflows = 0, schedules = {}, unknown = 0, rival = false }: Server) {
+function served({ ingress, workflows = [], schedules = {}, unknown = 0, rival = false }: Server) {
   const asked: string[] = [];
   let [starts, status] = [0, ingress];
   const client = {
@@ -28,11 +29,6 @@ function served({ ingress, workflows = 0, schedules = {}, unknown = 0, rival = f
       return call();
     },
     workflow: {
-      count: async (query: string) => {
-        asked.push(query);
-        if (rival) status = "RUNNING";
-        return { count: workflows + (rival ? 1 : 0) };
-      },
       start: async () => {
         starts += 1;
         if (starts <= unknown) throw new NamespaceNotFoundError("evaluation");
@@ -47,6 +43,16 @@ function served({ ingress, workflows = 0, schedules = {}, unknown = 0, rival = f
         signal: async () => void asked.push(`open ${String(runId)}`),
       }),
     },
+    options: { namespace: "default" },
+    workflowService: {
+      listWorkflowExecutions: async ({ query, nextPageToken }: { query: string; nextPageToken: Uint8Array | null }) => {
+        if (nextPageToken === null) asked.push(query);
+        if (rival) status = "RUNNING";
+        const listed = rival ? ['a "queue"'] : workflows;
+        const at = nextPageToken?.[0] ?? 0;
+        return { executions: listed.slice(at, at + 1).map((taskQueue) => ({ taskQueue })), nextPageToken: at + 1 < listed.length ? Uint8Array.of(at + 1) : new Uint8Array() };
+      },
+    },
     schedule: {
       list: async function* () {
         for (const [scheduleId, [workflowType]] of Object.entries(schedules)) yield { scheduleId, action: { workflowType } };
@@ -60,17 +66,17 @@ function served({ ingress, workflows = 0, schedules = {}, unknown = 0, rival = f
   return { asked, setUp: () => setUpEnginePopulation(client, 'a "queue"'), afresh: () => setUpFreshEnginePopulation(client, "queue") };
 }
 
-const free = 'TaskQueue = "a \\"queue\\""';
+const free = 'TaskQueue STARTS_WITH "a "';
 
 test("a population is set up on a Task Queue that nothing uses, whatever other Schedules there are", async () => {
-  const { asked, setUp } = served({ schedules: { foreign: ["other", 'a "queue"'], ours: ["runTimerStartFiring", "another"] } });
+  const { asked, setUp } = served({ workflows: ['a "queue', "a "], schedules: { foreign: ["other", 'a "queue"'], ours: ["runTimerStartFiring", "another"] } });
   await setUp();
   assert.deepEqual(asked, [free, "describe ours", "start", "open first"]);
 });
 
 test("a Task Queue with a Workflow or a Schedule of an earlier population is refused before anything starts", async () => {
-  const left = served({ workflows: 2 });
-  await assert.rejects(left.setUp(), /not free for a new population: Temporal holds 2 Workflows/u);
+  const left = served({ workflows: ["a ", 'a "queue"'] });
+  await assert.rejects(left.setUp(), /not free for a new population: Temporal holds Workflows/u);
   assert.deepEqual(left.asked, [free]);
   const scheduled = served({ schedules: { ours: ["runTimerStartFiring", 'a "queue"'] } });
   await assert.rejects(scheduled.setUp(), /Schedule ours starts a Workflow/u);
@@ -78,10 +84,10 @@ test("a Task Queue with a Workflow or a Schedule of an earlier population is ref
 });
 
 test("a population that is there needs no free name, and one that ended is refused", async () => {
-  const there = served({ ingress: "RUNNING", workflows: 9 });
+  const there = served({ ingress: "RUNNING", workflows: ['a "queue"'] });
   await there.setUp();
   assert.deepEqual(there.asked, ["start", "open first"]);
-  const ended = served({ ingress: "TERMINATED", workflows: 9 });
+  const ended = served({ ingress: "TERMINATED", workflows: ['a "queue"'] });
   await assert.rejects(ended.setUp(), { name: "PopulationGoneError", code: "host.population.ended" });
   assert.deepEqual(ended.asked, []);
 });
