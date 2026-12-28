@@ -61,7 +61,7 @@ const textOf = (element: ElementRecord, key: string): string | null => {
 const childOf = (element: ElementRecord, key: string): ElementRecord | undefined => asElement(single(element, key));
 const children = (element: ElementRecord, key: string): readonly ElementRecord[] => asElementArray(element[key]) ?? [];
 /** An empty id is none, as the XSD's `xs:ID` has it. */
-const idOf = (element: ElementRecord, what: string): string => textOf(element, "id") || schema(element, `${what} without an id`);
+const requiredId = (element: ElementRecord, what: string): string => textOf(element, "id") || schema(element, `${what} without an id`);
 
 /** Puts `place` before the evidence of every refusal `read` throws, so that it names the file, the decision and the rule. */
 function inside<T>(place: string | null, read: () => T): T {
@@ -105,11 +105,11 @@ const readsCamundaAttribute = (options: KernelProfileOptions, localName: string)
 function camundaAttribute(ctx: ReadContext, element: ElementRecord, localName: string): string | null {
   if (!readsCamundaAttribute(ctx.options, localName)) return null;
   const name = Object.keys(asElement(element.$attrs) ?? {}).find((candidate) =>
-    localNameOf(candidate) === localName && namespaceOf(ctx, element, candidate) === camundaDmnNamespace);
+    localNameOf(candidate) === localName && attributeNamespaceOf(ctx, element, candidate) === camundaDmnNamespace);
   return name === undefined ? null : textOf(asElement(element.$attrs)!, name);
 }
 
-const namespaceOf = (ctx: ReadContext, element: ElementRecord, name: string): unknown =>
+const attributeNamespaceOf = (ctx: ReadContext, element: ElementRecord, name: string): unknown =>
   name.includes(":") ? readNamespaceUriForPrefix(element, ctx.definitions, name.slice(0, name.indexOf(":"))) : null;
 
 /**
@@ -147,7 +147,7 @@ function requireDeclared(ctx: ReadContext, element: ElementRecord): void {
   requireSingle(element);
   for (const name of Object.keys(asElement(element.$attrs) ?? {})) {
     if (name === "xmlns" || name.startsWith("xmlns:")) continue;
-    const namespace = namespaceOf(ctx, element, name);
+    const namespace = attributeNamespaceOf(ctx, element, name);
     if (layoutNamespaces.has(namespace) || namespace === modelerNamespace) continue;
     if (element === ctx.definitions && isSchemaLocation(ctx, name)) continue;
     if (element.$type === "dmn:Decision" && namespace === camundaDmnNamespace && readsCamundaAttribute(ctx.options, localNameOf(name))) continue;
@@ -189,7 +189,7 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
   if (outputs.length === 0) schema(element, "a decision table without an output");
   for (const [what, columns] of [["input", children(element, "input")], ["output", outputs]] as const) {
     for (const [index, column] of columns.entries()) {
-      idOf(column, `${what} ${index + 1}`);
+      requiredId(column, `${what} ${index + 1}`);
       requireReadColumn(ctx, column);
     }
   }
@@ -205,7 +205,7 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
     }),
     outputs: outputs.map((output) => ({ name: textOf(output, "name"), typeRef: typeRef(textOf(output, "typeRef")) })),
     rules: children(element, "rule").map((rule, index) => inside(placeOf(rule, index), () => {
-      const id = idOf(rule, "a rule");
+      const id = requiredId(rule, "a rule");
       const results = children(rule, "outputEntry");
       if (results.length === 0) schema(rule, "a rule without an outputEntry");
       return {
@@ -260,7 +260,7 @@ function requiredDecision(requirement: ElementRecord): string[] {
 
 function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
   // CIB keys a decision definition by its id (`DmnDecisionImpl#getKey`); the XSD requires a name.
-  const id = idOf(element, "a decision");
+  const id = requiredId(element, "a decision");
   if (textOf(element, "name") === null) schema(element, "a decision without a name");
   const historyTimeToLive = camundaAttribute(ctx, element, "historyTimeToLive");
   // CIB checks it on every decision of a deployed file, named by a task or not (`DecisionDefinitionHandler.java:49`).
@@ -322,7 +322,7 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   if (textOf(definitions, "name") === null || textOf(definitions, "namespace") === null) {
     schema(definitions, "definitions without a name or namespace");
   }
-  const definitionsId = idOf(definitions, "definitions");
+  const definitionsId = requiredId(definitions, "definitions");
   const elements = children(definitions, "drgElement").filter((element) => element.$type === "dmn:Decision");
   const decisions = elements.map((element, index) => inside(placeOf(element, index), () => decision(ctx, element)));
   return {
