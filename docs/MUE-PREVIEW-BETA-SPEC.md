@@ -67,11 +67,11 @@ The seven rows carry these exact classifications:
 |---|---|---|---|
 | `SEQUENTIAL-MULTI-INSTANCE` | `productionJourney` | Operations | Closure-reviewed bounded natural and Timer-interrupted Sequential Multi-Instance journey; broader Multi-Instance behavior remains outside the slice. |
 | `INTERNAL-COMMUTATION` | `reviewedCheckpointOnly` | None | Approved first green final-implementation semantic checkpoint; scheduled-mode admission, region footprints, and arbitrary-batch theorem remain open. |
-| `PARALLEL-MULTI-INSTANCE` | `registeredExecutableCapability` | About | Closure-reviewed bounded parallel User Task capability; no dedicated Product 2 journey is claimed. |
+| `PARALLEL-MULTI-INSTANCE` | `registeredExecutableCapability` | About | Closure-reviewed bounded parallel User Task capability; no dedicated journey in the platform is claimed. |
 | `MECHANISM-MATURITY-EVIDENCE` | `generatedEvidence` | About | Complete generated family vector with separate dimensions; it is not a support percentage or semantic capability. |
 | `DATA-AND-TASK-MECHANISMS` | `registeredExecutableCapability` | About | Closure-reviewed direct Activity input and output slices; no Work form or browser data-editing workflow is claimed. |
 | `EVENT-SUBSCRIPTIONS` | `productionJourney` | Definitions / Triggers | Closure-reviewed one-key definition-scoped Message correlation; composite keys, buffering, broadcast, and other Message loci remain open. |
-| `COMPENSATION-TRANSACTIONS` | `reviewedCheckpointOnly` | None | First reviewed end-to-end private Compensation checkpoint; profile registration, public commands, corpus, and Product 2 capability remain absent. |
+| `COMPENSATION-TRANSACTIONS` | `reviewedCheckpointOnly` | None | First reviewed end-to-end private Compensation checkpoint; profile registration, public commands, corpus, and platform capability remain absent. |
 
 The implementation exports the immutable row array from a bounded Product 2 source owner. An executable integration guard derives the seven IDs from this specification’s historical content boundary, compares them with that array, requires the exact evidence-kind and surface matrix above, and rejects duplicate or missing rows. This specification owns the frozen Beta denominator and reviewed classifications; Product 2 owns its presentation, so either side must fail when they drift.
 
@@ -79,7 +79,7 @@ The implementation exports the immutable row array from a bounded Product 2 sour
 
 The existing About page places a `MUE Preview Beta` section after the coverage-boundary warning and before the executable-capability table. It uses a native table with the columns Checkpoint, Evidence, Product surface, and Remaining limit. Each body row carries `data-beta-content-id` for exact browser assertions. At narrower container widths it reflows with the same labelled-row pattern as the capability table, with no horizontal page overflow.
 
-The section states that all seven reviewed checkpoint boundaries are integrated, while the row text preserves which items are public executable journeys, About-only registered capabilities, generated evidence, or private reviewed checkpoints. “None” is rendered as “No Product 2 executable surface.” Neither color, placement, nor the word Beta may imply a stronger evidence kind than the row text.
+The section states that all seven reviewed checkpoint boundaries are integrated, while the row text preserves which items are public executable journeys, About-only registered capabilities, generated evidence, or private reviewed checkpoints. “None” is rendered as “No executable surface in the platform.” Neither color, placement, nor the word Beta may imply a stronger evidence kind than the row text.
 
 The existing [version and capability disclosure preflight](research/BPM-PLATFORM-UI-UX-INFORMATION-ARCHITECTURE-RESEARCH.md#version-and-capability-disclosure-preflight) settles the UI precedent. Beta extends the same read-only About reference; it does not select another analogous CIB interaction or operational workflow. The research record names this reuse explicitly before production code changes.
 
