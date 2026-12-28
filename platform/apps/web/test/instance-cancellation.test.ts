@@ -67,7 +67,7 @@ test("each answer is told for what it proves", async () => {
     ...["completed", "failed", "terminated"].map((status) =>
       [closed(status), "status", "known", `The instance had already ended: ${status}.`] as const),
     [async () => answered({ state: "rejected", engineResult: { kind: "processStopped" } }), "status", "known", "The instance had already stopped."],
-    [refusal(409, "conflict"), "status", "known", "The instance had already ended."],
+    [refusal(409, "conflict"), "status", "known", "The instance is over."],
     [refusal(403, "forbidden"), "error", "none",
       "The cancellation was refused, and this submission sent nothing to the Process. You may not cancel this instance. Ask someone who may operate it."],
     [refusal(400, "invalidRequest"), "error", "none",
@@ -149,7 +149,7 @@ function cancellationOf(over: Partial<InstanceCancellation>): InstanceCancellati
 }
 
 function offered(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}): string {
-  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, onDialogLost: () => undefined }));
+  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, isActive: true, onDialogLost: () => undefined }));
 }
 
 function told(over: Partial<InstanceCancellation>): string {
@@ -157,7 +157,7 @@ function told(over: Partial<InstanceCancellation>): string {
 }
 
 type Page = Readonly<{
-  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; onDialogLost: () => void }>>;
+  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; isActive: boolean; onDialogLost: () => void }>>;
   CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation; onNoticeLost: () => void }>>;
 }>;
 

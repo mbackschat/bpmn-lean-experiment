@@ -6,10 +6,8 @@ const detail = await readFile(
   new URL("../src/process-instance-execution-detail.tsx", import.meta.url),
   "utf8",
 );
-const operatorHistory = await readFile(
-  new URL("../src/process-operator-history.tsx", import.meta.url),
-  "utf8",
-);
+const operatorHistory = (await Promise.all(["process-operator-history.tsx", "use-operator-history.ts"].map((name) =>
+  readFile(new URL(`../src/${name}`, import.meta.url), "utf8")))).join("\n");
 
 test("keeps one confirmed-instance shell while independently gating semantic tabs", () => {
   assert.match(detail, /data-ui="process-execution-detail"/u);

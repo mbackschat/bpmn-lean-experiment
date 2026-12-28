@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import type {
   IncidentAuditEvent,
@@ -15,58 +15,25 @@ import {
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
-import { LatestRequest } from "./latest-request.ts";
 import {
   downloadOperatorAudit,
 } from "./operator-audit-api.ts";
-import type {
-  OperatorAuditApi,
-  OperatorAuditDownload,
-} from "./operator-audit-api.ts";
+import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import styles from "./process-operator-history.module.css";
+import { OperatorHistoryLoadKind, useOperatorHistory } from "./use-operator-history.ts";
+import type { OperatorHistoryLoadState } from "./use-operator-history.ts";
 
 export type ProcessOperatorHistoryProps = Readonly<{
   api: OperatorAuditApi;
   instance: PublicProcessInstanceIdentity;
+  /** Whether the reader is at this history, on the page's tab and on that of Operations. */
   isActive: boolean;
 }>;
 
-enum OperatorHistoryLoadKind {
-  Pending = "pending",
-  Current = "current",
-  Failed = "failed",
-}
-
-type OperatorHistoryLoadState =
-  | Readonly<{ kind: OperatorHistoryLoadKind.Pending }>
-  | Readonly<{ kind: OperatorHistoryLoadKind.Current; download: OperatorAuditDownload }>
-  | Readonly<{ kind: OperatorHistoryLoadKind.Failed; message: string }>;
-
 /** Instance-local platform action history, independent from semantic execution publication. */
 export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOperatorHistoryProps) {
-  const [state, setState] = useState<OperatorHistoryLoadState>({
-    kind: OperatorHistoryLoadKind.Pending,
-  });
-  const requests = useMemo(() => new LatestRequest(), []);
+  const state = useOperatorHistory(api, instance, isActive);
   const failure = useRef<HTMLParagraphElement>(null);
-
-  useEffect(() => {
-    const generation = requests.begin();
-    setState({ kind: OperatorHistoryLoadKind.Pending });
-    void api.get(instance).then((download) => {
-      if (requests.isCurrent(generation)) {
-        setState({ kind: OperatorHistoryLoadKind.Current, download });
-      }
-    }, (cause: unknown) => {
-      if (requests.isCurrent(generation)) {
-        setState({ kind: OperatorHistoryLoadKind.Failed, message: errorMessage(cause) });
-      }
-    });
-    return () => {
-      requests.invalidate();
-      api.invalidate();
-    };
-  }, [api, instance, requests]);
 
   useEffect(() => {
     if (isActive && state.kind === OperatorHistoryLoadKind.Failed) {
@@ -274,8 +241,4 @@ function workActionLabel(event: WorkAuditEvent): string {
     case "release": return "Release";
     case "completion": return "Complete";
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown operator audit failure";
 }

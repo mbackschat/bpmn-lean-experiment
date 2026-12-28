@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
+import type { Route } from "@playwright/test";
 
 import {
   horizontalOverflowFindings,
@@ -279,6 +280,26 @@ test("tab return restores selected instance and Back invalidates delayed executi
   await abandonedByBack;
   await expect(page.locator('[data-ui="process-execution-detail"]')).toHaveCount(0);
   await expect(selection).toBeFocused();
+});
+
+test("a download given up by going to another tab costs nothing at the return", async ({ page }) => {
+  await openExecutionDetail(page);
+  const asked = Promise.withResolvers<Route>();
+  await page.route("**/execution/export", (route) => { asked.resolve(route); }, { times: 1 });
+  const download = page.getByRole("button", { name: "Download execution history" });
+  await download.click();
+  const late = await asked.promise;
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  const answered = page.waitForResponse((response) => response.request() === late.request());
+  await late.fallback();
+  await answered;
+  await waitForStableUi(page);
+  await expect(page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." })).toHaveCount(0);
+  const saved = page.waitForEvent("download");
+  await download.click();
+  await saved;
 });
 
 test("Process execution Diagram visual @visual", async ({ page }) => {

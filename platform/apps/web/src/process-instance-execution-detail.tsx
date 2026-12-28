@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import { ProcessStatus } from "@bpmn-lean/platform-contracts";
@@ -21,10 +21,8 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { isCancellable } from "./instance-cancellation.ts";
-import { LatestRequest } from "./latest-request.ts";
 import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
-import { downloadExecutionPublication } from "./process-execution-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import { ProcessExecutionDetailLoadKind } from "./process-execution-detail-load.ts";
 import type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
@@ -39,6 +37,7 @@ import { currentStatus, processStopLabels } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
+import { useExecutionDownload } from "./use-execution-download.ts";
 import { useInstanceCancellation } from "./use-instance-cancellation.ts";
 import type { InstanceCancellation } from "./use-instance-cancellation.ts";
 
@@ -127,13 +126,12 @@ function ProcessInstanceExecutionDetail({
   const [localTab, setTab] = useState("overview");
   const tab = navigation === undefined ? localTab : navigation.search.view === "audit"
     ? "overview" : navigation.search.view ?? "overview";
-  const [downloadStatus, setDownloadStatus] = useState<"pending" | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // The loading status takes it, or the heading where the publication arrives before the frame the status waits for, as
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
-  const downloadRequests = useMemo(() => new LatestRequest(), []);
   const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
+  const download = useExecutionDownload(api, instance, isActive, onUnavailable);
   const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, isActive ? onReadAgain : null);
 
   useEffect(() => {
@@ -142,27 +140,8 @@ function ProcessInstanceExecutionDetail({
 
   const regainFocus = useCallback(() => { queueFocus(heading.current, focusOwed); }, []);
 
-  useEffect(() => () => { downloadRequests.invalidate(); }, [api, downloadRequests, instance]);
-
-  async function download(): Promise<void> {
-    if (state.kind !== ProcessExecutionDetailLoadKind.Current) return;
-    const generation = downloadRequests.begin();
-    setDownloadStatus("pending");
-    try {
-      const exact = await api.getExport(instance);
-      if (!downloadRequests.isCurrent(generation)) return;
-      downloadExecutionPublication(exact);
-    } catch (cause: unknown) {
-      if (!downloadRequests.isCurrent(generation)) return;
-      onUnavailable(cause);
-    } finally {
-      if (downloadRequests.isCurrent(generation)) setDownloadStatus(null);
-    }
-  }
-
   function selectTab(next: string): void {
-    downloadRequests.invalidate();
-    setDownloadStatus(null);
+    download.drop();
     setTab(next);
     if (navigation !== undefined && (next === "overview" || next === "history" || next === "diagram" || next === "operator-history")) {
       navigation.navigate({ ...navigation.search, view: next });
@@ -184,9 +163,9 @@ function ProcessInstanceExecutionDetail({
         label: "Overview",
         content: (
           <ExecutionOverview
-            busy={downloadStatus === "pending"}
+            busy={download.isPending}
             instance={instance}
-            onDownload={() => { void download(); }}
+            onDownload={download.start}
             publication={state.publication}
           />
         ),
@@ -216,7 +195,7 @@ function ProcessInstanceExecutionDetail({
       <ProcessOperatorHistory
         api={operatorAuditApi}
         instance={instance}
-        isActive={selectedTab === "operator-history"}
+        isActive={isActive && selectedTab === "operator-history"}
       />
     ),
   }];
@@ -240,7 +219,7 @@ function ProcessInstanceExecutionDetail({
         </div>
         <div className={styles.headerActions}>
           <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
-          <CancelInstance cancellation={cancellation} current={current} onDialogLost={regainFocus} />
+          <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} />
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
@@ -269,11 +248,13 @@ function ProcessInstanceExecutionDetail({
  * Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells.
  * Without a status (`null`) nothing is offered, but the button stays in the page, hidden: a dialog opened before stands, and
  * gives the focus back to that same button. The end of the instance closes the dialog for good, and with it the button that
- * would get the focus back, so `onDialogLost` is told.
+ * would get the focus back, so `onDialogLost` is told. A dialog also closes when the browser leads to another tab, over
+ * which it would else stand.
  */
-export function CancelInstance({ cancellation, current, onDialogLost }: Readonly<{
+export function CancelInstance({ cancellation, current, isActive, onDialogLost }: Readonly<{
   cancellation: InstanceCancellation;
   current: CurrentCommittedExecution | null;
+  isActive: boolean;
   onDialogLost: () => void;
 }>) {
   const [asked, setAsked] = useState(false);
@@ -285,6 +266,7 @@ export function CancelInstance({ cancellation, current, onDialogLost }: Readonly
     setAsked(false);
     onDialogLost();
   }, [isDialogLost, onDialogLost]);
+  useEffect(() => { if (!isActive) setAsked(false); }, [isActive]);
   if (over) return null;
   return (
     <>

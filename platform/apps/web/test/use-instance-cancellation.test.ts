@@ -4,22 +4,15 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { CurrentCommittedExecution, IncidentActionResult } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
-import type { Container } from "react-dom/client";
 
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { useInstanceCancellation } from "../src/use-instance-cancellation.ts";
-import type { InstanceCancellation } from "../src/use-instance-cancellation.ts";
+import { pageOf } from "./hook-page.ts";
 
 const statusOf = (status: string) => ({ revision: 3, state: { status } }) as unknown as CurrentCommittedExecution;
 const outcome = (state: string) => () => ({ actionId: "cancel", interaction: { kind: "cancelInstance", processInstanceId: "order-1" }, state }) as unknown as IncidentActionResult;
 const lost = () => { throw new TypeError("network unavailable"); };
 const conflict = () => { throw new IncidentOperationsApiError(409, "conflict", "The incident action conflicts with the current state."); };
-
-// All of a browser that React asks for before it draws an element; set here, since React decides at its import whether it is in one.
-Object.assign(globalThis, { window: { event: undefined, HTMLIFrameElement: class {} } });
 
 test("an open outcome is read again ever less often until the status shows an end, which also takes the note that it is open", async (t) => {
   for (const [answer, stands] of [[lost, false], [outcome("indeterminate"), false], [outcome("outcomeUnknown"), true]] as const) {
@@ -72,40 +65,27 @@ test("a repeat after a lost answer that finds the instance over tells the end an
   await page.cancel();
   assert.equal(page.cancellation.notice?.resubmit, true);
   await page.ask();
-  assert.deepEqual(page.cancellation.notice, { message: "The instance has ended.", tone: "status", resubmit: false, end: "known" });
+  assert.deepEqual(page.cancellation.notice, { message: "The instance is over.", tone: "status", resubmit: false, end: "known" });
   page.leave();
 });
 
-/** Runs the hook in React itself, on a page that draws nothing and so needs no more of a browser than the root's events. */
+/** The page of a running instance, which `answers` tell in turn how its cancellation stands. */
 function mounted(t: TestContext, answers: (() => IncidentActionResult)[]) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const document = { nodeType: 9, addEventListener: () => undefined, activeElement: null, body: null };
-  const container = { nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document, addEventListener: () => undefined };
-  const root = createRoot(container as unknown as Container);
   const api = { submitAction: async () => answers.shift()!() };
   let current: CurrentCommittedExecution | null = statusOf("running");
   let isRead = true;
   let reads = 0;
-  let cancellation!: InstanceCancellation;
   const read = () => { reads += 1; };
-  function Page() {
-    cancellation = useInstanceCancellation(api, "order-1", current, isRead ? read : null);
-    return null;
-  }
-  const draw = () => { flushSync(() => { root.render(createElement(Page)); }); };
-  const settled = async () => {
-    for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
-    draw();
-  };
-  draw();
+  const page = pageOf(() => useInstanceCancellation(api, "order-1", current, isRead ? read : null));
   return {
-    get cancellation() { return cancellation; },
+    get cancellation() { return page.result; },
     get reads() { return reads; },
-    cancel: async (meanwhile = () => undefined as void) => { cancellation.cancel(); meanwhile(); await settled(); },
-    ask: async () => { cancellation.resubmit(); await settled(); },
-    show: (next: CurrentCommittedExecution | null) => { current = next; draw(); draw(); },
-    look: (next: boolean) => { isRead = next; draw(); },
-    pass: (milliseconds: number) => { t.mock.timers.tick(milliseconds); draw(); },
-    leave: () => { flushSync(() => { root.unmount(); }); t.mock.timers.reset(); },
+    cancel: async (meanwhile = () => undefined as void) => { page.result.cancel(); meanwhile(); await page.settle(); },
+    ask: async () => { page.result.resubmit(); await page.settle(); },
+    show: (next: CurrentCommittedExecution | null) => { current = next; page.draw(); page.draw(); },
+    look: (next: boolean) => { isRead = next; page.draw(); },
+    pass: (milliseconds: number) => { t.mock.timers.tick(milliseconds); page.draw(); },
+    leave: () => { page.leave(); t.mock.timers.reset(); },
   };
 }
