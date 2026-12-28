@@ -48,7 +48,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
   typeof import("../src/process-port.ts");
-const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { deliveryUpdateId, deploymentWorkflowId, settledRecordWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
@@ -884,7 +884,8 @@ test("closed scan: the Signals of a terminated chain whose replay fails are read
   const worker = await workerOf(queue, activities);
   const processes = new ProcessClient(environment.client, queue);
   const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
-  const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(createPopulationActivities().readPopulationIntents, { workflowId: id, revision });
+  const population = createPopulationActivities();
+  const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(population.readPopulationIntents, { workflowId: id, revision });
   const { revision, held } = await worker.runUntil(async () => {
     assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null },
       population: { population: "nobody", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
@@ -900,6 +901,17 @@ test("closed scan: the Signals of a terminated chain whose replay fails are read
     await assert.rejects(processes.hostView(id), QueryNotRegisteredError);
     assert.deepEqual(await owed(revision), held);
   });
+  // The server refuses the settlement of a closed chain, so a record keeps it, one however often the Activity is repeated.
+  const { firstRunId } = (await environment.client.workflow.getHandle(id).describe()).raw.workflowExecutionInfo ?? {};
+  assert.ok(firstRunId, "the server names the chain's first Run");
+  for (const attempt of [1, 2]) {
+    await new MockActivityEnvironment({ taskQueue: queue, attempt }, { client: workersClient }).run(population.settlePopulationEmit, { workflowId: id, revision });
+  }
+  const record = environment.client.workflow.getHandle(settledRecordWorkflowId(id, firstRunId, revision));
+  assert.equal(await owed(revision), null, "settled before any Worker served the record");
+  await (await workerOf(queue)).runUntil(() => record.result());
+  assert.equal((await record.describe()).status.name, "COMPLETED");
+  assert.equal(await owed(revision), null, "settled");
 });
 
 /** How often the current Run of `id` accepted the Update `updateId`. */

@@ -153,17 +153,17 @@ const statusCodes = {
 } as const;
 type Status = keyof typeof statusCodes;
 
+/** What Temporal tells of the chain's last Run; the record of a settled hand-off (`settled-record.test.ts`) does not exist. */
+const describing = (workflowId: string, status: Status) => workflowId.startsWith("bpmn-settled-")
+  ? Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined))
+  : Promise.resolve({ runId: "last", status: { name: status, code: statusCodes[status] }, raw: { workflowExecutionInfo: { firstRunId: "first" } } });
+
 /**
  * A closed chain as Temporal answers for it: an Update by its ID only when the last Run took it (Server 1.31.2,
  * `service/history/api/updateworkflow/api.go` 118-125), with the failure the Run left it when that is an error, any other
  * as not found, and Queries from the last Run's state, whose delivery ledger crossed every Continue-As-New. `null` is a
  * chain whose history Temporal no longer retains. Its last Run is its first, and completed a Workflow Task.
  */
-/** What Temporal tells of the chain's last Run; the record of a settled hand-off (`settled-record.test.ts`) does not exist. */
-const describing = (workflowId: string, status: Status) => workflowId.startsWith("bpmn-settled-")
-  ? Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined))
-  : Promise.resolve({ runId: "last", status: { name: status, code: statusCodes[status] }, raw: { workflowExecutionInfo: { firstRunId: "first" } } });
-
 function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; readonly ledger: ReadonlyMap<string, unknown> } | null,
   status: Status = "TERMINATED"): Client {
   const notFound = () => Promise.reject(new WorkflowNotFoundError("workflow execution already completed", "chain", undefined));

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 
-import type { Client } from "@temporalio/client";
+import { WorkflowNotFoundError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
@@ -102,18 +102,20 @@ test("what the ingress needs to answer them has the engine's queue: it schedules
   }
 });
 
-/** What an Activity on `taskQueue` asks for first, and the Task Queue of every Workflow it would start, by a client that refuses. */
-async function asked(name: Name, taskQueue: string) {
+/** What an Activity on `taskQueue` asks for first, and the Task Queue of every Workflow it would start, by a client that refuses all or, `closed`, tells that every Workflow it is asked for has closed. */
+async function asked(name: Name, taskQueue: string, closed = false) {
   const updates: (readonly [ingress: boolean, update: string])[] = [];
   const started: string[] = [];
-  const refused = new Error("asked");
+  const refused = closed ? new WorkflowNotFoundError("workflow execution already completed", "closed", undefined) : new Error("asked");
   const send = (workflowId: string, { name: update }: { readonly name: string }): never => {
     updates.push([workflowId === populationIngressWorkflowId("p"), update]);
     throw refused;
   };
   type Start = { readonly startWorkflowOperation: { readonly options: { readonly workflowId: string; readonly taskQueue: string } } };
   const workflow = {
-    getHandle: (workflowId: string) => ({ query: async () => ({}), executeUpdate: async (update: { readonly name: string }) => send(workflowId, update) }),
+    getHandle: (workflowId: string) => ({ query: async () => ({}),
+      describe: async () => ({ runId: "last", status: { name: "TERMINATED", code: 5 }, raw: { workflowExecutionInfo: { firstRunId: "first" } } }),
+      executeUpdate: async (update: { readonly name: string }) => send(workflowId, update) }),
     executeUpdateWithStart: async (update: { readonly name: string }, { startWorkflowOperation: { options } }: Start) => {
       started.push(options.taskQueue);
       return send(options.workflowId, update);
@@ -141,12 +143,16 @@ test("each Activity that is run sends what its code was read to send", async () 
 test("every Workflow an Activity starts runs on the engine's queue, whichever queue the Activity has", async () => {
   const starting: Name[] = [];
   for (const name of names) {
-    const [there, here] = [await asked(name, waitingQueue("q")), await asked(name, "q")];
-    assert.deepEqual(there.started, here.started, name);
-    assert.ok(here.started.every((queue) => queue === "q"), name);
-    if (here.started.length > 0) starting.push(name);
+    const started: string[] = [];
+    for (const closed of [false, true]) {
+      const [there, here] = [await asked(name, waitingQueue("q"), closed), await asked(name, "q", closed)];
+      assert.deepEqual(there.started, here.started, name);
+      started.push(...here.started);
+    }
+    assert.ok(started.every((queue) => queue === "q"), name);
+    if (started.length > 0) starting.push(name);
   }
-  assert.deepEqual(starting, ["fireTimerStart", "registerInShard", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
+  assert.deepEqual(starting, ["fireTimerStart", "registerInShard", "settlePopulationEmit", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
 });
 
 test("the Workflows send each Activity to the queue that serves it", async () => {

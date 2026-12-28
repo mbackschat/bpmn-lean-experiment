@@ -117,15 +117,16 @@ const pollersPerHandler = 2;
 /**
  * The places of the Activities that wait for the population ingress, few so that a crowd of them queues at Temporal instead
  * of at the ingress. Temporal holds ten unfinished Updates of one execution and refuses the next; the SDK repeats a refused
- * one with growing pauses for about ten seconds and then fails the attempt. With 100 places, 500 instances that started at
- * once made 90 callers sleep and 1,327 attempts fail (hosted run 52219042723, 2026-12-28).
+ * one with growing pauses for about ten seconds and then fails the attempt. With 100 places, crowds of 150 and of 500
+ * instances that started at once made 1,327 attempts fail (hosted run 52219042723, 2026-12-28).
  *
- * More than `populationCapacity.commandsWaiting`, since that many Timer firings may wait here for their answers, so one place
- * at least always turns over. With as many commands of clients waiting beside these, one of the ten is still free for a
- * command that arrives. A process serves one population, the one its engine queue names, so the places are the population's;
- * from the third process on, more callers than ten may meet, and a refused one mostly finds a place at its next attempt.
+ * Two kinds wait here for the ingress's fan-outs: as many Timer firings as commands may wait for their answers
+ * (`populationCapacity.commandsWaiting`), and the registration of the one chain being reached, which asks for its verdict.
+ * One place more turns over whatever the fan-out does. With as many commands of clients waiting beside them all, these are
+ * the ten. A process serves one population, the one its engine queue names, so the places are the population's; from the
+ * second process on, more callers than ten may meet, and a refused one mostly finds a place at its next attempt.
  */
-export const waitingPlaces = 5;
+export const waitingPlaces = 6;
 
 /** What one of the process's Workers serves; the engine's own also runs the Workflows. */
 export interface WorkerPart {

@@ -490,17 +490,20 @@ function heartbeats(): ReadPlaces {
 
 /** The first Run of the chain `workflowId` once it closed for good, else `null`; throws when Temporal holds none. */
 async function closedLife(client: Client, workflowId: string): Promise<string | null> {
-  const { runId, status, raw } = await client.workflow.getHandle(workflowId).describe();
-  return closedForGood[status.code] ? raw.workflowExecutionInfo?.firstRunId || runId : null;
+  const { status, raw } = await client.workflow.getHandle(workflowId).describe();
+  if (!closedForGood[status.code]) return null;
+  const firstRunId = raw.workflowExecutionInfo?.firstRunId;
+  if (!firstRunId) throw new TypeError(`Temporal does not name the first Run of ${workflowId}`);
+  return firstRunId;
 }
 
 /**
  * Whether the Signals of a commit are settled though their chain does not say so, since it had closed by then: only the
  * record of the settlement tells. Asked after the chain itself, so nothing is missed between the two: a chain still open
- * now was open for every settlement made before it was asked.
+ * now was open for every settlement made before it was asked. A chain Temporal removed meanwhile still owes what it told.
  */
 async function settledSinceClosed(client: Client, { workflowId, revision }: IntentsRequest): Promise<boolean> {
-  const firstRunId = await closedLife(client, workflowId);
+  const firstRunId = await unlessGone(() => closedLife(client, workflowId));
   if (firstRunId === null) return false;
   return await unlessGone(() => client.workflow.getHandle(settledRecordWorkflowId(workflowId, firstRunId, revision)).describe()) !== null;
 }
@@ -547,7 +550,7 @@ function firingPopulation(request: TimerFiringRequest): PopulationClient {
 const firingCommand = ({ commandId, deploymentId, startEvent, dueMs }: TimerFiringRequest) => ({ commandId, deploymentId, startEvent, dueMs });
 
 /**
- * A population Activity's Update or Query waits for a Workflow task of its own Task Queue, which only a polling Worker
+ * A population Activity's Update or Query waits for a Workflow task of the engine's Task Queue, which only a polling Worker
  * takes and a draining Worker no longer polls. Every population Activity therefore settles as cancelled once its
  * Worker cancels it, which a shutting-down Worker does at once (`shutdownGraceTime` defaults to 0), and abandons its
  * unanswered call: the native connection takes no abort signal

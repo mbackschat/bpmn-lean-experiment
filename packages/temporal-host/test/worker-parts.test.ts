@@ -36,9 +36,10 @@ test("the Activities that wait for the population ingress have a Worker and plac
   assert.deepEqual(Object.keys(waiting.activities).filter((name) => name in engine.activities), []);
 });
 
-test("waiting Timer firings leave a waiting place that turns over, and waiting commands beside all of them an Update place that is free", () => {
-  assert.ok(waitingPlaces > populationCapacity.commandsWaiting);
-  assert.ok(waitingPlaces + populationCapacity.commandsWaiting < serverPlaces);
+test("the Activities that wait for a fan-out leave a place that turns over, and all of them beside waiting clients fit the server's places", () => {
+  // Timer firings as long as their commands wait, and the question of the one chain being reached (`registrationVerdict`).
+  assert.ok(waitingPlaces > populationCapacity.commandsWaiting + 1);
+  assert.ok(waitingPlaces + populationCapacity.commandsWaiting <= serverPlaces);
 });
 
 test("a list no process can serve is refused before a Worker exists", () => {

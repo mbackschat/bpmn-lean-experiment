@@ -112,3 +112,33 @@ test("a settlement leaves one record for a closed chain, none for one Temporal r
   const lost = new Error("the connection is lost");
   await assert.rejects(settled("TERMINATED", () => Promise.reject(lost)), lost);
 });
+
+/** What `readPopulationIntents` answers and asks, by what Temporal tells of the chain once its Query is answered. */
+async function readOwed(described: "TERMINATED" | "RUNNING" | "removed", record: boolean) {
+  const asked: string[] = [];
+  const gone = (workflowId: string) => Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined));
+  const held = { instanceId: "R", intents: [{}] };
+  const client = { withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
+    getHandle: (workflowId: string) => {
+      const chain = workflowId === "chain";
+      return {
+        query: async () => { asked.push("Signals"); return { text: JSON.stringify(held), next: null }; },
+        describe: () => {
+          asked.push(chain ? "chain" : "record");
+          return chain && described === "removed" || !chain && !record ? gone(workflowId)
+            : Promise.resolve({ runId: "last", status: { name: described, code: described === "RUNNING" ? 1 : 5 }, raw: { workflowExecutionInfo: { firstRunId: "first" } } });
+        },
+      };
+    },
+  } } as unknown as Client;
+  const answer = await new MockActivityEnvironment({ taskQueue: "q" }, { client }).run(createPopulationActivities().readPopulationIntents, { workflowId: "chain", revision: 3 });
+  return [answer === null ? "nothing" : answer.intents.length, asked];
+}
+
+// Asked before, a chain that closed and was settled between the two questions would still tell its Signals.
+test("whether a chain closed is asked after its Signals, and one Temporal removed since still owes those it told", async () => {
+  assert.deepEqual(await readOwed("RUNNING", false), [1, ["Signals", "chain"]]);
+  assert.deepEqual(await readOwed("TERMINATED", false), [1, ["Signals", "chain", "record"]]);
+  assert.deepEqual(await readOwed("TERMINATED", true), ["nothing", ["Signals", "chain", "record"]]);
+  assert.deepEqual(await readOwed("removed", false), [1, ["Signals", "chain"]]);
+});
