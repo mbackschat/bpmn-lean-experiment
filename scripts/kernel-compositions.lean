@@ -532,6 +532,73 @@ theorem removes_of_run {program : Program} (admitted : AdmissionRegistry.admit p
     (Laws.AdmissionRegistry.ilNested_of_admit admitted fun _ typed => Laws.Step.activity?_scope? typed)
     nested distinct bounded held at_ placed known reached
 
+/-! ## What the order checks call sure, over a state
+
+The theorems of `Proofs.Concurrency.SureRemoval` on an admitted program, read off the checks' own answers through
+`Laws.AdmissionRegistry.grounded_of_admit`. **They stay conditional**: `StandsOnItsWay`, where the occurrences of the state
+stand, is a premise of each composition, since no proof gives it of a reached state
+(`docs/kernel/k5b/README.md`, "Open premise of the sure-removal theorems"). -/
+
+/-- `Proofs.Concurrency.SureRemoval.cleared_every` for a removal `removesEvery` says reaches every occurrence of `element`. -/
+theorem cleared_every_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {s : State}
+    (formed : Laws.State.WellFormed program s) (stands : Proofs.Concurrency.SureRemoval.StandsOnItsWay program s)
+    {visit : Laws.Flow.Visit} {withdrawal : Admission.Flow.Withdrawal} {element : Element}
+    (found : program.element? element.header.id = some element)
+    (listed : withdrawal ∈ Admission.Flow.Occurrences.firstWithdrawals (AdmissionRegistry.reading program) program
+      (Laws.Admission.Flow.ofLaw visit))
+    (removes : Admission.Flow.Occurrences.removesEvery (AdmissionRegistry.reading program) program withdrawal element = true)
+    {root : ElementId} (rooted : withdrawal.root = some root) (other : element.header.id ≠ root) {anchor : ScopeOccurrence}
+    (member : anchor ∈ s.scopes) (named : anchor.element = some root)
+    (entered : Proofs.Concurrency.SureRemoval.Entered s anchor)
+    (outermost : withdrawal.inclusive = true → ∀ up ∈ s.scopes, anchor.parent = some up.id → up.element ≠ some root)
+    (le : Issue → Issue → Bool) (keep : List OccurrenceId) :
+    ∀ occurrence ∈ (s.clearInside le anchor.id keep).occurrences, occurrence.begun = true →
+      occurrence.element = element.header.id → occurrence.id ∈ keep :=
+  Proofs.Concurrency.SureRemoval.cleared_every (region := Laws.Admission.Flow.regionOf withdrawal) formed stands found rooted
+    (Laws.Admission.Flow.removesEvery_sound (Laws.Admission.Flow.references_resolve
+      (Laws.AdmissionRegistry.references_of_admit admitted))
+      (Laws.AdmissionRegistry.grounded_of_admit admitted fun _ _ _ _ typed => Laws.Step.scope?_header typed)
+      (Laws.IL.element?_mem found) listed removes).2
+    other member named entered outermost le keep
+
+/-- `Proofs.Concurrency.SureRemoval.left_every` for a removal `removesEvery` says reaches every occurrence of `element`. -/
+theorem left_every_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {s : State}
+    (formed : Laws.State.WellFormed program s) (stands : Proofs.Concurrency.SureRemoval.StandsOnItsWay program s)
+    {visit : Laws.Flow.Visit} {withdrawal : Admission.Flow.Withdrawal} {element : Element}
+    (found : program.element? element.header.id = some element)
+    (listed : withdrawal ∈ Admission.Flow.Occurrences.firstWithdrawals (AdmissionRegistry.reading program) program
+      (Laws.Admission.Flow.ofLaw visit))
+    (removes : Admission.Flow.Occurrences.removesEvery (AdmissionRegistry.reading program) program withdrawal element = true)
+    {root : ElementId} (rooted : withdrawal.root = some root) (other : element.header.id ≠ root) {anchor : ScopeOccurrence}
+    (member : anchor ∈ s.scopes) (named : anchor.element = some root)
+    (entered : Proofs.Concurrency.SureRemoval.Entered s anchor)
+    (outermost : withdrawal.inclusive = true → ∀ up ∈ s.scopes, anchor.parent = some up.id → up.element ≠ some root)
+    (le : Issue → Issue → Bool) :
+    ∀ occurrence ∈ (s.leaveScope le anchor.id).occurrences, occurrence.begun = true →
+      occurrence.element ≠ element.header.id :=
+  Proofs.Concurrency.SureRemoval.left_every (region := Laws.Admission.Flow.regionOf withdrawal) formed stands found rooted
+    (Laws.Admission.Flow.removesEvery_sound (Laws.Admission.Flow.references_resolve
+      (Laws.AdmissionRegistry.references_of_admit admitted))
+      (Laws.AdmissionRegistry.grounded_of_admit admitted fun _ _ _ _ typed => Laws.Step.scope?_header typed)
+      (Laws.IL.element?_mem found) listed removes).2
+    other member named entered outermost le
+
+/-- `Proofs.Concurrency.SureRemoval.holder_waits` for a holder `lasting` names around `element`. -/
+theorem holder_waits_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {s : State}
+    (formed : Laws.State.WellFormed program s) (stands : Proofs.Concurrency.SureRemoval.StandsOnItsWay program s)
+    {occurrence : Occurrence} (standing : occurrence ∈ s.occurrences) (begun : occurrence.begun = true) {element : Element}
+    (found : program.element? occurrence.element = some element) {shared : List ElementId} {outer : ElementId}
+    (listed : outer ∈ Admission.Flow.Occurrences.lasting (AdmissionRegistry.reading program) program (some element) shared)
+    (other : occurrence.element ≠ outer) {entry : ScopeOccurrence} (member : entry ∈ s.scopes)
+    (named : entry.element = some outer) (entered : Proofs.Concurrency.SureRemoval.Entered s entry) :
+    s.idle entry.id = false := by
+  obtain ⟨_, holder, same, lasts⟩ := Laws.Admission.Flow.lasting_sound (Laws.Admission.Flow.references_resolve
+    (Laws.AdmissionRegistry.references_of_admit admitted))
+    (Laws.AdmissionRegistry.grounded_of_admit admitted fun _ _ _ _ typed => Laws.Step.scope?_header typed) listed
+  cases same
+  exact Proofs.Concurrency.SureRemoval.holder_waits formed stands standing begun found (lasts (Laws.IL.element?_mem found))
+    other member named entered
+
 /-! ## `Laws.Admission.Flow.ScopesHeaded`, from `Laws.Step.scope?_header`
 
 The closure walk's premise, beside `canonical_of_admit` and `chainEnds_of_admit`. -/
@@ -781,7 +848,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   registered_countersEnteredOnArrival registered_countersEnteredOnEnd
   registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
   registered_cancelRaised registered_exclusiveArrival registered_callInstallsSnapshot registered_returnContinuesCaller
-  removes_of_run
+  removes_of_run cleared_every_of_admit left_every_of_admit holder_waits_of_admit
   declaredIn_admitted apart_of_admit
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
   deferred_of_admit recordedIssuer_of_admit reaches_ready_in_turn loop_unrefused
