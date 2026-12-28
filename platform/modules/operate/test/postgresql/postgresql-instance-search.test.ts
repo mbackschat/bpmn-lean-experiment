@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import {
+  OperatePostgresqlRecoveryFamily, PostgresqlInstanceSearchRepository, PostgresqlOperateRecoveryCandidateSource, PostgresqlProcessInstanceRepository,
+} from "@bpmn-lean/platform-operate";
+import type { InstanceSearchState } from "@bpmn-lean/platform-operate";
+
+import { exerciseInstanceSearchRepository, orderVersion } from "../support/instance-search-repository-contract.ts";
+import { processPublication } from "../support/process-instance-repository-contract.ts";
+import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
+
+const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+
+if (baseUrl === undefined) {
+  test("PostgreSQL instance search requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
+} else {
+  const runtime = createOperateTestRuntime(baseUrl, "operate-instance-search", 6);
+  const repository = new PostgresqlInstanceSearchRepository(runtime);
+  const state = (restsUntilEpochMs: number): InstanceSearchState =>
+    ({ firstRunId: "run-1", searchedToEpochMs: 1, dailyAtEpochMs: 1, foreign: 0, away: false, round: null, restsUntilEpochMs });
+  before(async () => { await migrateOperateDatabase(baseUrl); });
+  after(async () => { await resetOperateDatabase(runtime); await runtime.close(); });
+
+  test("PostgreSQL keeps whole changes of one writer at a time, and tells the instances that Operate does not hold", async () => {
+    await resetOperateDatabase(runtime);
+    const instances = new PostgresqlProcessInstanceRepository(runtime);
+    await exerciseInstanceSearchRepository(repository, async (id) => { await instances.recordConfirmed(processPublication(id)); });
+  });
+
+  test("of steps that read the same row at once one writes, and what the others found is not kept", async () => {
+    await resetOperateDatabase(runtime);
+    for (const revision of [0, 1]) {
+      const written = await Promise.all(Array.from({ length: 6 }, (_, index) => repository.write(revision, {
+        state: state(1), found: [{ processInstanceId: `${String(revision)}-${String(index)}`, definition: orderVersion(1), deploymentId: null, asksAtEpochMs: 1 }],
+      })));
+      assert.equal(written.filter(Boolean).length, 1);
+      assert.equal((await repository.due(1, 10)).length, revision + 1);
+    }
+  });
+
+  test("a step is due where none was made, where the rest is over, and where the clock was put back", async () => {
+    await resetOperateDatabase(runtime);
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const due = async () => (await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.InstanceSearch, 10)).map((key) => new TextDecoder().decode(key));
+    assert.deepEqual(await due(), ["search"]);
+    for (const [restMs, expected] of [[0, ["search"]], [540_000, []], [-60_000, ["search"]], [1_200_000, ["search"]]] as const) {
+      const { revision, nowEpochMs } = await repository.read();
+      assert.equal(await repository.write(revision, { state: state(nowEpochMs + restMs) }), true);
+      assert.deepEqual(await due(), expected, String(restMs));
+    }
+  });
+
+  test("an instance with both a definition and a deployment, or with neither, is refused", async () => {
+    await resetOperateDatabase(runtime);
+    for (const deploymentId of [7, null]) {
+      const definition = deploymentId === null ? null : orderVersion(1);
+      await assert.rejects(repository.write(0, { state: state(1), found: [{ processInstanceId: "a", definition, deploymentId, asksAtEpochMs: 1 }] }), { code: "23514" });
+    }
+    assert.equal((await repository.read()).revision, 0, "the whole change is undone");
+  });
+}

@@ -103,14 +103,22 @@ type Payload = Parameters<Client["options"]["loadedDataConverter"]["payloadConve
 type SerializationContext = Parameters<Client["options"]["loadedDataConverter"]["payloadCodecs"][number]["decode"]>[1];
 
 /**
- * The first value a Workflow's Event holds, decoded as the SDK encoded it: the codecs in opposite order, then the
- * converter, each told the Workflow or Activity the payload belongs to. The SDK exports no function for it. A payload the converter
- * offloaded to external storage does not decode, which throws.
+ * The first value a Workflow's Event holds, its decoding told the Workflow or Activity the payload belongs to. The SDK exports no
+ * function for it. A payload the converter offloaded to external storage does not decode, which throws.
  */
 async function firstPayload<T>(client: Client, context: SerializationContext, encoded: readonly Payload[] | null | undefined): Promise<T | undefined> {
+  const [payload] = encoded ?? [];
+  return payload === undefined ? undefined : await decodedPayload<T>(client, context, payload);
+}
+
+/** One payload, decoded as the SDK encoded it: the codecs in opposite order, then the converter. */
+export async function decodedPayload<T>(client: Client, context: SerializationContext, encoded: Payload): Promise<T> {
   const { payloadCodecs, payloadConverter } = client.options.loadedDataConverter;
-  let payloads = [...encoded ?? []];
-  for (const codec of payloadCodecs.toReversed()) payloads = await codec.decode(payloads, context);
-  const [payload] = payloads;
-  return payload === undefined ? undefined : payloadConverter.fromPayload<T>(payload, context);
+  let payload = encoded;
+  for (const codec of payloadCodecs.toReversed()) {
+    const [decoded] = await codec.decode([payload], context);
+    if (decoded === undefined) throw new TypeError("a codec left nothing of a payload");
+    payload = decoded;
+  }
+  return payloadConverter.fromPayload<T>(payload, context);
 }

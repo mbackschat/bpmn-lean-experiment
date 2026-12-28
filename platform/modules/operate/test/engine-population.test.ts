@@ -64,6 +64,17 @@ test("before the first registered version an address without an engine forgets t
   }
 });
 
+test("each look tells whether a version is registered, also where no engine is known or no answer comes", async () => {
+  const { at, service } = platform();
+  for (const bound of [false, true]) {
+    at.bound = bound;
+    for (const sighting of [{ kind: "absent" } as const, new Error("unavailable"), running("run-1")]) {
+      at.sighting = sighting;
+      assert.equal((await service().look()).bound, bound);
+    }
+  }
+});
+
 test("the first registered version ties the store to the engine that took it, and one that does not say which it is to the next one met", async () => {
   const { at, look, service, store } = platform();
   at.bound = false;
@@ -79,7 +90,7 @@ test("the first registered version ties the store to the engine that took it, an
   await other.look(running("wrong"));
   const error = new Error("no right to read");
   other.at.sighting = error;
-  assert.deepEqual(await other.service().follow(), { look: "unanswered", known: null, failure: { error } });
+  assert.deepEqual(await other.service().follow(), { look: "unanswered", bound: false, known: null, failure: { error } });
   other.at.bound = true;
   assert.equal((await other.look(running("right")))[1]?.firstRunId, "right");
   assert.equal((await store.read()).known?.firstRunId, "right");
@@ -108,6 +119,30 @@ test("the log names the engine that is recorded and, once until the known one is
     '{"event":"engineRecorded","temporalNamespace":"default","temporalTaskQueue":"bpmn","firstRunId":"run-1","runStartedAt":"1970-01-01T00:00:00.500Z"}\n',
     met("run-2"), met("run-3"), met("run-3"),
   ]);
+});
+
+test("no line names another engine where the store went over to the one that is met before the look was written", async () => {
+  const { at, look, store, service } = platform();
+  at.bound = false;
+  await look(running("wrong"));
+  const lines: string[] = [];
+  let overtaken = false;
+  const slow = new EnginePopulationService({
+    repository: store,
+    // The first version is registered and recorded between this look's reading of the store and of the versions.
+    hasRegisteredVersion: async () => {
+      if (!overtaken) {
+        overtaken = true;
+        at.sighting = running("right");
+        await service().follow();
+        at.bound = true;
+      }
+      return at.bound;
+    },
+    engine: { sighting: async () => running("right") },
+    other: (_known, met) => { lines.push(met); },
+  });
+  assert.deepEqual([(await slow.look()).look, lines], ["same", []]);
 });
 
 test("an engine that is absent or has ended breaks the time it was the same, and an answer that did not come breaks nothing", async () => {

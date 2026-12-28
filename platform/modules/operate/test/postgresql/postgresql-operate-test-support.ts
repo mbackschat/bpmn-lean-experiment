@@ -68,6 +68,8 @@ export async function resetOperateDatabase(
         bpmn_platform.operate_execution_publication_records,
         bpmn_platform.operate_execution_publication_batches,
         bpmn_platform.operate_engine_population,
+        bpmn_platform.operate_instance_search,
+        bpmn_platform.operate_unrecorded_instances,
         bpmn_platform.operate_execution_history_gaps,
         bpmn_platform.operate_execution_publications,
         bpmn_platform.operate_incident_action_audit_outbox,

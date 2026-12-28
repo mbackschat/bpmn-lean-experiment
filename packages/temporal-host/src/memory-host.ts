@@ -79,7 +79,7 @@ export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChai
 export { populationPort } from "./population-port.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
 import { PageKind, initialCursor, openLog, readPage, type PublicationLog } from "./publication.js";
-import { ChainState, PopulationSightingKind, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { ChainState, PopulationSightingKind, listedChainsAtOnce, populationStartMemo, type ListedChains, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -151,6 +151,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
    * the population made and nothing committed: its Workflow ID stays taken, as a closed Run holds it.
    */
   readonly #unstarted = new Map<string, Chain<P, S>["memo"]>();
+  /** When each Workflow ID was first used, in that order, by the host clock. */
+  readonly #startedMs = new Map<string, number>();
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
 
   constructor(
@@ -163,6 +165,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   async start(request: StartRequest): Promise<CommandResult> {
     if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
+    this.#startedMs.set(request.workflowId, this.now());
     const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
     if ("refused" in received) {
       this.#unstarted.set(request.workflowId, request.memo ?? null);
@@ -369,6 +372,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return { chains: [], more: false, population: { parts: [], more: false } };
   }
 
+  async instancesSince(_taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
+    const from = Number(page ?? 0);
+    const begun = [...this.#startedMs].filter(([, startedMs]) => sinceMs === null || startedMs >= sinceMs);
+    const chains = begun.slice(from, from + listedChainsAtOnce).map(([workflowId, startedMs]) =>
+      ({ workflowId, startedMs, memo: this.#chains.get(workflowId)?.memo ?? this.#unstarted.get(workflowId) ?? null }));
+    return { chains, next: from + chains.length < begun.length ? String(from + chains.length) : null };
+  }
+
   /** Nothing is ever removed here. */
   async retentionMs(): Promise<null> {
     return null;
@@ -456,12 +467,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const judged = this.#judge(workflowId, chain, origin, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return judged.code;
         this.#chains.set(workflowId, chain);
+        this.#startedMs.set(workflowId, this.now());
         this.#commit(chain, judged);
         return null;
       },
       refused: (workflowId, deploymentId, program, origin, input) =>
         derivedRefusal(this.#frame(this.#chains.get(workflowId) ?? made(deploymentId, program)), origin, input),
       unstarted: (workflowId, deploymentId, processInstanceId) => {
+        this.#startedMs.set(workflowId, this.now());
         this.#unstarted.set(workflowId, populationStartMemo({ population: name, deploymentId, processInstanceId }));
       },
       answered: (workflowId, deliveryId, outcome) => {

@@ -28,6 +28,8 @@ The ordinal-0034 migration stores the [gaps](../../../docs/kernel/semantics/PUBL
 
 The ordinal-0035 migration adds the one row that names [the engine this store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment). The row's revision lets a look write only over what it read, so of two looks at the same time the slower one never takes a sound Temporal for an older one.
 
+The ordinal-0036 migration adds the [search for instances without a record](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record): one row that says for which engine and up to which moment it came through, with the page a round in progress goes on at, and one row for each instance found. Every step writes both in one transaction and only over the revision it read, so a step of another Worker or one before a crash is never counted twice. Local databases take the same with their epoch 12; those of epoch 11 are opened in place and keep every row.
+
 ## Quick start
 
 ```sh

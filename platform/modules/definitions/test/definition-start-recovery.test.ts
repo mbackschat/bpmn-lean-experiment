@@ -708,6 +708,7 @@ function holdStart(processes: EngineProcesses, hold: "beforeHostStart" | "afterH
     hostView: (workflowId) => processes.hostView(workflowId),
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => processes.failing(taskQueue),
+    instancesSince: (...given) => processes.instancesSince(...given),
     retentionMs: () => processes.retentionMs(),
     describe: (workflowId) => processes.describe(workflowId),
   };
@@ -752,6 +753,7 @@ function undecidedStart(processes: EngineProcesses) {
     },
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => processes.failing(taskQueue),
+    instancesSince: (...given) => processes.instancesSince(...given),
     retentionMs: () => processes.retentionMs(),
     describe: async (workflowId) => {
       const described = await processes.describe(workflowId);
@@ -782,6 +784,7 @@ function unansweredStart(processes: EngineProcesses) {
     publication: (...given) => processes.publication(...given),
     describe: (workflowId) => processes.describe(workflowId),
     failing: (taskQueue) => processes.failing(taskQueue),
+    instancesSince: (...given) => processes.instancesSince(...given),
     retentionMs: () => processes.retentionMs(),
   };
   return { processes: held, answer: () => { startAnswered = true; } };

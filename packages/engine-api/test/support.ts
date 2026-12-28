@@ -94,6 +94,7 @@ export function heldStart(host: TestHost): Readonly<{
     },
     publication: (workflowId, afterRevision, limit) => host.processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => host.processes.failing(taskQueue),
+    instancesSince: (...given) => host.processes.instancesSince(...given),
     retentionMs: () => host.processes.retentionMs(),
     describe: async (workflowId) => {
       const described = await host.processes.describe(workflowId);

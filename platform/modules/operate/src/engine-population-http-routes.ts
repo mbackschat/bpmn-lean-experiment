@@ -56,10 +56,10 @@ export class EnginePopulationHttpRoutes {
   }
 
   async #population(request: Request): Promise<PublicEnginePopulation> {
-    const { look, known, failure } = await this.options.population.look();
+    const { look, bound, known, failure } = await this.options.population.look();
     if (failure !== null) this.#report(request, failure.error);
     return decodePublicEnginePopulation({
-      look,
+      look, hasRegisteredVersion: bound,
       known: known === null ? null : {
         recordedAt: instant(known.recordedAtEpochMs), sameSince: instantOrNull(known.sameSinceEpochMs),
         seenAt: instant(known.seenAtEpochMs), olderSince: instantOrNull(known.olderSinceEpochMs),

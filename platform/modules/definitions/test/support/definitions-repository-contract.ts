@@ -34,7 +34,7 @@ import { judgedIn } from "./judged-row.ts";
 export type DefinitionsRepositoryContractFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & HumanTaskCatalogRepository;
   presentations: DefinitionPresentationRepository;
-  confirmed: ConfirmedProcessInstanceRepository;
+  confirmed: ConfirmedProcessInstanceRepository & Readonly<{ recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> }>;
   schedules: DefinitionScheduleRepository;
   messages: MessageStartPublicationRepository;
   dispose: () => Promise<void>;
@@ -296,6 +296,25 @@ export function registerDefinitionsRepositoryContract(
       );
       assert.equal(fullyAcknowledged?.operatePending, false);
       assert.equal(fullyAcknowledged?.workPending, false);
+    });
+  });
+
+  test(`${label}: an instance is recorded by its start, its schedule or its Message start, in whatever state`, async () => {
+    await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
+      await confirmed.confirm(confirmedPublication("confirmed 😀"));
+      await confirmed.reserveDirect({
+        ...confirmedPublication("reserved"), intent: { protocol: "direct-v1", intentSha256: "4".repeat(64) }, startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
+      });
+      const byMessage = messagePublication(await definitions.allocateNext(messageMetadata()), "publication-a", 1);
+      await messages.reserve(byMessage);
+      const timed = await definitions.allocateNext(timerMetadata());
+      await schedules.reserve({
+        reference: { processId: timed.processId, version: timed.version, scheduleId: "timer" }, definition: timed, timerStart: timed.startCapabilities.timerStarts[0]!,
+        dueAt: "2026-08-17T12:00:01.000Z", identity: { processInstanceId: "by schedule", hostScheduleId: "host" },
+      });
+      const known = ["confirmed 😀", "reserved", byMessage.identity.processInstanceId, "by schedule"];
+      assert.deepEqual([...await confirmed.recordedInstances(["nobody", ...known])].sort(), [...known].sort());
+      assert.equal((await confirmed.recordedInstances([])).size, 0);
     });
   });
 

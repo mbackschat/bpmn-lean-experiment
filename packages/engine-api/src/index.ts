@@ -239,6 +239,13 @@ export {
   type EngineProcessCancellationRequest,
 } from "./process-operations.js";
 export {
+  EngineInstanceStart,
+  engineInstanceStart,
+  engineInstancesSince,
+  type EngineListedInstance,
+  type EngineListedInstances,
+} from "./instance-search.js";
+export {
   removeEngineProcessVariables,
   setEngineProcessVariables,
   type EngineRemoveVariablesRequest,

@@ -4,6 +4,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   EnginePopulationService,
+  InstanceSearchService,
   IncidentActionReconciliationService,
   PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
@@ -55,6 +56,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateReplacedSnapshots: "operate.replaced-snapshots",
   OperateStepStatistics: "operate.step-statistics",
   OperateEnginePopulation: "operate.engine-population",
+  OperateInstanceSearch: "operate.instance-search",
   WorkAudit: "work.audit",
   WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
@@ -79,6 +81,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateReplacedSnapshots,
   RecoveryWorkerFamily.OperateStepStatistics,
   RecoveryWorkerFamily.OperateEnginePopulation,
+  RecoveryWorkerFamily.OperateInstanceSearch,
   RecoveryWorkerFamily.WorkAudit,
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
@@ -238,6 +241,12 @@ export async function handleStepStatistics(itemKey: Uint8Array, context: Recover
  * item waits longer each time, since a connection that lacks the right to read may never get one. */
 export async function handleEnginePopulation(population: Pick<EnginePopulationService, "look">): Promise<RecoveryHandlerOutcome> {
   const { failure: unanswered } = await population.look();
+  return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };
+}
+
+/** Takes the search for instances without a record one step further. The family's next poll goes on while more of it is due. */
+export async function handleInstanceSearch(search: Pick<InstanceSearchService, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
+  const { failure: unanswered } = await search.step(context.deadlineEpochMs);
   return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };
 }
 

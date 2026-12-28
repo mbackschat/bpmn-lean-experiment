@@ -414,6 +414,10 @@ A start that is described while its chain carries the mark is `failing`, not `un
 
 Only the server's own typed detail (`NotFoundFailure`, `NamespaceNotFoundFailure`) makes `absent`. A not-found without it, as a proxy or a wrong port gives, a refused right, a timeout and every other failure are thrown, since they say nothing about the population.
 
+### The instances a server holds
+
+`ProcessHost.instancesSince(taskQueue, sinceMs, page)` lists the chains on a Task Queue from the server's visibility store, 500 on a page, without a Worker. A chain is one entry, with its Workflow ID, the start of its last Run and its memo, which names the definition of a start by a caller and the deployment of one by the population. Runs that continued as new are left out, so a chain that began earlier and went on into a new Run since `sinceMs` is listed too. Ended chains are listed for as long as the server keeps them. The visibility store is written after the Workflow, mostly within seconds, so a caller that searches in rounds overlaps them. Product 2 [finds with it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record) what its restored database lacks.
+
 ### The engine's own Workflows that stand
 
 A population's own Workflows can fail in the same way, and then more than one instance is held up. The same reading tells them apart from the instances, each by its kind, reason and time, at most fifty of them. The ingress is asked for by itself, so that a release that breaks hundreds of shards cannot push it off the list. The population's records of commands and of settled hand-offs are not told: whoever needs one reads its first Event, which takes no Worker.

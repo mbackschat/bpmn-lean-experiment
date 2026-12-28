@@ -51,6 +51,24 @@ export class PostgresqlConfirmedProcessInstanceRepository
     this.#runtime = runtime;
   }
 
+  /**
+   * Which of `processInstanceIds` the platform has any record of: a start in whatever state, or an identity that a schedule or a
+   * Message start keeps for the instance it begins.
+   */
+  async recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (processInstanceIds.length === 0) return new Set();
+    const { rows } = await this.#runtime.query({
+      text: `
+        SELECT asked.process_instance_id FROM unnest($1::bytea[]) AS asked (process_instance_id)
+        WHERE EXISTS (SELECT 1 FROM bpmn_platform.confirmed_process_instances AS one WHERE one.process_instance_id = asked.process_instance_id)
+          OR EXISTS (SELECT 1 FROM bpmn_platform.definition_schedules AS one WHERE one.process_instance_id = asked.process_instance_id)
+          OR EXISTS (SELECT 1 FROM bpmn_platform.message_start_publications AS one WHERE one.process_instance_id = asked.process_instance_id)
+      `,
+      values: [processInstanceIds.map(encodePostgresqlText)],
+    });
+    return new Set(rows.map((row) => requireNonemptyByteText(row, "process_instance_id")));
+  }
+
   async confirm(
     publication: ConfirmedProcessInstancePublication,
   ): Promise<ConfirmedProcessInstanceReservationResult> {

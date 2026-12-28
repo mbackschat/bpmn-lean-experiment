@@ -40,8 +40,10 @@ import {
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
   EnginePopulationService,
+  InstanceSearchService,
   enginePopulationLines,
   PostgresqlEnginePopulationRepository,
+  PostgresqlInstanceSearchRepository,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlIncidentActionRepository,
@@ -85,6 +87,7 @@ import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
+  handleInstanceSearch,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
   handleStepStatistics,
@@ -293,6 +296,13 @@ function createDomainRecoveryBindings(
     hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
     ...enginePopulationLines(config, (line) => { process.stdout.write(line); }),
   });
+  const instanceSearch = new InstanceSearchService({
+    repository: new PostgresqlInstanceSearchRepository(database),
+    engine: engine.processOperations,
+    population: enginePopulation,
+    recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
+    version: async (processId, version) => await definitions.get({ processId, version }),
+  });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,
     artifacts,
@@ -473,6 +483,14 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
       ),
       handle: async () => await handleEnginePopulation(enginePopulation),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateInstanceSearch,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.InstanceSearch,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await handleInstanceSearch(instanceSearch, context),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,

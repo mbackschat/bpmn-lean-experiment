@@ -30,6 +30,10 @@ After migration 0032 the step metrics of a definition version with more than 100
 
 Migration 0033 stores the time of each registration from then on. An earlier server or Worker that is still running does no harm across it, since the database sets the time by itself; as with every migration it is replaced afterwards, because it cannot start again at the new epoch. The migration reads the table of the instances once and holds up every write to it meanwhile. The instances that exist have none, so one of them whose steps were never read keeps the step metrics of its version unavailable until they are.
 
+Check the address, the Namespace and the Task Queue before the first start after migration 0035: an installation that has versions already takes [the engine it then meets](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) for its own.
+
+After migration 0036 the recovery Workers [search the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record) for every instance that the platform has no record of and that Temporal still keeps, ended ones included. The first search asks each of them one Query, ten at a time, and an engine Worker may have to replay the instance for it: where the engine began 10,000 instances by itself, these are 10,000 Queries. Afterwards each is only looked up once a day. The same holds for a local server that takes over a database of an earlier version. How long this takes was not measured; start a large installation at a quiet time.
+
 ## Tests
 
 The ordinary package loop is database-free:

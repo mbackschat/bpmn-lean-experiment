@@ -1,0 +1,45 @@
+/** The list of an engine's chains: what is asked of the server, how a page leads to the next, and what is read of each chain. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Client } from "@temporalio/client";
+
+const { listChains } = await import(new URL("../dist/listed-chains.js", import.meta.url).href) as typeof import("../src/listed-chains.ts");
+
+type Execution = Readonly<{ id: string; seconds: number; memo?: Readonly<Record<string, string>> }>;
+
+/** A server that keeps `executions` in pages of two, whose tokens are the number of the next one; a memo's payload is JSON text turned round by a codec. */
+function server(executions: readonly Execution[]) {
+  const asked: { query: string; pageSize: number; token: readonly number[] | null }[] = [];
+  const turned = (text: string) => [...text].reverse().join("");
+  const client = {
+    options: { namespace: "orders", loadedDataConverter: {
+      payloadCodecs: [{ decode: async (payloads: readonly string[]) => payloads.map(turned) }],
+      payloadConverter: { fromPayload: (payload: string) => JSON.parse(payload) as unknown },
+    } },
+    workflowService: { listWorkflowExecutions: async ({ namespace, query, pageSize, nextPageToken }: { namespace: string; query: string; pageSize: number; nextPageToken: Uint8Array | null }) => {
+      assert.equal(namespace, "orders");
+      asked.push({ query, pageSize, token: nextPageToken === null ? null : [...nextPageToken] });
+      const from = nextPageToken?.[0] ?? 0;
+      return {
+        executions: executions.slice(from, from + 2).map(({ id, seconds, memo }) => ({
+          execution: { workflowId: id }, startTime: { seconds: { toNumber: () => seconds }, nanos: 7_000_000 },
+          memo: memo === undefined ? null : { fields: Object.fromEntries(Object.entries(memo).map(([name, text]) => [name, turned(text)])) },
+        })),
+        nextPageToken: from + 2 < executions.length ? Uint8Array.of(from + 2) : new Uint8Array(),
+      };
+    } },
+  };
+  return { asked, client: client as unknown as Client };
+}
+
+test("the chains are listed page by page with their memos, and one whose memo does not decode without it", async () => {
+  const { asked, client } = server([{ id: "a", seconds: 10, memo: { of: '"a"', nested: '{"n":1}' } }, { id: "b", seconds: 11 }, { id: "c", seconds: 12, memo: { of: "no JSON" } }]);
+  const first = await listChains(client, 'bpmn"\\', 1_000, null);
+  assert.deepEqual(first.chains, [{ workflowId: "a", startedMs: 10_007, memo: { of: "a", nested: { n: 1 } } }, { workflowId: "b", startedMs: 11_007, memo: null }]);
+  assert.deepEqual(await listChains(client, "bpmn", null, first.next), { chains: [{ workflowId: "c", startedMs: 12_007, memo: null }], next: null });
+  assert.deepEqual(asked, [
+    { query: 'TaskQueue = "bpmn\\"\\\\" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew" AND StartTime >= "1970-01-01T00:00:01.000Z"', pageSize: 500, token: null },
+    { query: 'TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew"', pageSize: 500, token: [2] },
+  ]);
+});
