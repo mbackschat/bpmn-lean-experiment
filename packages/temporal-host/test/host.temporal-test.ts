@@ -117,7 +117,6 @@ function stimulus(scenario: ScenarioDocument, index: number): JsonValue {
 function durable(scenario: ScenarioDocument, historyEventBudget: number | null = null): HostConfig {
   return {
     scheduling: Scheduling.Durable,
-    effectStartToCloseMs: 10_000,
     historyEventBudget,
   };
 }
@@ -240,7 +239,7 @@ test("timer: a durable timer fires the boundary deadline, and a client's timer f
   finished.push(id);
 });
 
-const withoutScenario: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const withoutScenario: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
 const firstStart: JsonValue = { kind: "start", commandId: "start", instanceId, variables: [] };
 const isOpenTask = (name: string) => (snapshot: HostSnapshot): boolean =>
   snapshot.view?.openWaits.some(({ id, userTask }) => id.elementId === name && userTask !== undefined) ?? false;
@@ -303,7 +302,7 @@ test("chain handoff: a Run past its history budget continues as new with its sta
 
 test("chain handoff beside a waiting retry: Runs continue as new and start other effects before the retry is due", async () => {
   const id = workflowId("waiting-retry");
-  const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 };
+  const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: 5 };
   const program = await retryBeside("PT8S");
   await client.start({ workflowId: id, program, config, start: { kind: "start", commandId: "start", instanceId, variables: [] } });
   const failed = await until("the failed run", () => client.hostView(id),
@@ -336,11 +335,11 @@ test("cancellation: an operator ends an instance whose handler hangs beside a Ti
   let release = (): void => undefined;
   const released = new Promise<void>((resolve) => { release = resolve; });
   await servedBy(environment.nativeConnection, queue, [
-    { ...probe, handler: async () => { begun += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
+    { ...probe, timeoutMs: 60_000, handler: async () => { begun += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
     { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: "held", handler: async () => ({ kind: EffectResultKind.Success, outputs: "no list" }) as never },
   ], async () => {
     try {
-      assert.equal((await processes.start({ workflowId: id, program, config: { ...withoutScenario, effectStartToCloseMs: 60_000 }, start: firstStart })).outcome, "committed");
+      assert.equal((await processes.start({ workflowId: id, program, config: withoutScenario, start: firstStart })).outcome, "committed");
       const { firstRunId, holds: [step] } = await until("the held step beside the hanging handler", () => processes.hostView(id), ({ holds }) => holds.length === 1 && begun === 1);
       const send = (commandId: string) => {
         const stimulus = { kind: "cancelInstance", commandId, processInstanceId: instanceId, externallyTerminated: true };
@@ -394,7 +393,7 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
   test(`repeated delivery: a chain closed since answers the delivery ${run} took, with the Signals it threw`, async () => {
     const program = await scenarioProgram("scenarios/open-rows/signal-broadcast-population/cascade-relay.bpmn");
     const id = workflowId("repeated-delivery");
-    const started = await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget },
+    const started = await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget },
       start: { kind: "start", commandId: "start", instanceId, variables: [] } });
     assert.equal(started.outcome, "committed");
     const deliveryId = `${id}#1`;
@@ -427,7 +426,7 @@ test("closed receiver: a population whose receiver is terminated before it regis
     request.registration.workflowId === held ? Context.current().cancelled : activities.registerPopulation(request) });
   await holding.runUntil(async () => {
     const processes = new ProcessClient(environment.client, queue);
-    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
     const name = `witness-${randomUUID()}`;
     const population = await createdPopulation(environment.client, queue, name, config);
     const chains = { receiver: workflowId("closed-receiver"), listener: workflowId("closed-receiver-listener") };
@@ -482,7 +481,7 @@ test("order of Signals: a broadcast that meets an instance whose earlier Signal 
   } });
   await holding.runUntil(async () => {
     const processes = new ProcessClient(environment.client, queue);
-    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
     const name = `witness-${randomUUID()}`;
     const population = await createdPopulation(environment.client, queue, name, config);
     const chains = [workflowId("signal-order-throws"), workflowId("signal-order-hears")] as const;
@@ -516,7 +515,7 @@ const workerOf = async (queue: string, activities: object = withoutEffects()): P
 /** A population whose ingress and whose instances but those of another `queue` run on `home`, with the Process `closing.receiver`. */
 async function receivers(home: string) {
   const name = `witness-${randomUUID()}`;
-  const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+  const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
   const population = await createdPopulation(environment.client, home, name, config);
   const deployed = await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: closing.receiver });
   assert.equal("deploymentId" in deployed && deployed.deploymentId, 1);
@@ -594,7 +593,7 @@ test("a delivery and a population start are answered by the Workflow Task that c
     holds ? Context.current().cancelled : activities.registerPopulation(request) });
   await worker.runUntil(async () => {
     const name = `witness-${randomUUID()}`;
-    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
     const population = await createdPopulation(environment.client, queue, name, config);
     for (const [digest, program, deploymentId] of [["receiver", closing.receiver, 1], ["started", await startedBy("message", "B", "M"), 2]] as const) {
       const deployed = await population.registerDeployment({ deploymentRequestId: digest, digest, program });
@@ -660,7 +659,7 @@ test("closed scan: a start finds its identity in use by a caller's instance whos
   const worker = await workerOf(home);
   await worker.runUntil(async () => {
     const name = `witness-${randomUUID()}`;
-    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
     const population = await createdPopulation(environment.client, home, name, config);
     const program = await startedBy("message", "N");
     const deployed = await population.registerDeployment({ deploymentRequestId: "started", digest: "started", program });
@@ -692,7 +691,7 @@ test("closed scan: an input sent again is told the first answer once its chain r
   const input = completeTask("complete-1", "T1", 1);
   const name = inputUpdateId("command", input);
   const first = await (await workerOf(away)).runUntil(async () => {
-    assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
+    assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: 5 },
       start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
     const answer = await processes.command(id, input, name);
     await until("a Run that did not take the input and completed a Workflow Task", async () =>
@@ -719,7 +718,7 @@ for (const [how, lose] of [["was deleted", deleteWorkflow], ["closed before the 
   test(`lost deployment: a Message is refused while the deployment's Workflow ${how}, and a new version starts by it again`, async () => {
     const queue = `${taskQueue}-lost-${randomUUID()}`;
     const name = `witness-${randomUUID()}`;
-    const population = await createdPopulation(environment.client, queue, name, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
+    const population = await createdPopulation(environment.client, queue, name, { scheduling: Scheduling.Durable, historyEventBudget: null });
     const program = await startedBy("message", "N");
     const deploy = async (request: string) => {
       const deployed = await population.registerDeployment({ deploymentRequestId: request, digest: "started", program });
@@ -789,7 +788,7 @@ for (const [how, close, serving, refusal] of unreadable) {
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
     const { outcome: lost } = await (await workerOf(queue)).runUntil(async () => {
-      assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
+      assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: 5 },
         start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
       const answer = await deliver("taken");
       await until("a Run that did not take the delivery and completed a Workflow Task", async () =>
@@ -812,7 +811,7 @@ for (const [what, program, kept] of [["committed", await closing.quiet("timer"),
     const queue = `${taskQueue}-unasked-${randomUUID()}`;
     const [name, instance] = [`witness-${randomUUID()}`, "unasked"];
     const id = processInstanceWorkflowId(name, instance);
-    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
     const activities = { ...withoutEffects(),
       registerPopulation: () => Context.current().cancelled };
     const request = populationPort.timerStartRequest(instance, "Start");
@@ -847,7 +846,7 @@ test("closed scan: the Signals of a terminated chain whose replay fails are read
   const population = createPopulationActivities();
   const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(population.readPopulationIntents, { workflowId: id, revision });
   const { revision, held } = await worker.runUntil(async () => {
-    assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null },
+    assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
       population: { population: "nobody", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
     const { outcome, revision } = await processes.deliver(id, { kind: "deliver", commandId: "deliver-first",
       occurrence: { processInstanceId: instanceId, elementId: "First", activation: 1 },
@@ -882,7 +881,7 @@ for (const [runs, historyEventBudget] of [["one Run", null], ["a chain of Runs",
   test(`an input sent again under its content's name is told the first answer by ${runs}, before and after the instance ended`, async () => {
     const id = workflowId("answer-once");
     const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
-    const started = await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget },
+    const started = await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget },
       start: { kind: "start", commandId: "start", instanceId, variables: [] } });
     assert.equal(started.outcome, "committed");
     const send = (stimulus: JsonValue) => client.command(id, stimulus, inputUpdateId("command", stimulus));
@@ -908,7 +907,7 @@ for (const [runs, historyEventBudget] of [["one Run", null], ["a chain of Runs",
 test("a Run that continued as new answers the input it took when that is sent to it again, and finds no other", async () => {
   const id = workflowId("answered-by-its-run");
   const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
-  await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
+  await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: 5 },
     start: { kind: "start", commandId: "start", instanceId, variables: [] } });
   const [first, second] = [completeTask("complete-1", "T1", 1), completeTask("complete-2", "T2", 1)];
   const chain = environment.client.workflow.getHandle(id);
@@ -935,7 +934,7 @@ test("a Run that continued as new answers the input it took when that is sent to
 test("Temporal forgets the Update ID of an input the validator refused, so the same input may commit later in the Run", async () => {
   const id = workflowId("refused-then-committed");
   const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
-  await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null },
+  await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
     start: { kind: "start", commandId: "start", instanceId, variables: [] } });
   const send = (stimulus: JsonValue) => client.command(id, stimulus, inputUpdateId("command", stimulus));
   const early = completeTask("complete-2", "T2", 1);
@@ -1115,7 +1114,7 @@ test("deployments: the ingress lists its registered programs, so a Call only dep
   const callee = await callsProgram(`<bpmn:process id="Callee" isExecutable="true">
     <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
   </bpmn:process>`);
-  const population = await createdPopulation(environment.client, taskQueue, `witness-${randomUUID()}`, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
+  const population = await createdPopulation(environment.client, taskQueue, `witness-${randomUUID()}`, { scheduling: Scheduling.Durable, historyEventBudget: null });
   assert.deepEqual(await population.deployments(), []);
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "callee", digest: "callee", program: callee }));
   const missing = await caller("Nowhere");
@@ -1169,7 +1168,7 @@ test("script recovery: a replacement Worker reuses the committed Script result i
   if (read.kind === "refused") throw new Error(`kernel reader refused ${read.code}`);
   const id = workflowId("script");
   const start = { kind: "start", commandId: "start", instanceId: "Draw_1", variables: [] };
-  const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+  const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
   assert.equal((await client.start({ workflowId: id, program: wire(read.program), config, start })).outcome, "committed");
   const drawn = shownDraw(await until("the Script's result", () => client.hostView(id), hasUserTask("UserTask_Inspect")));
 

@@ -54,7 +54,7 @@ const commandKinds = new Set(["publish", "broadcast", "evaluateConditions", "tim
  */
 const refinementFrame = {
   population: "refinement",
-  config: { scheduling: Scheduling.External, effectStartToCloseMs: 60_000, historyEventBudget: null },
+  config: { scheduling: Scheduling.External, historyEventBudget: null },
   rolloverEvents: null,
   continuationBytes: Number.POSITIVE_INFINITY,
   historyBytes: Number.POSITIVE_INFINITY,

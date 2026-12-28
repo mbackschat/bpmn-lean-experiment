@@ -11,6 +11,7 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import {
   DefinitionCompilationStatus,
   DefinitionRegistrationStatus,
+  definitionRegistrationOtherVersionCode,
   unknownProfileCode,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -39,7 +40,7 @@ const encoder = new TextEncoder();
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "unproducible" | "undecide" | "unknownProfile" | "busy" | "unavailable" | "silent";
+type Answer = "register" | "refuse" | "unproducible" | "undecide" | "otherVersion" | "unknownProfile" | "busy" | "unavailable" | "silent";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
@@ -97,7 +98,9 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
       case "unproducible":
         return { status: DefinitionRegistrationStatus.Unproducible, failure: { code: "definitionCompilationRejected", evidence: "start.condition" } };
       case "undecide":
-        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } };
+        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "source.tooLarge", evidence: "refused" } };
+      case "otherVersion":
+        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: definitionRegistrationOtherVersionCode, evidence: "refused" } };
       case "unknownProfile":
         return { status: DefinitionRegistrationStatus.Undecided, failure: { code: unknownProfileCode, evidence: "refused" } };
       case "busy":
@@ -203,25 +206,28 @@ test("a version the engine refuses is recorded, no longer listed, and never regi
 const undecided = (diagnosis: string) => (error: unknown): boolean =>
   error instanceof DefinitionRegistrationUndecidedError && error instanceof DiagnosedFailure && error.diagnosis === diagnosis;
 
-// The engine refused what this sending named and not the version, whose earlier sending may be registering meanwhile.
-test("a version whose registration a setting refuses stays pending, is told to the operator, and registers once the setting is right", async () => {
-  await withService(async (service, engine) => {
-    const settings = undecided(FailureDiagnosis.EngineSettings);
-    engine.answer("P/1", "undecide", "undecide", "undecide");
-    await assert.rejects(deploy(service, "P", "1"), settings);
-    await assert.rejects(deploy(service, "P", "2"), settings, "no later version registers before the pending one");
-    assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
-    engine.requests.length = 0;
-    const reported: unknown[] = [];
-    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
-    assert.deepEqual(engine.requests, ["P/1"]);
-    assert.deepEqual(reported.map(settings), [true]);
-    assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
-    engine.requests.length = 0;
-    await service.reconcileAll(unreported);
-    assert.deepEqual(engine.requests, ["P/1", "P/2"]);
+// The engine refused what this sending met and not the version, whose earlier sending may be registering meanwhile.
+for (const [refuser, answer, diagnosis] of [["the engine for the moment", "undecide", FailureDiagnosis.EngineRegistrationUndecided],
+  ["a population of another version", "otherVersion", FailureDiagnosis.EnginePopulationOtherVersion]] as const) {
+  test(`a version refused by ${refuser} stays pending, is told to the operator as that, and registers once the reason is gone`, async () => {
+    await withService(async (service, engine) => {
+      const refused = undecided(diagnosis);
+      engine.answer("P/1", answer, answer, answer);
+      await assert.rejects(deploy(service, "P", "1"), refused);
+      await assert.rejects(deploy(service, "P", "2"), refused, "no later version registers before the pending one");
+      assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
+      engine.requests.length = 0;
+      const reported: unknown[] = [];
+      await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+      assert.deepEqual(engine.requests, ["P/1"]);
+      assert.deepEqual(reported.map(refused), [true]);
+      assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
+      engine.requests.length = 0;
+      await service.reconcileAll(unreported);
+      assert.deepEqual(engine.requests, ["P/1", "P/2"]);
+    });
   });
-});
+}
 
 // Another engine may have registered it, its answer still on its way; a verdict would stand against that registration for good.
 test("recovery leaves a version pending that the engine compiles no more, and the next deploy of its process ends it as refused", async () => {
@@ -249,7 +255,7 @@ test("a deployed version of which the engine makes no program it can register is
   });
 });
 
-test("recovery asks once for a version a setting refuses, though it waits for another the engine had no room for", async () => {
+test("recovery asks once for a version the engine leaves undecided, though it waits for another the engine had no room for", async () => {
   await withService(async (service, engine) => {
     engine.answer("P/1", "undecide", "undecide");
     engine.answer("Q/1", "unavailable", "busy", "busy");
@@ -480,7 +486,7 @@ test("recovery registers another process beside a silent registration, and the l
   });
 });
 
-for (const [ending, answer] of [["fails", "unavailable"], ["finds the engine full", "busy"], ["meets a wrong setting", "undecide"]] as const) {
+for (const [ending, answer] of [["fails", "unavailable"], ["finds the engine full", "busy"], ["meets a population of another version", "otherVersion"]] as const) {
   test(`a version told as unanswered is not told again when its registration later ${ending}`, { timeout: 5_000 }, async () => {
     await withService(async (service, engine) => {
       const reports = await recoverPastSilence(service, engine, ...Array.from({ length: 5 }, () => answer));

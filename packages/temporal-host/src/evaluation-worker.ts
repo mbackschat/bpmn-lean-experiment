@@ -23,11 +23,8 @@ import { createHostWorker } from "./worker.js";
 const grpcNotFound = 5;
 const grpcAlreadyExists = 6;
 
-/** The name of a population's one setting, which must be the `effectStartToCloseMs` of the engine deployment that uses it. */
-const effectOption = "--effect-start-to-close-ms";
-
 const usage = "usage: node dist/evaluation-worker-main.js " +
-  `[initialize-fresh-namespace --retention-seconds SECONDS ${effectOption} MILLISECONDS | create-population ${effectOption} MILLISECONDS]`;
+  "[initialize-fresh-namespace --retention-seconds SECONDS | create-population]";
 
 export interface EvaluationWorkerRuntime {
   /** Settles when the Worker has stopped; rejects when its pollers fail. */
@@ -46,8 +43,8 @@ export interface EvaluationWorkerHealthServer {
 
 export interface EvaluationWorkerDependencies {
   connect(config: EvaluationWorkerConfig): Promise<EvaluationWorkerRuntime>;
-  initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number, effectStartToCloseMs: number): Promise<void>;
-  createPopulation(config: EvaluationWorkerConfig, effectStartToCloseMs: number): Promise<void>;
+  initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number): Promise<void>;
+  createPopulation(config: EvaluationWorkerConfig): Promise<void>;
   startHealthServer(port: number, runtime: EvaluationWorkerRuntime): Promise<EvaluationWorkerHealthServer>;
 }
 
@@ -61,13 +58,12 @@ export async function runEvaluationWorkerCommand(
     case undefined:
       return runEvaluationWorker(loadEvaluationWorkerConfig(environment), dependencies);
     case "initialize-fresh-namespace": {
-      const [retentionSeconds, effectStartToCloseMs] = integersOf(args, "--retention-seconds", effectOption);
-      return dependencies.initializeFreshNamespace(loadEvaluationWorkerConfig(environment), retentionSeconds!, effectStartToCloseMs!);
+      const [retentionSeconds] = integersOf(args, "--retention-seconds");
+      return dependencies.initializeFreshNamespace(loadEvaluationWorkerConfig(environment), retentionSeconds!);
     }
-    case "create-population": {
-      const [effectStartToCloseMs] = integersOf(args, effectOption);
-      return dependencies.createPopulation(loadEvaluationWorkerConfig(environment), effectStartToCloseMs!);
-    }
+    case "create-population":
+      integersOf(args);
+      return dependencies.createPopulation(loadEvaluationWorkerConfig(environment));
     default:
       throw new TypeError(usage);
   }
@@ -198,7 +194,7 @@ async function connectWorker(config: EvaluationWorkerConfig): Promise<Evaluation
   }
 }
 
-async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number, effectStartToCloseMs: number): Promise<void> {
+async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number): Promise<void> {
   const connection = await connectTemporal(config);
   try {
     await connection.workflowService.registerNamespace({
@@ -207,7 +203,7 @@ async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentio
       // by encoding and decoding the request); `long` and `@temporalio/common`'s `msToTs` are not host dependencies.
       workflowExecutionRetentionPeriod: { seconds: retentionSeconds as never },
     });
-    await setUpFreshEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue, effectStartToCloseMs);
+    await setUpFreshEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue);
   } catch (error) {
     if (isGrpcServiceError(error) && error.code === grpcAlreadyExists) {
       throw new Error(`Temporal Namespace ${config.namespace} already exists; fresh initialization refuses an existing Namespace, in which create-population makes a population`, { cause: error });
@@ -218,11 +214,11 @@ async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentio
   }
 }
 
-async function createPopulation(config: EvaluationWorkerConfig, effectStartToCloseMs: number): Promise<void> {
+async function createPopulation(config: EvaluationWorkerConfig): Promise<void> {
   const connection = await connectTemporal(config);
   try {
     await describeNamespace(connection, config.namespace);
-    await setUpEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue, effectStartToCloseMs);
+    await setUpEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue);
   } finally {
     await connection.close();
   }

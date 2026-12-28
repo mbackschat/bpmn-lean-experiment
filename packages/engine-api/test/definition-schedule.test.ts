@@ -71,7 +71,7 @@ test("creation stores one firing of the occurrence under the registered deployme
   const [stored] = host.schedules.created;
   assert.deepEqual(stored?.firing, {
     population: host.population.population,
-    config: { scheduling: "durable", effectStartToCloseMs: host.effectStartToCloseMs, historyEventBudget: null },
+    config: { scheduling: "durable", historyEventBudget: null },
     deploymentId: 1,
     startEvent,
     dueMs: due,

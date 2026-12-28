@@ -11,13 +11,9 @@ import { readFileSync, readdirSync } from "node:fs";
 
 const profilesDirectory = new URL("../profiles/", import.meta.url);
 
-/** The Activity start-to-close bound; it exceeds the showcase Workers' 5 s Script Task bound. */
-export const showcaseEffectStartToCloseMs = 30_000;
-
 export type ShowcaseEngineDeployment = Readonly<{
   profiles: Readonly<Record<string, readonly string[]>>;
   servedRequirements: Readonly<Record<"timers" | "messages" | "effects" | "userTasks" | "calls", boolean>>;
-  effectStartToCloseMs: number;
 }>;
 
 export function showcaseEngineDeployment(): ShowcaseEngineDeployment {
@@ -30,7 +26,6 @@ export function showcaseEngineDeployment(): ShowcaseEngineDeployment {
   return {
     profiles,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-    effectStartToCloseMs: showcaseEffectStartToCloseMs,
   };
 }
 

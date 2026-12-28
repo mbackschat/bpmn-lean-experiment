@@ -1,7 +1,7 @@
 /**
- * What one deployment's engine is: its profile catalog, the capabilities its Workers serve, and the transport bound of
- * one effect Activity attempt. None of these has a safe default, so the value is required and decoded exactly; the
- * server and the recovery worker read the same environment variable and therefore agree on it.
+ * What one deployment's engine is: its profile catalog and the capabilities its Workers serve. Neither has a safe default,
+ * so the value is required and decoded exactly; the server and the recovery worker read the same environment variable and
+ * therefore agree on it.
  */
 import { engineHostRefusalCodes, type EngineHostCapability, type EngineServedRequirements } from "@bpmn-lean/engine-api";
 
@@ -11,7 +11,6 @@ export type EngineDeployment = Readonly<{
   /** Profile identifier to the relation identifiers it selects; `[]` is the standards reading. */
   profiles: Readonly<Record<string, readonly string[]>>;
   servedRequirements: EngineServedRequirements;
-  effectStartToCloseMs: number;
 }>;
 
 export const engineDeploymentEnvironmentVariable = "PLATFORM_ENGINE_DEPLOYMENT_JSON";
@@ -24,7 +23,6 @@ type DeploymentMember =
   | "engine deployment.profiles"
   | "engine deployment.servedRequirements"
   | `engine deployment.servedRequirements.${EngineHostCapability}`
-  | "engine deployment.effectStartToCloseMs"
   | DeploymentProfile;
 
 /** A profile by its place in the catalog, counted from 1 in JavaScript's member order, because its key is a value. */
@@ -35,7 +33,6 @@ type DeploymentRule =
   | "must be strict JSON"
   | "must be a JSON object"
   | "must be a boolean"
-  | "must be a positive safe integer"
   | "must have a nonempty well-formed identifier"
   | "must be an array of nonempty well-formed relation identifiers"
   | "must not repeat a relation"
@@ -70,7 +67,7 @@ function isIdentifier(value: unknown): value is string {
 
 export function decodeEngineDeployment(value: unknown): EngineDeployment {
   const record = requireRecord(value, "engine deployment");
-  requireKeys(record, "engine deployment", ["profiles", "servedRequirements", "effectStartToCloseMs"]);
+  requireKeys(record, "engine deployment", ["profiles", "servedRequirements"]);
   const profiles = requireRecord(record.profiles, "engine deployment.profiles");
   const catalog: [string, readonly string[]][] = [];
   for (const [index, [profileId, relations]] of Object.entries(profiles).entries()) {
@@ -89,16 +86,11 @@ export function decodeEngineDeployment(value: unknown): EngineDeployment {
       throw new EngineDeploymentError(`engine deployment.servedRequirements.${capability}`, "must be a boolean");
     }
   }
-  const bound = record.effectStartToCloseMs;
-  if (typeof bound !== "number" || !Number.isSafeInteger(bound) || bound <= 0) {
-    throw new EngineDeploymentError("engine deployment.effectStartToCloseMs", "must be a positive safe integer");
-  }
   return {
     // An assignment to `__proto__` would set the catalog's prototype instead of the profile.
     profiles: Object.fromEntries(catalog),
     servedRequirements: Object.fromEntries(capabilities.map((capability) => [capability, served[capability]])) as
       EngineServedRequirements,
-    effectStartToCloseMs: bound,
   };
 }
 
@@ -118,12 +110,10 @@ export function readEngineDeploymentEnvironment(environment: Readonly<Record<str
 export function engineDeploymentRuntimeOptions(deployment: EngineDeployment): Readonly<{
   profileRelations: ProfileRelations;
   servedRequirements: EngineServedRequirements;
-  effectStartToCloseMs: number;
 }> {
   const catalog = new Map(Object.entries(deployment.profiles));
   return {
     profileRelations: (profileId) => catalog.get(profileId) ?? null,
     servedRequirements: { ...deployment.servedRequirements },
-    effectStartToCloseMs: deployment.effectStartToCloseMs,
   };
 }

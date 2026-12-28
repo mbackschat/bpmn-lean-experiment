@@ -38,7 +38,7 @@ async function chain(program: JsonValue, slow: (nth: number) => EffectResult | P
   const calls: { readonly key: string; readonly at: number }[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: (request: HandlerRequest, { idempotencyKey }) => {
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 24 * 60 * minute, effects: (request: HandlerRequest, { idempotencyKey }) => {
       if (request.occurrence.elementId === "Quick") return Promise.resolve(success);
       calls.push({ key: idempotencyKey, at: temporal.now });
       return Promise.resolve(slow(calls.length));
@@ -62,7 +62,7 @@ async function chain(program: JsonValue, slow: (nth: number) => EffectResult | P
     assert.equal(temporal.run("W")!.taskFailure, null, "no Workflow Task fails");
     return snapshot().holds;
   };
-  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
+  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
   const started = send(() => client.start({ workflowId: "W", program, config, ...(registerPopulation === null ? {} : { population: { population: "P", deploymentId: 1 } }),
     start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
   await quiet();

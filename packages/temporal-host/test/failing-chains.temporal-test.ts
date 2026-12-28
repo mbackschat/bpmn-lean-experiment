@@ -51,7 +51,7 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
   await servedBy(environment.nativeConnection, queue, [], async () => {
     // The engine's own start leaves the default of ten seconds for an attempt, five of which are too long for a test.
     await environment.client.workflow.start(workflowType, { taskQueue: queue, workflowId: id, workflowTaskTimeout: "1s", args: [{
-      kind: RunKind.Start, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 60_000, historyEventBudget: null }, population: null,
+      kind: RunKind.Start, program, config: { scheduling: Scheduling.Durable, historyEventBudget: null }, population: null,
       start: { kind: "start", commandId: "start", instanceId, variables: [] },
     }] });
     await until("the Timer", () => processes.hostView(id), (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Tick") ?? false);

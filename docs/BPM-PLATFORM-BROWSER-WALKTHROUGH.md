@@ -149,26 +149,28 @@ Initialize a separate source evaluation project once:
 export COMPOSE_PROJECT_NAME=bpmn-lean-evaluation-native
 docker compose build
 docker compose up --no-build --wait temporal
-docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms 30000
+docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400
 ./scripts/pnpm.sh run evaluation:start
 ```
 
 Open [http://localhost:3000](http://localhost:3000). The shell should show Work, Definitions, Operations, and About, plus `Signed in as demo-user`.
 
-Keep that project name for every lifecycle command. PostgreSQL and Temporal state survive an ordinary stop; restart with `evaluation:start` alone. The BPMN Worker is ready only while it polls and its Namespace answers; the platform starts after that. Fresh initialization registers the Namespace and creates the engine's population once and refuses an existing Namespace, so it is never a restart or migration operation. If it breaks off after it registered the Namespace, and for a second engine or a new Task Queue in the same Namespace, create the population by itself: `docker compose run --rm --no-deps bpmn-worker create-population --effect-start-to-close-ms 30000`, with `-e BPMN_TEMPORAL_TASK_QUEUE=<name>` for a Task Queue other than the configured one.
+Keep that project name for every lifecycle command. PostgreSQL and Temporal state survive an ordinary stop; restart with `evaluation:start` alone. The BPMN Worker is ready only while it polls and its Namespace answers; the platform starts after that. Fresh initialization registers the Namespace and creates the engine's population once and refuses an existing Namespace, so it is never a restart or migration operation. If it breaks off after it registered the Namespace, and for a second engine or a new Task Queue in the same Namespace, create the population by itself: `docker compose run --rm --no-deps bpmn-worker create-population`, with `-e BPMN_TEMPORAL_TASK_QUEUE=<name>` for a Task Queue other than the configured one.
 
 A new version of the project begins with fresh volumes: reset and initialize a stack that an earlier version prepared as shown below, since no version reads another's stored state yet. The population of such a stack does not go on under the new version. Stop every Worker of the earlier version first, never let Workers of two versions poll one Task Queue, and never start the new version on a Task Queue that holds an earlier population: its Workflow Tasks fail there, visibly in Temporal, and an Activity that the new Worker took over from it may leave it an answer the earlier version cannot read.
 
 An installation of your own that names a Temporal address stops at its next update until it also says whether the connection is secured. The engine Worker always needs `BPMN_TEMPORAL_TLS`; the platform server and the recovery Worker need `PLATFORM_TEMPORAL_TLS` where `PLATFORM_TEMPORAL_ADDRESS` is set. A program with handlers of your own gives `createHandlerWorker` its `tls`.
 
-Set `off` to go on as before, or `on` with [the settings of a secured server](ARCHITECTURE.md#the-connection-to-temporal). The `compose.yaml` of the project says `off` already.
+An installation that sets its own `PLATFORM_ENGINE_DEPLOYMENT_JSON` takes the member `effectStartToCloseMs` out of it, or the platform server stops at its start, and leaves the option `--effect-start-to-close-ms` out of the Worker's commands. How long a call may take is now a setting of each handler ([the time of a handler](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-time-of-a-handler)).
+
+For TLS, set `off` to go on as before, or `on` with [the settings of a secured server](ARCHITECTURE.md#the-connection-to-temporal). The `compose.yaml` of the project says `off` already.
 
 To deliberately clear this selected evaluation project for the exact version numbers and empty collections described below, reset and initialize it again:
 
 ```sh
 ./scripts/pnpm.sh run evaluation:reset
 docker compose up --no-build --wait temporal
-docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms 30000
+docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400
 ./scripts/pnpm.sh run evaluation:start
 ```
 

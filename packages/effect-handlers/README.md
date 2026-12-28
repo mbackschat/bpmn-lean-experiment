@@ -21,7 +21,17 @@ The [example Worker](../../examples/effect-worker/README.md) is a whole process 
 
 **Give an outside system a business key, never the `idempotencyKey`.** The key is the same only while one run of the step is called again. After five errors, or once an operator has repaired an incident, the next run has another one. A bank that had already charged the card would take that run for a new order and charge again. So hand it something from the request that names this one payment. An order's number does so only if an order is paid once: a deposit and a remainder, or two shops with the same numbers, need more. **The other system must also know the reference for as long as an incident may lie unrepaired;** if it forgets sooner, ask it first whether the payment was made. The `idempotencyKey` is good for what may happen again with the next run, such as finding the calls of one run in a log or keeping an intermediate result for them.
 
-**A handler may be called again beside itself.** One attempt has a fixed time, 30 seconds in the evaluation distribution (`effectStartToCloseMs`). After it, the handler is called again while the first call may still be running.
+**A call has 30 seconds, or the `timeoutMs` you register the handler with:**
+
+```ts
+{ protocol: externalTask, operation: "print-report", handler: printReport, timeoutMs: 600_000 }
+```
+
+It is a whole number of milliseconds from a second to a day. A changed one holds as soon as you restart your Worker, also for the next call of a step that is open already. When the time is over, `cancellationSignal` aborts and the handler is called again, without an error counted.
+
+**A handler may be called again beside itself.** The Worker cannot end your code, so a call whose time is over may still be running when the next one begins. The same happens to a handler that holds its thread for more than about a minute, whatever its `timeoutMs`, and to every call under way when the connection to Temporal breaks for that long: the Worker seems lost then.
+
+**Do not let one call last for hours.** A busy instance may have to wait for it before it starts any other step, and its callers may be refused meanwhile. Start the long work with a short call, and let a Message tell the process that it is done.
 
 ### What it answers
 
@@ -47,9 +57,10 @@ A variable names its kind, in `arguments` as in `outputs`:
 
 ### Heartbeats, cancellation and Temporal
 
-- **Use the context you are given.** `heartbeat`, `heartbeatDetails` and `cancellationSignal` of `EffectContext` are the promised way. Temporal's own `Context.current()` works inside a handler too, for its logger or for a library that heartbeats by itself, but it is Temporal's contract and not this one's.
-- **After an error the next call reads the last details. After a lost Worker they may be 30 seconds old,** since the Worker sends them no more often, and the next call comes only when the attempt's time is over. Details are JSON of at most 64 KiB. If no Worker takes the next call for ten minutes or an hour, the step [gives its slot back](../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#slots-for-service-steps) and is called later without details, so a handler must be able to start from nothing. The idempotency key and the count of its errors stay, but Temporal's own attempt number begins at 1 again, so a first attempt there is not always a first call.
+- **Use the context you are given.** `heartbeat`, `heartbeatDetails` and `cancellationSignal` of `EffectContext` are the promised way. Temporal's own `Context.current()` works inside a handler too, for its logger or for a library that heartbeats by itself, but it is Temporal's contract and not this one's. When your handler's time is over, its `cancellationDetails()` says nothing, and requests by Temporal's own client in it go on; a pause breaks those off.
+- **After an error the next call reads the last details. After a lost Worker they may be 50 seconds old,** since the Worker sends them no more often, and the next call comes about a minute after the last ones arrived. Details are JSON of at most 64 KiB. If no Worker takes the next call for ten minutes or an hour, the step [gives its slot back](../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#slots-for-service-steps) and is called later without details, so a handler must be able to start from nothing. The idempotency key and the count of its errors stay, but Temporal's own attempt number begins at 1 again, so a first attempt there is not always a first call.
 - **A Worker told to stop aborts `cancellationSignal` at once.** Do not hand it to a request that writes: every deployment would break such a request off, with its outcome unknown. An answer still counts then.
+- **A pause of the step's Activity in Temporal is not told to a call under way.** It finishes as ever, and its answer or error counts; only the next call waits. But nor does it hear then that its step is withdrawn or its Worker stops, only that its time is over.
 - **An error that no repetition can cure, or one that names its own pause,** is Temporal's `ApplicationFailure` (`nonRetryable`, `nextRetryDelay`). This package does not export it. Add `@temporalio/activity` to your own package, in the version the [host](../temporal-host/package.json) has.
 - **Return the answer.** A handler that leaves it to something outside (`CompleteAsyncError`) is refused, and its step is held.
 

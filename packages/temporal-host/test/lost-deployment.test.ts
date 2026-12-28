@@ -30,7 +30,7 @@ const { joinScanAnswers } = await load("population-scan") as typeof import("../s
 const { askDeployment } = await load("deployment-read") as typeof import("../src/deployment-read.ts");
 
 const lostCode = "host.population.deploymentLost";
-const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], historyEventBudget: null };
 
 /** The Message `M` starts the one, a Timer the other; `signalled` starts by the Signal `S`, which `receiver` throws. */
 const byMessage = await startedBy("message", "M");

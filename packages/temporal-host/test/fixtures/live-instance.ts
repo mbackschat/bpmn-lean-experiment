@@ -10,12 +10,12 @@ export const probe = { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", op
 export const hasUserTask = (name: string) => (snapshot: HostSnapshot): boolean =>
   snapshot.view?.openWaits.some((wait) => wait.id.elementId === name) ?? false;
 
-export async function until<T>(label: string, read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
-  const stop = Date.now() + deadlineMs;
+export async function until<T>(label: string, read: () => Promise<T>, done: (value: T) => boolean, withinMs = deadlineMs): Promise<T> {
+  const stop = Date.now() + withinMs;
   for (;;) {
     const value = await read();
     if (done(value)) return value;
-    if (Date.now() > stop) throw new Error(`${label} not reached within ${String(deadlineMs)} ms`);
+    if (Date.now() > stop) throw new Error(`${label} not reached within ${String(withinMs)} ms`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }

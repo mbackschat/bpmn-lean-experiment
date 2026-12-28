@@ -26,7 +26,7 @@ const { ChainState } = await load("process-port") as typeof import("../src/proce
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 const { populationStartedUpdate, RunKind, Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 
-const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 async function programOf(bytes: Uint8Array): Promise<JsonValue> {
   const read = await readKernelProgram({ bytes, overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 5_000 } },

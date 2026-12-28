@@ -34,7 +34,7 @@ async function answered(wait: WaitView, { protocol, operation, arguments: given,
 for (const [card, reaches] of [["valid", "Done"], ["expired", "Ask"]] as const) {
   test(`the example's handlers take its model to ${reaches} with a card that is ${card}`, async () => {
     const host = createMemoryProcessHost({ taskQueue: "q", now: () => 1_000 });
-    await host.start({ workflowId: "W", program: await exampleModel(), config: { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: 30_000, historyEventBudget: null },
+    await host.start({ workflowId: "W", program: await exampleModel(), config: { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null },
       start: { kind: "start", commandId: "start", instanceId: "W", variables: orderOf(`order-${card}`, card) } });
     const thrown = [];
     for (;;) {

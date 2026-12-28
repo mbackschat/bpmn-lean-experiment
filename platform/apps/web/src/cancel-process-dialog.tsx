@@ -18,7 +18,7 @@ export function CancelProcessDialog({ isOpen, onCancel, onConfirm }: CancelProce
       onConfirm={onConfirm}
     >
       <p>This ends the instance and every instance it called. It cannot be undone.</p>
-      <p>Work already under way outside is not told and may still finish; its answer is dropped. Signals already thrown are still delivered.</p>
+      <p>Work already under way outside hears of this within about a minute and may still finish; its answer is dropped. Signals already thrown are still delivered.</p>
       <p>Nothing is compensated or rolled back. Data already stored stays.</p>
     </ConfirmationDialog>
   );

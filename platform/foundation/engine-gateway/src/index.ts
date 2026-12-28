@@ -147,8 +147,8 @@ export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRe
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
-/** The code of an undecided registration whose settings (`effectStartToCloseMs`) are not those the population runs with. */
-export { engineConfigurationConflictCode as definitionRegistrationSettingsCode, sendingBefore } from "@bpmn-lean/engine-api";
+/** The code of an undecided registration whose population another version of the project made. */
+export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
 /** The codes of the starts that end with a registration's arrival, and with another deployment of the document. */
 export {
   engineDefinitionNotDeployedCode as definitionUnregisteredCode, engineProgramChangedCode as definitionProgramChangedCode,
@@ -319,8 +319,6 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   profileRelations: ProfileRelations;
   /** What the deployment's Workers serve; a definition needing more is refused before it starts. */
   servedRequirements: EngineServedRequirements;
-  /** The transport bound of one effect Activity attempt. */
-  effectStartToCloseMs: number;
   /** Told why the engine host failed a read that the engine answers as unavailable. */
   reportFailure: (error: unknown) => void;
   /**
@@ -355,7 +353,6 @@ export class BpmnEngineGatewayRuntime {
       taskQueue: options.temporalTaskQueue,
       connectTimeoutMs: options.temporalConnectTimeoutMs,
       served: options.servedRequirements,
-      effectStartToCloseMs: options.effectStartToCloseMs,
       reportFailure: options.reportFailure,
     });
     const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };

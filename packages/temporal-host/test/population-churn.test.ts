@@ -309,7 +309,7 @@ function random(seed: number): () => number {
 const { takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
   typeof import("../src/population-record.ts");
 
-const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as never;
+const config = { scheduling: "external", historyEventBudget: null } as never;
 const frame = { population: "P", config, rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes,
   historyBytes: history.historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
 const str = (value: string): JsonValue => ({ kind: "string", value });

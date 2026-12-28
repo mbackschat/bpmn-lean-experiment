@@ -39,7 +39,7 @@ const { historyBudget } = await load("population-history") as typeof import("../
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 type Contract = import("../src/population-contract.ts").PopulationActivities;
 
-const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 const ingressId = populationIngressWorkflowId("P");
 
 /**
@@ -515,7 +515,7 @@ test("a deployment request is recorded only once every other key shard took the 
   await temporal.settle(() => false, { patient: false });
   assert.deepEqual([calls.deployments - deployments, calls.requestRecords - requestRecords], [1, 0]);
   // So a refusal that knows no earlier sending decides nothing about the request: this one is registering meanwhile.
-  const others = new PopulationClient(client, "P", { ...config, effectStartToCloseMs: 30_000 });
+  const others = new PopulationClient(client, "P", { ...config, historyEventBudget: 5 });
   assert.deepEqual(await settled([call(() => others.registerDeployment({ deploymentRequestId: "request", digest: "d", program }))]),
     [{ refused: "host.population.configurationConflict" }]);
   open();
