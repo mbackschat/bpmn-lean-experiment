@@ -91,7 +91,7 @@ test("an Activity that sends the ingress an Update has the waiting queue, and ev
 
 test("what the ingress needs to answer them has the engine's queue: it schedules no Activity that waits for it", () => {
   const scheduled = [...new Set([...sourceOf("population-ingress.ts").matchAll(/\b(?:activities|calls)\.(\w+)/gu)].map(([, name]) => name!))].sort();
-  assert.ok(scheduled.includes("registerInShard") && scheduled.every((name) => names.includes(name as Name)), scheduled.join());
+  assert.ok(scheduled.includes("registerAtShard") && scheduled.every((name) => names.includes(name as Name)), scheduled.join());
   assert.deepEqual(scheduled.filter((name) => waiting.includes(name as Name)), []);
   // Nor do these wait for an Activity: the handler of every Update they send waits for none.
   for (const name of scheduled) {
@@ -167,6 +167,6 @@ test("the Workflows send each Activity to the queue that serves it", async () =>
   for (const { scheduled } of [...temporal.executions.values()].flat()) {
     for (const [name, , queue] of scheduled) sent.set(name, (sent.get(name) ?? new Set()).add(queue));
   }
-  for (const name of [...waiting, "deliverPopulation", "registerInShard"]) assert.ok(sent.has(name), `nothing scheduled ${name}`);
+  for (const name of [...waiting, "deliverPopulation", "registerAtShard"]) assert.ok(sent.has(name), `nothing scheduled ${name}`);
   for (const [name, queues] of sent) assert.deepEqual([...queues], [waiting.includes(name as Name) ? waitingQueue("q") : "q"], name);
 });

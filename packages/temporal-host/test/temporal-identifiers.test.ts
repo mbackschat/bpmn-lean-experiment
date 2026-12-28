@@ -72,10 +72,10 @@ function recordingClient(failure: ServiceError): { readonly client: Client; read
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanPopulation: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards } as never,
-  scanSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
+  scanReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards } as never,
+  readSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
-  firstReceiver: { population: longest, deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
+  findFirstReceiver: { population: longest, deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
   deliverPopulation: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
   startPopulation: { population: longest, config: {}, deploymentId: 1, instanceId: longest, request: {} } as never,
   readPopulationIntents: { workflowId: "chain", revision: 1 },
@@ -93,17 +93,17 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   startShard: { population: longest, kind: "keys", shard: 1_023 },
   openShard: { population: longest, kind: "keys", shard: 1_023, firstRunId: "first" },
   findShard: { population: longest, kind: "keys", shard: 1_023 },
-  registerInShard: { population: longest, shard: 255, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
-  readDeploymentRequest: { population: longest, deploymentRequestId: longest },
+  registerAtShard: { population: longest, shard: 255, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
+  findDeploymentRequest: { population: longest, deploymentRequestId: longest },
   readDeployment: { population: longest, deploymentId: 1 },
-  readKeyShard: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
-  keyShardRoom: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
-  writeKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
+  readShardRecords: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
+  measureKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
+  writeShardRecords: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
     requests: [{ deploymentRequestId: longest, digest: longest, answer: { refused: "x" } }] } },
 };
 
 /** The Activities whose first call is a Query of the SDK's own client, for a shard that runs. */
-const asksOpenShard: ReadonlySet<string> = new Set(["findShard", "keyShardRoom"]);
+const asksOpenShard: ReadonlySet<string> = new Set(["scanReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "measureKeyShard"]);
 
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {
   const environment = new MockActivityEnvironment(undefined, { client });

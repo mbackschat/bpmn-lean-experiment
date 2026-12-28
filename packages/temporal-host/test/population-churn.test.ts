@@ -52,12 +52,12 @@ function activities(answer: (id: string, query: string, args: readonly never[]) 
     hook()("after", name, id);
     return answered;
   });
-  const { scanPopulation, scanSnapshot, firstReceiver } = createPopulationActivities(() => 0);
+  const { scanReceivers, readSnapshot, findFirstReceiver } = createPopulationActivities(() => 0);
   return {
-    page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanPopulation, { population: "P", action, from, openShards }) as Promise<ScanPage>,
+    page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanReceivers, { population: "P", action, from, openShards }) as Promise<ScanPage>,
     snapshot: (action, from, want) =>
-      new MockActivityEnvironment(undefined, { client }).run(scanSnapshot, { population: "P", action, from, want, openShards }) as Promise<SnapshotPage>,
-    closing: (request) => new MockActivityEnvironment(undefined, { client }).run(firstReceiver, { ...request, openShards }) as Promise<ClosingAnswer>,
+      new MockActivityEnvironment(undefined, { client }).run(readSnapshot, { population: "P", action, from, want, openShards }) as Promise<SnapshotPage>,
+    closing: (request) => new MockActivityEnvironment(undefined, { client }).run(findFirstReceiver, { ...request, openShards }) as Promise<ClosingAnswer>,
   };
 }
 const shardOf = new Map(Array.from({ length: registry.registryCapacity.shards }, (_, shard) => [address.registryShardWorkflowId("P", shard), shard] as const));

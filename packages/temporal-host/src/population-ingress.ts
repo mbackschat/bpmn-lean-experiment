@@ -242,7 +242,7 @@ interface Shards {
 /** The key shards' records of `ask`, one read for each shard it spreads to that was opened. */
 async function readAsked(calls: Calls, shards: Shards, population: string, ask: RegistryAsk): Promise<RegistryRecords> {
   const found = await Promise.all(askByShard(ask, keyShardOf).filter(([shard]) => shards.opened({ kind: "keys", shard }))
-    .map(([shard, part]) => shards.at(() => calls.readKeyShard({ population, shard, ask: part }))));
+    .map(([shard, part]) => shards.at(() => calls.readShardRecords({ population, shard, ask: part }))));
   return found.reduce(withRecords, noRecords);
 }
 
@@ -258,7 +258,7 @@ async function readRegistration(shards: Shards, population: string, wanted: Regi
 async function keysRoom(shards: Shards, population: string, writes: KeyWrites | null): Promise<string | null> {
   if (writes === null) return null;
   const rooms = await Promise.all(writesByShard(writes, keyShardOf).map(async ([shard, part]) => shards.opened({ kind: "keys", shard })
-    ? shards.at(() => activities.keyShardRoom({ population, shard, writes: part })) : keyShardRoom(emptyKeyShard, part)));
+    ? shards.at(() => activities.measureKeyShard({ population, shard, writes: part })) : keyShardRoom(emptyKeyShard, part)));
   return rooms.find((room) => room !== null) ?? null;
 }
 
@@ -292,9 +292,9 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
     case "scanMessageStarts":
     case "scanConditionalStarts":
       return budgetedScan(population.population, action, run, {
-        page: (scan, from) => shards.at(() => calls.scanPopulation({ population: population.population, action: scan, from, openShards: shards.registry() })),
-        snapshot: (scan, from, want) => shards.at(() => calls.scanSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry() })),
-        closing: (request) => shards.at(() => calls.firstReceiver({ ...request, openShards: shards.registry() })),
+        page: (scan, from) => shards.at(() => calls.scanReceivers({ population: population.population, action: scan, from, openShards: shards.registry() })),
+        snapshot: (scan, from, want) => shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry() })),
+        closing: (request) => shards.at(() => calls.findFirstReceiver({ ...request, openShards: shards.registry() })),
       });
     case "readDeployment":
       return { kind: "deployment", summary: await calls.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
@@ -499,7 +499,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const measured = deploymentWrites(port, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       const [known, keysRefusal] = await Promise.all([
         shards.opened({ kind: "keys", shard: keyShardOf("request", request.deploymentRequestId) })
-          ? refusedAt.at(() => activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId })) : null,
+          ? refusedAt.at(() => activities.findDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId })) : null,
         keysRoom(refusedAt, args.population, measured),
       ]);
       // Only deployments change the key shards' records, the readings and the ordinal, and they are serialized here, so
@@ -535,7 +535,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
           if (refusals.some((refusal) => refusal !== null)) break;
           refusals.push(...await Promise.all(group.map(async ([shard, part]) => {
             await open({ kind: "keys", shard });
-            return shards.at(() => lasting((calls) => calls.writeKeyShard({ population: args.population, shard, writes: part })));
+            return shards.at(() => lasting((calls) => calls.writeShardRecords({ population: args.population, shard, writes: part })));
           })));
         }
         // The shards measured these writes and only serialized deployments write, so a refusal marks a broken invariant:
@@ -571,7 +571,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
 
   /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
   let pending: PendingRegistrations = { registrations: 0, keys: 0 };
-  const registerInShard = async (registration: KeyedRegistration): Promise<RegistrationVerdict> => {
+  const registerAtShard = async (registration: KeyedRegistration): Promise<RegistrationVerdict> => {
     const refused = registrationRefusal(state, registration);
     if (refused !== null) return { kind: "refused", code: refused };
     // Near either count a registration waits for those at their shards, so concurrent ones never pass a count.
@@ -585,7 +585,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // Made again here: a registration keeps the first word on it (`RegistrationOrder`), which must not be this failure.
       const shard = registryShardOf(registration.workflowId, registryCapacity.shards);
       await open({ kind: "registry", shard });
-      const outcome = await shards.at(() => lasting((calls) => calls.registerInShard({ population: args.population, shard, registration, admitsNew, keyRoom })));
+      const outcome = await shards.at(() => lasting((calls) => calls.registerAtShard({ population: args.population, shard, registration, admitsNew, keyRoom })));
       state = withRegistered(state, shard, outcome);
       return outcome.verdict;
     } finally {
@@ -593,7 +593,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
   };
   // Before the handlers that use it: one of them runs at once for an Update that was there first (`setHandler`, SDK 1.27.0).
-  const order = new RegistrationOrder(registerInShard, () => reaching?.workflowId ?? null, populationCapacity.receivers);
+  const order = new RegistrationOrder(registerAtShard, () => reaching?.workflowId ?? null, populationCapacity.receivers);
   /**
    * The outcome a chain answered. It handed the registration of its waits over with it, so the ingress makes that first and
    * tells the chain of a refusal: no later command misses a wait the outcome opened, though nobody waited for it at the

@@ -412,13 +412,15 @@ export interface KeyShardWrite {
 
 /**
  * The Activities the population ingress and its chains call; each only transports and retries transport failures. That a
- * shard asked or written to is lost is an answer (`LostShard`).
+ * shard asked or written to is lost is an answer (`LostShard`). One whose request or answer changes gets a new name: under
+ * the old one a Worker of another version would answer a pending Activity in a form its Workflow cannot read, and the
+ * answer stands in the history, while an Activity a Worker does not know fails and is repeated.
  */
 export interface PopulationActivities {
-  readonly scanPopulation: (request: ScanRequest) => Promise<AtShard<ScanPage>>;
-  readonly scanSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
+  readonly scanReceivers: (request: ScanRequest) => Promise<AtShard<ScanPage>>;
+  readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
-  readonly firstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;
+  readonly findFirstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<Handed<ReachOutcome | { readonly kind: "gone" }>>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
   /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
@@ -439,20 +441,17 @@ export interface PopulationActivities {
   /** Answers once the shard runs and is open, and fails until then, so that Temporal looks again. */
   readonly findShard: (request: ShardRequest) => Promise<void>;
   /** Applies a chain's registration in its registry shard. */
-  readonly registerInShard: (request: ShardRegistrationRequest) => Promise<AtShard<ShardRegistered>>;
+  readonly registerAtShard: (request: ShardRegistrationRequest) => Promise<AtShard<ShardRegistered>>;
   /** A deployment request's record in its key shard, `null` for none; the deployment's key writes record it. */
-  readonly readDeploymentRequest: (request: DeploymentRequestRead) => Promise<AtShard<DeploymentRequestRecord | null>>;
+  readonly findDeploymentRequest: (request: DeploymentRequestRead) => Promise<AtShard<DeploymentRequestRecord | null>>;
   /** A deployment's registered summary, `null` when its Workflow holds none. */
   readonly readDeployment: (request: DeploymentRead) => Promise<Wire | null>;
   /** The records one key shard holds of an ask. */
-  readonly readKeyShard: (request: KeyShardRead) => Promise<AtShard<RegistryRecords>>;
-  /**
-   * The refusal one key shard would give a deployment's changed records, `null` when it has room (`keyShardRoom`). A shard
-   * that ended still answers reads, but takes no write, so it is lost here: nothing of the deployment was taken yet.
-   */
-  readonly keyShardRoom: (request: KeyShardWrite) => Promise<AtShard<string | null>>;
+  readonly readShardRecords: (request: KeyShardRead) => Promise<AtShard<RegistryRecords>>;
+  /** The refusal one key shard would give a deployment's changed records, `null` when it has room (`keyShardRoom`). */
+  readonly measureKeyShard: (request: KeyShardWrite) => Promise<AtShard<string | null>>;
   /** One key shard's records replaced by a deployment's changed records; the shard's refusal, `null` when it took them (`keyShardWrite`). */
-  readonly writeKeyShard: (request: KeyShardWrite) => Promise<AtShard<string | null>>;
+  readonly writeShardRecords: (request: KeyShardWrite) => Promise<AtShard<string | null>>;
   /** A command's first answer, `null` when none is recorded, or no longer. */
   readonly readCommandRecord: (request: CommandRecordRead) => Promise<CommandRecord | null>;
   /**

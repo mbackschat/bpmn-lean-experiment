@@ -84,7 +84,7 @@ for (const [how, lose] of Object.entries(losses)) {
     const host = await withInstance();
     const { temporal, settled, deploying, before } = host;
     let back = (): void => undefined;
-    before("writeKeyShard", () => { back = lose(temporal, processShardId(temporal)); });
+    before("writeShardRecords", () => { back = lose(temporal, processShardId(temporal)); });
     const second = deploying("second");
     await temporal.settle(() => false, { patient: false });
     assert.ok(!second.settled);
@@ -96,39 +96,32 @@ for (const [how, lose] of Object.entries(losses)) {
   });
 }
 
-test("a Message sent while the registry shard is missing reaches its instance once", async () => {
-  const host = await withInstance();
-  const { temporal, settled, publishing, population, calling, took } = host;
-  const back = temporal.remove(registryShardId);
-  await assert.rejects(settled(publishing("m1")), stands);
-  await standsStill(host);
-  assert.deepEqual(await settled(calling(() => population.result("m1"))), { kind: "pending", standing: code });
-  back();
-  await temporal.settle();
-  const result = await settled(calling(() => population.result("m1")));
-  assert.equal(result.kind === "settled" && kindOf(result.answer), "committed");
-  assert.equal(took(), 1);
-  assert.equal(kindOf(await settled(publishing("m2"), true)), "committed");
-  assert.equal(took(), 2);
-});
+for (const [how, lose] of Object.entries(losses)) {
+  test(`a Message sent while the registry shard is ${how} reaches its instance once the shard is back`, async () => {
+    const host = await withInstance();
+    const { temporal, settled, publishing, population, calling, took } = host;
+    const back = lose(temporal, registryShardId);
+    await assert.rejects(settled(publishing("m1")), stands);
+    await standsStill(host);
+    assert.deepEqual(await settled(calling(() => population.result("m1"))), { kind: "pending", standing: code });
+    assert.equal(took(), 0);
+    back();
+    await temporal.settle();
+    const result = await settled(calling(() => population.result("m1")));
+    assert.equal(result.kind === "settled" && kindOf(result.answer), "committed");
+    assert.equal(took(), 1);
+    assert.equal(kindOf(await settled(publishing("m2"), true)), "committed");
+    assert.equal(took(), 2);
+  });
+}
 
-test("a registry shard that ended still answers what it held, so a Message whose instance registers nothing new is delivered over it", async () => {
-  const { temporal, settled, publishing, starting, took } = await withInstance();
-  temporal.terminate(registryShardId);
-  assert.equal(kindOf(await settled(publishing("m1"), true)), "committed");
-  assert.equal(took(), 1);
-  starting("Two");
-  await temporal.settle(() => false, { patient: false });
-  await assert.rejects(settled(publishing("m2")), notTaken);
-});
-
-test("a Message delivered over a registry shard that ended is answered once what its instance waits for since is registered", async () => {
+test("a Message delivered before the registry shard ended is answered once what its instance waits for since is registered", async () => {
   const host = await hosted();
-  const { temporal, settled, deploying, starting, publishing, population, calling, took } = host;
+  const { temporal, settled, deploying, starting, publishing, population, calling, took, before } = host;
   const moving = await boundarySequence("message", true, ["H1", ["M"]]);
   assert.ok("deploymentId" in await settled(deploying("first", moving), true));
   assert.equal((await settled(starting("One", moving), true)).outcome, "committed");
-  temporal.terminate(registryShardId);
+  before("registerAtShard", () => { temporal.terminate(registryShardId); });
   await assert.rejects(settled(publishing("m1")), stands);
   assert.equal(took(), 1);
   await standsStill(host);

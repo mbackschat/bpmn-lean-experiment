@@ -26,7 +26,7 @@ const [first, last] = seedsOf(chosen ?? "1-300");
  * fails.
  */
 const excused: ReadonlyMap<number, Verdict> = new Map([
-  // A Message finds the task's receiver just before the task's own completion ends its wait (CIB-LIM-0206).
+  // A Message finds an instance waiting that its next completions end, so it is closed when the delivery comes (CIB-LIM-0206).
   [230, Verdict.ReceiverGone],
 ]);
 

@@ -19,7 +19,7 @@ const notTaken = (error: unknown): boolean => error instanceof NotTakenError && 
 const stands = (error: unknown): boolean => error instanceof PopulationStandsError && error.code === code;
 const kindOf = (answer: unknown): unknown => (answer as { readonly resolution?: { readonly kind: string } }).resolution?.kind;
 
-for (const name of ["readCommandRecord", "scanPopulation", "deliverPopulation", "writeCommandRecord"] as const) {
+for (const name of ["readCommandRecord", "scanReceivers", "deliverPopulation", "writeCommandRecord"] as const) {
   test(`an ingress whose ${name} fails for good takes nothing new, tells its callers and settles what it took once it works`, async () => {
     const { temporal, settled, publishing, deploying, population, calling, breaks, mends, failed, failures, run, took } = await withInstance();
     breaks(name);
@@ -70,14 +70,14 @@ test("an instance whose start failed for good after it was made is started once,
 
 /** What makes an ingress stand with how many calls side by side, each as many as the places for Updates allow. */
 const standingWith: readonly (readonly [string, number, (host: Awaited<ReturnType<typeof withInstance>>) => Promise<unknown>])[] = [
-  ["the scan of a command", 1, async ({ breaks, publishing }) => { breaks("scanPopulation"); return publishing("m1"); }],
-  ["the registration of one instance", 1, async ({ breaks, starting }) => { breaks("registerInShard"); return starting("W1"); }],
+  ["the scan of a command", 1, async ({ breaks, publishing }) => { breaks("scanReceivers"); return publishing("m1"); }],
+  ["the registration of one instance", 1, async ({ breaks, starting }) => { breaks("registerAtShard"); return starting("W1"); }],
   ["the registrations of twelve instances", 10, async ({ breaks, starting }) => {
-    breaks("registerInShard");
+    breaks("registerAtShard");
     return Array.from({ length: 12 }, (_, index) => starting(`W${String(index)}`));
   }],
   ["the records of a deployment", 2, async ({ breaks, deploying }) => {
-    breaks("writeKeyShard");
+    breaks("writeShardRecords");
     return deploying("second", await startedBy("message", "N", "M"));
   }],
 ];
@@ -105,17 +105,17 @@ for (const [what, calls, begin] of standingWith) {
 
 test("a repeated call an operator failed is made again a minute later, or by the next Run at once, and the ingress goes on", async () => {
   const { temporal, settled, publishing, breaks, mends, failed, failures, run, population, calling } = await withInstance();
-  breaks("scanPopulation");
+  breaks("scanReceivers");
   const first = publishing("m1");
   await failed(3);
   await assert.rejects(settled(first), stands);
-  temporal.failActivity(ingressId, "scanPopulation");
+  temporal.failActivity(ingressId, "scanReceivers");
   await temporal.settle(() => false, { patient: false });
   assert.deepEqual([failures(), run().ordinal], [3, 1]);
   await failed(4);
   await assert.rejects(settled(publishing("m2")), notTaken);
   run().info.continueAsNewSuggested = true;
-  temporal.failActivity(ingressId, "scanPopulation");
+  temporal.failActivity(ingressId, "scanReceivers");
   await failed(5);
   assert.equal(run().ordinal, 2);
   await assert.rejects(settled(publishing("m2")), notTaken);
@@ -151,7 +151,7 @@ for (const name of ["registerPopulation", "emitPopulation", "fireTimerStart", "r
 
 test("a deployment whose records cannot be written is finished once they can, and one behind it is not taken", async () => {
   const { settled, deploying, breaks, mends, failed, population, calling, publishing } = await hosted();
-  breaks("writeKeyShard");
+  breaks("writeShardRecords");
   const [first, second] = [deploying("first"), deploying("second")];
   await failed(1);
   await assert.rejects(settled(second), notTaken);
@@ -167,7 +167,7 @@ test("a deployment whose records cannot be written is finished once they can, an
 test("an instance whose registration cannot be written is registered once it can", async () => {
   const { settled, deploying, starting, breaks, mends, failed, publishing } = await hosted();
   assert.ok("deploymentId" in await settled(deploying("first"), true));
-  breaks("registerInShard");
+  breaks("registerAtShard");
   const started = starting();
   await failed(2);
   await assert.rejects(settled(publishing("m1")), notTaken);
@@ -178,7 +178,7 @@ test("an instance whose registration cannot be written is registered once it can
 
 test("an operator's cancellation ends a standing ingress", async () => {
   const { temporal, settled, publishing, breaks, failed, run } = await withInstance();
-  breaks("scanPopulation");
+  breaks("scanReceivers");
   const first = publishing("m1");
   await failed(1);
   await assert.rejects(settled(first), stands);

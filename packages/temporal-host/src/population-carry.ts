@@ -51,7 +51,7 @@ function startsAhead<P, S, M>(port: PopulationPort<P, S, M>, machine: M): Readon
  */
 export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<Wire>): IngressState<M> {
   // An ingress of a version before shards were opened may have any of them, or have lost one: neither can be told, so it
-  // fails its Workflow Task here, begins nothing, and that version can go on with it.
+  // fails its Workflow Task here and begins nothing.
   if (state.shards as unknown === undefined) throw new TypeError("the carried state does not tell which shards are open");
   const answers = state.ledger.flatMap((entry) => entry.kind === "command" ? [[0, entry] as const] : []);
   return { ...state, answers, current: state.current === null ? null : { ...state.current, phase: machinePhase(state.current.phase, port.machineOf) } };

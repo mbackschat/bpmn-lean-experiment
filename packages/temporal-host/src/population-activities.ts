@@ -161,7 +161,7 @@ function openChains({ workflow }: Client): WorkflowClient {
 }
 
 /**
- * A scan's question to the chain `workflowId`, `null` when it is gone or closed: a closed Run takes no delivery, whatever
+ * A question to the chain or shard `workflowId`, `null` when it is gone or closed: a closed Run takes no delivery, whatever
  * the state it stopped at says of its waits, and the registry holds one that closed from outside for ever. The server
  * judges that before anything else, so it needs no Worker and answers for a Run that closed before its first Workflow
  * Task too, whose Queries fail for good (Server 1.31.2, `service/history/api/queryworkflow/api.go` 91-119). A Run that
@@ -198,6 +198,15 @@ const shardWorkflowId = ({ population, kind, shard }: ShardRequest): string =>
  */
 async function atShard<T>({ kind, shard }: ShardName, call: () => Promise<T | null>): Promise<T | LostShard> {
   return await unlessGone(call) ?? { lostShard: { kind, shard } };
+}
+
+/**
+ * A shard's answer to `query`, or that it is lost. One that ended would still answer truthfully what it held, but only an
+ * open one is asked: a population that went on answering could use up the time in which its operator can bring it back.
+ */
+function askShard<Answer, Args extends unknown[]>(client: Client, population: string, name: ShardName,
+  query: QueryDefinition<Answer | null, Args>, ...args: Args): Promise<Answer | LostShard> {
+  return atShard(name, () => askOpenChain(client, shardWorkflowId({ population, ...name }), query, ...args));
 }
 
 const registryShard = (shard: number): ShardName => ({ kind: "registry", shard });
@@ -272,12 +281,11 @@ async function readChains(client: Client, { population, openShards }: ScanReques
   const keyed = keyedLookup(lookup);
   for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
     if (!isOpen(openShards, shard)) continue;
-    const handle = client.workflow.getHandle(registryShardWorkflowId(population, shard));
     let after = shard === at.shard ? at.after : null;
     for (let more = true; more;) {
       if (page.fill.spent) return { shard, after, deployment: 0 };
       unlessCancelled();
-      const found = unlessLost(await atShard(registryShard(shard), () => handle.query(registryLookupQuery, keyed, after)));
+      const found = unlessLost(await askShard(client, population, registryShard(shard), registryLookupQuery, keyed, after));
       for (let start = 0; start < found.chains.length;) {
         if (page.fill.spent) return { shard, after, deployment: 0 };
         unlessCancelled();
@@ -349,8 +357,7 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: Attempt<Sna
       unlessCancelled();
       // A shard that never opened holds no chain.
       if (!isOpen(openShards, shard)) return { chains: [], more: false };
-      return unlessLost(await atShard(registryShard(shard), () =>
-        client.workflow.getHandle(registryShardWorkflowId(population, shard)).query(registryIdentityLookupQuery, keyed, after, limit)));
+      return unlessLost(await askShard(client, population, registryShard(shard), registryIdentityLookupQuery, keyed, after, limit));
     },
     chain: async (workflowId) => {
       unlessCancelled();
@@ -595,9 +602,9 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
   const settling = <Request, Result>(activity: (request: Request) => Promise<Result>) =>
     (request: Request): Promise<Result> => Promise.race([activity(request).catch(failingForGood), Context.current().cancelled]);
   return {
-    scanPopulation: settling(activities.scanPopulation),
-    scanSnapshot: settling(activities.scanSnapshot),
-    firstReceiver: settling(activities.firstReceiver),
+    scanReceivers: settling(activities.scanReceivers),
+    readSnapshot: settling(activities.readSnapshot),
+    findFirstReceiver: settling(activities.findFirstReceiver),
     deliverPopulation: settling(activities.deliverPopulation),
     startPopulation: settling(activities.startPopulation),
     refuseRegistration: settling(activities.refuseRegistration),
@@ -612,12 +619,12 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     startShard: settling(activities.startShard),
     openShard: settling(activities.openShard),
     findShard: settling(activities.findShard),
-    registerInShard: settling(activities.registerInShard),
-    readDeploymentRequest: settling(activities.readDeploymentRequest),
+    registerAtShard: settling(activities.registerAtShard),
+    findDeploymentRequest: settling(activities.findDeploymentRequest),
     readDeployment: settling(activities.readDeployment),
-    readKeyShard: settling(activities.readKeyShard),
-    keyShardRoom: settling(activities.keyShardRoom),
-    writeKeyShard: settling(activities.writeKeyShard),
+    readShardRecords: settling(activities.readShardRecords),
+    measureKeyShard: settling(activities.measureKeyShard),
+    writeShardRecords: settling(activities.writeShardRecords),
     readCommandRecord: settling(activities.readCommandRecord),
     writeCommandRecord: settling(activities.writeCommandRecord),
   };
@@ -626,9 +633,9 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 /** The Activities; `clock` tells an attempt its time in milliseconds. */
 export function createPopulationActivities(clock: () => number = () => performance.now()): PopulationActivities {
   return settlingOnCancellation({
-    scanPopulation: (request) => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt))),
-    scanSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
-    firstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
+    scanReceivers: (request) => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt))),
+    readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
+    findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
       (action, from, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards }, page), attempt))),
     deliverPopulation: async (request) => {
       const { client } = Context.current();
@@ -777,29 +784,26 @@ export function createPopulationActivities(clock: () => number = () => performan
       const workflowId = shardWorkflowId(request);
       if (await askOpenChain(Context.current().client, workflowId, shardOpenedQuery) === true) return;
       throw new Error(`the ${request.kind} shard ${String(request.shard)} of population ${request.population} is lost: no Workflow ${workflowId} runs that its ingress opened; ` +
-        "one that ended comes back by a Reset to its last Workflow Task, while Temporal retains it");
+        "one that ended comes back by a Reset to its last Workflow Task that leaves no Update out, but only while Temporal retains it: afterwards the population stands for good");
     },
-    registerInShard: async (request) => atShard(registryShard(request.shard), () => Context.current().client.workflow
+    registerAtShard: async (request) => atShard(registryShard(request.shard), () => Context.current().client.workflow
       .getHandle(registryShardWorkflowId(request.population, request.shard)).executeUpdate(registryRegisterUpdate, {
         args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
         updateId: registrationUpdateId(request.registration),
       })),
-    readDeploymentRequest: async (request) => {
-      const shard = keyShardOf("request", request.deploymentRequestId);
-      const found = await atShard(keyShard(shard), () => Context.current().client.workflow.getHandle(keyShardWorkflowId(request.population, shard))
-        .query(keyShardRequestQuery, request.deploymentRequestId));
+    findDeploymentRequest: async (request) => {
+      const found = await askShard(Context.current().client, request.population, keyShard(keyShardOf("request", request.deploymentRequestId)),
+        keyShardRequestQuery, request.deploymentRequestId);
       return isLost(found) ? found : found.record;
     },
     readDeployment: async (request) => (await askDeployment(Context.current().client, request.population, request.deploymentId,
       (deployment) => deployment.query(deploymentSummaryQuery)))?.answer ?? null,
-    readKeyShard: async (request) => atShard(keyShard(request.shard), () => Context.current().client.workflow
-      .getHandle(keyShardWorkflowId(request.population, request.shard)).query(keyShardReadQuery, request.ask)),
-    keyShardRoom: async (request) => {
-      const found = await atShard(keyShard(request.shard), () =>
-        askOpenChain(Context.current().client, keyShardWorkflowId(request.population, request.shard), keyShardRoomQuery, request.writes));
+    readShardRecords: async (request) => askShard(Context.current().client, request.population, keyShard(request.shard), keyShardReadQuery, request.ask),
+    measureKeyShard: async (request) => {
+      const found = await askShard(Context.current().client, request.population, keyShard(request.shard), keyShardRoomQuery, request.writes);
       return isLost(found) ? found : found.refused;
     },
-    writeKeyShard: async (request) => {
+    writeShardRecords: async (request) => {
       // Boxed, so that `null`, by which the shard took the records, is not read as gone.
       const written = await atShard(keyShard(request.shard), async () => ({ refused: await Context.current().client.workflow
         .getHandle(keyShardWorkflowId(request.population, request.shard)).executeUpdate(keyShardWriteUpdate, { args: [request.writes] }) }));

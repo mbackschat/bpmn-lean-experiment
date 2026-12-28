@@ -580,7 +580,7 @@ test("history budget: a broadcast rolls over before its scan once its Run acted 
     (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Catch" && wait.id.activation === 3) ?? false);
   const id = populationIngressWorkflowId(population);
   const runs = await chainHistories(environment.client, id);
-  const scans = runs.map((run) => scheduled([run], "scanPopulation").length);
+  const scans = runs.map((run) => scheduled([run], "scanReceivers").length);
   assert.equal(scans.at(-1), 0, "the first Run, which looked for the first broadcast's record, scanned for none");
   assert.deepEqual(scans.filter((count) => count > 0), [1, 1], "each broadcast scanned once, in a fresh Run of its own");
   await replayClosedRuns(id, runs.slice(1));
@@ -597,7 +597,7 @@ test("history budget: a publication whose scan no Run of the budget holds is ref
   assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
   assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
-  assert.deepEqual([scheduled(runs, "scanPopulation").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
+  assert.deepEqual([scheduled(runs, "scanReceivers").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
 });
 
 /** An attempt at a page: when it began, the place it found, and the registry shards it asked. */
@@ -639,7 +639,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
     snapshot.view?.openWaits.some((open) => open.id.elementId === "Catch" && open.id.activation === 3) ?? false));
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
 
-  const attempts: Record<PageName, PageAttempt[]> = { scanPopulation: [], scanSnapshot: [] };
+  const attempts: Record<PageName, PageAttempt[]> = { scanReceivers: [], readSnapshot: [] };
   const paged = createPopulationActivities(clock);
   const noted = <Request, Page>(page: (request: Request) => Promise<Page>) => (request: Request): Promise<Page> => {
     const { activityType, attempt, heartbeatDetails } = Context.current().info;
@@ -651,7 +651,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
     connection: environment.nativeConnection,
     taskQueue: pagesQueue,
     workflowBundle: await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/page-caller.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }),
-    activities: { scanPopulation: noted(paged.scanPopulation), scanSnapshot: noted(paged.scanSnapshot) },
+    activities: { scanReceivers: noted(paged.scanReceivers), readSnapshot: noted(paged.readSnapshot) },
     interceptors: { client: { workflow: [{ query: async (input, next) => {
       if (input.queryType === "registryLookup" || input.queryType === "registryIdentityLookup") {
         const { activityType, attempt } = Context.current().info;
@@ -686,9 +686,9 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
 // failure, not the one last heartbeaten.
 test("a scan's page that takes longer than an attempt goes on in the next where the last ended itself, and asks no registry shard before that again", async () => {
   // Thirty times as fast, so that half the ingress's minute is over after a second. A page asks the shards one after another, a snapshot's sixteen together.
-  const slow = { scanPopulation: 16, scanSnapshot: 250 };
+  const slow = { scanReceivers: 16, readSnapshot: 250 };
   const { collectors, attempts, pages, whole, read } = await slowPages(() => 30 * performance.now(), (name) => sleep(slow[name]));
-  await pages.runUntil(Promise.all((["scanPopulation", "scanSnapshot"] as const).map(async (name) => {
+  await pages.runUntil(Promise.all((["scanReceivers", "readSnapshot"] as const).map(async (name) => {
     const expected = await whole(name);
     assert.equal(expected.answer.chains.length, collectors, name);
     const { page, lastFailure } = await read(name, 60_000);
@@ -711,11 +711,11 @@ test("a scan's page whose attempt times out goes on in the next from the place t
   const { attempts, pages, whole, read } = await slowPages(() => performance.now(),
     (_, attempt, asked) => sleep(attempt === 1 && asked === 20 ? startToCloseMs + 1_000 : 4));
   await pages.runUntil(async () => {
-    const expected = await whole("scanPopulation");
-    const { page } = await read("scanPopulation", startToCloseMs);
+    const expected = await whole("scanReceivers");
+    const { page } = await read("scanReceivers", startToCloseMs);
     assert.equal(canonicalJson(page), canonicalJson(expected));
   });
-  const [first, second] = attempts.scanPopulation;
+  const [first, second] = attempts.scanReceivers;
   assert.ok(first !== undefined && second !== undefined && second.begun - first.begun >= startToCloseMs, "the server ended the first");
   // Past the first shard, or within it where it holds a collector.
   const at = second.found?.at ?? assert.fail("the first step's heartbeat went out at once");
@@ -733,17 +733,17 @@ test("standing: Temporal repeats a call the service refuses as invalid without a
   let refused = false;
   // The server refuses an Update ID beyond `limit.maxIDLength`, and the Activity makes of it what it makes of any such refusal. A
   // Workflow ID of that length is no such case: an Update to it never failed for good (Verify 52244615738).
-  const registerInShard: PopulationActivities["registerInShard"] = async (request) => {
+  const registerAtShard: PopulationActivities["registerAtShard"] = async (request) => {
     if (refused) await activities.refuseRegistration({ workflowId: id, refusal: { revision: "1".repeat(2_000) as unknown as number, code: "never told" } });
-    return activities.registerInShard(request);
+    return activities.registerAtShard(request);
   };
   const connection = environment.nativeConnection;
-  const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities: { ...activities, registerInShard } });
+  const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities: { ...activities, registerAtShard } });
   const waiting = await Worker.create({ connection, ...parts.waiting });
   const ingress = await createdPopulation(environment.client, queue, population, config);
   /** How often Temporal tried the pending registration. */
   const attempts = async (): Promise<number> => (await environment.client.workflow.getHandle(id).describe()).raw.pendingActivities
-    ?.find(({ activityType }) => activityType?.name === "registerInShard")?.attempt ?? 0;
+    ?.find(({ activityType }) => activityType?.name === "registerAtShard")?.attempt ?? 0;
   await engine.runUntil(waiting.runUntil(async () => {
     const program = await orderProgram(Order.GoesOn);
     assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", digest: "d", program })));
@@ -782,11 +782,11 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   }
   const shard = environment.client.workflow.getHandle(registryShardWorkflowId(population, shardOf(first)));
   await shard.terminate("an operator's mistake");
-  // The scan still reads what the terminated shard held; the registration of what the instance waits for next does not get in.
+  // Its scan is the first to read the shard, before anybody is reached.
   await assert.rejects(within("the first command", ingress.command("publish", orderPublication(0))),
     (error: unknown) => error instanceof PopulationStandsError && error.code === code);
   const written = async (): Promise<number> => (await fetchRunHistory(environment.client, populationIngressWorkflowId(population))).events.length;
-  // The instance's own question about its registration may still arrive.
+  // The look for the shard may still be written.
   const [taken] = await until("a history at rest", async () => {
     const before = await written();
     await sleep(1_000);

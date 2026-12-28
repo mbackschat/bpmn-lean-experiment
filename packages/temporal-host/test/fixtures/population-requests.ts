@@ -6,10 +6,10 @@ export const openShards = "_".repeat(43);
 
 /** A request for each population Activity, as far as it gets before Temporal answers its first call. */
 export const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanPopulation: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null, openShards } as never,
-  scanSnapshot: { population: "p", action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
+  scanReceivers: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null, openShards } as never,
+  readSnapshot: { population: "p", action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
-  firstReceiver: { population: "p", deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
+  findFirstReceiver: { population: "p", deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
   deliverPopulation: { reach: "present", workflowId: "chain", deliveryId: "delivery", delivery: {} } as never,
   startPopulation: { reach: "present", population: "p", config: {}, deploymentId: 1, instanceId: "instance", request: {} } as never,
   readPopulationIntents: { workflowId: "chain", revision: 1 },
@@ -27,11 +27,11 @@ export const requests: { readonly [Name in keyof PopulationActivities]: Paramete
   startShard: { population: "p", kind: "keys", shard: 0 },
   openShard: { population: "p", kind: "keys", shard: 0, firstRunId: "first" },
   findShard: { population: "p", kind: "keys", shard: 0 },
-  registerInShard: { population: "p", shard: 0, registration: { workflowId: "chain" }, admitsNew: true, keyRoom: 0 } as never,
-  readDeploymentRequest: { population: "p", deploymentRequestId: "request" },
+  registerAtShard: { population: "p", shard: 0, registration: { workflowId: "chain" }, admitsNew: true, keyRoom: 0 } as never,
+  findDeploymentRequest: { population: "p", deploymentRequestId: "request" },
   readDeployment: { population: "p", deploymentId: 1 },
-  readKeyShard: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
-  keyShardRoom: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
-  writeKeyShard: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] },
+  readShardRecords: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
+  measureKeyShard: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
+  writeShardRecords: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] },
     requests: [{ deploymentRequestId: "request", digest: "d", answer: { refused: "x" } }] } },
 };

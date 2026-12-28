@@ -124,25 +124,25 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     },
     startShard: async () => "first",
     openShard: async () => true,
-    readDeploymentRequest: async () => null,
-    readKeyShard: async () => noRecords,
-    keyShardRoom: async () => null,
+    findDeploymentRequest: async () => null,
+    readShardRecords: async () => noRecords,
+    measureKeyShard: async () => null,
     startDeployment: async () => {
       calls.deployments += 1;
       await gate.deployment;
     },
-    writeKeyShard: async ({ writes }) => {
+    writeShardRecords: async ({ writes }) => {
       if (writes.requests.length > 0) calls.requestRecords += 1;
       else await gate.keys;
       return null;
     },
-    registerInShard: async ({ shard, registration, admitsNew, keyRoom }) => {
+    registerAtShard: async ({ shard, registration, admitsNew, keyRoom }) => {
       await gate.shard;
       const [next, outcome] = shardRegister({ population: "P", shard }, shards.get(shard) ?? emptyShard, registration, admitsNew, registrationCapacityCode, keyRoom);
       shards.set(shard, next);
       return outcome;
     },
-    scanPopulation: async ({ action }) => {
+    scanReceivers: async ({ action }) => {
       if (action.kind !== "scanMessage" && action.kind !== "scanSignal") throw new Error(`unexpected ${action.kind}`);
       calls.scans += 1;
       await gate.scan;
@@ -154,7 +154,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
           refusesVariables: populationPort.refusesSignalVariables(program),
           receivers: packReceivers(populationPort.signalReceivers(program, state, action.address, action.emitter) as readonly JsonValue[]) })) } };
     },
-    firstReceiver: async ({ signals }) => {
+    findFirstReceiver: async ({ signals }) => {
       closed.push(signals.map((signal) => signal.address));
       return { passed: signals.length, first: null, lost: null };
     },

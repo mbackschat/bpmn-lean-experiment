@@ -86,7 +86,7 @@ test("a registration names the same Update ID at the ingress and at its shard on
       await new MockActivityEnvironment(undefined, { client: ingress.client })
         .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } }, reach: null, populationStart: null });
       await new MockActivityEnvironment(undefined, { client: shard.client })
-        .run(activities.registerInShard, { population: "p", shard: 0, registration: registration(revision), admitsNew: true, keyRoom: 0 });
+        .run(activities.registerAtShard, { population: "p", shard: 0, registration: registration(revision), admitsNew: true, keyRoom: 0 });
     }
     return [...ingress.updateIds, ...shard.updateIds];
   };
@@ -412,7 +412,7 @@ const messageScan = { population: "p", action: { kind: "scanMessage", lookup, pu
 const snapshotScan = { population: "p", action: { kind: "scanSnapshot", lookup, deployments: [], address: {}, variables: [], emitter: null, reach: 0 },
   from: null, want: 1, openShards } as never;
 /** Every Activity that asks a registered chain whether it waits. */
-const scans = [["scanPopulation", signalScan], ["scanPopulation", messageScan], ["scanSnapshot", snapshotScan]] as const;
+const scans = [["scanReceivers", signalScan], ["scanReceivers", messageScan], ["readSnapshot", snapshotScan]] as const;
 
 /** A population of one registered chain, whose Queries `serve` answers when sent with a condition and `read` otherwise. */
 function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (query: string) => unknown = (query) => assert.fail(`${query} without a condition`)) {
@@ -433,7 +433,7 @@ function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (qu
       executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
     }),
     executeUpdateWithStart: () => Promise.reject(new WorkflowExecutionAlreadyStartedError("started", "chain", "")),
-  }, serve);
+  }, async (query) => others.has(query.name) ? { answered: answered(query.name) } : serve(query));
   const { options } = workflow as unknown as { readonly options: object };
   Object.defineProperty(workflow, "options", { get: () => { made += 1; return options; } });
   const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
