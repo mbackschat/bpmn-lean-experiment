@@ -107,6 +107,8 @@ export enum EngineDeploymentStatus {
 export enum EngineDeploymentIntegrityCode {
   CompilationRejected = "definitionCompilationRejected",
   IdentityDrift = "definitionIdentityDrift",
+  /** The population holds the version with other DMN files, which its identity does not tell. */
+  DecisionFilesDrift = "definitionDecisionFilesDrift",
 }
 
 export type EngineDeploymentRequest = Readonly<{
@@ -190,7 +192,7 @@ const otherFilesEvidence =
 /** What a record of the version answers to a sending with `files`, whose digests their bytes were found to have. */
 async function decidedWith(host: EngineHost, answer: DeploymentAnswer, files: readonly EngineResourceIdentity[]): Promise<EngineDeploymentResult> {
   return "deploymentId" in answer && await otherDecisionFiles(host, answer.deploymentId, files)
-    ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.IdentityDrift, evidence: otherFilesEvidence } }
+    ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.DecisionFilesDrift, evidence: otherFilesEvidence } }
     : decided(answer);
 }
 
