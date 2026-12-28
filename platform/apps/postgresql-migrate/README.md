@@ -46,7 +46,10 @@ Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-IN
 - The answer of `GET /api/v1/instance-search` has the new required field `takenUp` with their number.
 - `contentCompared` can now be `false`, where a taken-up start is repeated and the engine compiles its version to another program than before.
 
-Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A local data directory of the version before is brought there at its first start.
+Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A server or recovery Worker of the version before that is left running does not notice it: it would register a new version without its DMN files, which can end that version as refused for good. So stop all of them first. A local data directory of the version before is brought there at its first start. Callers of the API meet two changes with it:
+
+- `GET /api/v1/instance-search` can name the state `unconfirmed` for a version, which a strict reader of the former three refuses.
+- `POST /api/v1/definitions` answers 409 `conflict` where the engine holds the version's number with other DMN files, as after a restore. The number is used up then.
 
 ## Tests
 
