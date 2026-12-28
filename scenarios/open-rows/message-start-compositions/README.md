@@ -25,6 +25,7 @@ A Message start stimulus names its Start Event and the Message it triggers; a Me
 | [shipment-payload-string](shipment-payload-string.scenario.json) | shipment-start | The trigger carries one String payload. |
 | [shipment-payload-map](shipment-payload-map.scenario.json) | shipment-start | The trigger carries a Map with a String, an Integer and a present Null. |
 | [shipment-payload-absent](shipment-payload-absent.scenario.json) | shipment-start | The trigger carries no payload. |
+| [none-trigger-names-start-with-output](none-trigger-names-start-with-output.scenario.json) | shipment-start | A start with no trigger that names the Message Start *Shipment announced*, whose Data Output no Message fills. |
 | [duplicate-message-starts-start](duplicate-message-starts-start.scenario.json) | duplicate-message-starts | The shared Message triggers the first of the two starts. |
 | [kernel-start-payload-outside-domain](kernel-start-payload-outside-domain.scenario.json) | shipment-start | Kernel-only twin: the trigger carries a payload nested five Lists deep, outside the value domain. |
 

@@ -3,7 +3,7 @@
  * an intent digest; dispatch recomputes it, starts the chain at most once under its Workflow ID, and a retry after a
  * lost response is recognized by the intent the chain retains in its memo.
  */
-import { stimulusFromJson } from "@bpmn-lean/kernel";
+import { populationIdentityForms, stimulusFromJson } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
   canonicalBytes,
@@ -61,9 +61,13 @@ export function startCapacityRefusal(program: JsonValue, stimulus: JsonValue): E
   return null;
 }
 
+/** A caller's start under an identity in a form the engine gives to instances it starts itself. */
+export const engineInstanceIdentityReservedCode = "process-instance-identity-reserved";
+
 /**
- * The prepared start, or why it cannot be dispatched: the deployment does not serve what the program needs, the program
- * or the start exceeds its byte bound, or the stimulus is not one the kernel's codec reads.
+ * The prepared start, or why it cannot be dispatched: its identity has a form the engine keeps for its own instances,
+ * the deployment does not serve what the program needs, the program or the start exceeds its byte bound, or the stimulus
+ * is not one the kernel's codec reads. Only a caller's start comes here; the engine starts its own through the population.
  */
 export function prepareStart(
   host: EngineHost,
@@ -73,6 +77,13 @@ export function prepareStart(
   processInstanceId: string,
   stimulus: JsonValue,
 ): PreparedStart | EngineFailure {
+  const reserved = populationIdentityForms.find((form) => processInstanceId.startsWith(form));
+  if (reserved !== undefined) {
+    return {
+      code: engineInstanceIdentityReservedCode,
+      evidence: `An identity beginning with ${reserved} belongs to an instance the engine starts itself.`,
+    };
+  }
   const refusal = engineHostRefusal(compiled.compilation.hostRequirements, host.served);
   if (refusal !== null) {
     return { code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` };

@@ -105,6 +105,7 @@ export {
   emptyCompactRegistry, registerSummary, type CompactRegistry, type CurrentEntry, type DeploymentSummary,
 } from "./population/deploy.js";
 export { timerInstanceId, timerOccurrences, timerStartCheck } from "./population/timers.js";
+export { populationIdentityForms } from "./population.js";
 export {
   definitionRefFromJson, deploymentSourceFromJson, fanOutEntryJson, populationCommandFromJson, resolutionJson, stimuliOfPopulation, type Declared,
 } from "./run/population.js";

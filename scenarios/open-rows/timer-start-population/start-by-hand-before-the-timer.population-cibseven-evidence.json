@@ -1,0 +1,132 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "timer-start-population-start-by-hand-before-the-timer",
+    "sha256": "c882e9d56cee6b21cbd9fc88e5ec9c9ae74eabb792dadf6f0cdc5468d411fbd7"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "duration-start",
+        "versions": [
+          {
+            "key": "Process_DurationBatch",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s02-fire",
+        "ordinal": 1,
+        "at": 3600000,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "timer:1:1:18:StartAfterDuration:3600000",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "StartAfterDuration"
+            }
+          ]
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 3600000,
+        "variables": [
+          {
+            "name": "requestedBy",
+            "value": {
+              "kind": "string",
+              "value": "Ada"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ReviewBatch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "timer:1:1:18:StartAfterDuration:3600000",
+        "status": "running",
+        "logicalTimeMs": 3600000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "timer:1:1:18:StartAfterDuration:3600000",
+              "elementId": "ReviewBatch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

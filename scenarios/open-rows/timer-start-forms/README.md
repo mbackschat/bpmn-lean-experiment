@@ -26,6 +26,7 @@ Logical time zero is the Unix epoch `1970-01-01T00:00:00Z`, and every model is d
 | [timer-and-message-message-path](timer-and-message-message-path.scenario.json) | timer-and-message-start | The Message Start is triggered and the task of its own path completes. |
 | [timer-trigger-names-message-start](timer-trigger-names-message-start.scenario.json) | timer-and-message-start | A timer trigger at the Timer Start's due time names the Message Start. |
 | [two-timer-starts-first](two-timer-starts-first.scenario.json) | two-timer-starts | The first of two Timer Starts fires at its due time and its task completes. |
+| [start-without-trigger-or-name](start-without-trigger-or-name.scenario.json) | duration-start | A start carries no trigger and names no Start Event, and the task behind the Timer Start is completed. |
 
 The population witnesses of these rows, which need more than one instance or definition, are in [timer-start-population](../timer-start-population/README.md).
 

@@ -55,6 +55,14 @@ export enum EngineDefinitionStartIntegrityCode {
   ConstructorDrift = "directStartConstructorDrift",
 }
 
+/** Why the Event a direct start names cannot begin it. */
+export enum EngineDefinitionStartSelectionCode {
+  UnknownStartEvent = "directStartEventUnknown",
+  NoTimerStart = "directStartEventNotTimer",
+  /** No Event is named and the version has no None start. It is the kernel's own code for such a start. */
+  NoStartEvent = "no-start-event",
+}
+
 export type EngineDefinitionStartPreparationRequest = Readonly<{
   bytes: Uint8Array;
   sourceId: string;
@@ -67,6 +75,13 @@ export type EngineDefinitionStartPreparationRequest = Readonly<{
   /** The deployed version the platform stored the definition under. */
   version: number;
   processInstanceId: string;
+  /**
+   * The root Timer start to begin at by hand (CIB-EXT-0080): the caller vouches for the start, no due date is read, and
+   * the schedule's own occurrences stay due, so the work can run once by hand and once by the timer. Without it, or with
+   * `null`, the start begins at the version's None start and is refused as `no-start-event` where there is none, since
+   * the engine never chooses a triggered start for its caller.
+   */
+  startEventId?: string | null;
   initialVariables: readonly EngineBinding[];
   limits: EngineLimits;
 }>;
@@ -211,9 +226,10 @@ export function describeBpmnDefinitionVersionStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources" | "startEventId"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
   resources: readonly EngineResourceSelection[];
+  startEventId: string | null;
 }>;
 
 function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
@@ -228,6 +244,7 @@ function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
     expectedProcessId: requireWireString(request.expectedProcessId, "expectedProcessId"),
     version: request.version,
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
+    startEventId: request.startEventId == null ? null : requireWireString(request.startEventId, "startEventId"),
     initialVariables: request.initialVariables.map((binding) => ({
       name: requireWireString(binding.name, "initialVariables.name"),
       value: snapshotValue(binding.value, "initialVariables.value"),
@@ -258,10 +275,16 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
     return integrityFailure(compiled.compilation.source, definition, EngineDefinitionStartIntegrityCode.IdentityDrift,
       "Compiled source and definition identity did not match the stored definition version.");
   }
+  const { startEventId } = snapshot;
+  const unselected = selectionRefusal(compiled, startEventId);
+  if (unselected !== null) {
+    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: unselected };
+  }
   const stimulus: JsonValue = {
     kind: "start",
     commandId: `start:${snapshot.processInstanceId}`,
     instanceId: snapshot.processInstanceId,
+    ...(startEventId === null ? {} : { startEvent: startEventId }),
     variables: snapshot.initialVariables as unknown as JsonValue,
   };
   const prepared = prepareStart(host, engineDirectStartProtocol, compiled,
@@ -270,6 +293,30 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
     return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: prepared };
   }
   return prepared;
+}
+
+/**
+ * Why a direct start cannot begin at `startEventId`, or without a name at a None start; `null` when it can. The kernel
+ * would begin at a root start of any kind that an input names without its trigger; a Message, a Signal and a condition
+ * have operations of their own here, and a None start needs no name, so each start has one form. The kernel refuses an
+ * unnamed start without a None start too, but only in the Workflow, which then holds the instance's address against the
+ * corrected start.
+ */
+function selectionRefusal(compiled: CompiledDefinition, startEventId: string | null): EngineFailure | null {
+  if (startEventId === null) {
+    return compiled.compilation.capabilities.starts.some((start) => start.trigger.kind === "none") ? null : {
+      code: EngineDefinitionStartSelectionCode.NoStartEvent,
+      evidence: "The definition has no None start, and the start names no Timer start to begin at.",
+    };
+  }
+  const named = compiled.compilation.capabilities.starts.find((start) => start.startEventId === startEventId);
+  if (named === undefined) {
+    return { code: EngineDefinitionStartSelectionCode.UnknownStartEvent, evidence: "The definition publishes no start Event of the name given." };
+  }
+  return named.trigger.kind === "timer" ? null : {
+    code: EngineDefinitionStartSelectionCode.NoTimerStart,
+    evidence: `The start Event named is of the kind ${named.trigger.kind}; a direct start names a Timer start or none.`,
+  };
 }
 
 function identityMatches(compiled: CompiledDefinition, snapshot: Snapshot): boolean {

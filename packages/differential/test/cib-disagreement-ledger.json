@@ -4429,6 +4429,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/timer-start-forms/start-without-trigger-or-name.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0080"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/timer-start-population/cycle-start-late-firing.population-cibseven-evidence.json",
     "firstDifference": "result.steps[1].outcome",
     "owners": [

@@ -12,6 +12,10 @@ The requests that compile a definition, a stored version's included, also accept
 
 Kernel admission never runs in the caller's thread: its cost has no bound that a program's size gives. It gets a thread with 512 MB of heap, which a process started with `--max-old-space-size` overrides, and 10 seconds. A check that takes longer than 2 seconds makes room for the ones behind it, so at most two threads run. One that does not finish, and one whose thread fails, answers `host.admission.noVerdict` with a text for the author, which refuses nothing for good; its cause goes to `EngineHost.reportFailure`. The [service](../temporal-host/src/admission-service.ts), an entry of the host package that the Worker can use as well, owns the limits and the order.
 
+A direct start begins at the version's None start. With `startEventId` it begins by hand at the Timer start named, before its date as well: the engine names a Timer start only when its caller asks for it, reads no due date, and the timer still fires at its own time ([CIB-EXT-0080](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0080--a-caller-starts-a-process-by-hand-at-a-triggered-start-it-names)). A name that is no start Event is refused as `directStartEventUnknown`, and one of another kind as `directStartEventNotTimer`.
+
+A caller names the instance it starts. An identity that begins with `timer:`, `start:` or `call:` is refused as `process-instance-identity-reserved`: these are the forms of the identities the engine gives to an occurrence of a Timer start, to an instance that a Message, a Signal or a condition starts, and to a called instance, and the caller's instance would stand at the address where the engine looks for its own.
+
 ## Quick start
 
 ```sh
