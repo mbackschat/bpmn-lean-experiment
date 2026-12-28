@@ -69,8 +69,11 @@ test("each effect goes to its handler's queue, and one nobody serves waits while
     flows(["Start", "Split"], ["Split", "A"], ["A", "U"], ["U", "Join"], ["Split", "B"], ["B", "V"], ["V", "Join"], ["Join", "End"])), [topicQueue]);
   assert.deepEqual([...run.sent()].sort(), [[1, "executeEffect", probe], [1, "executeEffect", topicQueue]].sort());
   assert.deepEqual([run.began, run.waits()], [["A"], ["B", "U"]]);
-  await run.temporal.settle();
+  let over = false;
+  run.temporal.after(3 * 60 * minute, "the test", "three hours", () => { over = true; });
+  assert.ok(await run.temporal.settle(() => over));
   assert.deepEqual([run.began, run.waits()], [["A"], ["B", "U"]], "no time ends the wait, and no attempt is made");
+  assert.ok(run.sent().every(([, , queue]) => queue === probe || queue === topicQueue), "a slot lent anew goes to the same queue");
   run.temporal.startPolling(topicQueue);
   await run.quiet();
   assert.deepEqual([run.began, run.waits()], [["A", "B"], ["U", "V"]]);

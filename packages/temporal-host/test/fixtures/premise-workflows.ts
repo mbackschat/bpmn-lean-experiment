@@ -1,6 +1,6 @@
 /** Small Workflows that show what the Temporal server does, apart from anything this host does with it. */
 import {
-  allHandlersFinished, condition, continueAsNew, defineQuery, defineSignal, defineUpdate, proxyActivities, setHandler,
+  ActivityFailure, TimeoutFailure, allHandlersFinished, condition, continueAsNew, defineQuery, defineSignal, defineUpdate, proxyActivities, setHandler,
 } from "@temporalio/workflow";
 
 /** One call of the ledger's handlers: the name it was given and the Run it ran in, counted from 1. */
@@ -16,6 +16,14 @@ export type LedgerInput = LedgerState & Readonly<{
 
 /** What a sender's Activity offers, under an Update ID that is `name`. */
 export type Offer = Readonly<{ target: string; update: "add" | "held"; name: string }>;
+
+/** Activities on a queue of their own, each of which may stand there for `lentMs` until a Worker takes it. */
+export type Lending = Readonly<{ queue: string; count: number; lentMs: number; attemptMs: number; pauseMs: number }>;
+
+/** What came of a lent Activity; `details` are the heartbeat details its last attempt left, and `before` is whether the timeout names the end of an attempt before it. */
+export type LentEnd = Readonly<{ kind: "answered"; answer: string } | { kind: "ended"; retryState: string | null; timeout: string | null; details: unknown; before: boolean }>;
+
+export type LentActivities = { work(place: number): Promise<string> };
 
 export type PremiseActivities = {
   /** Sends the Update of an offer and returns its answer. */
@@ -90,4 +98,20 @@ export async function sender(request: Offer, rolls: boolean): Promise<string> {
   void answer.catch(() => undefined);
   await condition(() => rolling);
   return continueAsNew<typeof sender>(request, false);
+}
+
+/** Schedules every Activity of `lending` at once and tells what came of each, in their order. */
+export async function lender({ queue, count, lentMs, attemptMs, pauseMs }: Lending): Promise<ReadonlyArray<LentEnd>> {
+  const { work } = proxyActivities<LentActivities>({
+    taskQueue: queue, scheduleToStartTimeout: lentMs, startToCloseTimeout: attemptMs, retry: { initialInterval: pauseMs, backoffCoefficient: 1 },
+  });
+  return Promise.all(Array.from({ length: count }, async (_, place): Promise<LentEnd> => {
+    try {
+      return { kind: "answered", answer: await work(place) };
+    } catch (error) {
+      if (!(error instanceof ActivityFailure)) throw error;
+      const timeout = error.cause instanceof TimeoutFailure ? error.cause : null;
+      return { kind: "ended", retryState: error.retryState ?? null, timeout: timeout?.timeoutType ?? null, details: timeout?.lastHeartbeatDetails ?? null, before: (timeout?.failure?.cause ?? null) !== null };
+    }
+  }));
 }

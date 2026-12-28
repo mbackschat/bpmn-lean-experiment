@@ -60,11 +60,11 @@ async function abandoned(): Promise<never> {
 }
 
 /** The one Activity a handler's own Worker serves. */
-export function createEffectActivities(handler: EffectHandler): { readonly executeEffect: (request: EffectRequest) => Promise<EffectResult> } {
+export function createEffectActivities(handler: EffectHandler): { readonly executeEffect: (request: EffectRequest, handlerErrors?: number) => Promise<EffectResult> } {
   return {
-    executeEffect: async ({ key, ...request }) => {
+    executeEffect: async ({ key, ...request }, handlerErrors = 0) => {
       const run = async (context: Context): Promise<EffectResult> => handler(request, given(idempotencyKey(key), context));
-      return accepted(await Promise.race([withinErrorBudget(run), abandoned()]));
+      return accepted(await Promise.race([withinErrorBudget(run, handlerErrors), abandoned()]));
     },
   };
 }

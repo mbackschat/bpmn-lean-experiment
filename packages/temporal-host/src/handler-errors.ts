@@ -7,7 +7,8 @@
  * Temporal's attempts are no such count: it also raises them for a Worker that crashed and for an attempt that ran out of time.
  * The count therefore travels in the Activity's heartbeat details. A failure carries the last ones to the server, which hands
  * them to the next attempt, whichever Worker takes it (SDK 1.27.0, `fail_activity_task` in its Core; Server 1.31.2,
- * `service/history/api/respondactivitytaskfailed/api.go`). An error whose report the server no longer takes is not counted, so
+ * `service/history/api/respondactivitytaskfailed/api.go`). Where no Worker takes that attempt in time, the Workflow gets them, and
+ * the run's next Activity begins with the count, though without the handler's own details (`effect-slots.ts`). An error whose report the server no longer takes is not counted, so
  * the count can be too low and never too high.
  */
 // `asyncLocalStorage` is exported and typed, but the SDK documents it nowhere (1.27.0), so an upgrade must look at this use.
@@ -16,18 +17,9 @@ import { ApplicationFailure, CompleteAsyncError, Context, asyncLocalStorage } fr
 import { jsonText } from "./canonical-json.js";
 import { chainCapacity, utf8Bytes } from "./capacity.js";
 import { handlerErrorBudget } from "./handler-contract.js";
-import { isCount, isRecord } from "./population-attempt.js";
+import { attemptRecord, type AttemptRecord } from "./host-machine.js";
+import { isRecord } from "./population-attempt.js";
 import { EffectResultKind, type EffectResult } from "./port.js";
-
-/** What the attempts of one run hand on: the errors so far and the handler's own last heartbeat, absent where it had no details. */
-interface Carried {
-  readonly handlerErrors: number;
-  readonly details?: unknown;
-}
-
-function carried(found: unknown): Carried {
-  return isRecord(found) && isCount(found["handlerErrors"]) ? found as Readonly<Record<string, unknown>> & Carried : { handlerErrors: 0 };
-}
 
 /** Whether JSON gives `value` back as it is. A member that is `undefined` is left out, which reads the same. */
 function survivesJson(value: unknown): boolean {
@@ -42,7 +34,7 @@ function survivesJson(value: unknown): boolean {
  * The handler's `details` as JSON carries them beside the count. Throws where the count could not reach the server with them,
  * and where the next attempt would read something else, as for bytes, which Temporal alone would carry.
  */
-function heartbeatDetails(details: unknown): Pick<Carried, "details"> {
+function heartbeatDetails(details: unknown): Pick<AttemptRecord, "details"> {
   if (details === undefined) return {};
   const text = jsonText(details);
   if (text === null || !survivesJson(details)) throw new TypeError("a handler's heartbeat details must be a JSON value");
@@ -62,10 +54,12 @@ function heartbeatDetails(details: unknown): Pick<Carried, "details"> {
  * `CompleteAsyncError` is no failure but the SDK's way to say that something else will complete the Activity. The attempt would
  * then end unseen by this count, and its answer would reach Event History before anything looked at it. So it is refused for
  * good, and the step is held.
+ *
+ * `before` is the count that the run's Activities before this one left.
  */
-export async function withinErrorBudget(handle: (context: Context) => Promise<EffectResult>): Promise<EffectResult> {
+export async function withinErrorBudget(handle: (context: Context) => Promise<EffectResult>, before: number): Promise<EffectResult> {
   const context = Context.current();
-  let state = carried(context.info.heartbeatDetails);
+  let state = attemptRecord(context.info.heartbeatDetails) ?? { handlerErrors: before };
   // The handler heartbeats and reads its details as without the count, which its own heartbeat would else replace.
   const handlers = Object.create(context, {
     info: { value: { ...context.info, heartbeatDetails: structuredClone(state.details) } },

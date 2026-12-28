@@ -20,7 +20,7 @@ const { createHostActivities } = await load("activities") as typeof import("../.
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../../src/client.ts");
 const { inputUpdateId, processInstanceWorkflowId } = await load("population-address") as typeof import("../../src/population-address.ts");
 
-const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+const external: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
 
 /** The Process an instance runs: `receiver` or `listener`. */
 export type Role = "R" | "L";
@@ -33,9 +33,10 @@ type AtShard = readonly [workflowId: string, revision: number, addresses: number
 /**
  * A population with the instance `R` of `asReceiver` and `L` of `listener`; `registering` stands for what `R`'s registration
  * does from now on, `refusing` for the refusal a shard gives one, or for how long it takes, and what `held` names happens only once nothing else can.
- * `atShard` tells of every registration the ingress brought to a shard.
+ * `atShard` tells of every registration the ingress brought to a shard. Under a durable `config` service steps run, those
+ * on the Task Queues `unserved` without a Worker.
  */
-export async function hosted(asReceiver: JsonValue = receiver) {
+export async function hosted(asReceiver: JsonValue = receiver, { config = external, unserved = [] }: { readonly config?: HostConfig; readonly unserved?: readonly string[] } = {}) {
   let registering: ((make: () => Promise<RegistrationVerdict>) => Promise<RegistrationVerdict>) | null = null;
   let refusing: (registration: KeyedRegistration) => string | null | Promise<string | null> = () => null;
   const atShard: AtShard[] = [];
@@ -59,6 +60,7 @@ export async function hosted(asReceiver: JsonValue = receiver) {
       if ("verdict" in outcome) atShard.push([registration.workflowId, registration.revision, registration.addresses.length, outcome.verdict]);
       return outcome;
     } } });
+  for (const queue of unserved) temporal.stopPolling(queue);
   const processes = new ProcessClient(temporal.client(), "q");
   const population = new PopulationClient(temporal.client(), "P", config);
   createdIngress(temporal, config);
@@ -73,10 +75,12 @@ export async function hosted(asReceiver: JsonValue = receiver) {
     if (told.error !== undefined) throw told.error;
     return told.answer ?? assert.fail("no answer");
   };
+  /** The logical time of an input, which only a caller under external scheduling states. */
+  const at = (ms: number) => config.scheduling === external.scheduling ? { at: ms } : {};
   const programs = { R: [1, asReceiver], L: [2, listener] } as const;
   const starting = (instanceId: string, role: Role) => {
     const [deploymentId, program] = programs[role];
-    const start = { kind: "start", commandId: "start", instanceId, at: 1, variables: [] };
+    const start = { kind: "start", commandId: "start", instanceId, ...at(1), variables: [] };
     return calling(() => processes.start({ workflowId: chainOf(instanceId), program, config, population: { population: "P", deploymentId }, start }));
   };
   const start = async (instanceId: string, role: Role) => {
@@ -111,7 +115,7 @@ export async function hosted(asReceiver: JsonValue = receiver) {
     calling(() => population.command("broadcast", { commandId, address: { name }, variables: [] }));
   /** A caller's delivery under the name of its content, the same at every call. */
   const deliver = (instanceId: string, elementId: string, messageId: string) => {
-    const stimulus = { kind: "deliver", commandId: `deliver-${elementId}`, at: 2_000_000, occurrence: { processInstanceId: instanceId, elementId, activation: 1 },
+    const stimulus = { kind: "deliver", commandId: `deliver-${elementId}`, ...at(2_000_000), occurrence: { processInstanceId: instanceId, elementId, activation: 1 },
       trigger: { kind: "message", channel: { kind: "directMessage", messageId } } };
     return calling(() => processes.deliver(chainOf(instanceId), stimulus, inputUpdateId("deliver", stimulus)));
   };
