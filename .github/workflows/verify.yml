@@ -57,4 +57,4 @@ jobs:
       - name: Try it on the server
         run: >-
           timeout 900 node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-force-exit
-          --test-reporter=spec packages/temporal-host/test/run-verdict.temporal-test.ts packages/temporal-host/test/run-verdict.test.ts packages/temporal-host/test/judged-deployment.test.ts packages/temporal-host/test/engine-worker.test.ts packages/differential/test/host-interleavings.test.ts packages/differential/test/population-host-refinement.test.ts
+          --test-reporter=spec packages/temporal-host/test/run-verdict.temporal-test.ts packages/engine-api/test/slow-admission.temporal-test.ts packages/temporal-host/test/dense-program.test.ts packages/temporal-host/test/run-verdict.test.ts packages/temporal-host/test/judged-deployment.test.ts packages/temporal-host/test/engine-worker.test.ts packages/differential/test/host-interleavings.test.ts packages/differential/test/population-host-refinement.test.ts
