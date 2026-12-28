@@ -377,11 +377,12 @@ const grpcInvalidArgument = 3;
 
 /**
  * A service failure that no retry cures, as a failure of the type `invalidRequestType`; any other failure unchanged. The
- * failure itself does not forbid a retry: a standing ingress has Temporal repeat it (`population-ingress.ts`). Temporal answers INVALID_ARGUMENT for a request beyond its limits, such as an identifier longer than
- * `limit.maxIDLength`, and `transportRetry` would repeat it without end (Verify 43494317413). A Query so answered is not among
- * them: the SDK's client throws another error of its own for it, a failing Query handler's too (`QueryNotRegisteredError`,
- * client 1.27.0), so it is repeated until the Workflow answers. The client wraps the native
- * connection's failure as the cause of its own, so the whole cause chain is read.
+ * failure itself does not forbid a retry: a standing ingress has Temporal repeat it (`population-ingress.ts`). Temporal
+ * answers INVALID_ARGUMENT for a request beyond its limits, such as an identifier longer than `limit.maxIDLength`, and
+ * `transportRetry` would repeat it without end (Verify 43494317413). A Query so answered is not among them: the SDK's
+ * client throws another error of its own for it, a failing Query handler's too (`QueryNotRegisteredError`, client 1.27.0),
+ * so it is repeated until the Workflow answers. The client wraps the native connection's failure as the cause of its own,
+ * so the whole cause chain is read.
  */
 function failingForGood(error: unknown): never {
   for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
