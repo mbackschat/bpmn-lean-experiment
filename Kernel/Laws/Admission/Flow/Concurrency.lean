@@ -1152,11 +1152,11 @@ theorem broadcast_follows {reading : Reading} {program : Program} (ground : Grou
 /-- A Sub-Process instance that may complete in the closure beginning it, or in one a broadcast resumes it in,
 `instanceClosure` says so. -/
 theorem instance_completes {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program) {body : Element}
-    (seated : body ∈ program.elements) (scoped : body.scope?.isSome = true)
+    (seated : body ∈ program.elements) (isScope : body.scope?.isSome = true)
     (ends : Laws.Flow.Ends program (Laws.Flow.held program (Laws.Flow.instanceEntry program body)) ∨
       ∃ signal, Laws.Flow.Ends program (Laws.Flow.wake program (Laws.Flow.instanceEntry program body) signal)) :
     (instanceClosure reading program body).completes = true := by
-  obtain ⟨_, typed⟩ := Option.isSome_iff_exists.mp scoped
+  obtain ⟨_, typed⟩ := Option.isSome_iff_exists.mp isScope
   have follows := instance_follows ground seated
   have surely : Surely (Laws.Flow.instanceEntry program body) _ := body_surely resolve ground seated
   unfold Kernel.Admission.Flow.Concurrency.instanceClosure
@@ -1188,8 +1188,8 @@ theorem instances_apart {reading : Reading} {program : Program} (resolve : Targe
   | none =>
     unfold Kernel.Admission.Flow.Concurrency.instanceClosure at quiet lasts
     cases pair with
-    | entered scoped => simp only [typed, Option.isSome_none, Bool.false_eq_true] at scoped
-    | woken scoped => simp only [typed, Option.isSome_none, Bool.false_eq_true] at scoped
+    | entered isScope => simp only [typed, Option.isSome_none, Bool.false_eq_true] at isScope
+    | woken isScope => simp only [typed, Option.isSome_none, Bool.false_eq_true] at isScope
     | task _ runs =>
       have waits : awaitsStimulus body = false := Bool.eq_false_iff.mpr fun waits => runs (awaitsStimulus_iff.mp waits)
       simp only [typed, waits, Bool.false_eq_true, ite_false, and_true] at quiet lasts

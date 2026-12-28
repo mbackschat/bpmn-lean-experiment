@@ -1127,9 +1127,9 @@ theorem entering_mem {reading : Reading} {program : Program} (faithful : Faithfu
     refine List.mem_flatMap.mpr ⟨_, leads outgoing targets, ?_⟩
     simp only [has, Option.bind_some, caught, Option.any_some, Kernel.Admission.Flow.conditional, picked, ite_true,
       List.mem_singleton, ofLaw]
-  | level scoped entered =>
+  | level typed entered =>
     refine List.mem_append_left _ (List.mem_append_right _ ?_)
-    rw [if_pos scoped]
+    rw [if_pos typed]
     exact levelEntry_mem entered
   | empty runsNone =>
     refine List.mem_append_right _ ?_
