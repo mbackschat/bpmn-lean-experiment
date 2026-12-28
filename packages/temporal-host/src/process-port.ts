@@ -113,6 +113,7 @@ export interface ProcessHost {
    *
    * A caller that stops waiting at some moment names it as `sendBeforeEpochMs`. From then on the call sends nothing any
    * more, so it does not take effect behind the back of whoever took the matter over. What it sent before may still arrive.
+   * Once a Run accepted the input the call waits on for its answer, beyond that time too (`sendingBefore` ends that wait).
    */
   command(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult>;
   /** As `command`. */

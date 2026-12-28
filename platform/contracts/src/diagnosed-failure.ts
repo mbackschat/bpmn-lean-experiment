@@ -22,6 +22,7 @@ export const FailureDiagnosis = {
   LocalWorkAuditSchema: "The local Work audit database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalWorkSchema: "The local Work database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   OpenTasksUnreadable: "The Process instance has open tasks that cannot be read",
+  RequestUnanswered: "A request got no answer in time and was answered with internalFailure, as when the engine runs without a Worker; its work goes on and may still take effect; check that the engine runs with a Worker",
   SharedDatabaseSchema: "The shared database does not have the schema epoch of this release; run the migrations of this release, or start the release that the database belongs to",
   SharedDatabaseUnanswered: "The shared database did not answer the readiness check; check PLATFORM_POSTGRESQL_RUNTIME_URL and that the migrations have run",
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
