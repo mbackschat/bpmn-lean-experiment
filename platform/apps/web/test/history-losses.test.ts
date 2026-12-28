@@ -19,7 +19,8 @@ const day = 86_400_000;
 const listed = (count: number): PublicHistoryInstances => ({
   count, first: Array.from({ length: Math.min(count, 50) }, (_, index) => ({ processInstanceId: `order-${index + 1}`, definition: { processId: "Order", version: 3 } })) as unknown as PublicHistoryInstances["first"],
 });
-const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, unknown: listed(0), givenUp: listed(0) };
+const unknown = (count: number): Recovery["unknown"] => ({ ...listed(count), since: count === 0 ? null : "2026-12-27T00:00:00.000Z" });
+const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, unknown: unknown(0), givenUp: listed(0) };
 const losses = (over: Partial<Recovery> = {}, rest: Partial<PublicHistoryLosses> = {}): PublicHistoryLosses =>
   ({ withGap: listed(0), recovery: { ...recovery, ...over }, retentionMs: 7 * day, ...rest });
 const render = (view: View, openInstance?: (id: string) => void): string =>
@@ -44,20 +45,22 @@ test("a retention period nobody knows is said to be assumed, and no deadline is 
   assert.doesNotMatch(html, /can be lost/u);
 });
 
-test("an instance the engine does not know is not called lost: the address is checked first, and it is read on by itself", () => {
-  const html = render(losses({ unknown: listed(2) }));
-  assert.match(html, /The engine does not know 2 Process instances[\s\S]*Temporal lost data[\s\S]*another Temporal server, Namespace or Task Queue[\s\S]*Check that address first\.[\s\S]*reads on by itself, at the latest after five minutes/u);
-  assert.doesNotMatch(html, /lack|brings/u);
+test("an unknown instance is told with its likely causes, since when, what to check first, and what holds if that is right", () => {
+  const html = render(losses({ unknown: unknown(2) }));
+  assert.match(html, /The engine does not know 2 Process instances whose end the platform has not read, the first since <time dateTime="2026-12-27T00:00:00\.000Z">/u);
+  assert.match(html, /ended while the platform did not read it, and Temporal deleted it after its retention period, or somebody\s+deleted it there, or Temporal lost data, or the platform reaches another Temporal server or Namespace than before/u);
+  assert.match(html, /Check that address first: while it is wrong, steps can be lost\.[\s\S]*reads on by itself,\s+at the latest after five minutes\. Until then, their history and the step metrics[\s\S]*If the\s+address is right, nothing brings the end of these instances back/u);
+  assert.doesNotMatch(html, /Task Queue|lack steps/u);
 });
 
-test("a history that is no longer read is told apart from both, with where the reason is", () => {
+test("a history that is no longer read is told apart from both, with what it means and that no command helps", () => {
   const html = render(losses({ givenUp: listed(1) }));
-  assert.match(html, /no longer reads the history of 1 Process instance, because it contradicts what is stored or cannot be read\.[\s\S]*nothing brings them back by itself\. The log of the recovery Worker names the reason/u);
+  assert.match(html, /no longer reads the history of 1 Process instance, because it contradicts what is stored or cannot be read\.[\s\S]*step metrics of their definition versions are not available\. The instances themselves are not affected\. There is no\s+command to read them again\. The log of the recovery Worker names the reason/u);
   assert.doesNotMatch(html, /does not know|can no longer reach/u);
 });
 
 test("each number names its first fifty instances, opens them, and says how many more there are", () => {
-  for (const [view, title] of [[losses({ unknown: listed(51) }), "the instances the engine does not know"], [losses({ givenUp: listed(51) }), "the instances that are no longer read"],
+  for (const [view, title] of [[losses({ unknown: unknown(51) }), "the instances the engine does not know"], [losses({ givenUp: listed(51) }), "the instances that are no longer read"],
     [losses({}, { withGap: listed(51) }), "the instances that lack steps"]] as const) {
     const html = render(view, () => undefined);
     assert.ok(html.includes(`Show ${title}`), title);
@@ -81,7 +84,7 @@ test("no loss shows nothing, and a question without an answer is no such answer"
 test("only what can still be lost has a deadline, and only that and an unknown instance ask for something to be done", () => {
   const atRisk = losses({ atRisk: { instances: 1, oldestReadAt: null } });
   const views: readonly (readonly [View, boolean, boolean])[] = [
-    [atRisk, true, true], [losses({ unknown: listed(1) }), false, true], [losses({ givenUp: listed(1) }), false, false],
+    [atRisk, true, true], [losses({ unknown: unknown(1) }), false, true], [losses({ givenUp: listed(1) }), false, false],
     [losses({}, { withGap: listed(1) }), false, false], [losses({}, { withGap: listed(1), recovery: null }), false, false], ["unknown", false, false], [null, false, false],
   ];
   for (const [view, urgent, asks] of views) assert.deepEqual([mayLoseSteps(view), asksForAction(view)], [urgent, asks]);

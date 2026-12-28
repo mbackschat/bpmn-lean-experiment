@@ -82,8 +82,8 @@ test("shows in its place which steps the platform can no longer reach, when it n
   assert.deepEqual([...markup.matchAll(/data-(?:revision|gap)="(\d+)"/gu)].map((match) => match[1]), ["1", "2", "3", "4", "9", "10"]);
   assert.match(markup, /data-gap="4"[^>]*><div[^>]*><strong>The platform can no longer reach these steps<\/strong><span>Revisions 4 to 8<\/span>/u);
   assert.match(markup, /<time dateTime="2026-12-28T12:00:00.000Z">/u);
-  assert.match(markup, /<span>Revision 9<\/span>[\s\S]*Temporal should still have kept these steps\. Somebody deleted them in Temporal, or the platform was connected to another server/u);
-  assert.doesNotMatch(show([gap]), /should still have kept|deleted/u);
+  assert.match(markup, /<span>Revision 9<\/span>[\s\S]*Somebody deleted these steps in Temporal before their time, or the platform was connected to another server, or it could not read for how\s+long Temporal keeps them/u);
+  assert.doesNotMatch(show([gap]), /Unexpected|deleted/u);
 });
 
 test("names the first three ranges that are missing and how many more there are", () => {

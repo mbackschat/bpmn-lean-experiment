@@ -126,7 +126,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
         ...readiness,
         query: async (asked) => {
           const answer = await readiness.query(asked);
-          if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], not_known: "0", first_not_known: [], refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
+          if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], not_known: "0", first_not_known: [], not_known_since: null, refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
         },
       }),
@@ -146,7 +146,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
     // 0 is a time that nobody knows; it comes out where the store was asked for half the retention period.
     assert.deepEqual(decodePublicHistoryLosses(await losses.json()), {
       withGap: { count: 0, first: [] }, retentionMs: 604_800_000,
-      recovery: { atRisk: { instances: 2, oldestReadAt: null }, unknown: { count: 0, first: [] }, givenUp: { count: 0, first: [] } },
+      recovery: { atRisk: { instances: 2, oldestReadAt: null }, unknown: { count: 0, first: [], since: null }, givenUp: { count: 0, first: [] } },
     });
     assert.equal(statements.length, 2);
   } finally {

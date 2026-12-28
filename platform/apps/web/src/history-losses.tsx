@@ -62,9 +62,15 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
       {unknown.count === 0 ? null : (
         <>
           <p role="status">
-            The engine does not know {instances(unknown.count)} whose end the platform has not read. This is so after Temporal lost data or
-            somebody deleted an instance there, and for every instance while the platform reaches another Temporal server, Namespace or Task Queue
-            than before. Check that address first. Once the engine knows an instance again, the platform reads on by itself, at the latest after five minutes.
+            The engine does not know {instances(unknown.count)} whose end the platform has not read
+            {unknown.since === null ? null : <>, the first since <time dateTime={unknown.since}>{moment(new Date(unknown.since))}</time></>}.
+            Either such an instance ended while the platform did not read it, and Temporal deleted it after its retention period, or somebody
+            deleted it there, or Temporal lost data, or the platform reaches another Temporal server or Namespace than before.
+          </p>
+          <p>
+            Check that address first: while it is wrong, steps can be lost. Once the engine knows an instance again, the platform reads on by itself,
+            at the latest after five minutes. Until then, their history and the step metrics of their definition versions are not available. If the
+            address is right, nothing brings the end of these instances back.
           </p>
           <InstanceList title="the instances the engine does not know" listed={unknown} openInstance={openInstance} />
         </>
@@ -72,8 +78,9 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
       {givenUp.count === 0 ? null : (
         <>
           <p>
-            The platform no longer reads the history of {instances(givenUp.count)}, because it contradicts what is stored or cannot be read. The last
-            steps may be missing there, and nothing brings them back by itself. The log of the recovery Worker names the reason.
+            The platform no longer reads the history of {instances(givenUp.count)}, because it contradicts what is stored or cannot be read.
+            Their history and the step metrics of their definition versions are not available. The instances themselves are not affected. There is no
+            command to read them again. The log of the recovery Worker names the reason, for a report to the maintainers.
           </p>
           <InstanceList title="the instances that are no longer read" listed={givenUp} openInstance={openInstance} />
         </>

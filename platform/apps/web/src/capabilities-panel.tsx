@@ -324,7 +324,7 @@ function betaEvidenceLabel(evidenceKind: MuePreviewBetaEvidenceKindValue): strin
 function betaSurfaceLabel(surface: MuePreviewBetaProductSurfaceValue): string {
   switch (surface) {
     case MuePreviewBetaProductSurface.None:
-      return "No Product 2 executable surface";
+      return "No executable surface in the platform";
     case MuePreviewBetaProductSurface.About:
     case MuePreviewBetaProductSurface.DefinitionsAndTriggers:
     case MuePreviewBetaProductSurface.Operations:

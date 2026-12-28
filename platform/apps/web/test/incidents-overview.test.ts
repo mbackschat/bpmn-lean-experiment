@@ -12,7 +12,7 @@ const { IncidentsOverview } = await loadPage();
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } };
 const [nobody, one] = [{ count: 0, first: [] }, { count: 1, first: [instance] }];
-const recovery = { atRisk: { instances: 0, oldestReadAt: null }, unknown: nobody, givenUp: nobody };
+const recovery = { atRisk: { instances: 0, oldestReadAt: null }, unknown: { ...nobody, since: null }, givenUp: nobody };
 const whole = { withGap: nobody, recovery, retentionMs: 86_400_000 };
 const atRisk = { ...whole, recovery: { ...recovery, atRisk: { instances: 1, oldestReadAt: null } } };
 const incident = {
@@ -34,7 +34,7 @@ test("old losses are no incident, and what an operator can still act on is not p
     assert.equal(says(quiet), true, JSON.stringify(quiet));
   }
   assert.equal(says(atRisk), false);
-  assert.equal(says({ ...whole, recovery: { ...recovery, unknown: one } }), false);
+  assert.equal(says({ ...whole, recovery: { ...recovery, unknown: { ...one, since: "2026-12-28T00:00:00.000Z" } } }), false);
   assert.match(render({ losses: { ...whole, withGap: one } }), /No current incidents\.[\s\S]*Incomplete histories/u);
 });
 

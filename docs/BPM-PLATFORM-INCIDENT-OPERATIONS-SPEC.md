@@ -349,8 +349,8 @@ type PublicHistoryLosses = DeepReadonly<{
       instances: number;
       oldestReadAt: string | null;
     };
-    /** Instances the engine does not know, the one missed last first. They are asked for again and again. */
-    unknown: PublicHistoryInstances;
+    /** Instances the engine does not know, the one missed last first, and since when the first of all. They are asked for again and again. */
+    unknown: PublicHistoryInstances & { since: string | null };
     /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
@@ -363,7 +363,7 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
-`unknown` is no loss yet. An instance is unknown after Temporal lost data or somebody deleted it there, and every instance is while the platform reaches another Temporal server, Namespace or Task Queue than before. So the page has the address checked first, and the platform reads on by itself once the engine knows the instance again. `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good).
+`unknown` need not be a loss. An instance is unknown when it ended while the platform did not read it and Temporal deleted it after its retention period, when somebody deleted it there, and after Temporal lost data. Every instance is while the platform reaches another Temporal server or Namespace than before. The Task Queue plays no part, since the platform stores the name of each instance in Temporal whole. So the page has the address checked first, because steps can be lost while it is wrong, and says that nothing brings the end of these instances back if it is right. The platform reads on by itself once the engine knows the instance again. An instance whose execution was read to its end, but not its occurrences, is not counted; the log of the recovery Worker tells it. `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of an instance in either list and the step metrics of its definition version are not available.
 
 What can still be saved asks for an operator: `atRisk` stands above the incidents, and with `atRisk` or `unknown` the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 

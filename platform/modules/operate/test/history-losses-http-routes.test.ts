@@ -30,17 +30,17 @@ function platform(retention: () => Promise<number | null>, reading: () => Promis
   return { ask, asked, reports: internal.reports };
 }
 const nobody = { count: 0, first: [] };
-const recovery = { atRisk: { instances: 0, oldestReadAtEpochMs: null }, unknown: nobody, givenUp: nobody };
+const recovery = { atRisk: { instances: 0, oldestReadAtEpochMs: null }, unknown: { ...nobody, sinceEpochMs: null }, givenUp: nobody };
 const none = async () => ({ withGap: nobody, recovery });
 const { instance } = registration;
 
 test("a history is at risk from half the retention period on", async () => {
   const { ask, asked } = platform(async () => 7 * day, async () => ({
-    withGap: { count: 1, first: [instance] }, recovery: { ...recovery, givenUp: { count: 1, first: [instance] }, atRisk: { instances: 3, oldestReadAtEpochMs: 1_000 } },
+    withGap: { count: 1, first: [instance] }, recovery: { ...recovery, unknown: { count: 1, first: [instance], sinceEpochMs: 2_000 }, givenUp: { count: 1, first: [instance] }, atRisk: { instances: 3, oldestReadAtEpochMs: 1_000 } },
   }));
   assert.deepEqual(await ask(), { status: 200, body: {
     withGap: { count: 1, first: [instance] }, retentionMs: 7 * day,
-    recovery: { atRisk: { instances: 3, oldestReadAt: "1970-01-01T00:00:01.000Z" }, unknown: nobody, givenUp: { count: 1, first: [instance] } },
+    recovery: { atRisk: { instances: 3, oldestReadAt: "1970-01-01T00:00:01.000Z" }, unknown: { count: 1, first: [instance], since: "1970-01-01T00:00:02.000Z" }, givenUp: { count: 1, first: [instance] } },
   } });
   assert.deepEqual(asked, [3.5 * day]);
 });

@@ -67,7 +67,7 @@ if (baseUrl === undefined) {
   /** The losses, with every history at risk that was last read whole more than an hour ago. */
   const losses = async () => await readPostgresqlHistoryLosses(runtime, 3_600_000);
   const lossesWith = (over: object, withGap: object = nobody) =>
-    ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, unknown: nobody, givenUp: nobody, ...over } });
+    ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, unknown: { ...nobody, sinceEpochMs: null }, givenUp: nobody, ...over } });
   const giveUp = async () => {
     await runtime.query({
       text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
@@ -190,7 +190,7 @@ if (baseUrl === undefined) {
     assert.ok(since !== null && await databaseNow() - since < 60_000);
     assert.deepEqual([await candidates(), (await occurrenceCandidates()).length], [1, 0]);
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
-    assert.deepEqual(await losses(), lossesWith({ unknown: listed }), "a warning about lost steps that nobody can read any more would never go out");
+    assert.deepEqual(await losses(), lossesWith({ unknown: { ...listed, sinceEpochMs: since } }), "a warning about lost steps that nobody can read any more would never go out");
     const again = await prepare({ kind: "notFound" });
     assert.deepEqual([again.kind, "apply" in again, "cause" in again ? again.cause : undefined], ["undecided", false, null]);
     await runtime.transaction(await complete(available({ ...headOnlyPage(2, true) })));
@@ -230,6 +230,7 @@ if (baseUrl === undefined) {
       SELECT convert_to('copy-' || copy, 'UTF8'), 0, 1, copy, false FROM generate_series(1, 10001) AS copy` });
     const { withGap, recovery } = await losses();
     for (const { count, first } of [withGap, recovery!.unknown]) {
+      assert.equal(recovery!.unknown.sinceEpochMs, 1, "the first of all, also of those that are not counted");
       assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
     }
   });

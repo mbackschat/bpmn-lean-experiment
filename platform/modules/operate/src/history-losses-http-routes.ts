@@ -20,7 +20,7 @@ export type HistoryLossesReading = Readonly<{
   withGap: HistoryInstancesReading;
   recovery: Readonly<{
     atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }>;
-    unknown: HistoryInstancesReading;
+    unknown: HistoryInstancesReading & Readonly<{ sinceEpochMs: number | null }>;
     givenUp: HistoryInstancesReading;
   }> | null;
 }>;
@@ -77,13 +77,16 @@ export class HistoryLossesHttpRoutes {
   async #losses(request: Request): Promise<PublicHistoryLosses> {
     const retentionMs = await this.#retentionMs(request);
     const { withGap, recovery } = await this.options.read(Math.floor((retentionMs ?? assumedRetentionMs) / 2));
-    const oldest = recovery?.atRisk.oldestReadAtEpochMs ?? null;
     return decodePublicHistoryLosses({
       withGap,
       retentionMs,
       recovery: recovery === null
         ? null
-        : { ...recovery, atRisk: { instances: recovery.atRisk.instances, oldestReadAt: oldest === null ? null : new Date(oldest).toISOString() } },
+        : {
+            atRisk: { instances: recovery.atRisk.instances, oldestReadAt: instant(recovery.atRisk.oldestReadAtEpochMs) },
+            unknown: { count: recovery.unknown.count, first: recovery.unknown.first, since: instant(recovery.unknown.sinceEpochMs) },
+            givenUp: recovery.givenUp,
+          },
     });
   }
 
@@ -112,6 +115,10 @@ export class HistoryLossesHttpRoutes {
   #report(request: Request, error: unknown): void {
     reportInternalFailure(this.options.reportInternalFailure, "HistoryLossesHttpRoutes", request, error);
   }
+}
+
+function instant(epochMs: number | null): string | null {
+  return epochMs === null ? null : new Date(epochMs).toISOString();
 }
 
 function invalidRequest(): Response {

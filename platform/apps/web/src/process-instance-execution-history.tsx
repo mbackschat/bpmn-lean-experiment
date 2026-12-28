@@ -72,8 +72,8 @@ function MissingRecords({ gap }: Readonly<{ gap: ExecutionHistoryGap }>) {
           <>
             <dt>Unexpected</dt>
             <dd>
-              Temporal should still have kept these steps. Somebody deleted them in Temporal, or the platform was connected to another server.
-              The log of the recovery Worker says if the time for which Temporal keeps steps could not be read. The platform looked for them for a day.
+              Somebody deleted these steps in Temporal before their time, or the platform was connected to another server, or it could not read for how
+              long Temporal keeps them, which the log of the recovery Worker then says. The platform looked for them for a day.
             </dd>
           </>
         )}
