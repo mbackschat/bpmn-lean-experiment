@@ -20,16 +20,16 @@ export type SilenceableServer = Readonly<{
   failures: ReturnType<typeof recordingInternalFailures>;
   send: (...sent: Sent) => Promise<Answer>;
   deploy: (sourceId: string, profile: string, source: string | Uint8Array) => Promise<DeployedDefinitionVersion>;
-  /** Closes the server; `restart` opens another one over the same data and the same engine. */
   close: () => Promise<void>;
-  restart: () => Promise<void>;
+  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs`, by default as long as a server that nobody told. */
+  restart: (answerLimitMs?: number) => Promise<void>;
 }>;
 
 export const deploying = (sourceId: string, profile: string, source: string | Uint8Array): Sent =>
   ["POST", `/api/v1/definitions?sourceId=${sourceId}&semanticProfile=${profile}`, source, "application/bpmn+xml"];
 
-/** Runs `use` over a server that gives every request `answerLimitMs` for its answer. */
-export async function withSilenceableServer(answerLimitMs: number, use: (server: SilenceableServer) => Promise<void>): Promise<void> {
+/** Runs `use` over a server with the answer limit of one that nobody told; a test about a short limit restarts it with one once its set-up is done. */
+export async function withSilenceableServer(use: (server: SilenceableServer) => Promise<void>): Promise<void> {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-silent-engine-"));
   const engine = silenceable();
   const failures = recordingInternalFailures();
@@ -41,7 +41,7 @@ export async function withSilenceableServer(answerLimitMs: number, use: (server:
     runtime = null;
     await open?.close();
   };
-  const restart = async (): Promise<void> => {
+  const restart = async (answerLimitMs?: number): Promise<void> => {
     await close();
     port = await allocatePort();
     runtime = await createPlatformServer({
@@ -51,7 +51,7 @@ export async function withSilenceableServer(answerLimitMs: number, use: (server:
         profiles, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000,
       },
       fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
-    }, { engineHostRuntime: engine.runtime, reportInternalFailure: failures.reporter, answerLimitMs });
+    }, { engineHostRuntime: engine.runtime, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }) });
     await runtime.listen();
   };
   const send = (...sent: Sent) => request(port, ...sent);

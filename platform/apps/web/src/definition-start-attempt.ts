@@ -8,16 +8,21 @@ import type {
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { adviseUnlessRefused } from "./submission-refusal.ts";
 
+/** The starts without an instance whose identities a page keeps; a form's values can be large, so it cannot keep them all. */
+export const rememberedStarts = 50;
+
 export const repeatStartHere =
-  "The instance may start all the same. Start again here with the same values: that gives the same instance and no second one. With other values, or after the page was reloaded, a start is a new instance, so look under Operations first.";
+  `The instance may start all the same. Start again here with the same version and values: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance, until it is reloaded. If this answer stays, look for the instance under Operations; if there is none, reload the page and start again, which is a new start.`;
 
 /**
- * The starts of one page. A start keeps its identity until the server answers with its instance, so sending the same values
- * again repeats it; other values are another start. One that was rejected stored nothing, and its identity serves on.
+ * The starts of one page. A start of one version with one set of values keeps its identity until the server answers with its
+ * instance, whatever else is started meanwhile, so sending it again repeats it. One that was rejected stored nothing, and
+ * its identity serves on.
  */
-export class DefinitionStartAttempt {
+export class DefinitionStartAttempts {
   readonly #createStartId: () => string;
-  #open: Readonly<{ values: string; startId: string }> | null = null;
+  /** The identity of each start without an instance, by version and values, the one sent last at the end. */
+  readonly #open = new Map<string, string>();
 
   constructor(createStartId: () => string = () => globalThis.crypto.randomUUID()) {
     this.#createStartId = createStartId;
@@ -29,11 +34,17 @@ export class DefinitionStartAttempt {
     command: DefinitionVersionStartCommand,
   ): Promise<ProcessInstanceStartResult> {
     const values = JSON.stringify([definition.processId, definition.version, command]);
-    const held = this.#open?.values === values ? this.#open : null;
-    const open = held ?? { values, startId: this.#createStartId() };
-    this.#open = open;
-    const result = await adviseUnlessRefused(repeatStartHere, held !== null, api.start(definition, open.startId, command));
-    if (result.status === ProcessInstanceStartStatus.Started) this.#open = null;
+    const held = this.#open.get(values);
+    const startId = held ?? this.#createStartId();
+    this.#open.delete(values);
+    this.#open.set(values, startId);
+    for (const oldest of this.#open.keys()) {
+      if (this.#open.size <= rememberedStarts) break;
+      this.#open.delete(oldest);
+    }
+    const result = await adviseUnlessRefused(repeatStartHere, held !== undefined, api.start(definition, startId, command));
+    // A repeat of this start may have been answered before, and the same values started anew since.
+    if (result.status === ProcessInstanceStartStatus.Started && this.#open.get(values) === startId) this.#open.delete(values);
     return result;
   }
 }

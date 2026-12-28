@@ -14,6 +14,7 @@ import { DefinitionDiagram } from "./definition-diagram";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import { CorrelatedMessagePanel } from "./correlated-message-panel.tsx";
 import { DefinitionSchedulePanel } from "./definition-schedule-panel";
+import { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { DefinitionStartPanel } from "./definition-start-panel";
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import type { DefinitionApiClient } from "./definitions-api";
@@ -60,6 +61,7 @@ export function DefinitionWorkspace({
 }: DefinitionWorkspaceProps) {
   const [deployOpen, setDeployOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
+  const [startAttempts] = useState(() => new DefinitionStartAttempts());
   async function submitDeployment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (deploying) return;
@@ -161,6 +163,7 @@ export function DefinitionWorkspace({
         <DefinitionDetails
           key={selected.processId}
           api={api}
+          startAttempts={startAttempts}
           {...(navigation === undefined ? {} : { navigation })}
           correlatedMessageApi={correlatedMessageApi}
           definition={selected}
@@ -175,6 +178,7 @@ export function DefinitionWorkspace({
 
 function DefinitionDetails({
   api,
+  startAttempts,
   navigation,
   correlatedMessageApi,
   definition,
@@ -184,6 +188,7 @@ function DefinitionDetails({
 }: Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   api: DefinitionApiClient;
+  startAttempts: DefinitionStartAttempts;
   correlatedMessageApi: CorrelatedMessageApi;
   definition: DeployedDefinitionVersion;
   onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
@@ -207,7 +212,7 @@ function DefinitionDetails({
       </div>
       <DefinitionStartPanel
         key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}`}
-        api={api} definition={definition}
+        api={api} attempts={startAttempts} definition={definition}
         {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
       />
       <DefinitionDiagram api={api} definition={definition} />

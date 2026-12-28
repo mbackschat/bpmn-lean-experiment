@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 
 import {
   decodeWorkTaskSnapshot,
@@ -22,7 +23,7 @@ import type { Sent } from "./support/silenceable-server.ts";
 const answerLimitMs = 400;
 
 test("every entry is answered in time while the engine answers nothing, and the server closes", { timeout: 30_000 }, async () => {
-  await withSilenceableServer(answerLimitMs, async ({ engine, failures, send, deploy, close }) => {
+  await withSilenceableServer(async ({ engine, failures, send, deploy, close, restart }) => {
     const reviewSource = await readFile(repositoryFile("scenarios/user-task-assignment-form-metadata/process.bpmn"));
     const review = await deploy("review.bpmn", "cibseven-2.2.0", reviewSource);
     const messageStart = await deploy("message-start.bpmn", "cibseven-2.2.0", await readFile(repositoryFile("scenarios/message-start-event/process.bpmn")));
@@ -51,19 +52,22 @@ test("every entry is answered in time while the engine answers nothing, and the 
       cancellation: ["PUT", incidentActionPath("cancel"), JSON.stringify({ kind: "cancelInstance", processInstanceId })],
       "task completion": ["PUT", workTaskCompletionPath("complete"), JSON.stringify({ taskId: open.task.id, expectedClaimGeneration: 1, submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }] })],
     };
+    await restart(answerLimitMs);
     engine.fallSilent();
     for (const [entry, sent] of Object.entries(entries)) {
       const asked = engine.unanswered();
       const { status, body } = await send(...sent);
       assert.deepEqual([entry, status, body], [entry, 500,
         { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]);
+      // The request goes on after its answer, so on a slow computer it may ask only then.
+      for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(10);
       assert.ok(engine.unanswered() > asked, `${entry} asked the engine nothing`);
     }
     assert.equal(failures.reports.length, Object.keys(entries).length);
 
     // One request still waits when the server is told to close, as at a signal.
     const waiting = send(...entries["cancellation"]!);
-    await new Promise((resolve) => setTimeout(resolve, answerLimitMs / 4));
+    await setTimeout(answerLimitMs / 4);
     const begun = performance.now();
     await close();
     assert.ok(performance.now() - begun < answerLimitMs * 3, "closing waited for the engine");
