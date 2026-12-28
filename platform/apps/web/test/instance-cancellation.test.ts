@@ -140,7 +140,7 @@ test("the instance is read again though a poll supersedes the reading, and not a
   assert.equal((await loader.readAgain(shownRunning, api, publish))?.state.status, "cancelled");
   assert.deepEqual([reads, published.length], [3, 1]);
 
-  const unavailable = { kind: "failed", message: "Unavailable.", requested: instance, temporary: true } as const;
+  const unavailable = { kind: "failed", message: "Unavailable.", requested: instance, asked: true, again: { failures: 1, seenRevision: 0 } } as const;
   published.length = 0;
   assert.equal((await loader.readAgain(unavailable, apiOf(() => undefined), publish))?.state.status, "cancelled");
   assert.deepEqual(published.map((state) => state?.kind), ["current"]);
