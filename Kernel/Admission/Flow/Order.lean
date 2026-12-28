@@ -347,13 +347,15 @@ record cannot show which arrival it stems from. Either may be compensable or a `
 a B that a boundary of an A leads to which may run again (`beginsOnce`): the Event occurred in one round of A, and B's record does not
 show in which. -/
 def boundaryDependency (program : Program) (header : Header) : Option String :=
-  let origins := (program.elements.flatMap fun element =>
-      element.header.id :: ((element.envelope?.map fun envelope => envelope.boundaries.map (·.id)).getD [])).filter
-    fun id => !transits program id && flowReaches program [id] header.id
-  let hosts := origins.map fun origin => (program.boundary? origin).map (·.1.header.id)
-  let records (id : ElementId) : Bool := (program.element? id).any fun element => compensable element || group program element
-  if hosts.any (fun host => host.any fun id => records id && (!beginsOnce program id || hosts.any (· != host))) && records header.id then
-    some "compensation.dependency.boundary"
-  else none
+  let records (element : Element) : Bool := compensable element || group program element
+  if !(program.element? header.id).any records then none
+  else
+    let leads (id : ElementId) : Bool := !transits program id && flowReaches program [id] header.id
+    let hosts := program.elements.filter fun element =>
+      element.envelope?.any fun envelope => envelope.boundaries.any fun boundary => leads boundary.id
+    if hosts.any (fun host => records host && (hosts.length > 1 || !beginsOnce program host.header.id ||
+        program.elements.any fun element => leads element.header.id)) then
+      some "compensation.dependency.boundary"
+    else none
 
 end Kernel.Admission.Flow.Order

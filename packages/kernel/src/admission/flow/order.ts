@@ -48,7 +48,6 @@ import {
   elementJobBefore,
   elementScope,
   eventPayloadThrow,
-  programBoundary,
   programElement,
   programSiblings,
   scopeKindStart,
@@ -492,18 +491,13 @@ export function unorderedRecords(read: Reading, program: Program): Unordered | n
  * B's record does not show in which.
  */
 export function boundaryDependency(program: Program, header: Header): string | null {
-  const origins = program.elements
-    .flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.id)])
-    .filter((id) => !transits(program, id) && flowReaches(program, [id], header.id));
-  const hosts = origins.map((origin) => {
-    const found = programBoundary(program, origin);
-    return found === null ? null : elementHeader(found[0]).id;
-  });
-  const records = (id: ElementId): boolean => {
-    const element = programElement(program, id);
-    return element !== null && (compensable(element) || group(program, element));
-  };
-  return hosts.some((host) => host !== null && records(host) && (!beginsOnce(program, host) || hosts.some((other) => other !== host))) && records(header.id)
+  const records = (element: Element): boolean => compensable(element) || group(program, element);
+  const subject = programElement(program, header.id);
+  if (subject === null || !records(subject)) return null;
+  const leads = (id: ElementId): boolean => !transits(program, id) && flowReaches(program, [id], header.id);
+  const hosts = program.elements.filter((element) => (elementEnvelope(element)?.boundaries ?? []).some((boundary) => leads(boundary.id)));
+  return hosts.some((host) => records(host) && (hosts.length > 1 || !beginsOnce(program, elementHeader(host).id) ||
+      program.elements.some((element) => leads(elementHeader(element).id))))
     ? "compensation.dependency.boundary"
     : null;
 }
