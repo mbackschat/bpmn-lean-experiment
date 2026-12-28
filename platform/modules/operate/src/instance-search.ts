@@ -108,7 +108,7 @@ export interface InstanceSearchEngine {
 type InstanceSearchServiceOptions = Readonly<{
   repository: InstanceSearchRepository;
   engine: InstanceSearchEngine;
-  population: Pick<EnginePopulationService, "look">;
+  population: Pick<EnginePopulationService, "look" | "known">;
   /** Which of these the platform has a record of, a start that is not confirmed yet included. */
   recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>>;
   /** The version of this process and number, `null` where there is none. */
@@ -153,9 +153,13 @@ export class InstanceSearchService {
 
   /** What the page of the operators tells. */
   async tell(): Promise<PublicInstanceSearch> {
-    const { repository, version } = this.options;
+    const { repository, population, version } = this.options;
     const { state, nowEpochMs } = await repository.read();
-    const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state ?? nothingSearched;
+    // The store follows another engine before the search does, and what was found at the former one is none of its instances.
+    if (state === null || state.firstRunId !== ((await population.known())?.firstRunId ?? null)) {
+      return { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, foreign: 0 };
+    }
+    const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
     const { unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.

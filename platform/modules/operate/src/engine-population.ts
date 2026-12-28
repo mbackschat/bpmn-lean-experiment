@@ -79,6 +79,11 @@ export class EnginePopulationService {
 
   constructor(private readonly options: EnginePopulationServiceOptions) {}
 
+  /** The engine the store belongs to by the last look, without another one. */
+  async known(): Promise<KnownEnginePopulation | null> {
+    return (await this.options.repository.read()).known;
+  }
+
   look(): Promise<EnginePopulationFinding> {
     return this.#look(false);
   }

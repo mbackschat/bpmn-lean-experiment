@@ -444,7 +444,7 @@ How far the search came stands in the same database. A restored database therefo
 - A look without an answer leaves a round where it is. Another engine, or a list that Temporal does not give, begins it again.
 - `looking` is true while an older instance was found and not asked for yet, until the first round came through, after a round without an answer or at another engine, and when no round came through for 30 minutes, as right after a restore or while no recovery Worker runs.
 
-**The time belongs to one engine.** Each step of the search looks before and after its request whether Temporal shows [the engine this store belongs to](#the-engine-of-this-environment), and changes nothing if it does not. When the store follows another engine, which it does only before the first registered version or after the [correction by hand](#an-engine-recorded-by-mistake), the search begins anew and forgets what it found at the one before.
+**The time belongs to one engine.** Each step of the search looks before and after its request whether Temporal shows [the engine this store belongs to](#the-engine-of-this-environment), and changes nothing if it does not. When the store follows another engine, which it does only before the first registered version or after the [correction by hand](#an-engine-recorded-by-mistake), the search begins anew, and what it found at the one before is told no longer.
 
 #### What the search does not tell
 

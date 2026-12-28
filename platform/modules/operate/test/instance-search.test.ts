@@ -24,7 +24,7 @@ const direct = (processInstanceId: string, startedAtEpochMs: number, version = 4
 /** A search over a store in memory at day 100, whose engine holds `at.held` in pages of `pageSize` and answers starts by `at.starts`, committed unless named. */
 function platform({ pageSize = 500 } = {}) {
   const at = {
-    now: 100 * day, run: "run-1", look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(),
+    now: 100 * day, run: "run-1" as string | null, look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(),
     starts: new Map<string, Start>(), versions: new Map<number, string>(), listed: [] as (number | null)[], pages: [] as (string | null)[], broken: false, asked: [] as string[],
     /** Told after each request to the engine, as something that happens meanwhile. */
     meanwhile: () => {},
@@ -33,7 +33,8 @@ function platform({ pageSize = 500 } = {}) {
   const error = new Error("unavailable");
   const service = new InstanceSearchService({
     repository,
-    population: { look: async () => ({ look: at.look, known: { ...knownEngine, firstRunId: at.run }, failure: at.look === "unanswered" ? { error } : null }) },
+    population: { known: async () => at.run === null ? null : { ...knownEngine, firstRunId: at.run },
+      look: async () => ({ look: at.look, known: at.run === null ? null : { ...knownEngine, firstRunId: at.run }, failure: at.look === "unanswered" ? { error } : null }) },
     engine: {
       instancesSince: async (since, page) => {
         at.listed.push(since);
@@ -174,7 +175,10 @@ test("with another engine the search begins anew, and the instances of the one b
   const { at, round, told, state } = platform();
   at.held = [direct("of the first", at.now - day)];
   await round();
-  at.run = "run-2";
+  for (const run of [null, "run-2"]) {
+    at.run = run;
+    assert.deepEqual(await told(), { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, foreign: 0 }, "before the first step of the new one");
+  }
   at.held = [direct("of the second", at.now - 50 * day, 9)];
   at.now += 10 * minute;
   await round();
