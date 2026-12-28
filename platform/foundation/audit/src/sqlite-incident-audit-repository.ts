@@ -301,7 +301,8 @@ function initializeSchema(database: DatabaseSync): void {
 
 /** Takes every event of the earlier epoch over as it is, into the table whose events may also name a held step. */
 function widenEvents(database: DatabaseSync): void {
-  const taken = incidentOnlyEventColumns.map(([name]) => name).join(", ");
+  const taken = `ordinal, event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+    incident_activation, incident_generation, action_kind, action_id, outcome, event_json`;
   database.exec("ALTER TABLE incident_audit_events RENAME TO earlier_incident_audit_events");
   database.exec(eventTableSql);
   database.exec(`INSERT INTO incident_audit_events (${taken}) SELECT ${taken} FROM earlier_incident_audit_events ORDER BY ordinal`);
