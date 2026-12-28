@@ -468,11 +468,11 @@ export function replaceUnits(target: string, replacement: string, value: string)
 }
 
 /**
- * The longest text an expression computes, in UTF-16 code units: what one `replace` makes of three texts the value domain
- * stores, 1,024 units in each of the 1,025 places between 1,024 (`Bounds.textBytes`). Each further `replace` of a computed
- * text could multiply its length again, until the host fails at its longest string or its memory.
+ * The longest text an expression computes, in UTF-16 code units (owner decision 2026-12-28). It bounds the time of one
+ * evaluation: a host that gives a step a few seconds repeats one that takes longer, so an instance would never pass it. It
+ * is 32 times the longest text the value domain stores (`Bounds.textBytes`), so one `replace` over stored texts can pass it.
  */
-export const textCapacity = 1_050_624;
+export const textCapacity = 32_768;
 
 /**
  * The computed text of `length` code units that `build` makes, refused before it is built where it is longer than

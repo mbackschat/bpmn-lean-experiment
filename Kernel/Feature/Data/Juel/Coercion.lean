@@ -105,10 +105,10 @@ def matchCount (target : List Nat) : List Nat → Nat
   termination_by units => units.length
   decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
 
-/-- The longest text an expression computes, in UTF-16 code units: what one `replace` makes of three texts the value
-domain stores, 1,024 units in each of the 1,025 places between 1,024 (`Bounds.textBytes`). Each further `replace` of a
-computed text could multiply its length again, until the host fails at its longest string or its memory. -/
-def textCapacity : Nat := 1050624
+/-- The longest text an expression computes, in UTF-16 code units (owner decision 2026-12-28). It bounds the time of one
+evaluation: a host that gives a step a few seconds repeats one that takes longer, so an instance would never pass it. It is
+32 times the longest text the value domain stores (`Bounds.textBytes`), so one `replace` over stored texts can pass it. -/
+def textCapacity : Nat := 32768
 
 /-- The computed text of `length` code units that `build` makes, refused before it is built where it is longer than
 `textCapacity`: every rule that can lengthen a text, `concat`, `replace` and a composite text, builds it here. -/
