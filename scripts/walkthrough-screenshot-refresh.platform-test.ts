@@ -49,7 +49,7 @@ test("refreshes through an isolated Compose project, prints its service logs aft
   assert.deepEqual(commands, [
     { command: "docker", args: ["compose", "--project-name", "bpmn-lean-walkthrough-912", "build"] },
     { command: "docker", args: ["compose", "--project-name", "bpmn-lean-walkthrough-912", "up", "--no-build", "--wait", "temporal"] },
-    { command: "docker", args: ["compose", "--project-name", "bpmn-lean-walkthrough-912", "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400"] },
+    { command: "docker", args: ["compose", "--project-name", "bpmn-lean-walkthrough-912", "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "604800"] },
     {
       command: "docker",
       args: [

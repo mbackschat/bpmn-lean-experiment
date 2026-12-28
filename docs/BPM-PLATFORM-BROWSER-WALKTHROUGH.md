@@ -87,7 +87,7 @@ Download and unpack that artifact on a compatible Docker host. No repository che
 ./deploy/evaluation/demo status
 ```
 
-`prepare` pulls only the exact recorded digests, verifies every project image's source labels, removes only the bundle's demo volumes, initializes its fresh `bpmn-evaluation` Namespace with one-day retention, and starts Compose with `--no-build`. It then verifies and deploys the three retained interactive human processes through the public definition API, leaving their instances unstarted for the evaluator. The default project is `bpmn-lean-evaluation-published`, separate from earlier unversioned demo volumes. The publishing workflow logs out of GHCR and executes this same command before offering the artifact, proving anonymous pull, exact published-image startup, and process admission.
+`prepare` pulls only the exact recorded digests, verifies every project image's source labels, removes only the bundle's demo volumes, initializes its fresh `bpmn-evaluation` Namespace with seven days of retention, and starts Compose with `--no-build`. It then verifies and deploys the three retained interactive human processes through the public definition API, leaving their instances unstarted for the evaluator. The default project is `bpmn-lean-evaluation-published`, separate from earlier unversioned demo volumes. The publishing workflow logs out of GHCR and executes this same command before offering the artifact, proving anonymous pull, exact published-image startup, and process admission.
 
 After preparation, show-time restart performs no build, registry request, or pull:
 
@@ -107,7 +107,7 @@ Contributors may instead prepare the exact checked-out source before the audienc
 ./scripts/pnpm.sh run demo:status
 ```
 
-This source path is deliberately an online authoring boundary. It requires a clean committed worktree, rebuilds the four project images from that exact source, labels them with the full commit and a SHA-256 over the complete tracked source tree, and may contact Docker Hub and the pnpm registry when local caches are incomplete or need metadata. It initializes a fresh `bpmn-evaluation` Namespace with one-day retention in project `bpmn-lean-live-demo-native`, preserving earlier unversioned demo projects.
+This source path is deliberately an online authoring boundary. It requires a clean committed worktree, rebuilds the four project images from that exact source, labels them with the full commit and a SHA-256 over the complete tracked source tree, and may contact Docker Hub and the pnpm registry when local caches are incomplete or need metadata. It initializes a fresh `bpmn-evaluation` Namespace with seven days of retention in project `bpmn-lean-live-demo-native`, preserving earlier unversioned demo projects.
 
 After a successful preparation, show-time execution needs no image build or pull. If Docker or the demo project was stopped, restart from the matching local images and preserved demo volumes with:
 
@@ -149,7 +149,7 @@ Initialize a separate source evaluation project once:
 export COMPOSE_PROJECT_NAME=bpmn-lean-evaluation-native
 docker compose build
 docker compose up --no-build --wait temporal
-docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400
+docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 604800
 ./scripts/pnpm.sh run evaluation:start
 ```
 
@@ -170,7 +170,7 @@ To deliberately clear this selected evaluation project for the exact version num
 ```sh
 ./scripts/pnpm.sh run evaluation:reset
 docker compose up --no-build --wait temporal
-docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400
+docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 604800
 ./scripts/pnpm.sh run evaluation:start
 ```
 

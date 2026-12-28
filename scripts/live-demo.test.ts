@@ -84,7 +84,7 @@ test("prepares one fresh isolated evaluation stack and reports exact public demo
     },
     {
       command: "docker",
-      args: ["compose", "--project-name", session.projectName, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400"],
+      args: ["compose", "--project-name", session.projectName, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "604800"],
     },
     {
       command: "docker",
