@@ -26,6 +26,7 @@
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */
 import { canonicalJson } from "./canonical-json.js";
+import type { FailingChains } from "./failing-chains.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {
@@ -349,7 +350,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       chain: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0) ? ChainState.Running : ChainState.Ended,
       memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null,
       // No step waits for a Worker here: whoever drives this host submits the results.
-      pending: [] };
+      pending: [], failing: null };
+  }
+
+  /** None: a step that fails here throws to its caller. */
+  async failing(): Promise<FailingChains> {
+    return { chains: [], more: false };
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */

@@ -34,6 +34,7 @@ async function started() {
     release: (...given) => processes.release(...given),
     observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
     publication: (...given) => processes.publication(...given),
+    failing: (taskQueue) => processes.failing(taskQueue),
   };
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const request = await deployed({

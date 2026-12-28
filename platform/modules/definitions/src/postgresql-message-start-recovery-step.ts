@@ -201,6 +201,7 @@ export class PostgresqlMessageStartRecoveryStep {
           this.#confirmation(record),
         );
       case "pending":
+      case "failing":
         return retryStartPending();
       case "notCommitted":
         return apply(record, MessageStartPublicationState.IntegrityFailure);

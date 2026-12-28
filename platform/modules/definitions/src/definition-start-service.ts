@@ -20,6 +20,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import {
+  DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
@@ -41,6 +42,7 @@ import {
 } from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstanceRecord,
+  DirectProcessInstanceDescription,
   DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
   DirectProcessInstanceReadiness,
@@ -224,10 +226,12 @@ export class DefinitionStartService {
     // The publication lifecycle answers a thrown dispatch with a description; when that leaves the start
     // unresolved, the thrown engine failure is the only account of why, so it travels as the error's cause.
     let dispatchFailure: unknown;
+    let failing = false;
     try {
       record = await this.#confirmedInstances.startDirect(reservation, observedDispatch(host, {
         sending: () => { created = true; },
         failed: (error) => { dispatchFailure = error; },
+        described: ({ status }) => { failing = status === "failing"; },
       }));
     } catch (error: unknown) {
       if (error instanceof ConfirmedProcessInstanceIntegrityError) {
@@ -236,10 +240,8 @@ export class DefinitionStartService {
       throw error;
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
-      throw new DefinitionStartIntegrityError(
-        reference,
-        dispatchFailure === undefined ? undefined : { cause: dispatchFailure },
-      );
+      const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
+      throw failing ? new DefinitionStartFailingError(reference, options) : new DefinitionStartIntegrityError(reference, options);
     }
     return {
       status: DefinitionVersionStartStatus.Started,
@@ -439,7 +441,11 @@ function assertNever(value: never): never {
 /** The host telling when it sends the start, and with which failure that ended, which still propagates unchanged. */
 function observedDispatch(
   host: DirectProcessInstanceHost,
-  observe: Readonly<{ sending: () => void; failed: (error: unknown) => void }>,
+  observe: Readonly<{
+    sending: () => void;
+    failed: (error: unknown) => void;
+    described: (description: DirectProcessInstanceDescription) => void;
+  }>,
 ): DirectProcessInstanceHost {
   return {
     ready: async (reservation) => {
@@ -458,6 +464,10 @@ function observedDispatch(
         },
       };
     },
-    describe: (reservation) => host.describe(reservation),
+    describe: async (reservation) => {
+      const description = await host.describe(reservation);
+      observe.described(description);
+      return description;
+    },
   };
 }

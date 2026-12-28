@@ -27,6 +27,7 @@ import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
 import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import { inputUpdateId } from "./population-address.js";
+import { failingReason, readFailingChains, type FailingChains } from "./failing-chains.js";
 import { pendingSteps } from "./pending-steps.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
@@ -433,11 +434,16 @@ export class ProcessClient implements ProcessHost {
           : description.status.name === "TERMINATED" ? ChainState.EndedOutside : ChainState.Ended,
         memo: (description.memo ?? null) as Readonly<Record<string, JsonValue>> | null,
         pending: pendingSteps(description.raw.pendingActivities),
+        failing: failingReason(description.searchAttributes),
       };
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return null;
       throw error;
     }
+  }
+
+  failing(taskQueue: string): Promise<FailingChains> {
+    return readFailingChains(this.client, taskQueue);
   }
 
   private handle(workflowId: string): WorkflowHandle<ProcessWorkflow> {

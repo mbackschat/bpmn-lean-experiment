@@ -131,9 +131,12 @@ export type MessageStartPublicationReadiness =
       failure: Readonly<{ code: string; evidence: string }>;
     }>;
 
-/** `matching` only once the retained start committed; before its verdict it is `pending`, and ended uncommitted `notCommitted`. */
+/**
+ * `matching` only once the retained start committed; before its verdict it is `pending`, and ended uncommitted `notCommitted`.
+ * It is `failing` while the engine fails again and again to carry the instance on, which says nothing of its verdict.
+ */
 export type MessageStartPublicationDescriptionResult = Readonly<{
-  status: "matching" | "pending" | "notCommitted" | "missing" | "divergent" | "unavailable";
+  status: "matching" | "pending" | "failing" | "notCommitted" | "missing" | "divergent" | "unavailable";
 }>;
 
 /**

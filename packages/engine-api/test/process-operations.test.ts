@@ -9,11 +9,13 @@ import { test } from "node:test";
 
 import {
   EngineDefinitionStartStatus,
+  EngineFailingReason,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   EngineUntakenReason,
   cancelEngineProcess,
   engineProcessLocatorForCanonicalProcess,
+  failingEngineInstances,
   observeEngineProcessIncidents,
   releaseEngineHold,
   startBpmnDefinitionVersion,
@@ -131,9 +133,7 @@ test("an instance that ended or halted is closed though its chain still runs, an
   const observed = async (host: TestHost, hostView: TestHost["processes"]["hostView"]) => {
     const { processes } = host;
     const running: EngineHost["processes"] = {
-      start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
-      release: (...given) => processes.release(...given),
-      observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given), hostView,
+      ...answeringAs(processes), hostView,
       describe: async (id) => { const described = await processes.describe(id); return described && { ...described, chain: ChainState.Running }; },
     };
     return (await observeEngineProcessIncidents({ host: { ...host, processes: running }, locator, hostingProcessInstanceId: "incident-instance" })).status;
@@ -148,6 +148,32 @@ test("an instance that ended or halted is closed though its chain still runs, an
     operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } }, Infinity);
   assert.equal(await observed(ended, (id) => ended.processes.hostView(id)), EngineIncidentObservationStatus.Closed);
 });
+
+test("the instances whose step the engine fails to carry out are told by their own names, and a foreign chain is not", async () => {
+  const host = await begun();
+  const { memo } = (await host.processes.describe(workflowId))!;
+  const asked: string[] = [];
+  const failing: EngineHost["processes"]["failing"] = async (taskQueue) => {
+    asked.push(taskQueue);
+    return { more: true, chains: [
+      { workflowId, memo, reason: EngineFailingReason.OtherRelease, sinceMs: 5_000 },
+      { workflowId: "of another client", memo: { kind: "something else" }, reason: EngineFailingReason.Failed, sinceMs: null },
+    ] };
+  };
+  assert.deepEqual(await failingEngineInstances({ ...host, processes: { ...answeringAs(host.processes), failing } }),
+    { instances: [{ processInstanceId: "incident-instance", reason: EngineFailingReason.OtherRelease, sinceEpochMs: 5_000 }], more: true });
+  assert.deepEqual(asked, [testPopulation]);
+  assert.deepEqual(await failingEngineInstances(host), { instances: [], more: false });
+});
+
+/** The members of `processes` as an object that can be spread. */
+function answeringAs(processes: EngineHost["processes"]): EngineHost["processes"] {
+  return {
+    start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+    release: (...given) => processes.release(...given), observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id),
+    publication: (...given) => processes.publication(...given), describe: (id) => processes.describe(id), failing: (taskQueue) => processes.failing(taskQueue),
+  };
+}
 
 test("a step no Worker has taken for five minutes is told beside the incidents, and not having learned it takes nothing from them", async (t) => {
   const host = await begun();

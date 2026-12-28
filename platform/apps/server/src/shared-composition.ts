@@ -54,6 +54,7 @@ import {
   ExecutionPublicationHttpRoutes,
   FlowNodeMetricsHttpRoutes,
   IncidentActionAuditOutboxService,
+  FailingInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationDeliveryMode,
   IncidentMutationService,
@@ -367,6 +368,7 @@ function composeSharedPlatformServer(
     processInstances,
     incidentSnapshot,
     incidentMutations,
+    processOperations: engine.processOperations,
     workSnapshot,
     workDetails,
     workMutations,
@@ -404,6 +406,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   processInstances: ProcessInstanceSearchService;
   incidentSnapshot: PostgresqlIncidentSnapshotService;
   incidentMutations: IncidentMutationService;
+  processOperations: BpmnEngineGatewayRuntime["processOperations"];
   workSnapshot: PostgresqlWorkSnapshotService;
   workDetails: WorkTaskDetailService;
   workMutations: WorkMutationService;
@@ -474,6 +477,16 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     },
     reportInternalFailure,
   });
+  const failingInstanceRoutes = new FailingInstancesHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    engine: dependencies.processOperations,
+    find: async (processInstanceId) => {
+      const record = await confirmed.get(processInstanceId);
+      return record === null ? null : { instance: record.instance, confirmed: record.state === ConfirmedProcessInstanceState.Confirmed };
+    },
+    reportInternalFailure,
+  });
   const incidentRoutes = new IncidentHttpRoutes({
     actors,
     authorization: operationsAuthorization,
@@ -526,6 +539,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   return [
     (request: Request) => operatorAuditRoutes.handle(request),
     (request: Request) => incidentRoutes.handle(request),
+    (request: Request) => failingInstanceRoutes.handle(request),
     (request: Request) => workRoutes.handle(request),
     (request: Request) => executionRoutes.handle(request),
     (request: Request) => metricsRoutes.handle(request),

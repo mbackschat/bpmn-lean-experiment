@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
+import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
+import { FailingInstancesHttpRoutes, type FailingInstancesReading } from "@bpmn-lean/platform-operate";
+
+const address = "http://platform.example/api/v1/failing-instances";
+const instance = (processInstanceId: string) => ({
+  processInstanceId,
+  definition: {
+    processId: "Process_1", version: 1, semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+    source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" as const },
+  },
+});
+const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
+
+/** The routes over an engine that answers `reading` and a platform that knows `known`, by whether its start is confirmed. */
+function platform(reading: () => Promise<FailingInstancesReading>, known: Readonly<Record<string, boolean | "unreadable">> = {}, permitted = true) {
+  const internal = recordingInternalFailures();
+  const routes = new FailingInstancesHttpRoutes({
+    actors: { resolveActor: () => ({ id: "someone", groups: [] }) },
+    authorization: { decide: () => permitted ? OperationsAuthorizationDecision.Permitted : OperationsAuthorizationDecision.Forbidden },
+    engine: { failingInstances: reading },
+    find: async (id) => {
+      const confirmed = known[id];
+      if (confirmed === "unreadable") throw new Error("private row detail");
+      return confirmed === undefined ? null : { instance: instance(id), confirmed };
+    },
+    reportInternalFailure: internal.reporter,
+  });
+  const ask = async (init?: RequestInit, url = address) => {
+    const response = await routes.handle(new Request(url, init));
+    assert.ok(response !== null);
+    return { status: response.status, body: await response.json() as unknown };
+  };
+  return { ask, reports: internal.reports };
+}
+
+test("the operations group reads the instances the longest waiting first, a start as such, and the unnamed ones as a number", async () => {
+  const { ask, reports } = platform(async () => ({
+    instances: [failing("no-time", null), failing("late", 2_000), failing("foreign", 1), failing("start", 1_000), failing("damaged", 1)], more: true,
+  }), { "no-time": true, late: true, start: false, damaged: "unreadable" });
+  assert.deepEqual(await ask(), { status: 200, body: {
+    instances: [
+      { instance: instance("start"), start: true, reason: "failed", since: "1970-01-01T00:00:01.000Z" },
+      { instance: instance("late"), start: false, reason: "failed", since: "1970-01-01T00:00:02.000Z" },
+      { instance: instance("no-time"), start: false, reason: "failed", since: null },
+    ],
+    unnamed: 2,
+    more: true,
+  } });
+  assert.equal(reports.length, 1, "the unreadable row is reported");
+});
+
+test("nobody else is told, and the engine is not asked for them", async () => {
+  let asked = 0;
+  const { ask } = platform(async () => { asked += 1; return { instances: [], more: false }; }, {}, false);
+  assert.equal((await ask()).status, 403);
+  assert.equal(asked, 0);
+});
+
+test("an engine that cannot be asked is no empty list, and its cause goes to the internal report alone", async () => {
+  const { ask, reports } = platform(async () => { throw new Error("private engine detail"); });
+  assert.deepEqual(await ask(), { status: 500, body: { error: { code: "internalFailure", message: "The failing instances could not be read." } } });
+  assert.equal(reports.length, 1);
+});
+
+test("the route takes a plain GET alone", async () => {
+  const { ask } = platform(async () => ({ instances: [], more: false }));
+  assert.equal((await ask({ method: "POST" })).status, 405);
+  assert.equal((await ask(undefined, `${address}?all=1`)).status, 400);
+  assert.deepEqual(await ask(), { status: 200, body: { instances: [], unnamed: 0, more: false } });
+});

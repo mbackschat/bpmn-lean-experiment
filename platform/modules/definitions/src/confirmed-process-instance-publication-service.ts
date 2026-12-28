@@ -263,6 +263,7 @@ export class ConfirmedProcessInstancePublicationService {
       case "matching":
         return await this.#transitionToConfirmed(record);
       case "pending":
+      case "failing":
       case "missing":
       case "unavailable":
         if (record.state === ConfirmedProcessInstanceState.Starting) {

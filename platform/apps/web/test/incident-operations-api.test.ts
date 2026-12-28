@@ -52,8 +52,9 @@ test("uses exact public routes and accepts only route-specific success statuses"
     incident,
     { state: "indeterminate", actionId: "action-1", interaction: retry },
     { events: [], nextCursor: null },
+    { instances: [], unnamed: 1, more: false },
   ];
-  const statuses = [200, 200, 202, 200];
+  const statuses = [200, 200, 202, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
     const url = new URL(String(input));
     requests.push({
@@ -68,6 +69,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
   await client.getIncident(incidentId);
   await client.submitAction("action-1", retry);
   await client.readAudit({ actorId: "operator-1", limit: 25 });
+  assert.equal((await client.listFailingInstances()).unnamed, 1);
 
   assert.deepEqual(requests, [{
     method: "GET",
@@ -84,6 +86,10 @@ test("uses exact public routes and accepts only route-specific success statuses"
   }, {
     method: "GET",
     path: "/api/v1/incident-audit?actorId=operator-1&limit=25",
+    body: null,
+  }, {
+    method: "GET",
+    path: "/api/v1/failing-instances",
     body: null,
   }]);
 });

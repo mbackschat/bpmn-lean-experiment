@@ -285,6 +285,33 @@ What is not known never passes for none. `unknownInstances` counts the instances
 
 A local list asks when it is read. A shared list tells what the instance's last observation found, five minutes counted at that moment, and `untaken_steps_json` of the generation item keeps it. Migration 0030 adds that column without a value for the items stored before, which therefore read as not known until their instances are read again.
 
+### Steps the engine fails to carry out
+
+An instance whose Workflow Task fails again and again stands still and answers nobody, so no reading of the instance can say why, and one whose start failed so was never confirmed and is in no list. Temporal knows it: from five failures in a row on it [marks the instance](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#steps-the-engine-fails-to-carry-out). `GET /api/v1/failing-instances` tells the operations group what carries the mark. It is a request of its own, not a member of the snapshot: the engine is asked with every request, nothing is stored, and neither reading fails with the other.
+
+```ts
+type PublicFailingInstances = DeepReadonly<{
+  /** The longest waiting first, those without a time last; at most 50. */
+  instances: {
+    instance: PublicProcessInstanceIdentity;
+    /** Whether its start was not confirmed yet, so no list of instances shows it. */
+    start: boolean;
+    reason: "failed" | "notFinished" | "otherRelease";
+    since: string | null;
+  }[];
+  /** The ones of which the platform knows no instance, as an unconfirmed Message start. */
+  unnamed: number;
+  /** Whether there are others beyond these. */
+  more: boolean;
+}>;
+```
+
+The reason is one of three fixed words, and no message, value or stack of the engine is told; the log of the engine Worker has the cause. The step cannot be named, since only the instance could tell it. A failure to ask is 500 `internalFailure`, never an empty list, and the page then says that it is not known.
+
+No operation of the platform reaches such an instance, Cancel Process included. It goes on by itself once the engine is repaired, at the latest after ten minutes. Until then it can only be ended in Temporal, after which the platform shows it as [ended outside the engine](#an-instance-that-stopped-without-an-end). That is no advice for a start that is not confirmed: such a start stays open on the platform.
+
+The person who started it learns it too: the [open answer of a direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) says so when the same start is sent again after the fifth failure. A Message start keeps the answer that its delivery is indeterminate.
+
 ### Cancelling an instance
 
 The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped. While the instance cannot be read there is no button, but a dialog already open stays, and the engine decides what a confirmation then does.
@@ -457,7 +484,8 @@ The public routes are:
 - `GET /api/v1/incidents` for one complete current authorized snapshot;
 - `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
-- `GET /api/v1/incident-audit` with exact optional filters and cursor.
+- `GET /api/v1/incident-audit` with exact optional filters and cursor;
+- `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
 List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 

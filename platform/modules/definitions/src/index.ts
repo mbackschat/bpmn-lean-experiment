@@ -5,6 +5,7 @@ export {
   DefinitionEngineRegistrationError,
   DefinitionRegistrationNotTakenError,
   DefinitionRegistrationUndecidedError,
+  DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionVersionStartStatus,
 } from "./contracts.js";

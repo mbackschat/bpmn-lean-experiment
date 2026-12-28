@@ -1,0 +1,107 @@
+/**
+ * An instance and a start whose step the engine itself fails to carry out, over the local server and the in-process engine
+ * made to read as Temporal does then: the chain answers nobody, and the server's description and list carry the mark.
+ */
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { decodePublicFailingInstances, definitionVersionStartPath, failingInstancesPath } from "@bpmn-lean/platform-contracts";
+import { EngineFailingReason, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { createPlatformServer } from "@bpmn-lean/platform-server";
+
+const root = new URL("../../../../", import.meta.url);
+const source = await readFile(new URL("scenarios/user-task-preserved-notation/process.bpmn", root));
+const processId = "Process_SequentialUserTask";
+const profile = "failing-instance-profile";
+
+test("an instance and a start the engine fails to carry on are told, and both go on once it succeeds", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-failing-instance-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
+  const { processes } = memory.host;
+  let failing = false;
+  const chains = new Set<string>();
+  const answered = <Given extends unknown[], Answer>(ask: (...given: Given) => Promise<Answer>) => async (...given: Given): Promise<Answer> => {
+    if (failing) throw new Error("the chain answers nobody while its step fails");
+    return await ask(...given);
+  };
+  const engineHostRuntime = { ...memory, host: { ...memory.host, processes: {
+    start: async (...given: Parameters<typeof processes.start>) => {
+      chains.add(given[0].workflowId);
+      const answer = await processes.start(...given);
+      if (failing) throw new Error("the start's answer never came");
+      return answer;
+    },
+    command: answered((...given: Parameters<typeof processes.command>) => processes.command(...given)),
+    deliver: answered((...given: Parameters<typeof processes.deliver>) => processes.deliver(...given)),
+    release: answered((...given: Parameters<typeof processes.release>) => processes.release(...given)),
+    observation: answered((id: string) => processes.observation(id)),
+    hostView: answered((id: string) => processes.hostView(id)),
+    publication: answered((...given: Parameters<typeof processes.publication>) => processes.publication(...given)),
+    describe: async (id: string) => {
+      const described = await processes.describe(id);
+      return described && { ...described, failing: failing ? EngineFailingReason.Failed : null };
+    },
+    failing: async () => ({ more: false, chains: !failing ? [] : await Promise.all([...chains].map(async (workflowId, index) => ({
+      workflowId, memo: (await processes.describe(workflowId))?.memo ?? null, reason: EngineFailingReason.Failed, sinceMs: 1_000 + index,
+    }))) }),
+  } } };
+  const runtime = await createPlatformServer({
+    host: "127.0.0.1", port, publicOrigin: origin, dataDirectory, maxSourceBytes: 1024 * 1024, parserDeadlineMs: 1_000,
+    temporalAddress: "127.0.0.1:7233", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "bpmn-semantic", temporalConnectTimeoutMs: 5_000,
+    engineDeployment: { profiles: { [profile]: [] }, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
+    fakeActorId: "demo-user", fakeActorGroups: ["operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
+  }, { engineHostRuntime, reportInternalFailure: () => undefined, reportServiceFailure: () => undefined });
+  const send = async (method: string, path: string, body?: string | Uint8Array<ArrayBuffer>, contentType = "application/json") => {
+    const response = await fetch(`${origin}${path}`, {
+      method, ...(body === undefined ? {} : { headers: { "content-type": contentType }, body }), signal: AbortSignal.timeout(2_000),
+    });
+    return { status: response.status, body: await response.json() as unknown };
+  };
+  const start = (startId: string) => send("PUT", definitionVersionStartPath(processId, 1, startId), JSON.stringify({ initialVariables: [] }));
+  const listed = async () => {
+    const read = await send("GET", failingInstancesPath());
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    return decodePublicFailingInstances(read.body);
+  };
+  const idOf = (body: unknown) => (body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
+  try {
+    await runtime.listen();
+    const deployed = await send("POST", `/api/v1/definitions?sourceId=failing.bpmn&semanticProfile=${profile}`, Uint8Array.from(source), "application/bpmn+xml");
+    assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
+    const first = await start("first");
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false });
+
+    failing = true;
+    const open = await start("second");
+    assert.equal(open.status, 500);
+    assert.match(JSON.stringify(open.body), /failed at least five times in a row to carry it on/u);
+    const { instances, unnamed } = await listed();
+    assert.deepEqual([instances.map(({ start: unconfirmed }) => unconfirmed), unnamed], [[false, true], 0]);
+    assert.equal(instances[0]?.instance.processInstanceId, idOf(first.body));
+
+    failing = false;
+    const again = await start("second");
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(idOf(again.body), instances[1]?.instance.processInstanceId, "the start that was open, and no second instance");
+    assert.deepEqual((await listed()).instances, []);
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+async function allocatePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new TypeError("no port was allocated");
+  await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+  return address.port;
+}

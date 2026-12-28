@@ -332,6 +332,7 @@ export class MessageStartPublicationService {
       case "matching":
         return await this.#accept(record);
       case "pending":
+      case "failing":
         return record;
       case "notCommitted":
         return await this.#invalidate(record, "the retained start did not commit");

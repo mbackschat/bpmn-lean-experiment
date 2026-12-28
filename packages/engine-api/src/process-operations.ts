@@ -9,7 +9,7 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingReason, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
@@ -26,6 +26,7 @@ import {
 } from "./process-observation.js";
 import type { EngineIncidentWait, EngineObservationIntegrityError } from "./open-waits.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
+import { retainedInstanceId } from "./start-dispatch.js";
 
 export enum EngineIncidentObservationStatus {
   Observed = "observed",
@@ -85,6 +86,22 @@ export async function observeEngineProcessIncidents(
     case ObservedKind.Unreadable:
       return { status: EngineIncidentObservationStatus.Unreadable, cause: observed.cause };
   }
+}
+
+/** An instance whose step the engine fails to carry out, five times in a row or more; `sinceEpochMs` is `null` where it is not known since when. */
+export type EngineFailingInstance = Readonly<{ processInstanceId: string; reason: FailingReason; sinceEpochMs: number | null }>;
+
+/**
+ * The instances of the engine whose step fails again and again, at most `failingChainsShown` of them, and whether there are
+ * more. The engine repeats such a step by itself, and the instance answers nobody meanwhile. An instance that neither the
+ * engine nor its population started is left out. The question takes no Worker; a failure of it is thrown.
+ */
+export async function failingEngineInstances(host: EngineHost): Promise<Readonly<{ instances: readonly EngineFailingInstance[]; more: boolean }>> {
+  const { chains, more } = await host.processes.failing(host.taskQueue);
+  return { more, instances: chains.flatMap(({ memo, reason, sinceMs }) => {
+    const processInstanceId = retainedInstanceId(memo);
+    return processInstanceId === null ? [] : [{ processInstanceId, reason, sinceEpochMs: sinceMs }];
+  }) };
 }
 
 /** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */

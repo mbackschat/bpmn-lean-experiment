@@ -4,7 +4,9 @@ import {
   decodeIncidentAuditApiResponse,
   decodeIncidentAuditRequest,
   decodeIncidentDetailApiResponse,
+  decodeFailingInstancesApiResponse,
   decodeIncidentListApiResponse,
+  failingInstancesPath,
   incidentActionPath,
   incidentAuditPath,
   incidentDetailPath,
@@ -21,12 +23,15 @@ import type {
   IncidentDetailApiErrorCode,
   IncidentListApiErrorCode,
   PublicEffectIncidentId,
+  PublicFailingInstances,
   PublicIncident,
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
 export type IncidentOperationsApi = Readonly<{
   listIncidents(): Promise<PublicIncidentSnapshot>;
+  /** The instances the engine itself fails to carry on, which it is asked for with every call. */
+  listFailingInstances(): Promise<PublicFailingInstances>;
   getIncident(incidentId: PublicEffectIncidentId): Promise<PublicIncident>;
   submitAction(
     actionId: string,
@@ -83,6 +88,14 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
       return throwExactApiError(response.status, decoded.error, listErrorStatus);
     }
     requireStatus(response.status, 200, "Incident collection");
+    return decoded;
+  }
+
+  async listFailingInstances(): Promise<PublicFailingInstances> {
+    const response = await this.#get(failingInstancesPath());
+    const decoded = await decodeJson(response, decodeFailingInstancesApiResponse, "Failing instances response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    requireStatus(response.status, 200, "Failing instances");
     return decoded;
   }
 
@@ -180,6 +193,7 @@ const actionErrorStatus: ErrorStatus = {
   listCeilingExceeded: 503,
   internalFailure: 500,
 };
+/** Also that of the failing instances. */
 const auditErrorStatus: ErrorStatus = {
   invalidRequest: 400,
   methodNotAllowed: 405,

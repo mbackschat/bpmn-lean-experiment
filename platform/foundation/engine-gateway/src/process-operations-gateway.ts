@@ -4,10 +4,12 @@ import {
   EngineIncidentOperationKind,
   cancelEngineProcess,
   engineInstanceTooLargeCode,
+  failingEngineInstances,
   observeEngineProcessIncidents,
   parseEngineProcessLocator,
   releaseEngineHold,
   submitEngineIncidentOperation,
+  type EngineFailingInstance,
   type EngineHeldStep,
   type EngineHoldReleaseResult,
   type EngineHost,
@@ -177,6 +179,11 @@ export class BpmnProcessOperationsGateway {
       commandId: request.commandId,
       hold: request.heldStepId,
     }, sendBeforeEpochMs);
+  }
+
+  /** The instances whose step the engine itself fails to carry out again and again, and whether there are more; no instance is asked. */
+  failingInstances(): Promise<Readonly<{ instances: readonly EngineFailingInstance[]; more: boolean }>> {
+    return failingEngineInstances(this.#host);
   }
 
   /** Ends the hosting instance with everything in it, sent before `sendBeforeEpochMs` or not at all. A lost answer is thrown. */

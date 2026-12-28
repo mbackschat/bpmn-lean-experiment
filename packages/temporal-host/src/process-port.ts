@@ -3,6 +3,7 @@
  * realize them over Temporal and the memory host in process. It imports nothing from the Temporal SDK, so its users
  * type-check without the SDK.
  */
+import type { FailingChains, FailingReason } from "./failing-chains.js";
 import type { CommandResult, HoldRelease, HostConfig, HostSnapshot, ReleaseReceipt } from "./host-contract.js";
 import type { PublicationPage } from "./publication.js";
 import type {
@@ -94,6 +95,8 @@ export interface ProcessDescription {
   readonly memo: Readonly<Record<string, JsonValue>> | null;
   /** The Activities of the chain's current Run that do a step's work, for `readUntakenSteps`; `null` where the server's answer lacked something of one. */
   readonly pending: readonly PendingStep[] | null;
+  /** How the attempts of the chain's step end once five in a row have failed (`failing-chains.ts`), `null` for every other chain. */
+  readonly failing: FailingReason | null;
 }
 
 /** What a release is told: its receipt, or the code its chain refused it with, whose hold it left as it was. */
@@ -132,6 +135,8 @@ export interface ProcessHost {
   publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationPage>;
   /** `null` when Temporal retains no chain under the Workflow ID. */
   describe(workflowId: string): Promise<ProcessDescription | null>;
+  /** The running chains of the engine on `taskQueue` whose step fails again and again (`failing-chains.ts`); it takes no Worker. */
+  failing(taskQueue: string): Promise<FailingChains>;
 }
 
 /**

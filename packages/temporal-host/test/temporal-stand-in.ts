@@ -476,7 +476,7 @@ export class TemporalStandIn {
       }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
         const run = this.known(workflowId, runId);
-        return { outcome: { workflowId, type: run.type, taskQueue: run.info.taskQueue, status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, runId: run.info.runId,
+        return { outcome: { workflowId, type: run.type, taskQueue: run.info.taskQueue, status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, searchAttributes: {}, runId: run.info.runId,
           raw: { workflowExecutionInfo: { firstRunId: run.info.firstExecutionRunId } } } };
       }),
       result: async () => {

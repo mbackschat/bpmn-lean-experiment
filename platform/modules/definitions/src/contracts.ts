@@ -263,6 +263,14 @@ export class DefinitionStartIntegrityError extends Error {
   }
 }
 
+/** Raised for a start that stays open because the engine took it and fails again and again to carry its instance on. */
+export class DefinitionStartFailingError extends Error {
+  constructor(definition: DefinitionReference, options?: ErrorOptions) {
+    super(`the engine fails again and again at a start of definition ${definition.processId}/${definition.version}`, options);
+    this.name = "DefinitionStartFailingError";
+  }
+}
+
 /**
  * Raised after a version was stored when the engine refused it for good with `code`: the refusal is recorded, no listing
  * offers the version, and every start of it and publication to it is the engine's `definition-not-deployed`.

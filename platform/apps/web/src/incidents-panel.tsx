@@ -10,6 +10,7 @@ import {
   IncidentDetailLoadKind,
 } from "./incident-detail-load.tsx";
 import type { IncidentDetailSelection } from "./incident-detail-load.tsx";
+import { FailingInstancesSection, tellsFailingInstance, useFailingInstances } from "./failing-instances.tsx";
 import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
 import { LatestRequest } from "./latest-request.ts";
 import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
@@ -59,6 +60,8 @@ export function IncidentsPanel({
   const latestNavigation = useRef(navigation);
   latestNavigation.current = navigation;
 
+  const { view: failing, load: loadFailing } = useFailingInstances(api);
+
   const show = useCallback((snapshot: PublicIncidentSnapshot) => {
     setIncidents(snapshot.incidents);
     setUnsupported(snapshot.unsupportedIncidents ?? []);
@@ -72,6 +75,7 @@ export function IncidentsPanel({
     const generation = requests.current.begin();
     setLoading(true);
     setError(null);
+    void loadFailing();
     try {
       const snapshot = await api.listIncidents();
       if (!requests.current.isCurrent(generation)) return null;
@@ -84,7 +88,7 @@ export function IncidentsPanel({
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, show]);
+  }, [api, loadFailing, show]);
   const releases = useHeldStepReleases(api, loadCollection);
 
   const openIncident = useCallback(async (incident: PublicIncident): Promise<void> => {
@@ -246,7 +250,7 @@ export function IncidentsPanel({
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null
+      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing)
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {incidents.length === 0 ? null : (
@@ -266,6 +270,10 @@ export function IncidentsPanel({
           }}
         />
       )}
+      <FailingInstancesSection
+        view={failing}
+        {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
+      />
       <HeldSteps entries={held} releases={releases} />
       {untaken === null ? null : (
         <UntakenStepsSection

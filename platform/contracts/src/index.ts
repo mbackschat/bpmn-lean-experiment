@@ -31,6 +31,7 @@ export * from "./flow-node-occurrence-publications.js";
 export * from "./publication-identity.js";
 export * from "./public-json-value.js";
 export * from "./flow-node-occurrence-publication-decoders.js";
+export * from "./failing-instances.js";
 export * from "./flow-node-metrics.js";
 export * from "./flow-node-metrics-decoders.js";
 export * from "./flow-node-metrics-routes.js";
