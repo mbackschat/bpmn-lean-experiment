@@ -24,7 +24,7 @@
  * What a hand-off interrupts (`InFlight.resumes`) goes on in the same Run where it cannot be carried, so the walk leads
  * from the last receiver of one item to the first that the item behind it has still to reach. Whom the hand-off reaches is
  * known only once it is under way, like what a receiver throws: it may take what others were refused, one Update for each
- * receiver still needed and the margin, and what a longer one takes beyond that, the items behind it lack.
+ * receiver still needed. What a longer one takes beyond that, the items behind it lack, and it may stop part way itself.
  *
  * What receivers threw is looked up beside that, and where the Run's history ends first, the cascade ends with one read of
  * all it has still to look up (`population-closing.ts`). The Run holds the room for that read from the scan to the last
