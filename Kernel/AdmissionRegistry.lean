@@ -569,6 +569,14 @@ does not accept: the compensation order checks answer from these, and the schedu
 def inputCompletions (program : Program) : List (Option (List ElementId)) :=
   Admission.Flow.Order.completions (reading program) program
 
+/-- Where a run of each element stands (`Admission.Flow.standsIn`), beside whether the element is a compensation handler: every
+excuse of the order check rests on this, and the schedule oracle holds each state it reaches to it
+(`packages/differential/test/schedule-oracle-places.ts`). -/
+def standingPlaces (program : Program) : List (ElementId × Bool × Option (List ElementId)) :=
+  let reading := reading program
+  program.elements.map fun element => (element.header.id, Admission.Flow.handler reading element,
+    (Admission.Flow.standsIn reading program element).map (·.map (·.header.id)))
+
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
 def loopInstances (reading : Admission.Flow.Reading) (program : Program) (element : Element) : Option String :=

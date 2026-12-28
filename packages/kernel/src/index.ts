@@ -41,7 +41,7 @@ export {
   type TimerFiring,
 } from "./il/codec/stimulus.js";
 export {
-  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, publishedNames, publishedReferences, startLanding,
+  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, publishedNames, publishedReferences, standingPlaces, startLanding,
   type AdmissionRefusal,
   type AdmissionReport,
 } from "./admission-registry.js";
@@ -64,7 +64,7 @@ export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureCauseTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
   itemKeyText, leaveFlows, insertOccurrence, occurrenceList, orderedFilter, orderedFind, orderedValues, parkedList,
   heldList, multiInstanceList, iterationList, runIndexes, recordsOfSorted, runningOfSorted, orderedEntries,
-  insertScope, scopeList, insertItem, itemList, openItemAttachedTo, OpenKindTag, variablesList, orderedInsert, jobPhaseView,
+  insertScope, scopeList, insertItem, itemList, openItemAttachedTo, OpenKindTag, ResumeTag, RunEndTag, variablesList, orderedInsert, jobPhaseView,
 } from "./state.js";
 export type { Compensable, CompensationRun, Compensations, FeatureSlots, Issue, MultiInstanceRun, Occurrence, Variables } from "./state.js";
 export { ActivationRole, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";

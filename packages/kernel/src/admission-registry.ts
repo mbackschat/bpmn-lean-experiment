@@ -3,6 +3,8 @@
  * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
  * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
+// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (751 nonblank lines on 2026-12-28, under
+// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,212 nonblank lines.
 import {
   DeploymentErrors,
   DeploymentFactKind,
@@ -873,6 +875,17 @@ export function closureCost(program: Program): readonly [visits: number, tasks: 
  */
 export function inputCompletions(program: Program): Array<readonly ElementId[] | null> {
   return Order.completions(reading(program), program);
+}
+
+/**
+ * Where a run of each element stands (`admission/flow/closure.ts` `standsIn`), beside whether the element is a compensation
+ * handler: every excuse of the order check rests on this, and the schedule oracle holds each state it reaches to it
+ * (`packages/differential/test/schedule-oracle-places.ts`).
+ */
+export function standingPlaces(program: Program): ReadonlyArray<readonly [id: ElementId, handles: boolean, around: readonly ElementId[] | null]> {
+  const read = reading(program);
+  return program.elements.map((element) => [elementHeader(element).id, FlowClosure.handler(read, element),
+    FlowClosure.standsIn(read, program, element)?.map((around) => elementHeader(around).id) ?? null]);
 }
 
 /**

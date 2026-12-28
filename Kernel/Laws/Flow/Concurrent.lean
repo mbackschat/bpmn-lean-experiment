@@ -301,28 +301,47 @@ def Follows (program : Program) (first second : ElementId) : Prop :=
 
 /-! ## Units -/
 
-/-- `outer` encloses `inner` across Call boundaries: along the parent chain, or as a Call of the process whose level
-holds `inner`, and what encloses that Call. -/
-inductive Encloses (program : Program) : ElementId → ElementId → Prop where
-  | within {inner outer : ElementId} : Within program inner outer → Encloses program inner outer
-  | call {inner : ElementId} {element top call : Element} {process : CalledProcess} :
-      program.element? inner = some element → Top program element top → program.processOf top.header = some process → call ∈ program.elements →
-      Calls program call process → Encloses program inner call.header.id
-  | trans {inner middle outer : ElementId} : Encloses program inner middle → Encloses program middle outer →
-      Encloses program inner outer
+/-- A run of `element` may stand outside `outer`: some way outward from it reaches the root process's level without meeting
+`outer`. The way goes to the Scope that declares the element, or to some Call of its process; from a compensation handler it
+goes to a throw or Cancel End that may begin it (`HandlersOf`), since the handler runs beside that one, also where the
+Sub-Process that declares it has completed (`Kernel.Admission.Flow.Occurrences.standsIn`). -/
+inductive RunsOutside (program : Program) (outer : ElementId) : Element → Prop where
+  | root {element : Element} : element.header.id ≠ outer → ¬ Handler element → element.header.parent = none →
+      program.processOf element.header = none → RunsOutside program outer element
+  | scope {element scope : Element} {parent : ElementId} : element.header.id ≠ outer → ¬ Handler element →
+      element.header.parent = some parent → program.element? parent = some scope → RunsOutside program outer scope →
+      RunsOutside program outer element
+  | call {element call : Element} {process : CalledProcess} : element.header.id ≠ outer → ¬ Handler element →
+      element.header.parent = none → program.processOf element.header = some process → call ∈ program.elements →
+      Calls program call process → RunsOutside program outer call → RunsOutside program outer element
+  | thrown {element thrower : Element} : element.header.id ≠ outer → Handler element → thrower ∈ program.elements →
+      Compensates program thrower → HandlersOf program thrower element → RunsOutside program outer thrower →
+      RunsOutside program outer element
+
+/-- Every run of `inner` lies in one of `outer`, whichever Call or throw it came by: none stands outside it
+(`RunsOutside`). -/
+def AlwaysEncloses (program : Program) (outer inner : ElementId) : Prop :=
+  inner ≠ outer ∧ ∃ element, program.element? inner = some element ∧ ¬ RunsOutside program outer element
+
+/-- `outer` stands around `inner` on the way outward by some Call of each process, no further than the first compensation
+handler, which runs beside its throw and not in the level that declares it. -/
+inductive Upward (program : Program) : ElementId → ElementId → Prop where
+  | scope {inner parent : ElementId} {element scope : Element} : program.element? inner = some element → ¬ Handler element →
+      element.header.parent = some parent → program.element? parent = some scope → Upward program inner scope.header.id
+  | call {inner : ElementId} {element call : Element} {process : CalledProcess} : program.element? inner = some element →
+      ¬ Handler element → element.header.parent = none → program.processOf element.header = some process →
+      call ∈ program.elements → Calls program call process → Upward program inner call.header.id
+  | trans {inner middle outer : ElementId} : Upward program inner middle → Upward program middle outer →
+      Upward program inner outer
+
+/-- `outer` holds the unit that starts at `inner`, in the occurrence it runs in, so completes only after it: it stands
+around it up to the first compensation handler (`Upward`), or always (`AlwaysEncloses`). -/
+def Encloses (program : Program) (inner outer : ElementId) : Prop :=
+  Upward program inner outer ∨ AlwaysEncloses program outer inner
 
 /-- An element enclosing the anchor of the subscription `visit` resumes, across Call boundaries. -/
 def Around (program : Program) (visit : Visit) (id : ElementId) : Prop :=
   ∃ anchor, AnchorOf program visit anchor ∧ Encloses program anchor.header.id id
-
-/-- Every occurrence of `inner` lies in one of `outer`: `outer` is a Scope around it, or `inner`'s process is called and each
-of its Calls is `outer` or lies in it always. `Encloses` asks this of one Call only, so of an occurrence that Call started. -/
-inductive AlwaysEncloses (program : Program) (outer : ElementId) : ElementId → Prop where
-  | within {inner : ElementId} : Within program inner outer → AlwaysEncloses program outer inner
-  | called {element top : Element} {process : CalledProcess} : Top program element top →
-      program.processOf top.header = some process →
-      (∀ call ∈ program.elements, Calls program call process → call.header.id ≠ outer → AlwaysEncloses program outer call.header.id) →
-      AlwaysEncloses program outer element.header.id
 
 /-- An element that always encloses the anchor of the subscription `visit` resumes (`AlwaysEncloses`). -/
 def AlwaysAround (program : Program) (visit : Visit) (id : ElementId) : Prop :=
@@ -498,11 +517,14 @@ def RegionOnce (program : Program) (region : Region) (holder : Element) : Prop :
   | some _, false => ¬ RunsTwice program holder
 
 /-- `region` removes every open occurrence of `element`, so its removal excuses a conflict with whichever occurrence the
-other unit runs in: it removes the element, which itself stands once, or lies in the process of a region that does. A
-removal in one of two open copies of a Scope leaves the other copy's work, and the other instance of a process two Calls
-call (`Kernel.Admission.Flow.Occurrences.removesEvery`). -/
+other unit runs in: it removes the element, which always runs in the region's root (`AlwaysEncloses`) and itself stands once,
+or lies in the process of a region that does. A removal in one of two open copies of a Scope leaves the other copy's work,
+the other instance of a process two Calls call, and a compensation handler of the Scope that a throw outside it began
+(`Kernel.Admission.Flow.Occurrences.removesEvery`). -/
 def RemovesEvery (program : Program) (region : Region) (element : Element) : Prop :=
-  Removes program region element.header.id ∧ (¬ RunsTwice program element ∨
+  Removes program region element.header.id ∧
+    (∀ root, region.root = some root → root = element.header.id ∨ AlwaysEncloses program root element.header.id) ∧
+    (¬ RunsTwice program element ∨
     ∃ holder, program.element? (region.root.getD region.source) = some holder ∧
       (program.processOf holder.header).map (·.definition) = (program.processOf element.header).map (·.definition) ∧
       RegionOnce program region holder)
@@ -779,9 +801,10 @@ def SplitCloses (program : Program) (source join : ElementId) (regions : List (L
 def EntryCloses (program : Program) (scope : Element) (join : ElementId) (regions : List (List ElementId)) : Prop :=
   Closes program scope [] true ((program.enteredChildren scope.header.id).map (·.header.id)) join regions
 
-/-- The anchor of the subscription `visit` resumes, or an element enclosing it, is `id`. -/
+/-- The anchor of the subscription `visit` resumes, or a Scope around it that it always runs in, is `id`. -/
 def Place (program : Program) (visit : Visit) (id : ElementId) : Prop :=
-  ∃ anchor, AnchorOf program visit anchor ∧ (id = anchor.header.id ∨ Within program anchor.header.id id)
+  ∃ anchor, AnchorOf program visit anchor ∧
+    (id = anchor.header.id ∨ (Within program anchor.header.id id ∧ AlwaysEncloses program id anchor.header.id))
 
 /-- A block `join` closes holds the anchors of `left` and `right` in two distinct regions. -/
 def CrossRegion (program : Program) (left right : Visit) (join : ElementId) : Prop :=
@@ -850,7 +873,8 @@ def OriginOf (program : Program) (source : ElementId) (origin : Element) : Prop 
 them apart: `held` is or encloses the element, `fired` is or encloses the split's origin, both of that level, of which one
 occurrence is open at a time, and no two of its tokens rest on the two at once (`Beside`). For `held` the same as `fired`
 this needs the element itself there, since what `fired` encloses runs beside it, and no loop of it whose instances are
-held one by one. What a branch begins itself it may
+held one by one. No level tells them apart where a compensation handler is or holds either side: it runs beside its throw,
+not in the level that declares it. What a branch begins itself it may
 release without this (`Walked.releasesOwn`), and what the other begins reads the names its release does as it begins, so
 a branch that writes one races with it already (`Kernel.Admission.Flow.Occurrences.heldBeside`). -/
 def HeldBeside (program : Program) (source : ElementId) (element : Element) : Prop :=
@@ -858,7 +882,9 @@ def HeldBeside (program : Program) (source : ElementId) (element : Element) : Pr
     (fired = origin ∨ Ancestor program origin fired) ∧ held ∈ program.siblings fired.header ∧
     (held.header.id = fired.header.id →
       held = element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element)) ∧ ¬ LevelTwice program fired ∧
-    ¬ Beside program (program.siblings fired.header) (.inl held.header.id) (.inl fired.header.id)
+    ¬ Beside program (program.siblings fired.header) (.inl held.header.id) (.inl fired.header.id) ∧
+    ∀ member, (member = element ∨ Ancestor program element member) ∨ (member = origin ∨ Ancestor program origin member) →
+      ¬ Handler member
 
 /-- The branch of a split from `source` that a token on `flow` runs, stopping at the join `closing` its block and releasing
 only what may be held beside the split (`HeldBeside`). -/
@@ -986,11 +1012,13 @@ instance is held. -/
 def HoldsAlone (program : Program) (element : Element) : Prop :=
   ¬ BeginsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element)
 
-/-- The release of a held element that holds alone (`HoldsAlone`) beside a wake hanging at it or inside it: a held
-occurrence has armed no boundary and entered no interior, which its release does (BPMN 2.0.2 §10.4.2). -/
+/-- The release of a held element that holds alone (`HoldsAlone`) beside a wake hanging at it, or inside it wherever it runs
+(`AlwaysEncloses`): a held occurrence has armed no boundary and entered no interior, which its release does (BPMN 2.0.2
+§10.4.2). -/
 def ReleasedAround (program : Program) (visit other : Visit) : Prop :=
   ∃ held anchor, visit = .released held ∧ HoldsAlone program held ∧ AnchorOf program other anchor ∧
-    (anchor.header.id = held.header.id ∨ Ancestor program anchor held)
+    (anchor.header.id = held.header.id ∨
+      (Ancestor program anchor held ∧ AlwaysEncloses program held.header.id anchor.header.id))
 
 /-- Two wakes that can never be pending together, so that no write wakes both, whatever names it writes: either's
 anchor, which holds its level's token while it is pending, closes the other (`ClosedAt`), an Event Sub-Process start

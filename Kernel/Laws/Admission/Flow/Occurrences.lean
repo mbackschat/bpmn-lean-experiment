@@ -17,10 +17,10 @@ namespace Kernel.Laws.Admission.Flow
 
 open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers callersOf catchersChecked chainOf
-  checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
+  checkedWalk closureWalk handler holdsId mayRemove onwardVisits opened originsOf outwardFrom reaches routing runsThrough standsIn)
 open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround beginsTwice closedAt concurrentLevel contested
-  alwaysAround enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
- jointly lasting levelOnce openTwice pendingApart preempts prevents recordsOnce regionOnce removesEvery runsOnce runsTwice sharedBy solitary
+  alwaysAround enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsUnit holdsWriter
+ jointly lasting levelOnce openTwice pendingApart placeOf preempts prevents recordsOnce regionOnce removesEvery runsOnce runsTwice sharedBy solitary
   withdrawsHostBoundary)
 open Kernel.Admission.Flow.Level (entryBlock)
 
@@ -36,11 +36,19 @@ theorem around_encloses {program : Program} (canonical : Canonical program) {ele
     | none => rw [parent, ancestors_none] at above; cases above
     | some id => exact ancestors_within (canonical.element element seated) parent (parent ▸ above)
 
+/-- An element's Scopes, as the searches of the excuses walk them. -/
+theorem ancestors_of {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {element scope : Element}
+    (seated : element ∈ program.elements) (around : Laws.Flow.Ancestor program element scope) :
+    scope ∈ ancestors program program.elements.length element.header.parent := by
+  obtain ⟨chain, chained⟩ := Option.isSome_iff_exists.mp (chainOf_settled ended seated)
+  exact (chainOf_eq chained).1 ▸ ancestor_chain canonical seated chained around
+
 /-- **What a split's walk is told is not held, the law says is not.** -/
-theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Canonical program)
+theorem heldBeside_sound {reading : Reading} {program : Program} (ground : Grounded reading program)
     (twice : ∀ element ∈ program.elements, Laws.Flow.LevelTwice program element → levelOnce reading program element = false)
     {source : ElementId} {element : Element} (seated : element ∈ program.elements)
     (held : Laws.Flow.HeldBeside program source element) : heldBeside reading program source element = true := by
+  have canonical := ground.canonical
   refine Decidable.byContradiction fun denied => held ?_
   simp only [Bool.not_eq_true] at denied
   unfold Kernel.Admission.Flow.Occurrences.heldBeside at denied
@@ -58,6 +66,19 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
         obtain ⟨⟨host, boundary⟩, attached, same⟩ := Option.map_eq_some_iff.mp located
         cases same
         exact ⟨.inr ⟨found, boundary, attached⟩, (boundary?_declared attached).1⟩
+    obtain ⟨handlerless, denied⟩ := Bool.or_eq_false_iff.mp denied
+    obtain ⟨beyond, within⟩ := Bool.or_eq_false_iff.mp handlerless
+    have plain : ∀ {base : Element}, base ∈ program.elements →
+        (base :: ancestors program program.elements.length base.header.parent).reverse.any (handler reading) = false →
+        ∀ member, member = base ∨ Laws.Flow.Ancestor program base member → ¬ Laws.Flow.Handler member := by
+      intro base inBase free member either handles
+      refine List.any_eq_false.mp free member (List.mem_reverse.mpr ?_) (handler_of ground.faithful handles)
+      rcases either with rfl | above
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (ancestors_of canonical ground.ended inBase above)
+    have quiet : ∀ member, (member = element ∨ Laws.Flow.Ancestor program element member) ∨
+        (member = origin ∨ Laws.Flow.Ancestor program origin member) → ¬ Laws.Flow.Handler member :=
+      fun member either => either.elim (plain seated within member) (plain fires.2 beyond member)
     suffices go : ∀ {inner outer : List Element},
         (∀ member ∈ inner, member = element ∨ Laws.Flow.Ancestor program element member) →
           (∀ member ∈ outer, member = origin ∨ Laws.Flow.Ancestor program origin member) →
@@ -69,7 +90,9 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
                   (held.header.id = fired.header.id → held = element ∧
                     ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated element)) ∧
                   ¬ Laws.Flow.LevelTwice program fired ∧
-                  ¬ Laws.Flow.Beside program (program.siblings fired.header) (.inl held.header.id) (.inl fired.header.id) by
+                  ¬ Laws.Flow.Beside program (program.siblings fired.header) (.inl held.header.id) (.inl fired.header.id) ∧
+                  ∀ member, (member = element ∨ Laws.Flow.Ancestor program element member) ∨
+                    (member = origin ∨ Laws.Flow.Ancestor program origin member) → ¬ Laws.Flow.Handler member by
       refine go (fun member inside => around_encloses canonical seated (List.mem_reverse.mp inside))
         (fun member inside => around_encloses canonical fires.2 (List.mem_reverse.mp inside)) ?_ denied
       rw [List.getLast?_reverse, List.head?_cons]
@@ -102,7 +125,8 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
           obtain ⟨other, inLevel, same⟩ := List.any_eq_true.mp level
           have sibling := unique canonical (mem_siblings inLevel) heldIn (by simpa only [beq_iff_eq] using same)
           refine ⟨origin, held, fired, fires.1, encloses held List.mem_cons_self, around fired List.mem_cons_self,
-            sibling ▸ inLevel, fun alike => ?_, fun open_ => ?_, besideIn_sound (fun other inside => canonical.element other (mem_siblings inside)) apart⟩
+            sibling ▸ inLevel, fun alike => ?_, fun open_ => ?_,
+            besideIn_sound (fun other inside => canonical.element other (mem_siblings inside)) apart, quiet⟩
           · simp only [alike, BEq.rfl, Bool.true_and, Bool.or_eq_false_iff, Bool.not_eq_eq_eq_not, Bool.not_false,
               List.isEmpty_iff] at own
             obtain ⟨rfl, whole⟩ := own
@@ -267,53 +291,118 @@ theorem levelOnce_of {reading : Reading} {program : Program} (resolve : TargetsR
   · simp only [top, located, Option.map_some, Option.getD_some, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_lt]
     exact .inl (two_le_length (calls_callers seated calls) (calls_callers seated' calls') fun same => distinct (same ▸ rfl))
 
-/-- What `enclosingAcross` lists, the law says encloses the element. -/
-theorem enclosingAcross_encloses {program : Program} (canonical : Canonical program) (ended : ChainsEnd program)
-    {element : Element} (seated : element ∈ program.elements) {found : List ElementId}
-    (checked : enclosingAcross program element = some found) {id : ElementId} (inside : id ∈ found) :
-    Laws.Flow.Encloses program element.header.id id := by
-  unfold Kernel.Admission.Flow.Occurrences.enclosingAcross at checked
-  obtain ⟨origins, made, checked⟩ := Option.bind_eq_some_iff.mp checked
-  split at checked
-  · rename_i chained
-    cases checked
-    obtain ⟨origin, held, inside⟩ := List.mem_flatMap.mp inside
-    have around := originsOf_encloses canonical (fun member inside _ => top_process canonical ended inside) seated made origin held
-    have inElements := (originsOf_sound seated made).2.1 origin held
-    have outward : Laws.Flow.Encloses program origin.header.id id := by
-      rcases List.mem_append.mp inside with above | called
-      · obtain ⟨chain, has⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp chained origin held)
-        rw [has, Option.getD_some] at above
-        obtain ⟨member, listed, rfl⟩ := List.mem_map.mp above
-        exact .within (chain_ancestor canonical inElements has listed).1
-      · obtain ⟨call, listed, rfl⟩ := List.mem_map.mp called
-        cases located : program.processOf origin.header with
-        | none => rw [callersOf_root located] at listed; cases listed
-        | some process =>
-          rw [callersOf_of located] at listed
-          obtain ⟨top, above, same⟩ := top_process canonical ended inElements located
-          obtain ⟨inside, calls⟩ := callers_calls listed
-          exact .call (canonical.element origin inElements) above same inside calls
-    rcases around with rfl | around
-    · exact outward
-    · exact .trans around outward
-  · cases checked
+/-- A set of elements that every way outward from a member stays in (`standsIn`), save at `outer`, holds no element that may
+run outside `outer`. -/
+theorem closed_inside {reading : Reading} {program : Program} (ground : Grounded reading program) {outer : ElementId}
+    {found : List Element} (inside : ∀ member ∈ found, member ∈ program.elements)
+    (closed : (found.all fun member =>
+      (if member.header.id == outer then some [] else standsIn reading program member).any (·.all (holdsId found))) = true)
+    {element : Element} (outside : Laws.Flow.RunsOutside program outer element) : element ∉ found := by
+  have leads : ∀ {member : Element}, member ∈ found → member.header.id ≠ outer →
+      ∃ around, standsIn reading program member = some around ∧ ∀ other ∈ around, other ∈ program.elements → other ∈ found := by
+    intro member held apart
+    have each := List.all_eq_true.mp closed member held
+    split at each
+    · rename_i same
+      exact absurd (beq_iff_eq.mp same) apart
+    · obtain ⟨around, stands, every⟩ := (Option.any_eq_true _ _).mp each
+      exact ⟨around, stands, fun other listed seated =>
+        holdsId_mem ground.canonical inside seated (List.all_eq_true.mp every other listed)⟩
+  have plain : ∀ {member : Element}, ¬ Laws.Flow.Handler member → handler reading member = false := fun free =>
+    Bool.eq_false_iff.mpr fun handles => free (handler_sound ground.faithful handles)
+  induction outside with
+  | root apart free top rootless =>
+    intro held
+    obtain ⟨around, stands, _⟩ := leads held apart
+    rw [standsIn_level (plain free) top, rootless, Option.map_none] at stands
+    cases stands
+  | scope apart free named located _ ih =>
+    intro held
+    obtain ⟨around, stands, every⟩ := leads held apart
+    rw [standsIn_scope (plain free) named, located, Option.map_some] at stands
+    cases stands
+    exact ih (every _ List.mem_cons_self (element?_mem located))
+  | call apart free top located seated calls _ ih =>
+    intro held
+    obtain ⟨around, stands, every⟩ := leads held apart
+    rw [standsIn_level (plain free) top, located, Option.map_some] at stands
+    cases stands
+    exact ih (every _ (calls_callers seated calls) seated)
+  | thrown apart handles seated compensates begins _ ih =>
+    intro held
+    obtain ⟨around, stands, every⟩ := leads held apart
+    exact ih (every _ (standsIn_thrown ground.faithful handles seated compensates
+      (fun _ listed => tabled_sound ground.canonical ground.faithful seated listed begins) stands) seated)
 
-theorem sharedBy_encloses {program : Program} (canonical : Canonical program) (ended : ChainsEnd program)
-    {left right : Option Element} {id : ElementId} (inside : id ∈ sharedBy program left right) :
+/-- What `alwaysAround` finds, the law says always encloses the element. -/
+theorem alwaysAround_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {id : ElementId}
+    {element : Element} (seated : element ∈ program.elements) (always : alwaysAround reading program id element = true) :
+    Laws.Flow.AlwaysEncloses program id element.header.id := by
+  unfold Kernel.Admission.Flow.Occurrences.alwaysAround at always
+  dsimp only at always
+  obtain ⟨apart, closed⟩ := Bool.and_eq_true_iff.mp always
+  have starts : ∀ member ∈ [element], member ∈ program.elements := fun member held => by
+    rw [List.mem_singleton.mp held]
+    exact seated
+  exact ⟨bne_iff_ne.mp apart, element, ground.canonical.element element seated, fun outside =>
+    closed_inside ground (outwardFrom_mem starts) closed outside (outwardFrom_keeps List.mem_cons_self)⟩
+
+/-- What `holdsUnit` lists, the law says encloses the element. -/
+theorem holdsUnit_encloses {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) {id : ElementId} (inside : id ∈ holdsUnit reading program element) :
+    Laws.Flow.Encloses program element.header.id id := by
+  unfold Kernel.Admission.Flow.Occurrences.holdsUnit at inside
+  dsimp only at inside
+  have step : ∀ member ∈ program.elements,
+      ∀ other ∈ (if handler reading member then [] else (standsIn reading program member).getD []),
+        other ∈ program.elements ∧ Laws.Flow.Upward program member.header.id other.header.id := by
+    intro member inMember other listed
+    split at listed
+    · cases listed
+    · rename_i plain
+      have free : ¬ Laws.Flow.Handler member := fun handles => plain (handler_of ground.faithful handles)
+      have self := ground.canonical.element member inMember
+      have quiet : handler reading member = false := Bool.eq_false_iff.mpr plain
+      cases parent : member.header.parent with
+      | some scope =>
+        rw [standsIn_scope quiet parent] at listed
+        cases located : program.element? scope with
+        | none => simp only [located, Option.map_none, Option.getD_none, List.not_mem_nil] at listed
+        | some around =>
+          simp only [located, Option.map_some, Option.getD_some, List.mem_singleton] at listed
+          subst listed
+          exact ⟨element?_mem located, .scope self free parent located⟩
+      | none =>
+        rw [standsIn_level quiet parent] at listed
+        cases located : program.processOf member.header with
+        | none => simp only [located, Option.map_none, Option.getD_none, List.not_mem_nil] at listed
+        | some process =>
+          simp only [located, Option.map_some, Option.getD_some] at listed
+          obtain ⟨inOther, calls⟩ := callers_calls listed
+          exact ⟨inOther, .call self free parent located inOther calls⟩
+  rcases Bool.or_eq_true_iff.mp (List.mem_filter.mp inside).2 with below | always
+  · obtain ⟨around, listed, rfl⟩ := List.mem_map.mp (List.contains_iff_mem.mp below)
+    obtain ⟨member, held, stands⟩ := List.mem_flatMap.mp listed
+    obtain ⟨inMember, reached⟩ := outwardFrom_each ground.canonical
+      (holds := fun member => member = element ∨ Laws.Flow.Upward program element.header.id member.header.id)
+      (fun member inMember reached other listed =>
+        let ⟨inOther, up⟩ := step member inMember other listed
+        ⟨inOther, .inr (reached.elim (fun same => same ▸ up) (.trans · up))⟩)
+      (fun member held => by rw [List.mem_singleton.mp held]; exact ⟨seated, .inl rfl⟩) member held
+    have up := (step member inMember around stands).2
+    exact .inl (reached.elim (fun same => same ▸ up) (.trans · up))
+  · exact .inr (alwaysAround_sound ground seated always)
+
+theorem sharedBy_encloses {reading : Reading} {program : Program} (ground : Grounded reading program)
+    {left right : Option Element} {id : ElementId} (inside : id ∈ sharedBy reading program left right) :
     (∃ element, left = some element ∧ (element ∈ program.elements → Laws.Flow.Encloses program element.header.id id)) ∧
       ∃ element, right = some element ∧ (element ∈ program.elements → Laws.Flow.Encloses program element.header.id id) := by
-  have one : ∀ {element : Option Element}, id ∈ (element.bind (enclosingAcross program)).getD [] →
+  have one : ∀ {element : Option Element}, id ∈ (element.map (holdsUnit reading program)).getD [] →
       ∃ found, element = some found ∧ (found ∈ program.elements → Laws.Flow.Encloses program found.header.id id) := by
     intro element held
     cases element with
     | none => cases held
-    | some element =>
-      cases checked : enclosingAcross program element with
-      | none => simp only [Option.bind_some, checked, Option.getD_none, List.not_mem_nil] at held
-      | some found =>
-        simp only [Option.bind_some, checked, Option.getD_some] at held
-        exact ⟨element, rfl, fun seated => enclosingAcross_encloses canonical ended seated checked held⟩
+    | some element => exact ⟨element, rfl, fun seated => holdsUnit_encloses ground seated held⟩
   unfold Kernel.Admission.Flow.Occurrences.sharedBy at inside
   obtain ⟨first, second⟩ := List.mem_filter.mp inside
   exact ⟨one first, one (List.contains_iff_mem.mp second)⟩
@@ -347,13 +436,6 @@ theorem concurrentLevel_of {reading : Reading} {program : Program} (faithful : F
       · simp only [has, Option.bind_some, starts, Option.isSome_some]
       · obtain ⟨along, handles⟩ := Bool.and_eq_true_iff.mp both
         exact flows ⟨along, handler_sound faithful handles⟩
-
-/-- An element's Scopes, as the searches of the excuses walk them. -/
-theorem ancestors_of {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {element scope : Element}
-    (seated : element ∈ program.elements) (around : Laws.Flow.Ancestor program element scope) :
-    scope ∈ ancestors program program.elements.length element.header.parent := by
-  obtain ⟨chain, chained⟩ := Option.isSome_iff_exists.mp (chainOf_settled ended seated)
-  exact (chainOf_eq chained).1 ▸ ancestor_chain canonical seated chained around
 
 /-- **Where admission finds a level solitary, the law does.** -/
 theorem solitary_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
@@ -603,22 +685,24 @@ theorem standsOnce_sound {reading : Reading} {program : Program} (resolve : Targ
 /-- What admission says a first visit removes in every occurrence, the law does. -/
 theorem removesEvery_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
     {visit : Laws.Flow.Visit} {withdrawal : Kernel.Admission.Flow.Withdrawal} {element : Element}
-    (listed : withdrawal ∈ firstWithdrawals reading program (ofLaw visit))
+    (seated : element ∈ program.elements) (listed : withdrawal ∈ firstWithdrawals reading program (ofLaw visit))
     (removes : removesEvery reading program withdrawal element = true) :
     Laws.Flow.FirstWithdrawal program visit (regionOf withdrawal) ∧ Laws.Flow.RemovesEvery program (regionOf withdrawal) element := by
-  obtain ⟨surely, stands⟩ := Bool.and_eq_true_iff.mp removes
+  obtain ⟨both, stands⟩ := Bool.and_eq_true_iff.mp removes
+  obtain ⟨surely, rooted⟩ := Bool.and_eq_true_iff.mp both
   obtain ⟨first, removed⟩ := firstRemoves_sound ground listed surely
-  refine ⟨first, removed, (Bool.or_eq_true_iff.mp stands).imp (standsOnce_sound resolve ground) fun region => ?_⟩
+  refine ⟨first, removed, fun root named => (Bool.or_eq_true_iff.mp ((Option.all_eq_true _ _).mp rooted root named)).imp
+    beq_iff_eq.mp (alwaysAround_sound ground seated), (Bool.or_eq_true_iff.mp stands).imp (standsOnce_sound resolve ground) fun region => ?_⟩
   obtain ⟨holder, located, holds⟩ := (Option.any_eq_true _ _).mp region
   obtain ⟨same, once⟩ := Bool.and_eq_true_iff.mp holds
   exact ⟨holder, located, beq_iff_eq.mp same, regionOnce_sound resolve ground once⟩
 
 theorem preempts_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
-    {visit : Laws.Flow.Visit} {element : Element} (preempted : preempts reading program (ofLaw visit) element = true) :
+    {visit : Laws.Flow.Visit} {element : Element} (seated : element ∈ program.elements) (preempted : preempts reading program (ofLaw visit) element = true) :
     Laws.Flow.Preempts program visit element := by
   obtain ⟨withdrawal, listed, removes⟩ := List.any_eq_true.mp preempted
   obtain ⟨elsewhere, removes⟩ := Bool.and_eq_true_iff.mp removes
-  obtain ⟨first, removed⟩ := removesEvery_sound resolve ground listed removes
+  obtain ⟨first, removed⟩ := removesEvery_sound resolve ground seated listed removes
   have other : withdrawal.root ≠ some element.header.id := by simpa only [bne_iff_ne, ne_eq] using elsewhere
   exact ⟨regionOf withdrawal, first, other, removed⟩
 
@@ -627,10 +711,11 @@ theorem prevents_sound {reading : Reading} {program : Program} (resolve : Target
     (holds : prevents reading program (ofLaw first) (ofLaw second) = true) : Laws.Flow.Prevents program first second := by
   unfold Kernel.Admission.Flow.Occurrences.prevents at holds
   obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
-  refine ⟨anchor, (anchorOf_anchor seated found).1, ?_⟩
+  obtain ⟨anchored, inside⟩ := anchorOf_anchor seated found
+  refine ⟨anchor, anchored, ?_⟩
   rcases Bool.or_eq_true_iff.mp holds with taken | withdraws
   · obtain ⟨withdrawal, listed, holds⟩ := List.any_eq_true.mp taken
-    exact .inl ⟨_, removesEvery_sound resolve ground listed holds⟩
+    exact .inl ⟨_, removesEvery_sound resolve ground inside listed holds⟩
   · obtain ⟨withdraws, once⟩ := Bool.and_eq_true_iff.mp withdraws
     exact .inr ⟨withdrawsHostBoundary_sound ground withdraws, standsOnce_sound resolve ground once⟩
 
@@ -641,7 +726,7 @@ theorem excludes_sound {reading : Reading} {program : Program} (resolve : Target
   obtain ⟨one, ends⟩ := Bool.and_eq_true_iff.mp holds
   refine ⟨prevents_sound resolve ground seated' one, (Bool.or_eq_true_iff.mp ends).imp (prevents_sound resolve ground seated) fun removed => ?_⟩
   obtain ⟨anchor, found, removed⟩ := (Option.any_eq_true _ _).mp removed
-  exact ⟨anchor, (anchorOf_anchor seated' found).1, preempts_sound resolve ground removed⟩
+  exact ⟨anchor, (anchorOf_anchor seated' found).1, preempts_sound resolve ground (anchorOf_anchor seated' found).2 removed⟩
 
 theorem contested_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
     {visit other : Laws.Flow.Visit} (seated : Seated program visit) (seated' : Seated program other)
@@ -682,27 +767,21 @@ theorem around_sound {reading : Reading} {program : Program} (ground : Grounded 
   have around := ancestors_ancestor ground.canonical seated listed
   exact unique ground.canonical (element?_mem around.2) seated' (beq_iff_eq.mp same) ▸ around
 
-/-- What `alwaysAround` finds, the law says always encloses the element. -/
-theorem alwaysAround_sound {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {id : ElementId} :
-    ∀ {fuel : Nat} {element : Element}, element ∈ program.elements → alwaysAround program id fuel element = true →
-      Laws.Flow.AlwaysEncloses program id element.header.id := by
-  intro fuel
-  induction fuel with
-  | zero => intro _ _ always; cases always
-  | succ fuel deeper =>
-    intro element seated always
-    unfold Kernel.Admission.Flow.Occurrences.alwaysAround at always
-    rcases Bool.or_eq_true_iff.mp always with around | called
-    · obtain ⟨scope, listed, same⟩ := List.any_eq_true.mp around
-      exact .within (beq_iff_eq.mp same ▸ (ancestors_ancestor canonical seated listed).1)
-    · split at called
-      · cases called
-      · rename_i process located
-        obtain ⟨top, isTop, same⟩ := top_process canonical ended seated located
-        refine .called isTop same fun call seated' calls other => ?_
-        rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp called call (calls_callers seated' calls)) with itself | inside
-        · exact absurd (beq_iff_eq.mp itself) other
-        · exact deeper seated' inside
+/-- The places admission compares, the law does. -/
+theorem placeOf_place {reading : Reading} {program : Program} (ground : Grounded reading program) {visit : Laws.Flow.Visit}
+    (seated : Seated program visit) : ∀ id ∈ placeOf reading program (ofLaw visit), Laws.Flow.Place program visit id := by
+  intro id inside
+  unfold Kernel.Admission.Flow.Occurrences.placeOf at inside
+  cases found : anchorOf program (ofLaw visit) with
+  | none => simp only [found, Option.map_none, Option.getD_none, List.not_mem_nil] at inside
+  | some anchor =>
+    obtain ⟨anchored, held⟩ := anchorOf_anchor seated found
+    simp only [found, Option.map_some, Option.getD_some] at inside
+    rcases List.mem_cons.mp inside with rfl | above
+    · exact ⟨anchor, anchored, .inl rfl⟩
+    · obtain ⟨above, always⟩ := List.mem_filter.mp above
+      obtain ⟨scope, listed, rfl⟩ := List.mem_map.mp above
+      exact ⟨anchor, anchored, .inr ⟨(ancestors_ancestor ground.canonical held listed).1, alwaysAround_sound ground held always⟩⟩
 
 /-- A Scope or Call admission takes to hold two units in one occurrence always encloses both and is open once. -/
 theorem jointly_holds {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
@@ -713,12 +792,12 @@ theorem jointly_holds {reading : Reading} {program : Program} (resolve : Targets
   obtain ⟨_, holds⟩ := List.mem_filter.mp inside
   obtain ⟨both, once⟩ := Bool.and_eq_true_iff.mp holds
   obtain ⟨first, second⟩ := Bool.and_eq_true_iff.mp both
-  have one : ∀ {unit : Option Element}, (unit.any (alwaysAround program id (program.elements.length + 1))) = true →
+  have one : ∀ {unit : Option Element}, (unit.any (alwaysAround reading program id)) = true →
       ∃ element, unit = some element ∧ (element ∈ program.elements → Laws.Flow.AlwaysEncloses program id element.header.id) := by
     intro unit always
     cases unit with
     | none => cases always
-    | some element => exact ⟨element, rfl, fun seated => alwaysAround_sound ground.canonical ground.ended seated always⟩
+    | some element => exact ⟨element, rfl, fun seated => alwaysAround_sound ground seated always⟩
   refine ⟨⟨one first, one second⟩, fun twice => ?_⟩
   rw [openTwice_of resolve ground twice] at once
   cases once
@@ -732,7 +811,7 @@ theorem lasting_sound {reading : Reading} {program : Program} (resolve : Targets
   obtain ⟨found, named, around⟩ := (Option.any_eq_true _ _).mp around
   refine ⟨listed, found, named, fun seated => ⟨?_, fun twice => ?_⟩⟩
   · exact (Bool.or_eq_true_iff.mp around).imp (fun same => (beq_iff_eq.mp same).symm)
-      (alwaysAround_sound ground.canonical ground.ended seated)
+      (alwaysAround_sound ground seated)
   · rw [openTwice_of resolve ground twice] at once
     cases once
 
@@ -754,7 +833,7 @@ theorem pendingApart_sound {reading : Reading} {program : Program} (resolve : Ta
     exact ⟨anchor, rests, anchored, closedAt_sound ground inside seated' holds⟩
   have within : ∀ {visit other : Laws.Flow.Visit}, Seated program visit → Seated program other →
       (match ofLaw visit with
-        | .released held => holdsAlone reading program held && (anchorOf program (ofLaw other)).any (atOrAround program held)
+        | .released held => holdsAlone reading program held && (anchorOf program (ofLaw other)).any (atOrAround reading program held)
         | _ => false) = true → Laws.Flow.ReleasedAround program visit other := by
     intro visit other seated seated' holds
     cases visit with
@@ -763,7 +842,9 @@ theorem pendingApart_sound {reading : Reading} {program : Program} (resolve : Ta
       obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
       obtain ⟨anchored, inside⟩ := anchorOf_anchor seated' found
       exact ⟨held, anchor, rfl, holdsAlone_sound resolve ground alone, anchored,
-        (Bool.or_eq_true_iff.mp holds).imp beq_iff_eq.mp (around_sound ground inside seated)⟩
+        (Bool.or_eq_true_iff.mp holds).imp beq_iff_eq.mp fun both =>
+          let ⟨always, above⟩ := Bool.and_eq_true_iff.mp both
+          ⟨around_sound ground inside seated above, alwaysAround_sound ground inside always⟩⟩
     | enters _ => cases holds
     | completes _ => cases holds
     | fires _ => cases holds

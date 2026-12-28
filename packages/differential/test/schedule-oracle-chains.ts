@@ -6,7 +6,7 @@
  *
  * A model grows from a single step or a split joined by an Inclusive or a Parallel Gateway (`bases`), by drawn edits of any of its flows: a node put on
  * a flow, a way from one flow to another, a way out, a way back. So no shape is drawn because a check already follows it (ledger C30), and no kind of
- * join is in all of them (C31).
+ * join is in all of them (C31). At times the throw names one Activity (BPMN 2.0.2 Table 10.77), whose handlers alone then run.
  */
 import { activity, boundary, catchEvent, compensationTrigger, end, flow, gateway, hears, literalValue, mapping, scope, start, throwing, throws, userWork, variable } from "../../kernel/test/admission-refusal-support.ts";
 
@@ -139,22 +139,31 @@ function chain(draw: Drawing): Shape {
     draw.flows.push(flow(id, source, target, conditional.has(id) ? always(draw.rand(3) === 0) : null));
     if (target.endsWith("z")) elements.push(end(target));
   }
+  const target = draw.seldom(4) ? subjects[draw.rand(subjects.length)] ?? null : null;
+  if (target !== null) elements[elements.findIndex(isThrow)] = throwing("Q", { compensation: { payload: { activity: target, waitForCompletion: true } } });
   const json = draw.json();
   const first = { ...begun, variables: [{ name: "last", value: { kind: "string", value: none } }] } as Stimulus;
-  return { json, tag: `chain ${ways.map(([source, target]) => `${source}>${target}`).join(" ")}`, nodes: elements.length, scripted: [driven(draw, json, first)] };
+  return { json, tag: `chain ${ways.map(([from, to]) => `${from}>${to}`).join(" ")}${target === null ? "" : `, only ${target}`}`, nodes: elements.length, scripted: [driven(draw, json, first)] };
 }
 
 /** `count` distinct models of `seed`. */
-export function chainShapes(seed: number, count: number, attempts = count * 20): Shape[] {
+export function chainShapes(seed: number, count: number, attempts = count * 20, wide = false): Shape[] {
   const seen = new Set<string>();
   const found: Shape[] = [];
   for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
-    const shape = chain(new Drawing(seededPick(seed * 65_537 + drawn)));
+    const shape = chain(new Drawing(seededPick(seed * 65_537 + drawn), wide));
     if (seen.has(shape.tag)) continue;
     seen.add(shape.tag);
     found.push(shape);
   }
   return found;
+}
+
+const isThrow = (element: Json): boolean => ((element.event as Json | undefined)?.header as Json | undefined)?.id === "Q";
+/** The Activity `json`'s throw names, `null` where it names none. */
+function targetOf(json: Json): string | null {
+  const thrown = ((((json.elements as Json[]).find(isThrow)!.event as Json).payload as Json).role as { throw: { record: { compensation: { payload: { activity: string | null } } } } }).throw;
+  return thrown.record.compensation.payload.activity;
 }
 
 /** What the data tell of the compensation some inputs begin: how many handlers began, and what is wrong with their order, `null` where nothing is. */
@@ -167,11 +176,13 @@ export interface Undoing {
  * Wrong is that one input begins two handlers at once, or one though another Activity completed later: a throw begins the handler of
  * the Activity that completed last, and that handler's completion begins the one of the Activity whose id it read. A handler an
  * earlier throw began may still be open. An Activity completed twice tells of its last completion only, so from its second handler
- * on only their number is checked, and so from the handler of one on that completed again after the first throw.
+ * on only their number is checked, and so from the handler of one on that completed again after the first throw. A throw that names an
+ * Activity begins that one's handlers alone, so there too only their number is checked, and that they are its own.
  */
 export function undoing(json: Json, stimuli: readonly Stimulus[]): Undoing {
   const known = new Set<string>();
   const undone = new Set<string>();
+  const target = targetOf(json);
   let told = true;
   let thrown = 0;
   for (let count = 1; count <= stimuli.length; count += 1) {
@@ -182,6 +193,7 @@ export function undoing(json: Json, stimuli: readonly Stimulus[]): Undoing {
     const [only] = fresh;
     if (only === undefined) continue;
     const subject = subjectOf(only.elementId)!;
+    if (target !== null) { if (subject === target) continue; return { begun: known.size, wrong: `${handlerOf(subject)} though the throw names ${target}` }; }
     if (thrown === 0) thrown = count;
     const ended = subjectOf((stimuli[count - 1]!.occurrence as Wait["id"] | undefined)?.elementId ?? "");
     const tells = ended === null ? "last" : `before${ended}`;

@@ -8,7 +8,8 @@ The visit rules of the closure walk (`Kernel.Admission.Flow.closureWalk`) as an 
 (`Reaches`), and a unit's `Account`: its footprint (`Kernel.IL.Footprint`'s reads and writes), the regions it removes, and
 the standing things (`Thing`) it opens, uses and ends. `Kernel.Laws.Flow.Concurrent` pairs the units one closure may hold
 together and states `Apart` over their accounts. The restatement keeps the walk's over-approximations, so it is no
-stronger than what admission enforces: any work raise meets any catcher around it, a Signal throw resumes every
+stronger than what admission enforces: any work raise meets any catcher around it, though only one the run offers it
+(`RaiseOffered`) keeps its Error from ending the instance, a Signal throw resumes every
 subscription to its Signal, a write arms every Conditional, a Compensation throw may begin every handler whose records may
 reach its level, and opening or ending a Conditional subscription reads its condition's names whatever the values
 (`Lifetime`). The readings
@@ -289,11 +290,26 @@ inductive CatcherAlong (program : Program) : List ElementId → Element → Visi
       program.element? id = some call → CatcherAlong program rest call visit chain →
       CatcherAlong program (id :: rest) element visit chain
 
-/-- A catcher of `element`'s own process level surely takes an Error of `code`; a caller's is not counted, since another
-caller may lack it. -/
+/-- A raise from `element` is offered the catching `subscription` within its own process level, by the rule the run searches
+by (`Kernel.Feature.Propagation.searchScopes`): a boundary of `element`; an Event Sub-Process beside it, unless it is itself
+that one or an interrupting one, whose parent starts no new Event Handler (BPMN 2.0.2 §13.5.4); or what a raise from the
+Scope around it is offered. Past a compensation handler nothing is, since its context stands for a subject that has
+completed. `LocalCatcher` counts every catcher of the level instead: where one may catch, a conflict may arise, and only a
+catcher that is offered excuses one. -/
+inductive RaiseOffered (program : Program) : Element → Subscription → Prop where
+  | boundary {element : Element} {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
+      boundary ∈ envelope.boundaries → RaiseOffered program element boundary.subscription
+  | beside {element start : Element} {subscription : Subscription} : ¬ Handler element → ¬ Interrupts element →
+      start ∈ program.siblings element.header → start.header.id ≠ element.header.id →
+      EventSubProcessStart start subscription → RaiseOffered program element subscription
+  | outward {element scope : Element} {id : ElementId} {subscription : Subscription} : ¬ Handler element →
+      element.header.parent = some id → program.element? id = some scope → RaiseOffered program scope subscription →
+      RaiseOffered program element subscription
+
+/-- A catcher the run offers a raise from `element` within its own process level surely takes an Error of `code`; a caller's
+is not counted, since another caller may lack it. -/
 def CaughtWithin (program : Program) (element : Element) (code : Option String) : Prop :=
-  ∃ visit subscription, LocalCatcher program element visit ∧ visitSubscription visit = some subscription ∧
-    CatchesError subscription code
+  ∃ subscription, RaiseOffered program element subscription ∧ CatchesError subscription code
 
 /-- `element` is declared in `level` or in a Scope declared there. -/
 inductive DeclaredIn (program : Program) (level : List Element) : Element → Prop where
@@ -335,9 +351,11 @@ structure Region where
   inclusive : Bool
   everything : Bool := false
 
-/-- `region` removes the element `id`: it lies in the region, or in a called process a Call in it calls. This is what a
-removal surely ends, so it is what excuses a conflict (`Preempts`, `Contested`, `Clears`); what a removal may end besides,
-the handlers of a Compensation throw in the region, makes one (`MayRemove`). -/
+/-- `region` removes the element `id` as it is declared: it lies in the region, or in a called process a Call in it calls.
+Alone this excuses a conflict only with what the region's own occurrence holds (`Clears`): an element may also run outside
+the region that declares it, a compensation handler beside its throw (`RunsOutside`), so an excuse against any occurrence
+asks `RemovesEvery` (`Preempts`, `Prevents`). What a removal may end besides, the handlers of a Compensation throw in the
+region, makes a conflict (`MayRemove`). -/
 inductive Removes (program : Program) (region : Region) : ElementId → Prop where
   | everything {id : ElementId} : region.everything = true → Removes program region id
   | host {id : ElementId} {element : Element} : region.root = some id → region.inclusive = true →
@@ -440,22 +458,33 @@ def HandlersOf (program : Program) (thrower handler : Element) : Prop :=
       ∃ id subject, SubjectOf program handler id ∧ program.element? id = some subject ∧
         HandedUp program (some scope.header.id) subject.header.parent))
 
-/-- `region` may remove the element `id`: it removes it (`Removes`), or `id` is a handler a Compensation throw or Cancel
-End the region may remove may have begun, lies in one, or lies in a called process a Call in one calls. A throw's handlers
-run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside it, as those of a throw in an Event
-Sub-Process are, so the region ends them with the throw. Another throw may have begun the handler, or none, so this
-over-approximates and only makes a conflict (`Interferes`, `Lifetime.removes`), never excuses one. It also counts a
-handler that an interrupting Event Sub-Process ends beside the Signal that resumes a catch in it, though that removal, a
-queued signal, runs before the catch's token moves: no race, refused as the same catch in the region itself is. -/
+/-- `region` may remove a run of the element `id`: some way outward from it meets the region. The way goes to the Scope that
+declares the element or to some Call of its process; from a compensation handler it goes to a throw or Cancel End that may
+have begun it, since a throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2). So a region ends a handler declared
+outside it with the throw, as those of a throw in an Event Sub-Process are, and leaves one it declares that only a throw
+outside it begins. Another throw may have begun the handler, or none, so this over-approximates and only makes a conflict
+(`Interferes`, `Lifetime.removes`), never excuses one. It also counts a handler that an interrupting Event Sub-Process ends
+beside the Signal that resumes a catch in it, though that removal, a queued signal, runs before the catch's token moves: no
+race, refused as the same catch in the region itself is. -/
 inductive MayRemove (program : Program) (region : Region) : ElementId → Prop where
-  | removes {id : ElementId} : Removes program region id → MayRemove program region id
-  | begun {id : ElementId} {thrower handler element : Element} : thrower ∈ program.elements → Compensates program thrower →
-      HandlersOf program thrower handler → MayRemove program region thrower.header.id →
-      program.element? id = some element → (id = handler.header.id ∨ Within program id handler.header.id) →
+  | everything {id : ElementId} : region.everything = true → MayRemove program region id
+  | host {id : ElementId} {element : Element} : region.root = some id → region.inclusive = true →
+      program.element? id = some element → MayRemove program region id
+  | inside {id root : ElementId} {element : Element} : region.root = some root → program.element? id = some element →
+      ¬ Handler element → element.header.parent = some root → MayRemove program region id
+  | level {id : ElementId} {element source : Element} : region.root = none → program.element? region.source = some source →
+      program.element? id = some element →
+      (program.processOf source.header).map (·.definition) = (program.processOf element.header).map (·.definition) →
       MayRemove program region id
+  | scope {id parent : ElementId} {element : Element} : program.element? id = some element → ¬ Handler element →
+      element.header.parent = some parent → MayRemove program region parent → MayRemove program region id
   | called {id : ElementId} {element call : Element} {process : CalledProcess} : program.element? id = some element →
-      program.processOf element.header = some process → call ∈ program.elements → Calls program call process →
-      MayRemove program region call.header.id → MayRemove program region id
+      ¬ Handler element → element.header.parent = none → program.processOf element.header = some process →
+      call ∈ program.elements → Calls program call process → MayRemove program region call.header.id →
+      MayRemove program region id
+  | begun {id : ElementId} {handler thrower : Element} : program.element? id = some handler → Handler handler →
+      thrower ∈ program.elements → Compensates program thrower → HandlersOf program thrower handler →
+      MayRemove program region thrower.header.id → MayRemove program region id
 
 /-- An Activity or Scope whose record a run of `element` may compensate. -/
 def Compensated (program : Program) (element : Element) (subject : ElementId) : Prop :=

@@ -9,7 +9,7 @@
  * itself, whether a run takes that way or not, since a path orders the two handlers, and a second token may enter either while its
  * first occurrence is open, so that one input ends both. The handlers write one name, or one throws
  * the Signal a boundary in the other hears, so that beginning them in either order may commit two results, or one throws the Signal
- * its own boundary hears, which only two runs of it show, or they only wait.
+ * its own boundary hears, which only two runs of it show, or they only wait, `A`'s at times in a process it calls.
  */
 import {
   activity, boundary, callWork, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, scope, start, text, throwing, throws, userWork, writer,
@@ -106,7 +106,14 @@ function records(draw: Drawing): Shape {
       activity("Hd", userWork(), {}, hearer), end("He", "none", hearer));
     path("Hs>H H>He Hn>Hd Hd>He");
   }
-  const tag = `records ${chained ? "chain" : "fork"} ${routes.join(" ")} ${aside ? "aside " : ""}${twice === null ? "" : `twice ${twice} `}${writes ? "write" : "throw"}, ${handlers}`;
+  const calls = handlers === "wait || wait" && draw.seldom(2);
+  if (calls) {
+    elements.splice(elements.findIndex((each) => ((each.activity as Json | undefined)?.header as Json | undefined)?.id === "Ah"), 1,
+      activity("Ah", callWork({ calledElement: text("AhP"), outputs: [] }), marked), start("Cs"), activity("Cw", userWork()), end("Cx"));
+    path("Cs>Cw Cw>Cx");
+    processes.push(processOf("AhP", ["Cs", "Cw", "Cx"]));
+  }
+  const tag = `records ${chained ? "chain" : "fork"} ${routes.join(" ")} ${aside ? "aside " : ""}${twice === null ? "" : `twice ${twice} `}${writes ? "write" : "throw"}, ${handlers}${calls ? " in a Call" : ""}`;
   const json = draw.json(processes);
   const first = { ...begun, variables: given(["on"]) } as Stimulus;
   const inside = (after: readonly Stimulus[]): Stimulus[] => waitsAfter(json, after).filter((wait) => /^[AB]w$/u.test(wait.id.elementId) && wait.userTask !== undefined).map(completed);
@@ -118,11 +125,11 @@ function records(draw: Drawing): Shape {
 }
 
 /** `count` distinct models of `seed`. */
-export function recordShapes(seed: number, count: number, attempts = count * 20): Shape[] {
+export function recordShapes(seed: number, count: number, attempts = count * 20, wide = false): Shape[] {
   const seen = new Set<string>();
   const found: Shape[] = [];
   for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
-    const shape = records(new Drawing(seededPick(seed * 65_537 + drawn)));
+    const shape = records(new Drawing(seededPick(seed * 65_537 + drawn), wide));
     if (seen.has(shape.tag)) continue;
     seen.add(shape.tag);
     found.push(shape);

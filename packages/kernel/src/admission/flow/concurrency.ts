@@ -58,7 +58,6 @@ import {
   conditional,
   conditionalCatches,
   contribution,
-  handlersEnded,
   handlersOf,
   mayHold,
   mayRemove,
@@ -106,6 +105,7 @@ import {
   lasting,
   openTwice,
   pendingApart,
+  placeOf,
   preempts,
   runsOnce,
   sharedBy,
@@ -116,8 +116,8 @@ import {
 /**
  * A unit's walk to its next wait, passing every join (#162) except `join`, the Parallel join closing the block the unit
  * is a branch of or holds its resumption in two regions of (#163, `closingJoin`). It ascends into the completion of
- * every Scope and Call but `shared`, those enclosing both units compared (`enclosingAcross`), which complete only after
- * both: a unit may resume the last wait of a Scope that stood before the closure, which then completes beside the other.
+ * every Scope and Call but `shared`, those holding both units compared (`sharedBy`), which complete only after both: a
+ * unit may resume the last wait of a Scope that stood before the closure, which then completes beside the other.
  */
 const stoppingAt = (join: ElementId | null, shared: readonly ElementId[]): Walk =>
   ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends: true,
@@ -221,8 +221,9 @@ const startedBy = (taken: ReadonlySet<ElementId>, unit: Closure): Closure =>
   ({ ...unit, uses: unit.uses.map((use) => use.tag !== UseTag.Compensates && taken.has(use.id) ? { ...use, takes: false } : use) });
 
 /**
- * Whether `root`'s interior, across Call boundaries, holds `id`, or `removesChecked` cannot settle it: where the elements
- * are declared, which the handlers a throw in `root` begins elsewhere (`mayRemove`) do not change.
+ * Whether `root`'s interior, across Call boundaries, holds `id`: where the elements are declared, which the handlers a throw
+ * in `root` begins elsewhere (`mayRemove`) do not change. `removesChecked` settles it wherever the program's references
+ * resolve, which admission requires first (`originsOf_settled`, `chainOf_settled` in `Kernel/Laws/Admission/Flow/Closure.lean`).
  */
 const encompasses = (program: Program, root: ElementId, id: ElementId): boolean =>
   removesChecked(program, { source: root, root, inclusive: false, everything: false }, id) ?? true;
@@ -230,16 +231,12 @@ const encompasses = (program: Program, root: ElementId, id: ElementId): boolean 
 /**
  * Whether `own` acts on work of `other` or on a thing both act on, so their order decides what is left: it removes a
  * region holding an element `other` begins or completes outside the called instances its own Calls start (`exposed`) or a standing
- * thing `other` uses, or ends a compensation handler that may hold one (`handlersEnded`), or uses a standing thing
- * `other` opens, ends or takes (`contends`). A removal that ends a Conditional subscription against `other`'s write is a
+ * thing `other` uses (`mayRemove`), or uses a standing thing `other` opens, ends or takes (`contends`). A removal that ends a Conditional subscription against `other`'s write is a
  * race, not this (`closureWalk`).
  */
 function interferes(reading: Reading, program: Program, own: Closure, other: Closure): boolean {
-  return own.withdraws.some((withdrawal) => {
-    const handlers = handlersEnded(reading, program, withdrawal);
-    return other.exposed.some((id) => mayRemove(program, withdrawal, handlers, id)) ||
-      other.uses.some((use) => mayRemove(program, withdrawal, handlers, use.id));
-  }) || own.uses.some((use) => contends(program, use, other));
+  return own.withdraws.some((withdrawal) => other.exposed.some((id) => mayRemove(reading, program, withdrawal, id)) ||
+    other.uses.some((use) => mayRemove(reading, program, withdrawal, use.id))) || own.uses.some((use) => contends(program, use, other));
 }
 
 /**
@@ -300,7 +297,7 @@ export function concurrentBranches(reading: Reading, program: Program, flow: Flo
       const gateway = source === null ? null : elementGateway(source);
       if (gateway !== null && !routing(gateway[1]).concurrent) return null;
       const origin = source ?? programBoundary(program, flow.source)?.[0] ?? null;
-      const unit = holding(reading, program, origin, sharedBy(program, origin, origin), sourceBlock(program, flow.source)?.[0] ?? null);
+      const unit = holding(reading, program, origin, sharedBy(reading, program, origin, origin), sourceBlock(program, flow.source)?.[0] ?? null);
       const mayWait = heldBeside(reading, program, flow.source);
       const branch = (start: FlowId): Closure => heldWalk(reading, program, { ...unit, walk: { ...unit.walk, mayWait } }, flowTargets(program, [start]).map(toEnter));
       return branchesAgainst(reading, program, unit, branch(flow.id), leaving(program, flow.source).filter((other) => other !== flow.id).map(branch));
@@ -319,26 +316,16 @@ export function concurrentBranches(reading: Reading, program: Program, flow: Flo
 // Scope lets the Scope complete beside the other units (`step.ts` `settle` completes idle scopes only after every signal
 // and token).
 
-/**
- * The anchor of the subscription `visit` resumes and the Scopes enclosing it, innermost first: where a block's region may
- * hold it (`crossJoin`).
- */
-function placeOf(program: Program, visit: Visit): ElementId[] {
-  const anchor = anchorOf(program, visit);
-  if (anchor === null) return [];
-  return [elementHeader(anchor).id, ...ancestors(program, elementHeader(anchor).parent).map((scope) => elementHeader(scope).id)];
-}
-
 /** The join closing a block whose distinct regions hold the anchors of `left` and `right` (`crossJoin`, #163). */
-const joinBetween = (program: Program, left: Visit, right: Visit): ElementId | null =>
-  crossJoin(program, placeOf(program, left), placeOf(program, right));
+const joinBetween = (reading: Reading, program: Program, left: Visit, right: Visit): ElementId | null =>
+  crossJoin(program, placeOf(reading, program, left), placeOf(reading, program, right));
 
 /**
  * Whether one occurrence of a path meets another in occurrences of `holder` of their own: it may remove the holder, or
  * act on a standing thing as the other does (`contends`), but for the records in the holder, each occurrence's own.
  */
 const meetsSibling = (reading: Reading, program: Program, holder: ElementId, path: Closure): boolean =>
-  path.withdraws.some((withdrawal) => mayRemove(program, withdrawal, handlersEnded(reading, program, withdrawal), holder)) ||
+  path.withdraws.some((withdrawal) => mayRemove(reading, program, withdrawal, holder)) ||
   path.uses.some((use) => !(use.tag === UseTag.Compensates && encompasses(program, holder, use.id)) && contends(program, use, path));
 
 /**
@@ -350,10 +337,7 @@ function againstHolders(reading: Reading, program: Program, held: readonly Eleme
   if (held.length === 0) return null;
   if (!wake.checked) return "flow.concurrentInterference";
   if (races(wake.footprint, wake.footprint)) return "flow.concurrentWrite";
-  return wake.withdraws.some((withdrawal) => {
-    const handlers = handlersEnded(reading, program, withdrawal);
-    return held.some((id) => mayRemove(program, withdrawal, handlers, id));
-  }) ||
+  return wake.withdraws.some((withdrawal) => held.some((id) => mayRemove(reading, program, withdrawal, id))) ||
     held.some((id) => twice(id) && meetsSibling(reading, program, id, wake))
     ? "flow.concurrentInterference"
     : null;
@@ -379,7 +363,7 @@ function againstItself(reading: Reading, program: Program, visit: Visit, taken: 
 
 /** The walk of a catcher's or an arming's path, stopping where it waits and passing every join, beside a unit from `other` in the same occurrence of what encloses both, until it wanders (`heldWalk`). */
 const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element | null): Closure =>
-  heldWalk(reading, program, holding(reading, program, anchorOf(program, visit), sharedBy(program, anchorOf(program, visit), other)), [visit]);
+  heldWalk(reading, program, holding(reading, program, anchorOf(program, visit), sharedBy(reading, program, anchorOf(program, visit), other)), [visit]);
 
 /**
  * The walk of a resumption's path beside a unit from `other`, whichever occurrences the two run in: it ascends into the
@@ -393,7 +377,7 @@ const pathBeside = (reading: Reading, program: Program, visit: Visit, other: Ele
  * stop at the join closing a block that holds them apart (`joinBetween`, #163).
  */
 function pairConflict(reading: Reading, program: Program, left: Visit, right: Visit, taken: ReadonlySet<ElementId>): string | null {
-  const join = joinBetween(program, left, right);
+  const join = joinBetween(reading, program, left, right);
   const path = (visit: Visit, other: Visit): Closure =>
     startedBy(taken, pathBeside(reading, program, visit, anchorOf(program, other), join));
   return conflict(reading, program, path(left, right), path(right, left));
@@ -532,7 +516,7 @@ export function startEntered(program: Program, start: Element): Visit[] {
 function armingFanOut(reading: Reading, program: Program, element: Element): string | null {
   const [fired, begun] = armedOn(program, element);
   if (fired.length > 0 && programStandingStart(program, elementHeader(element).id) !== null) return "flow.concurrentInterference";
-  const enclosing = sharedBy(program, element, element);
+  const enclosing = sharedBy(reading, program, element, element);
   const { id } = elementHeader(element);
   const clears = (visit: Visit): boolean => firstWithdrawals(reading, program, visit).some((withdrawal) =>
     (begun.length > 0 ? begun.map((child) => elementHeader(child).id) : [id]).every((child) => surelyRemoves(program, withdrawal, child)));
@@ -619,7 +603,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     if (written.names.length === 0 && !written.all) return null;
     const next = resumption(reading, program, element, false);
     const signals = resumption(reading, program, element, true);
-    const begun = heldWalk(reading, program, holding(reading, program, element, [elementHeader(element).id, ...sharedBy(program, element, element)]), inside);
+    const begun = heldWalk(reading, program, holding(reading, program, element, [elementHeader(element).id, ...sharedBy(reading, program, element, element)]), inside);
     return firstOf(resumed(written), ([visit, wake]) => {
       if (disarmedByFinish(element, visit)) return "flow.concurrentInterference";
       if (preempts(reading, program, visit, element)) return conflict(reading, program, signals, wake);
@@ -657,7 +641,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
   if (!reading.compensates(element)) return null;
   const unit = (handlerElement: Element): Closure => {
     const id = elementHeader(handlerElement).id;
-    const begun = heldWalk(reading, program, holding(reading, program, handlerElement, [id, ...sharedBy(program, handlerElement, handlerElement)], id), [toEnter(handlerElement)]);
+    const begun = heldWalk(reading, program, holding(reading, program, handlerElement, [id, ...sharedBy(reading, program, handlerElement, handlerElement)], id), [toEnter(handlerElement)]);
     if (awaitsStimulus(handlerElement)) return begun;
     const run = contribution(reading, program, handlerElement);
     const all = joined(begun.footprint, run.footprint);
@@ -686,7 +670,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
 function implicitFanOut(reading: Reading, program: Program, element: Element): string | null {
   const scope = elementScope(element);
   if (scope === null) return null;
-  const unit = holding(reading, program, element, [scope[0].id, ...sharedBy(program, element, element)], entryBlock(program, element)?.[0] ?? null);
+  const unit = holding(reading, program, element, [scope[0].id, ...sharedBy(reading, program, element, element)], entryBlock(program, element)?.[0] ?? null);
   const paths = programEnteredChildren(program, scope[0].id).map((child) => heldWalk(reading, program, unit, [toEnter(child)]));
   for (const [index, own] of paths.entries()) {
     const found = branchesAgainst(reading, program, unit, own, paths.slice(index + 1));
@@ -813,7 +797,7 @@ export type InstanceClosure = Readonly<{ races: boolean; completes: boolean }>;
  */
 export function instanceClosure(reading: Reading, program: Program, element: Element): InstanceClosure {
   const id = elementHeader(element).id;
-  const unit = holding(reading, program, element, [id, ...sharedBy(program, element, element)]);
+  const unit = holding(reading, program, element, [id, ...sharedBy(reading, program, element, element)]);
   const conflicts = (closure: Closure): boolean =>
     !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(reading, program, id, closure);
   const scope = elementScope(element);

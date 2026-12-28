@@ -5,7 +5,8 @@
  * (`schedule-oracle-records.ts` draws neither). `A` leads to `B`, either to the other, or `A` stands alone; each is a User Task, a
  * Multi-Instance one or a Sub-Process, which runs through or waits for a User Task or for `y`, and an instance may wait for `y`
  * once they are done, so that one variable command ends several instances after their first wait. A later throw, at the root
- * and, for `M`, in the Compensation Event Sub-Process of the Scope `O` around it, meets every record.
+ * and, for `M`, in the Compensation Event Sub-Process of the Scope `O` around it, meets every record. At times a loop ends early, at the
+ * first instance that completes once `y` is there, or counts each instance in a job of its own.
  */
 import {
   activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, loop, scope, start, throwing, throws, userWork, writer,
@@ -14,7 +15,7 @@ import {
 import { seededPick } from "./schedule-agreement.ts";
 import { Drawing, begun, command, completed, given, present } from "./schedule-oracle-occurrences.ts";
 import type { Shape } from "./schedule-oracle-shapes.ts";
-import { outcomeUnder, programOf, waitsAfter, type Stimulus, type Wait } from "./schedule-oracle.ts";
+import { hostInputsAfter, outcomeUnder, programOf, waitsAfter, type Stimulus, type Wait } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
 
@@ -42,8 +43,10 @@ function driven(json: Json, begin: Stimulus): Stimulus[] {
   for (let round = 0; round < 60; round += 1) {
     const waits: readonly Wait[] = waitsAfter(json, sequence);
     const next = waits.find((wait) => wait.userTask !== undefined && wait.id.elementId !== "V" && !done.has(JSON.stringify(wait.id)));
+    const [due] = hostInputsAfter(json, sequence);
     const held = waits.find((wait) => wait.userTask === undefined);
-    if (next !== undefined) { done.add(JSON.stringify(next.id)); sequence.push(completing(json, next)); }
+    if (due !== undefined) sequence.push(due);
+    else if (next !== undefined) { done.add(JSON.stringify(next.id)); sequence.push(completing(json, next)); }
     else if (held !== undefined && !written) { written = true; sequence.push(command(held.id, { kind: "setVariables", values: given(["y"]) })); }
     else {
       const last = waits.find((wait) => wait.id.elementId === "V");
@@ -155,19 +158,24 @@ function runs(draw: Drawing): Shape {
     else if (handlers === "throw and hear") both(id, "both");
     else both(id, id === thrower ? "throw" : "hear");
   }
+  const loops = elements.flatMap((each) => { const looping = (((Object.values(each)[0] as { payload: { envelope?: Json } }).payload.envelope)?.multiInstance ?? null) as Json | null; return looping === null ? [] : [looping]; });
+  const looped = loops.length > 0 && draw.seldom(3) ? loops[draw.rand(loops.length)]! : null;
+  const how = looped === null ? "" : (["early", "in jobs", "early in jobs"] as const)[draw.rand(3)]!;
+  if (how.startsWith("early")) looped!.completionCondition = { simpleBoolean: { body: { isPresent: { name: "y" } } } };
+  if (how.endsWith("in jobs")) looped!.asyncAfter = true;
   const count = grouped || kinds.some((kind) => kind === "users" || kind.startsWith("{U y?}*") || kind.startsWith("{U U}*")) ? ([2, again ? 0 : 2, 3, 0] as const)[draw.rand(4)]! : 0;
-  const tag = `runs ${place} ${way}${split ? " split" : ""}${again ? " again" : ""} ${kinds.join(" ")} then ${rests}, ${String(count)} items, ${handlers}${handlers === "throw || hear" ? ` ${thrower}` : ""}`;
+  const tag = `runs ${place} ${way}${split ? " split" : ""}${again ? " again" : ""} ${kinds.join(" ")} then ${rests}, ${String(count)} items, ${handlers}${handlers === "throw || hear" ? ` ${thrower}` : ""}${looped === null ? "" : `, loop ${String(loops.indexOf(looped))} ${how}`}`;
   const json = draw.json();
   const first = { ...begun, variables: [list(count)] } as unknown as Stimulus;
   return { json, tag, nodes: elements.length, scripted: [driven(json, first)] };
 }
 
 /** `count` distinct models of `seed`. */
-export function runShapes(seed: number, count: number, attempts = count * 20): Shape[] {
+export function runShapes(seed: number, count: number, attempts = count * 20, wide = false): Shape[] {
   const seen = new Set<string>();
   const found: Shape[] = [];
   for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
-    const shape = runs(new Drawing(seededPick(seed * 65_537 + drawn)));
+    const shape = runs(new Drawing(seededPick(seed * 65_537 + drawn), wide));
     if (seen.has(shape.tag)) continue;
     seen.add(shape.tag);
     found.push(shape);

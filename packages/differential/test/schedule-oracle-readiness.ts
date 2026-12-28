@@ -6,10 +6,10 @@
  * the closure relation lets the batch drain first, so the own order is none of the orders the oracle explores.
  *
  * Each handler completes at once, waits, writes a name of its own or of all, throws the Signal, or hears it, so that orders of a
- * refused model differ. The last subject's completion reaches the throw, and that closure also runs near its bounds (`atBounds`).
+ * refused model differ, and at times one is held until another has written the name its Data Input Association reads. The last subject's completion reaches the throw, and that closure also runs near its bounds (`atBounds`).
  */
 import {
-  activity, boundary, end, gateway, scope, signal, signalThrow, start, throwing, userWork, writer,
+  activity, boundary, end, gateway, mapping, scope, signal, signalThrow, start, throwing, userWork, variable, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 
 import { Drawing, begun, command, completed } from "./schedule-oracle-occurrences.ts";
@@ -69,6 +69,14 @@ function readiness(draw: Drawing): Shape {
       if (kind === "listen") { add(activity(`${handler}d`, userWork(), {}, handler)); draw.lead(`${handler}n`, `${handler}d`); draw.lead(`${handler}d`, `${handler}e`); }
     }
   }
+  const held = draw.seldom(3) ? order.filter((id) => ["own", "shared", "through", "throw", "listen"].includes(kinds.get(id)!)) : [];
+  const holding = held.length < 2 ? null : held[draw.rand(held.length)]!;
+  const source = holding === null ? undefined : held.find((id) => id !== holding && ["own", "shared"].includes(kinds.get(id)!));
+  if (holding !== null && source !== undefined) {
+    const { envelope } = (elements.find((each) => ((each.scope as Json | undefined)?.header as Json | undefined)?.id === `${holding}h`)!.scope as { payload: { envelope: Json } }).payload;
+    envelope.inputs = [mapping("in", variable(kinds.get(source) === "own" ? `o${source}` : "o"), "dataAssociation")];
+    kinds.set(holding, `${kinds.get(holding)!} held for ${source}`);
+  }
   const tag = `readiness ${late.map((id, index) => `${id}->${leads[index]!.join("+")}`).join(" ")} declared ${order.map((id) => `${id}:${kinds.get(id)!}`).join(" ")}`;
   const json = draw.json();
   const reached: Stimulus[] = [begun, ...[...late, ...early].map((id) => command({ processInstanceId: "I", elementId: id, activation: 1 }, { kind: "completeUserTask", values: [] }))];
@@ -78,4 +86,4 @@ function readiness(draw: Drawing): Shape {
 }
 
 /** `count` distinct models of `seed`. */
-export const readinessShapes = (seed: number, count: number, attempts = count * 20): Shape[] => distinctShapes(readiness, seed, count, attempts);
+export const readinessShapes = (seed: number, count: number, attempts = count * 20, wide = false): Shape[] => distinctShapes(readiness, seed, count, attempts, wide);

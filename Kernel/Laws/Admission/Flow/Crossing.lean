@@ -582,7 +582,8 @@ theorem crossRegion_unique {program : Program} (admitted : Kernel.Admission.Flow
     · exact List.pairwise_iff_getElem.mp pairwise _ _ bound' bound less _ held' held
   have free := disjoint ours apart atOne atTwo
   have free' := disjoint theirs apart' atOne' atTwo'
-  obtain ⟨rfl, rfl⟩ := places_meet chained xAt yAt xAt' yAt'
+  obtain ⟨rfl, rfl⟩ := places_meet chained (xAt.imp_right And.left) (yAt.imp_right And.left) (xAt'.imp_right And.left)
+    (yAt'.imp_right And.left)
     ((levels one inOne x heldOne).trans (levels two inTwo y heldTwo).symm)
     ((levels' one' inOne' x' heldOne').trans (levels' two' inTwo' y' heldTwo').symm)
     (fun same => free x heldOne (same ▸ heldTwo)) (fun same => free' x' heldOne' (same ▸ heldTwo'))

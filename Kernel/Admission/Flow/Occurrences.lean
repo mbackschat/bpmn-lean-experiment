@@ -36,12 +36,27 @@ def enclosingAcross (program : Program) (element : Element) : Option (List Eleme
         (((chainOf program origin).getD []).map (·.header.id)) ++ (callersOf program origin).map (·.header.id))
     else none
 
-/-- The Scopes and Calls enclosing both `left` and `right` (`enclosingAcross`), which complete only after everything in
-them, so after a unit that starts at either. None where an element is unknown or a set is not closed, so that a walk
-ascends further rather than miss a completion. -/
-def sharedBy (program : Program) (left right : Option Element) : List ElementId :=
-  let enclosing (element : Option Element) : List ElementId := (element.bind (enclosingAcross program)).getD []
-  (enclosing left).filter (enclosing right).contains
+/-- Whether every run of `element` stands inside the Scope or Call `id`, whichever Call or throw it came by: no way outward
+(`standsIn`) misses `id`. A process that one Call inside a Scope and one beside it call may run without that Scope, and a
+handler that a throw outside its Sub-Process begins runs without that Sub-Process. -/
+def alwaysAround (reading : Reading) (program : Program) (id : ElementId) (element : Element) : Bool :=
+  let next (member : Element) : Option (List Element) := if member.header.id == id then some [] else standsIn reading program member
+  let found := outwardFrom program (fun member => (next member).getD []) program.elements.length [element]
+  element.header.id != id && found.all fun member => (next member).any (·.all (holdsId found))
+
+/-- The Scopes and Calls that complete only after a unit that starts at `element`, in the occurrence the unit runs in: those
+reached outward by some Call of each process, up to the first compensation handler, itself among them, and beyond it those
+always around `element` (`alwaysAround`). -/
+def holdsUnit (reading : Reading) (program : Program) (element : Element) : List ElementId :=
+  let next (member : Element) : List Element := if handler reading member then [] else (standsIn reading program member).getD []
+  let below := ((outwardFrom program next program.elements.length [element]).flatMap next).map (·.header.id)
+  ((enclosingAcross program element).getD []).filter fun id => below.contains id || alwaysAround reading program id element
+
+/-- The Scopes and Calls that hold both `left` and `right` (`holdsUnit`), which complete only after both. None where an
+element is unknown or a set is not closed, so that a walk ascends further rather than miss a completion. -/
+def sharedBy (reading : Reading) (program : Program) (left right : Option Element) : List ElementId :=
+  let holding (element : Option Element) : List ElementId := (element.map (holdsUnit reading program)).getD []
+  (holding left).filter (holding right).contains
 
 /-- Whether a level, the children of a Scope or the elements of a process level, may hold two tokens at once: two
 starts or implicitly begun children, a split (a concurrent Gateway or any other element or boundary with several
@@ -188,31 +203,19 @@ def heldTwice (reading : Reading) (program : Program) (holder : Element) : Bool 
 def openTwice (reading : Reading) (program : Program) (id : ElementId) : Bool :=
   (program.element? id).any (heldTwice reading program)
 
-/-- Whether every occurrence of `element` lies in one of the Scope or Call `id`: `id` is a Scope around it, or its process
-is called and each of its Calls is `id` or lies in it always. A process that one Call inside a Scope and one beside it call
-may run without that Scope, which `enclosingAcross` lists. Running out of fuel, which only a Call cycle does, answers no. -/
-def alwaysAround (program : Program) (id : ElementId) (fuel : Nat) (element : Element) : Bool :=
-  match fuel with
-  | 0 => false
-  | fuel + 1 =>
-    (ancestors program program.elements.length element.header.parent).any (·.header.id == id) ||
-      match program.processOf element.header with
-      | none => false
-      | some process => (callers program process).all fun call => call.header.id == id || alwaysAround program id fuel call
-
 /-- The Scopes and Calls that surely hold the units at `left` and `right` in one occurrence, and so complete only after
-both: those enclosing both (`sharedBy`) along every caller of their processes (`alwaysAround`) that are not open twice at
+both: those holding both (`sharedBy`) whichever Call or throw they came by (`alwaysAround`) that are not open twice at
 once (`openTwice`). -/
 def jointly (reading : Reading) (program : Program) (left right : Option Element) : List ElementId :=
-  let always (id : ElementId) (unit : Option Element) : Bool := unit.any (alwaysAround program id (program.elements.length + 1))
-  (sharedBy program left right).filter fun id => always id left && always id right && !openTwice reading program id
+  let always (id : ElementId) (unit : Option Element) : Bool := unit.any (alwaysAround reading program id)
+  (sharedBy reading program left right).filter fun id => always id left && always id right && !openTwice reading program id
 
 /-- Of the holders `shared` of what `element` begins, `element` itself among them, those that hold it in one occurrence
-whatever else is open: around it along every caller of its process (`alwaysAround`) and not open twice at once
+whatever else is open: around it whichever Call or throw it came by (`alwaysAround`) and not open twice at once
 (`openTwice`). -/
 def lasting (reading : Reading) (program : Program) (element : Option Element) (shared : List ElementId) : List ElementId :=
   shared.filter fun id => !openTwice reading program id && element.any fun element =>
-    element.header.id == id || alwaysAround program id (program.elements.length + 1) element
+    element.header.id == id || alwaysAround reading program id element
 
 /-- Whether `element`'s level is open at most once at a time: its Scope, or the Call of its called process, never runs
 twice (`runsTwice`). -/
@@ -227,7 +230,8 @@ def levelOnce (reading : Reading) (program : Program) (element : Element) : Bool
 both, what is or holds the element and what is or holds the split's origin are then open together: not when one
 occurrence of that level is open at a time (`levelOnce`) and no two of its tokens rest on the two at once (`besideIn`).
 What the origin itself encloses may be, an instance of a loop beside the one the split runs in, and an element of another
-process. -/
+process. So may anything where a compensation handler is or holds either side: it runs beside its throw, not in the level
+that declares it (`standsIn`), and a level inside it may be open twice. -/
 def heldBeside (reading : Reading) (program : Program) (source : ElementId) (element : Element) : Bool :=
   let around (element : Element) : List Element :=
     (element :: ancestors program program.elements.length element.header.parent).reverse
@@ -242,7 +246,8 @@ def heldBeside (reading : Reading) (program : Program) (source : ElementId) (ele
           !levelOnce reading program fired || besideIn program level fired held
     | _, _ => true
   match program.element? source <|> (program.boundary? source).map (·.1) with
-  | some origin => innermost (around element) (around origin)
+  | some origin => (around origin).any (handler reading) || (around element).any (handler reading) ||
+      innermost (around element) (around origin)
   | none => true
 
 /-- Whether `subject` leaves at most one compensation record: no two of its occurrences are open at once (`runsTwice`),
@@ -285,11 +290,13 @@ def regionOnce (reading : Reading) (program : Program) (withdrawal : Withdrawal)
     else !runsTwice reading program (program.elements.length + 1) holder
 
 /-- Whether `withdrawal` removes every open occurrence of `element`, so that its removal excuses a conflict with whichever
-occurrence the other unit runs in: it surely removes the element (`surelyRemoves`), which itself stands once
-(`runsTwice`), or lies in the process of a region that does (`regionOnce`). A removal in one of two open copies of a Scope
-leaves the other copy's work, and the other instance of a process that two Calls call. -/
+occurrence the other unit runs in: it surely removes the element (`surelyRemoves`), which always runs in the region's root
+(`alwaysAround`) and itself stands once (`runsTwice`), or lies in the process of a region that does (`regionOnce`). A removal
+in one of two open copies of a Scope leaves the other copy's work, the other instance of a process that two Calls call, and a
+compensation handler of the Scope that a throw outside it began. -/
 def removesEvery (reading : Reading) (program : Program) (withdrawal : Withdrawal) (element : Element) : Bool :=
   surelyRemoves program withdrawal element.header.id &&
+    withdrawal.root.all (fun root => root == element.header.id || alwaysAround reading program root element) &&
     (!runsTwice reading program (program.elements.length + 1) element ||
       (program.element? (withdrawal.root.getD withdrawal.source)).any fun holder =>
         (program.processOf holder.header).map (·.definition) == (program.processOf element.header).map (·.definition) &&
@@ -336,10 +343,11 @@ def holdsAlone (reading : Reading) (program : Program) (element : Element) : Boo
   !beginsTwice reading program element &&
     !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput element)
 
-/-- Whether `element` is `anchor` or encloses it. -/
-def atOrAround (program : Program) (element anchor : Element) : Bool :=
+/-- Whether `element` is `anchor` or a Scope around it that it always runs in (`alwaysAround`). -/
+def atOrAround (reading : Reading) (program : Program) (element anchor : Element) : Bool :=
   anchor.header.id == element.header.id ||
-    (ancestors program program.elements.length anchor.header.parent).any (·.header.id == element.header.id)
+    (alwaysAround reading program element.header.id anchor &&
+      (ancestors program program.elements.length anchor.header.parent).any (·.header.id == element.header.id))
 
 /-- Whether no release of `element` can happen while `writer` runs inside it: its level is entered once at a time
 (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
@@ -357,8 +365,15 @@ def pendingApart (reading : Reading) (program : Program) (left right : Visit) : 
   let closes (visit other : Visit) : Bool := !(visit matches .enters _) &&
     (anchorOf program visit).any fun anchor => closedAt reading program anchor other
   let around (visit other : Visit) : Bool := match visit with
-    | .released held => holdsAlone reading program held && (anchorOf program other).any (atOrAround program held)
+    | .released held => holdsAlone reading program held && (anchorOf program other).any (atOrAround reading program held)
     | _ => false
   closes left right || closes right left || around left right || around right left
+
+/-- The anchor of the subscription `visit` resumes and the Scopes around it that it always runs in (`alwaysAround`), innermost
+first: where a block's region may hold it (`crossJoin`). -/
+def placeOf (reading : Reading) (program : Program) (visit : Visit) : List ElementId :=
+  ((anchorOf program visit).map fun anchor => anchor.header.id ::
+    ((ancestors program program.elements.length anchor.header.parent).map (·.header.id)).filter
+      (alwaysAround reading program · anchor)).getD []
 
 end Kernel.Admission.Flow.Occurrences

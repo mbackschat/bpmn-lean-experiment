@@ -5,7 +5,8 @@
  * its located refusals: an entry is a named over-refusal class with its citation, stated as a structural predicate over
  * the model and the refusal's site (or, for the order bounds, over the verdict), never as a list of seeds. A race only in
  * list order is the disclosed hazard of issue #216 and fails nothing. A model of either kind for which the kernel's own
- * order commits what no order of the relation does fails the lane: the orders it was judged by leave out the one a host runs.
+ * order commits what no order of the relation does fails the lane: the orders it was judged by leave out the one a host runs. So does
+ * one of either kind a state of which breaks the rule every excuse of the check rests on (`schedule-oracle-places.ts`).
  */
 import type { AdmissionRefusal, Program } from "@bpmn-lean/kernel";
 
@@ -18,7 +19,7 @@ type Json = Record<string, unknown>;
 export const Action = Object.freeze({
   /** Admission and the oracle agree. */
   Agree: "agree",
-  /** An admitted model whose orders commit different results, or any whose own order commits what no order does: the lane fails. */
+  /** An admitted model whose orders commit different results, or any whose own order commits what no order does or in which something stands where the rule does not put it: the lane fails. */
   Fail: "fail",
   /** A refused model the oracle found no race in, matching no allowlist entry: reported. */
   Report: "report",
@@ -377,9 +378,15 @@ export const allowlist: readonly AllowlistEntry[] = [
 
 export type Classified = Readonly<{ action: Action; allowlisted: readonly string[] }>;
 
+/** What a verdict the lane fails on shows, the breach of a place (`misplacedIn`) beside the race or the own order's result. */
+export function failureOf({ apart, misplaced, racing, tier }: ModelVerdict): string {
+  const differs = apart !== null ? `the own order commits what no other does on ${apart}` : tier === RaceTier.None ? null : `${tier} race on ${racing ?? ""}`;
+  return [misplaced === null ? null : `misplaced on ${misplaced}`, differs].filter((told) => told !== null).join("; ");
+}
+
 /** The lane's reading of one model: `admission` is admission's verdict (`admissionOf`), `verdict` the oracle's. */
 export function classify(json: Json, admission: Admission, verdict: ModelVerdict): Classified {
-  const action = verdict.apart === null ? policy[admission.code === null ? "admitted" : "refused"][verdict.tier] : Action.Fail;
+  const action = verdict.apart === null && verdict.misplaced === null ? policy[admission.code === null ? "admitted" : "refused"][verdict.tier] : Action.Fail;
   if (action !== Action.Report) return { action, allowlisted: [] };
   const facts = factsOf(json);
   const explaining = admission.refusals.map((refusal) =>

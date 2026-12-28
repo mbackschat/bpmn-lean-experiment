@@ -21,6 +21,9 @@
  *   publishing it, a parked arrival or a counter, a later input reads;
  * - `listOrder`: only the order of the broadcast intents.
  *
+ * Each different state an order commits is held to the rule the order check's excuses rest on, that a run of an element stands where
+ * `standingPlaces` says (`misplacedIn`): a breach is a finding of its own, also where no two orders differ.
+ *
  * The kernel's own order (`ScheduleTag.Default`, the one a host runs) runs each sequence too, whole and never mixed with a
  * choice, since the relation does not list all it does (K5b's B8: a compensation run's readiness begins before the batch
  * that queued it has drained). Its result counts as one order's, and it has to be some explored order's (`own`).
@@ -46,6 +49,7 @@ import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } 
 
 import { decodeProgram, DeliveryTriggerTag, HaltTag, InputTag, SignalReach } from "../../kernel/test/lean-paired.ts";
 import { splitFacts } from "./schedule-agreement.ts";
+import { misplacedIn, placesOf, type Places } from "./schedule-oracle-places.ts";
 import { type Choice, type Observer, type Reach, ReachTally } from "./schedule-oracle-reach.ts";
 
 type Json = Record<string, unknown>;
@@ -163,6 +167,8 @@ export type OrderVerdict = Readonly<{
   /** The explored orders of the last input that stop at the closure's bound, and whether the kernel's own does. */
   stopped: number;
   ownStopped: boolean;
+  /** The first thing found in a committed state where the rule does not put it (`misplacedIn`), with the picks that led there, or `null`. */
+  misplaced: string | null;
 }>;
 
 /** How `everyOrder` runs a sequence near a bound of its last closure. */
@@ -195,7 +201,7 @@ type Layer = Omit<OrderVerdict, "orders" | "own"> & Readonly<{
 export type Layers = Map<string, Layer>;
 
 const unexplored: Layer = {
-  tier: RaceTier.None, lastOrders: 0, truncated: false, witness: null, met: true, ownRun: true, stopped: 0, ownStopped: false, states: [{ state: null, picks: [] }], own: null,
+  tier: RaceTier.None, lastOrders: 0, truncated: false, witness: null, met: true, ownRun: true, stopped: 0, ownStopped: false, misplaced: null, states: [{ state: null, picks: [] }], own: null,
   compared: false, cut: null, reach: null,
 };
 
@@ -270,6 +276,14 @@ export function hostInputsAfter(json: Json, stimuli: readonly Stimulus[]): Stimu
   return state === null ? [] : hostInputs((hostViewJson(hostView(program, state)) as unknown as { openWaits: OpenWait[] }).openWaits, vocabularyOf(json), state.logicalTimeMs);
 }
 
+/** What stands where `places` does not put it in the states the kernel's own order commits along `stimuli`: one order, so it needs no race. */
+export function misplacedAlong(program: Program, stimuli: readonly Stimulus[], places: Places): string[] {
+  return stimuli.flatMap((_, index) => {
+    const state = ownState(program, stimuli.slice(0, index + 1));
+    return state === null ? [] : misplacedIn(program, places, state);
+  });
+}
+
 /** The state the kernel's own order commits after `stimuli`, or `null`. */
 function ownState(program: Program, stimuli: readonly Stimulus[]): State | null {
   let state: State | null = null;
@@ -301,6 +315,15 @@ export function textAfter(json: Json, stimuli: readonly Stimulus[], name: string
   return value?.tag === "string" ? value.value : null;
 }
 
+const placesKnown = new WeakMap<Program, Places>();
+
+/** What stands in `state` where the rule does not put it, or `null`. */
+function firstMisplaced(program: Program, state: State): string | null {
+  const places = placesKnown.get(program) ?? placesOf(program);
+  placesKnown.set(program, places);
+  return misplacedIn(program, places, state)[0] ?? null;
+}
+
 /** Every order of one input after `before`: from each of its results, up to `cap` runs in all, and the kernel's own order after its own. */
 function extended(program: Program, [input, firing]: readonly [Input, TimerFiring | null], before: Layer, first: boolean, cap: number, deadline: number, committing: boolean, observe: Observer | undefined): Layer {
   /** The first order that led to each key, by the key's kind. */
@@ -314,6 +337,11 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
   const ran = new Set<string>();
   let [orders, stopped, { truncated }] = [0, 0, before];
   let cut: Cut | null = null;
+  let { misplaced } = before;
+  const hold = (state: State, order: Order): void => {
+    const wrong = misplaced === null ? firstMisplaced(program, state) : null;
+    if (wrong !== null) misplaced = `${wrong}, picks ${order === "own" ? order : `[${order.join(",")}]`}`;
+  };
   const reach = observe === undefined ? null : new ReachTally();
   for (const from of before.states) {
     for (let prefix: number[] | null = []; prefix !== null;) {
@@ -341,7 +369,10 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
       const picks = [...from.picks, ...taken];
       if (observe !== undefined) reach?.add(observe({ program, from: from.state, outcome, choices }), picks);
       const key = note(outcome, picks);
-      if (outcome.ok && !states.has(key)) states.set(key, { state: outcome.value, picks });
+      if (outcome.ok && !states.has(key)) {
+        states.set(key, { state: outcome.value, picks });
+        hold(outcome.value, picks);
+      }
       let point: number = counts.length - 1;
       while (point >= 0 && taken[point] === counts[point]! - 1) point -= 1;
       prefix = point < 0 ? null : [...taken.slice(0, point), taken[point]! + 1];
@@ -355,7 +386,9 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
     const outcome = runStepScheduled(program, before.own, input, firing, { tag: ScheduleTag.Default });
     if (outcome.ok) own = outcome.value;
     ownStopped = codeOf(outcome) === "closure-bound";
-    if (met !== false) met = both(met, seen.unordered.has(keysOf(program, outcome).unordered));
+    const { unordered } = keysOf(program, outcome);
+    if (outcome.ok && !states.has(unordered)) hold(outcome.value, "own");
+    if (met !== false) met = both(met, seen.unordered.has(unordered));
     if (ownRun !== false) ownRun = both(ownRun, ran.has(unitsOf(outcome)));
     note(outcome, "own");
   }
@@ -364,7 +397,7 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
   const earlier = higherTier(before.tier, tier) === before.tier;
   return {
     tier: earlier ? before.tier : tier, witness: earlier ? before.witness : [left!, right!], lastOrders: orders, truncated, met, ownRun, stopped, ownStopped,
-    states: [...states.values()], own, compared, cut, reach,
+    misplaced, states: [...states.values()], own, compared, cut, reach,
   };
 }
 
@@ -392,8 +425,8 @@ export function everyOrder(
     orders += layer.lastOrders;
     if (bounded === undefined) layers.set(text, layer);
   }
-  const { tier, witness, truncated, met, ownRun, stopped, ownStopped, lastOrders } = layer;
-  return { tier, witness, truncated, own: met, ownRun, stopped, ownStopped, orders, lastOrders };
+  const { tier, witness, truncated, met, ownRun, stopped, ownStopped, misplaced, lastOrders } = layer;
+  return { tier, witness, truncated, own: met, ownRun, stopped, ownStopped, misplaced, orders, lastOrders };
 }
 
 /** What was found of one explored sequence of inputs, each a prefix of a searched one. */
@@ -691,6 +724,8 @@ export type ModelVerdict = Readonly<{
   racing: string | null;
   /** The first sequence for which no order commits what the kernel's own order does, all of them explored, or `null`. */
   apart: string | null;
+  /** The first sequence that commits a state in which something stands where the rule does not put it, with that breach, or `null`. */
+  misplaced: string | null;
   /** The sequences whose units no explored order runs in the kernel's own order, all of them explored. */
   unlisted: number;
   /** The sequences with more than one order, by the kind of their last input (`kindOf`), `failing` those the own order does not commit. */
@@ -712,6 +747,7 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
   let tier: RaceTier = RaceTier.None;
   let racing: string | null = null;
   let apart: string | null = null;
+  let misplaced: string | null = null;
   let unlisted = 0;
   let sequences = 0;
   let orders = 0;
@@ -732,6 +768,7 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
     truncated ||= result.truncated;
     if (result.lastOrders > 1) for (const kind of [kindOf(sequence.at(-1)!), ...(failing ? ["failing"] : [])]) chosen.set(kind, (chosen.get(kind) ?? 0) + 1);
     if (result.own === false) apart ??= describe(sequence);
+    if (result.misplaced !== null) misplaced ??= `${describe(sequence)}: ${result.misplaced}`;
     if (result.ownRun === false) unlisted += 1;
     if (higherTier(tier, result.tier) !== tier) {
       tier = result.tier;
@@ -739,7 +776,7 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
     }
     return tier !== RaceTier.Data;
   };
-  const verdict = (): ModelVerdict => ({ tier, sequences, orders, truncated, racing, apart, unlisted, chosen, prefixes: prefixesOf(layers, bounds.cap), skipped });
+  const verdict = (): ModelVerdict => ({ tier, sequences, orders, truncated, racing, apart, misplaced, unlisted, chosen, prefixes: prefixesOf(layers, bounds.cap), skipped });
   for (const sequence of scripted) if (!visit(sequence)) return verdict();
   // Each sequence carries the state the kernel's own order commits after it, which its commands extend.
   let frontier: Array<readonly [Stimulus[], State | null]> = startsFor(vocabulary)

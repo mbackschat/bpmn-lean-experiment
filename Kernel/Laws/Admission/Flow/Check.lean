@@ -1020,7 +1020,7 @@ theorem footprint_covered {visit : Laws.Flow.Visit} {chain : List ElementId}
       exact more (((subscriptionNames_holds (heldSubscriptions_mem held)).1 _ conditioned).trans counted.lifetime)
     | removes removed removes located carries conditioned =>
       obtain ⟨withdrawal, _, rfl, ⟨_, inside, ended⟩⟩ := withdraws_covered ground follows checked reached removed
-      exact (endedBy_holds ground.canonical (begins_handlers ground) inside removes located carries conditioned).trans ended
+      exact (endedBy_holds ground.canonical ground.faithful (begins_handlers ground) inside removes located carries conditioned).trans ended
   · obtain ⟨run, caught, subscription, ⟨trigger, ran, waits, ⟨truth, has, conditioned, rfl⟩⟩⟩ := woken
     obtain ⟨wider, ran, _, writes⟩ := run_widen follows.within ran
     exact more ((wokenReads_holds (writes.trans (runs ran).2) waits truth has conditioned).trans closureWalk_counts.2)
