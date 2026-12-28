@@ -9,8 +9,9 @@ import { requireBoolean } from "./work-task-snapshot-decoders.js";
 /** How many versions the answer names at most. */
 export const maximumUnrecordedVersions = 50;
 
-/** What the platform has of a version that an instance it had no record of runs. */
+/** What the platform has of a version that an instance it has no record of runs. */
 export const UnrecordedVersionState = {
+  /** It has the version, so it takes these instances up, in portions while there are many. */
   Present: "present",
   /** It has no version of this number: the file with the checksum is to be deployed again and must become this version. */
   Missing: "missing",
@@ -33,6 +34,11 @@ export type PublicInstanceSearch = DeepReadonly<{
   startedByEngine: number;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
+  /**
+   * Instances without a record that the platform found and took up, over all time; they stand in its lists, and `versions` names those
+   * that are not taken up yet. Its lists may be unavailable for as long as many of them arrive.
+   */
+  takenUp: number;
   /** What else stands at the engine's address and is no instance of it, of the last two days that were searched. */
   foreign: number;
 }>;
@@ -64,7 +70,7 @@ const sha256 = /^[0-9a-f]{64}$/u;
 export function decodePublicInstanceSearch(value: unknown): PublicInstanceSearch {
   const label = "instance search";
   requireObject(value, label);
-  requireExactKeys(value, label, ["foreign", "looking", "moreVersions", "searchedAt", "startedByEngine", "undecided", "versions"]);
+  requireExactKeys(value, label, ["foreign", "looking", "moreVersions", "searchedAt", "startedByEngine", "takenUp", "undecided", "versions"]);
   const looking = requireBoolean(readOwn(value, "looking"), `${label}.looking`);
   const searchedAt = readOwn(value, "searchedAt");
   if (searchedAt === null && !looking) throw new TypeError(`${label}.looking contradicts that nothing was searched`);
@@ -76,7 +82,7 @@ export function decodePublicInstanceSearch(value: unknown): PublicInstanceSearch
     searchedAt: searchedAt === null ? null : decodeCanonicalUtcInstant(searchedAt, `${label}.searchedAt`),
     versions: versions.map((version: unknown, index) => decodeVersion(version, `${label}.versions[${index}]`)),
     moreVersions: requireBoolean(readOwn(value, "moreVersions"), `${label}.moreVersions`),
-    startedByEngine: count("startedByEngine"), undecided: count("undecided"), foreign: count("foreign"),
+    startedByEngine: count("startedByEngine"), undecided: count("undecided"), takenUp: count("takenUp"), foreign: count("foreign"),
   };
 }
 

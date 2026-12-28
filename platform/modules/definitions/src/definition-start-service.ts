@@ -54,7 +54,7 @@ import type {
 import type {
   ConfirmedProcessInstancePublicationService,
 } from "./confirmed-process-instance-publication-service.js";
-import { sameStartCommandBytes } from "./confirmed-process-instance-values.js";
+import { lacksStartCommand, sameIntent, sameStartCommandBytes } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
 /** One start of one definition version, under the identity its caller chose. */
@@ -115,7 +115,8 @@ export class DefinitionStartService {
       throw new DefinitionStartIntegrityError(selectedReference);
     }
     const held = await this.#confirmedInstances.find(processInstanceId);
-    if (held !== null && answersByItself(held, startCommandBytes)) {
+    const uncompared = held !== null && lacksStartCommand(held);
+    if (held !== null && !uncompared && answersByItself(held, startCommandBytes)) {
       return await this.#repeat(held, startCommandBytes, definition, selectedReference);
     }
     const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
@@ -147,7 +148,7 @@ export class DefinitionStartService {
           intent: prepared.intent,
           startCommandBytes: Uint8Array.from(startCommandBytes),
         } satisfies DirectProcessInstanceReservation;
-        if (held !== null) return await this.#contest(held, reservation, definition, selectedReference);
+        if (held !== null && !uncompared) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
         const readiness = await this.#starter.readyDefinitionVersionStart({
           ...request,
@@ -155,6 +156,7 @@ export class DefinitionStartService {
           expectedIntent: prepared.intent,
           deployment: prepared.deployment,
         });
+        if (uncompared) return await this.#repeatFound(held, reservation, readiness.status === DefinitionStartReadinessStatus.Ready, selectedReference);
         switch (readiness.status) {
           case DefinitionStartReadinessStatus.Ready:
             break;
@@ -176,6 +178,7 @@ export class DefinitionStartService {
         }, definition, selectedReference);
       }
       case EngineDefinitionStartStatus.Rejected:
+        if (uncompared) return await this.#repeatUncompared(held);
         return {
           status: DefinitionVersionStartStatus.Rejected,
           definition: cloneDefinitionMetadata(definition),
@@ -199,10 +202,7 @@ export class DefinitionStartService {
     if (instance.definition.processId !== reference.processId || instance.definition.version !== reference.version) {
       throw new DefinitionStartIntegrityError(reference);
     }
-    if (intent === null || held.startCommandBytes === null) {
-      await this.#confirmedInstances.reconcileDelivery(instance.processInstanceId);
-      return startedBefore(held, false);
-    }
+    if (intent === null || held.startCommandBytes === null) return await this.#repeatUncompared(held);
     if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) return conflict(HeldStartAddress.OtherStart, reference);
     return await this.#sendOrContest(
       { instance, locator, intent, startCommandBytes: held.startCommandBytes },
@@ -210,6 +210,26 @@ export class DefinitionStartService {
       definition,
       reference,
     );
+  }
+
+  /**
+   * Answers from a start that the platform found in the engine, of which it knows the intent and not the values. The intent of `own`
+   * can be compared with it only while the engine compiles the version to the program it is registered with, which `comparable` tells.
+   * An equal one brings the command that the row lacks.
+   */
+  async #repeatFound(
+    held: ConfirmedProcessInstanceRecord,
+    own: DirectProcessInstanceReservation,
+    comparable: boolean,
+    reference: DefinitionReference,
+  ): Promise<DefinitionVersionStartResult> {
+    if (sameIntent(held.intent, own.intent)) return startedBefore(await this.#confirmedInstances.takeOver(held, own) ?? held, true);
+    return comparable ? conflict(HeldStartAddress.OtherStart, reference) : await this.#repeatUncompared(held);
+  }
+
+  async #repeatUncompared(held: ConfirmedProcessInstanceRecord): Promise<StartedDefinitionVersionStart> {
+    await this.#confirmedInstances.reconcileDelivery(held.instance.processInstanceId);
+    return startedBefore(held, false);
   }
 
   async #sendOrContest(
@@ -246,6 +266,7 @@ export class DefinitionStartService {
     definition: DefinitionMetadata,
     reference: DefinitionReference,
   ): Promise<DefinitionVersionStartResult> {
+    if (lacksStartCommand(held)) return await this.#repeatFound(held, own, true, reference);
     if (held.state === ConfirmedProcessInstanceState.Confirmed) return await this.#repeat(held, own.startCommandBytes, definition, reference);
     const isOwn = sameStartCommandBytes(held.startCommandBytes, own.startCommandBytes);
     const found = await this.#describe(own);

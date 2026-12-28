@@ -82,6 +82,8 @@ type WorkHttpRoutesOptions = Readonly<{
   audit: WorkAuditOperations;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   reportInternalFailure: InternalFailureReporter;
+  /** How many instances found in the engine the platform has yet to record; each new record makes the shared list be built again. */
+  instancesLeftToTakeUp?: () => Promise<number>;
 }>;
 
 const RouteKind = {
@@ -138,11 +140,20 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable() : ceilingExceeded(error.ceiling);
+        return error.ceiling === null ? snapshotUnavailable(await this.#leftToTakeUp(request)) : ceilingExceeded(error.ceiling);
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
       return this.#internalFailure(request, error);
+    }
+  }
+
+  async #leftToTakeUp(request: Request): Promise<number> {
+    try {
+      return await this.options.instancesLeftToTakeUp?.() ?? 0;
+    } catch (error: unknown) {
+      this.#report(request, error);
+      return 0;
     }
   }
 
@@ -387,8 +398,9 @@ function forbidden(): Response {
   return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
 }
 
-function snapshotUnavailable(): Response {
-  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, "The current Work snapshot is unavailable.");
+function snapshotUnavailable(leftToTakeUp: number): Response {
+  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, leftToTakeUp === 0 ? "The current Work snapshot is unavailable."
+    : `The task list cannot be shown at the moment. The platform is taking up ${leftToTakeUp === 1 ? "one instance" : `${String(leftToTakeUp)} instances`} that it found in the engine, as after its database was restored from a backup, and the list is back when it has ${leftToTakeUp === 1 ? "it" : "them all"}.`);
 }
 
 function ceilingExceeded(ceiling: ListCeiling): Response {

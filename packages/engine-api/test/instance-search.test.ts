@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
+  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, engineDirectStartProtocol, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
   startBpmnDefinitionVersion, type EngineHost,
 } from "@bpmn-lean/engine-api";
 import { ChainState, type ListedChain, type ProcessHost } from "@bpmn-lean/temporal-host/host";
@@ -54,7 +54,7 @@ test("the engine lists a caller's start with its definition, one it made itself 
 test("a start is committed, not committed, undecided or gone by what its chain says, and undecided where nothing answers", async () => {
   const { host, at } = await begun();
   const { processes } = host;
-  const ask = (on: EngineHost, id = "direct", committed = false) => engineInstanceStart(on, id, committed, Infinity);
+  const ask = async (on: EngineHost, id = "direct", committed = false) => (await engineInstanceStart(on, id, committed, Infinity)).status;
   const hidden: ProcessHost["hostView"] = async (id) => ({ ...await processes.hostView(id), view: null });
   const describedAs = (differing: object): ProcessHost["describe"] => async (id) => ({ ...(await processes.describe(id))!, ...differing });
   assert.equal(await ask(host), EngineInstanceStart.Committed);
@@ -67,4 +67,21 @@ test("a start is committed, not committed, undecided or gone by what its chain s
   assert.equal(await ask(at({ hostView: () => assert.fail("a failing chain answers no Query"), describe: describedAs({ failing: EngineFailingReason.Failed }) })), EngineInstanceStart.Undecided);
   assert.equal(await ask(at({ hostView: () => assert.fail("asked once already") }), "direct", true), EngineInstanceStart.Committed);
   assert.equal(await ask(at({ describe: silent })), EngineInstanceStart.Undecided);
+});
+
+test("a committed start tells the intent of a direct one alone, and whether its chain has ended", async () => {
+  const { host, at } = await begun();
+  const { memo } = (await host.processes.describe(workflowIdOf("direct")))!;
+  const intent = (memo as Readonly<{ intent: Readonly<{ protocol: string; intentSha256: string }> }>).intent;
+  assert.equal(intent.protocol, engineDirectStartProtocol);
+  const answer = async (differing: object, committed: boolean) => await engineInstanceStart(at({
+    describe: async (id) => ({ ...(await host.processes.describe(id))!, ...differing }),
+  }), "direct", committed, Infinity);
+  for (const committed of [false, true]) {
+    assert.deepEqual(await answer({ chain: ChainState.Running }, committed), { status: "committed", directIntent: intent, ended: false });
+    assert.deepEqual(await answer({ chain: ChainState.Ended }, committed), { status: "committed", directIntent: intent, ended: true });
+    for (const other of [{ ...memo, intent: { ...intent, protocol: "bpmn-kernel-message-start" } }, started("direct")]) {
+      assert.deepEqual(await answer({ memo: other }, committed), { status: "committed", directIntent: null, ended: false });
+    }
+  }
 });

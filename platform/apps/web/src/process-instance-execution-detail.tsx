@@ -57,6 +57,8 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   onReadAgain: (shown: ProcessExecutionDetailLoadState) => void;
   onUnavailable: (requested: PublicProcessInstanceIdentity, cause: unknown) => void;
   state: ProcessExecutionDetailSelection;
+  /** Whether the platform found the instance in the engine instead of starting it. */
+  takenUp: boolean;
 }>;
 
 /** Mounts History, Diagram, and export only after one fresh complete publication succeeds. */
@@ -70,6 +72,7 @@ export function ProcessInstanceExecutionDetailBoundary({
   onReadAgain,
   onUnavailable,
   state,
+  takenUp,
   navigation,
 }: ProcessInstanceExecutionDetailBoundaryProps) {
   if (state === null) return null;
@@ -89,6 +92,7 @@ export function ProcessInstanceExecutionDetailBoundary({
       onUnavailable={(cause) => { onUnavailable(instance, cause); }}
       operatorAuditApi={operatorAuditApi}
       state={state}
+      takenUp={takenUp}
       {...(navigation === undefined ? {} : { navigation })}
     />
   );
@@ -107,6 +111,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   onUnavailable: (cause: unknown) => void;
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
+  takenUp: boolean;
 }>;
 
 function ProcessInstanceExecutionDetail({
@@ -120,6 +125,7 @@ function ProcessInstanceExecutionDetail({
   onUnavailable,
   operatorAuditApi,
   state,
+  takenUp,
   navigation,
 }: ProcessInstanceExecutionDetailProps) {
   const showcase = findProcessShowcase(instance.definition);
@@ -223,6 +229,7 @@ function ProcessInstanceExecutionDetail({
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
+      {takenUp ? <TakenUpNote /> : null}
       {showcase?.showcase?.mode === "guided" ? (
         <div className={styles.demonstration}>
           <strong>{showcase.title}</strong>
@@ -241,6 +248,15 @@ function ProcessInstanceExecutionDetail({
         tabs={tabs}
       />
     </section>
+  );
+}
+
+export function TakenUpNote() {
+  return (
+    <p data-ui="taken-up">
+      The platform found this instance in the engine and took it up, probably after its own database was restored from a backup. It has no record of who
+      started the instance, when, and with which start data. Where steps are missing, the History tab names them.
+    </p>
   );
 }
 

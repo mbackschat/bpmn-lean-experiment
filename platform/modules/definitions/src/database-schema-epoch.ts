@@ -6,7 +6,8 @@ import type { DatabaseSync } from "node:sqlite";
 
 const legacyDefinitionDatabaseSchemaEpoch = 3;
 const addressTakenFreeDefinitionDatabaseSchemaEpoch = 6;
-const currentDefinitionDatabaseSchemaEpoch = 7;
+const commandBoundIntentDefinitionDatabaseSchemaEpoch = 7;
+const currentDefinitionDatabaseSchemaEpoch = 8;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -27,6 +28,8 @@ const legacyConfirmedProcessInstancesTableSql = `
   ) STRICT
 `;
 
+const confirmedWithoutCommandSql = "(direct_start_command IS NULL AND state = 'confirmed')";
+
 export const confirmedProcessInstancesTableSql = `
   CREATE TABLE confirmed_process_instances (
     process_instance_id TEXT PRIMARY KEY NOT NULL,
@@ -43,11 +46,7 @@ export const confirmedProcessInstancesTableSql = `
       (state = 'confirmed') OR (operate_pending = 0 AND work_pending = 0)
     ),
     CHECK (
-      (
-        direct_intent_json IS NULL
-        AND direct_start_command IS NULL
-        AND state = 'confirmed'
-      )
+      ${confirmedWithoutCommandSql}
       OR (
         direct_intent_json IS NOT NULL
         AND direct_start_command IS NOT NULL
@@ -56,6 +55,10 @@ export const confirmedProcessInstancesTableSql = `
     )
   ) STRICT
 `;
+
+/** The table before a start could end as `addressTaken` and before one without a command could tell its intent. */
+const priorConfirmedProcessInstancesTableSql = withoutAddressTaken(confirmedProcessInstancesTableSql)
+  .replace(confirmedWithoutCommandSql, "(direct_intent_json IS NULL AND direct_start_command IS NULL AND state = 'confirmed')");
 
 /** Raised before table access when durable Product 2 data predates the current pre-release schema. */
 export class DefinitionSchemaResetRequiredError extends DiagnosedFailure {
@@ -71,6 +74,7 @@ export const definitionSqliteStore = Object.freeze({
     legacyDefinitionDatabaseSchemaEpoch,
     overlayFreeDefinitionDatabaseSchemaEpoch,
     addressTakenFreeDefinitionDatabaseSchemaEpoch,
+    commandBoundIntentDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -92,10 +96,10 @@ export function requireDefinitionDatabaseSchemaEpoch(
       database.exec("COMMIT");
       return;
     }
-    if (epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
+    if (typeof epoch === "number" && epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
-      if (epoch !== addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
-      admitAddressTaken(database);
+      if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
+      rebuildStarts(database);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );
@@ -136,7 +140,7 @@ function migrateLegacyConfirmedProcessInstances(database: DatabaseSync): void {
   database.exec(`
     ALTER TABLE confirmed_process_instances
       RENAME TO confirmed_process_instances_epoch_3;
-    ${withoutAddressTaken(confirmedProcessInstancesTableSql)};
+    ${priorConfirmedProcessInstancesTableSql};
     INSERT INTO confirmed_process_instances (
       process_instance_id,
       public_instance_json,
@@ -188,7 +192,7 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
     return true;
   });
   const confirmed = database.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'confirmed_process_instances'").get();
-  if (confirmed !== undefined && (typeof confirmed.sql !== "string" || normalizeTableSql(confirmed.sql) !== normalizeTableSql(withoutAddressTaken(confirmedProcessInstancesTableSql)))) {
+  if (confirmed !== undefined && (typeof confirmed.sql !== "string" || normalizeTableSql(confirmed.sql) !== normalizeTableSql(priorConfirmedProcessInstancesTableSql))) {
     throw new DefinitionSchemaResetRequiredError();
   }
   for (const table of retainedTables) {
@@ -203,8 +207,8 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
   }
 }
 
-/** Rebuilds both tables of starts with every row, because SQLite cannot widen the states a column's CHECK admits. */
-function admitAddressTaken(database: DatabaseSync): void {
+/** Rebuilds both tables of starts with every row, because SQLite cannot widen what a CHECK admits. */
+function rebuildStarts(database: DatabaseSync): void {
   for (const [name, sql] of [
     ["confirmed_process_instances", confirmedProcessInstancesTableSql],
     ["message_start_publications", messageStartPublicationsTableSql],

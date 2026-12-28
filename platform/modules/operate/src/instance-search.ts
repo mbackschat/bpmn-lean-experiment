@@ -1,7 +1,7 @@
 import {
   EnginePopulationLook, UnrecordedVersionState, maximumUnrecordedVersions, publicationDefinition, requirePublicationDefinitionIdentity, samePublicationDefinition,
 } from "@bpmn-lean/platform-contracts";
-import type { DeployedDefinitionVersion, PublicInstanceSearch, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, PublicInstanceSearch, PublicProcessInstanceIdentity, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 
 import type { EnginePopulationService } from "./engine-population.js";
 
@@ -63,6 +63,14 @@ export type UnrecordedInstance = Readonly<{
   asksAtEpochMs: number;
 }>;
 
+/** An instance without a record whose start committed and whose version the platform has, as it is to be recorded. */
+export type InstanceToTakeUp = Readonly<{
+  instance: PublicProcessInstanceIdentity;
+  /** What its chain retained of a direct start, `null` for another. */
+  directIntent: Readonly<{ protocol: string; intentSha256: string }> | null;
+  ended: boolean;
+}>;
+
 /** What one step changes, all of it or nothing. */
 export type InstanceSearchChange = Readonly<{
   state: InstanceSearchState;
@@ -74,6 +82,8 @@ export type InstanceSearchChange = Readonly<{
   answered?: readonly Readonly<{ processInstanceId: string; committed: boolean | null; asksAtEpochMs: number }>[];
   /** Instances that are recorded, never began or are gone. */
   settled?: readonly string[];
+  /** Versions that arrived: their instances whose start committed are due at the time given. */
+  arrived?: Readonly<{ definitions: readonly PublicationDefinitionIdentity[]; asksAtEpochMs: number }>;
 }>;
 
 export type UnrecordedInstancesReading = Readonly<{
@@ -83,6 +93,8 @@ export type UnrecordedInstancesReading = Readonly<{
   unasked: number;
   undecided: number;
   startedByEngine: number;
+  /** Those that were taken up, over all time. */
+  takenUp: number;
   /** One more than are told, in the order of process and number. */
   versions: readonly Readonly<{ definition: PublicationDefinitionIdentity; instances: number }>[];
 }>;
@@ -93,7 +105,9 @@ export interface InstanceSearchRepository {
   /** Writes `change` unless another step wrote since `revision`; says whether it did. */
   write(revision: number, change: InstanceSearchChange): Promise<boolean>;
   /** The instances the engine is to be asked for by `nowEpochMs`, those due longest first. */
-  due(nowEpochMs: number, limit: number): Promise<readonly Readonly<{ processInstanceId: string; committed: boolean }>[]>;
+  due(nowEpochMs: number, limit: number): Promise<readonly Readonly<{ processInstanceId: string; committed: boolean; definition: PublicationDefinitionIdentity | null }>[]>;
+  /** The versions of the instances whose start committed and that are due only after `nowEpochMs`. */
+  waiting(nowEpochMs: number): Promise<readonly PublicationDefinitionIdentity[]>;
   /** The instances found, without those that Operate holds by now. */
   tell(unaskedSinceEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
 }
@@ -105,7 +119,10 @@ export interface InstanceSearchEngine {
     foreign: number;
     next: string | null;
   }>>;
-  instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<"committed" | "notCommitted" | "undecided" | "missing">;
+  instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<
+    | Readonly<{ status: "committed"; directIntent: InstanceToTakeUp["directIntent"]; ended: boolean }>
+    | Readonly<{ status: "notCommitted" | "undecided" | "missing" }>
+  >;
 }
 
 export type RecordedInstances = Readonly<{
@@ -122,17 +139,20 @@ type InstanceSearchServiceOptions = Readonly<{
   recordedInstances(processInstanceIds: readonly string[]): Promise<RecordedInstances>;
   /** The version of this process and number, `null` where there is none. */
   version(processId: string, version: number): Promise<DeployedDefinitionVersion | null>;
+  /** Records the instance as one that the platform found and says whether it is recorded; it may be asked again after a part was done. */
+  takeUp(found: InstanceToTakeUp): Promise<boolean>;
 }>;
 
-/** What came of one step: whether another one is due at once, and what kept the engine from answering. */
+/** What came of one step: whether another one is due at once, and what kept the engine from answering or an instance from being recorded. */
 export type InstanceSearchStep = Readonly<{ again: boolean; failure: Readonly<{ error: unknown }> | null }>;
 
 /**
  * Finds the instances of the engine that the platform has no record of, as after its database was restored from a backup. How far
  * it searched lies in that same database, so a restored one searches again from its own time on. A round reads the engine's list
- * page by page and stores each instance without a record; then the engine is asked for the start of each. Every step asks before
- * and after whether Temporal shows the engine the store belongs to and writes only if it does, so that neither a wrong server nor
- * a silent one moves the time or removes an instance.
+ * page by page and stores each instance without a record; then the engine is asked for the start of each, and one that committed is
+ * taken up as soon as the platform has its version. Every step asks before and after whether Temporal shows the engine the store
+ * belongs to and writes only if it does, so that neither a wrong server nor a silent one moves the time, records an instance or
+ * removes one.
  */
 export class InstanceSearchService {
   constructor(private readonly options: InstanceSearchServiceOptions) {}
@@ -145,32 +165,63 @@ export class InstanceSearchService {
     if (before.firstRunId === null) return await this.#notSame(revision, stored, nowEpochMs, before.failure);
     const known = stored !== null && stored.firstRunId === before.firstRunId;
     const state = known ? stored : { ...nothingSearched, firstRunId: before.firstRunId };
-    const sendBeforeEpochMs = Date.now() + Math.max(0, (deadlineEpochMs - Date.now()) / 2);
+    const sendBeforeEpochMs = halfwayTo(deadlineEpochMs);
     let change: InstanceSearchChange;
+    let committed: readonly InstanceToTakeUp[] = [];
     try {
-      change = roundIsDue(state, nowEpochMs)
-        ? await this.#readPage(state, nowEpochMs, sendBeforeEpochMs) : await this.#ask(state, nowEpochMs, sendBeforeEpochMs);
+      if (roundIsDue(state, nowEpochMs)) change = await this.#readPage(state, nowEpochMs, sendBeforeEpochMs);
+      else ({ change, committed } = await this.#ask(state, nowEpochMs, sendBeforeEpochMs));
     } catch (error: unknown) {
       // The page of the list may be what the engine refuses, so the round does not go on at it.
       return await this.#interrupted(revision, stored, nowEpochMs, { error }, null);
     }
     const after = await this.#engine();
     if (after.firstRunId !== before.firstRunId) return await this.#notSame(revision, stored, nowEpochMs, after.failure);
-    const written = await repository.write(revision, { ...change, anew: !known });
-    return { again: !written || change.state.restsUntilEpochMs <= nowEpochMs, failure: null };
+    const { change: whole, failure } = await this.#takeUp(change, committed, nowEpochMs, halfwayTo(deadlineEpochMs));
+    const written = await repository.write(revision, { ...whole, anew: !known });
+    return { again: !written || whole.state.restsUntilEpochMs <= nowEpochMs, failure };
+  }
+
+  /** Takes up what the time allows, and leaves the others due at once and one that could not be recorded due at the next round. */
+  async #takeUp(change: InstanceSearchChange, committed: readonly InstanceToTakeUp[], nowEpochMs: number, beginBeforeEpochMs: number,
+  ): Promise<Readonly<{ change: InstanceSearchChange; failure: InstanceSearchStep["failure"] }>> {
+    const { answered = [], settled = [], state } = change;
+    const later = [...answered];
+    const taken = [...settled];
+    let failure: InstanceSearchStep["failure"] = null;
+    let left = false;
+    const waiting = committed.values();
+    await Promise.all(Array.from({ length: askedAtOnce }, async () => {
+      for (const found of waiting) {
+        const { processInstanceId } = found.instance;
+        if (Date.now() >= beginBeforeEpochMs) {
+          left = true;
+          later.push({ processInstanceId, committed: true, asksAtEpochMs: nowEpochMs });
+          continue;
+        }
+        try {
+          if (await this.options.takeUp(found)) taken.push(processInstanceId);
+          else later.push({ processInstanceId, committed: true, asksAtEpochMs: nextRoundAt(state, nowEpochMs) });
+        } catch (error: unknown) {
+          failure ??= { error };
+          later.push({ processInstanceId, committed: true, asksAtEpochMs: nextRoundAt(state, nowEpochMs) });
+        }
+      }
+    }));
+    return { change: { ...change, answered: later, settled: taken, state: left ? { ...state, restsUntilEpochMs: nowEpochMs } : state }, failure };
   }
 
   /** What the page of the operators tells. */
   async tell(): Promise<PublicInstanceSearch> {
-    const { repository, population, version } = this.options;
+    const { repository, population } = this.options;
     const { state, nowEpochMs } = await repository.read();
     // The store follows another engine before the search does, and what was found at the former one is none of its instances.
     if (state === null || state.firstRunId !== ((await population.known())?.firstRunId ?? null)) {
-      return { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, foreign: 0 };
+      return { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 };
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
-    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
+    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, takenUp, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
@@ -179,13 +230,34 @@ export class InstanceSearchService {
       searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
       versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;
-        const held = await version(processId, number);
-        const state = held === null ? UnrecordedVersionState.Missing
-          : samePublicationDefinition(publicationDefinition(held), definition) ? UnrecordedVersionState.Present : UnrecordedVersionState.Replaced;
-        return { processId, version: number, sourceSha256, state, instances };
+        return { processId, version: number, sourceSha256, state: (await this.#held(definition)).state, instances };
       })),
-      moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided: undecided + leftOut, foreign,
+      moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided: undecided + leftOut, takenUp, foreign,
     };
+  }
+
+  /** How many of the instances found are still to be recorded, whose version the platform has. */
+  async leftToTakeUp(): Promise<number> {
+    return (await this.tell()).versions.reduce((sum, { state, instances }) => sum + (state === UnrecordedVersionState.Present ? instances : 0), 0);
+  }
+
+  /** What the platform has of the version, and the version itself where it is that one. */
+  async #held(definition: PublicationDefinitionIdentity): Promise<
+    | Readonly<{ state: "present"; version: DeployedDefinitionVersion }> | Readonly<{ state: "missing" | "replaced" }>
+  > {
+    const held = await this.options.version(definition.ref.definitionKey, definition.ref.version);
+    if (held === null) return { state: UnrecordedVersionState.Missing };
+    return samePublicationDefinition(publicationDefinition(held), definition)
+      ? { state: UnrecordedVersionState.Present, version: held } : { state: UnrecordedVersionState.Replaced };
+  }
+
+  /** The versions that the platform has by now of instances that wait for theirs. */
+  async #arrived(nowEpochMs: number): Promise<readonly PublicationDefinitionIdentity[]> {
+    const arrived: PublicationDefinitionIdentity[] = [];
+    for (const definition of await this.options.repository.waiting(nowEpochMs)) {
+      if ((await this.#held(definition)).state === UnrecordedVersionState.Present) arrived.push(definition);
+    }
+    return arrived;
   }
 
   async #readPage(state: InstanceSearchState, nowEpochMs: number, sendBeforeEpochMs: number): Promise<InstanceSearchChange> {
@@ -209,41 +281,51 @@ export class InstanceSearchService {
     }
     if (next !== null) return { found, state: { ...state, round: { ...round, page: next, foreign }, restsUntilEpochMs: nowEpochMs } };
     const daily = round.fromEpochMs === null || round.fromEpochMs <= round.beganAtEpochMs - dailyBackMs;
-    return { found, state: {
+    return { found, arrived: { definitions: await this.#arrived(nowEpochMs), asksAtEpochMs: nowEpochMs }, state: {
       ...state, searchedToEpochMs: round.beganAtEpochMs, away: false, round: null, restsUntilEpochMs: nowEpochMs,
       ...daily ? { dailyAtEpochMs: round.beganAtEpochMs, foreign } : {},
     } };
   }
 
-  async #ask(state: InstanceSearchState, nowEpochMs: number, sendBeforeEpochMs: number): Promise<InstanceSearchChange> {
+  async #ask(state: InstanceSearchState, nowEpochMs: number, sendBeforeEpochMs: number,
+  ): Promise<Readonly<{ change: InstanceSearchChange; committed: readonly InstanceToTakeUp[] }>> {
     const { repository, engine, recordedInstances } = this.options;
-    const nextRound = (state.searchedToEpochMs ?? nowEpochMs) + instanceSearchEveryMs;
+    const nextRound = nextRoundAt(state, nowEpochMs);
     const due = await repository.due(nowEpochMs, askedPerStep);
     const { recorded, open } = await recordedInstances(due.map(({ processInstanceId }) => processInstanceId));
     const settled = [...recorded];
     const putOff = [...open].map((processInstanceId) => ({ processInstanceId, committed: null, asksAtEpochMs: nextRound }));
+    const toTakeUp: InstanceToTakeUp[] = [];
     const answered: { processInstanceId: string; committed: boolean; asksAtEpochMs: number }[] = [];
     const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId) && !open.has(processInstanceId)).values();
     let left = 0;
     await Promise.all(Array.from({ length: askedAtOnce }, async () => {
-      for (const { processInstanceId, committed } of unasked) {
+      for (const { processInstanceId, committed, definition } of unasked) {
         if (Date.now() >= sendBeforeEpochMs) {
           left += 1;
           continue;
         }
         const start = await engine.instanceStart(processInstanceId, committed, sendBeforeEpochMs);
-        switch (start) {
-          // It is still looked for once a day, or it would stand here after Temporal removed it.
-          case "committed": answered.push({ processInstanceId, committed: true, asksAtEpochMs: nowEpochMs + dailyMs }); break;
+        switch (start.status) {
+          case "committed": {
+            const held = definition === null ? null : await this.#held(definition);
+            if (held?.state === UnrecordedVersionState.Present) {
+              toTakeUp.push({ instance: { processInstanceId, definition: held.version }, directIntent: start.directIntent, ended: start.ended });
+            } else {
+              // It is still looked for once a day, or it would stand here after Temporal removed it.
+              answered.push({ processInstanceId, committed: true, asksAtEpochMs: nowEpochMs + dailyMs });
+            }
+            break;
+          }
           case "undecided": answered.push({ processInstanceId, committed, asksAtEpochMs: nextRound }); break;
           case "notCommitted": case "missing": settled.push(processInstanceId); break;
         }
       }
     }));
     // Where nothing was decided nobody runs the instances now, and the others would only wait as long.
-    const silent = settled.length === 0 && answered.length > 0 && answered.every(({ asksAtEpochMs }) => asksAtEpochMs === nextRound);
+    const silent = settled.length === 0 && toTakeUp.length === 0 && answered.length > 0 && answered.every(({ asksAtEpochMs }) => asksAtEpochMs === nextRound);
     const more = !silent && (left > 0 || due.length === askedPerStep);
-    return { answered: [...answered, ...putOff], settled, state: { ...state, restsUntilEpochMs: more ? nowEpochMs : nextRound } };
+    return { committed: toTakeUp, change: { answered: [...answered, ...putOff], settled, state: { ...state, restsUntilEpochMs: more ? nowEpochMs : nextRound } } };
   }
 
   async #engine(): Promise<Readonly<{ firstRunId: string | null; failure: InstanceSearchStep["failure"] }>> {
@@ -270,6 +352,14 @@ export class InstanceSearchService {
 const nothingSearched: InstanceSearchState = {
   firstRunId: null, searchedToEpochMs: null, dailyAtEpochMs: null, foreign: 0, away: true, round: null, restsUntilEpochMs: 0,
 };
+
+function halfwayTo(deadlineEpochMs: number): number {
+  return Date.now() + Math.max(0, (deadlineEpochMs - Date.now()) / 2);
+}
+
+function nextRoundAt({ searchedToEpochMs }: InstanceSearchState, nowEpochMs: number): number {
+  return (searchedToEpochMs ?? nowEpochMs) + instanceSearchEveryMs;
+}
 
 function roundIsDue({ round, away, searchedToEpochMs }: InstanceSearchState, nowEpochMs: number): boolean {
   // A time ahead of the clock counts as none, or a clock put back would stop the search.

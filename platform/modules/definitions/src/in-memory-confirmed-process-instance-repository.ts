@@ -8,11 +8,13 @@ import type {
   ConfirmedProcessInstanceRepository,
   ConfirmedProcessInstanceReservationResult,
   ConfirmedProcessInstanceSubscriber,
+  ConfirmedProcessInstanceStart,
+  DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 import {
   requireAllowedTransition,
-  requireDirectEvidencePair,
+  requireDirectEvidence,
   sameConfirmedRecord,
   sameIntent,
   samePublication,
@@ -32,10 +34,11 @@ export class InMemoryConfirmedProcessInstanceRepository
 
   async confirm(
     publication: ConfirmedProcessInstancePublication,
+    intent: DirectProcessInstanceIntent | null = null,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return this.#insert(
       publication,
-      null,
+      intent === null ? null : snapshotDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
     );
@@ -110,7 +113,7 @@ export class InMemoryConfirmedProcessInstanceRepository
 
   async takeOver(
     judged: ConfirmedProcessInstanceRecord,
-    held: DirectProcessInstanceReservation,
+    held: ConfirmedProcessInstanceStart,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     const taking = takenOver(judged, held);
     const { processInstanceId } = judged.instance;
@@ -150,7 +153,7 @@ export class InMemoryConfirmedProcessInstanceRepository
     state: ConfirmedProcessInstanceState,
   ): ConfirmedProcessInstanceReservationResult {
     const exact = snapshotConfirmedPublication(publication);
-    requireDirectEvidencePair(intent, startCommandBytes, state);
+    requireDirectEvidence(intent, startCommandBytes, state);
     const existing = this.#records.get(exact.instance.processInstanceId);
     if (existing !== undefined) {
       if (

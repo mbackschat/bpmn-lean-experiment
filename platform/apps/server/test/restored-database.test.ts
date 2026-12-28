@@ -1,4 +1,4 @@
-/** What a local platform tells after its own database was put back from a backup that is older than some of its instances and versions. */
+/** What a local platform takes up and tells after its own database was put back from a backup that is older than some of its instances and versions. */
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -6,8 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { decodePublicInstanceSearch, definitionVersionStartPath, instanceSearchPath, messageStartPublicationPath } from "@bpmn-lean/platform-contracts";
-import type { PublicInstanceSearch } from "@bpmn-lean/platform-contracts";
+import {
+  decodeProcessInstanceSearchPage, decodePublicInstanceSearch, definitionVersionStartPath, instanceSearchPath, messageStartPublicationPath, executionPublicationExportPath,
+  processInstancesPath,
+} from "@bpmn-lean/platform-contracts";
+import type { ProcessInstanceSearchPage, PublicInstanceSearch } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
@@ -17,7 +20,7 @@ const messageSource = await readFile(new URL("scenarios/message-start-event/proc
 const processId = "Process_SequentialUserTask";
 const profile = "restored-database-profile";
 
-test("instances and versions that are newer than the backup are found, and named until their file is deployed again", async () => {
+test("instances that are newer than the backup are taken up, those of a newer version once its file is deployed again", async () => {
   const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-restored-database-"));
   const clock = { now: Date.now() };
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
@@ -36,12 +39,28 @@ test("instances and versions that are newer than the backup are found, and named
       assert.deepEqual((await searched()).versions, []);
     });
     clock.now += 700_000;
-    await withPlatform(memory, backup, clock, async ({ deploy, searched }) => {
-      const { versions, ...rest } = await searched();
-      assert.deepEqual(versions.map(({ version, state, instances }) => [version, state, instances]), [[1, "present", 1], [2, "missing", 1]]);
-      assert.deepEqual([rest.undecided, rest.startedByEngine, rest.foreign], [0, 0, 0]);
-      await deploy(changed);
-      assert.deepEqual((await searched()).versions.map(({ state }) => state), ["present", "present"]);
+    const told = async ({ searched }: Platform) => {
+      const { versions, takenUp, undecided, startedByEngine, foreign } = await searched();
+      assert.deepEqual([undecided, startedByEngine, foreign], [0, 0, 0]);
+      return [versions.map(({ version, state, instances }) => [version, state, instances]), takenUp];
+    };
+    const marked = async ({ listed }: Platform) => {
+      const { instances, takenUp } = await listed();
+      return instances.map(({ processInstanceId, definition }) => [definition.version, takenUp.includes(processInstanceId)]).sort();
+    };
+    await withPlatform(memory, backup, clock, async (platform) => {
+      assert.deepEqual(await told(platform), [[[2, "missing", 1]], 1]);
+      assert.deepEqual(await marked(platform), [[1, false], [1, true]]);
+      await platform.deploy(changed);
+      assert.deepEqual(await told(platform), [[[2, "present", 1]], 1]);
+    });
+    clock.now += 700_000;
+    await withPlatform(memory, backup, clock, async (platform) => {
+      assert.deepEqual(await told(platform), [[], 2]);
+      assert.deepEqual(await marked(platform), [[1, false], [1, true], [2, true]]);
+      const { instances } = await platform.listed();
+      assert.deepEqual(await Promise.all(instances.map(async ({ processInstanceId }) => await platform.execution(processInstanceId))), [200, 200, 200]);
+      assert.deepEqual(answer(await platform.start(2, "since", "one")), started(200));
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -51,9 +70,17 @@ test("instances and versions that are newer than the backup are found, and named
 type Started = Readonly<{ status: number; body: { status?: string; contentCompared?: boolean; error?: { message: string } } }>;
 type Deployed = Readonly<{ processId: string; version: number; startCapabilities: { messageStarts: readonly unknown[] } }>;
 
-/** A platform whose database lost what `lost` did, after which `repeated` runs, and what its search tells a day later. */
-async function afterTheLoss(before: (platform: Platform) => Promise<void>, lost: (platform: Platform) => Promise<void>,
-  repeated: (platform: Platform) => Promise<void>): Promise<Readonly<{ told: number; chains: number }>> {
+/**
+ * What comes of `lost`, which the database of a platform does not have any more, when `repeated` runs before the search took it up
+ * or after it, and `later` a day after that: how many instances the search tells without a record, how many it took up, and how many chains there are.
+ */
+async function afterTheLoss({ before, lost, search, repeated, later = async () => undefined }: Readonly<{
+  before: (platform: Platform) => Promise<void>;
+  lost: (platform: Platform) => Promise<void>;
+  search: "first" | "later";
+  repeated: (platform: Platform) => Promise<void>;
+  later?: (platform: Platform) => Promise<void>;
+}>): Promise<Readonly<{ told: number; takenUp: number; chains: number }>> {
   const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-repeated-start-"));
   const clock = { now: Date.now() };
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
@@ -62,17 +89,20 @@ async function afterTheLoss(before: (platform: Platform) => Promise<void>, lost:
     await withPlatform(memory, live, clock, before);
     await cp(live, backup, { recursive: true });
     await withPlatform(memory, live, clock, lost);
-    clock.now += 700_000;
-    await withPlatform(memory, backup, clock, repeated);
-    clock.now += 100_000_000;
-    let told = 0;
-    await withPlatform(memory, backup, clock, async ({ searched }) => {
-      for (let asked = 0; told === 0 && asked < 20; asked += 1) {
-        told = (await searched()).versions.reduce((sum, { instances }) => sum + instances, 0);
-        if (told === 0) await new Promise((resolve) => { setTimeout(resolve, 10); });
-      }
+    // One that began just now is left to the round after.
+    if (search === "first") clock.now += 700_000;
+    await withPlatform(memory, backup, clock, async (platform) => {
+      await platform.searched();
+      await repeated(platform);
     });
-    return { told, chains: (await memory.host.processes.instancesSince("bpmn-semantic", null, null)).chains.length };
+    clock.now += 100_000_000;
+    let [told, takenUp] = [0, 0];
+    await withPlatform(memory, backup, clock, async (platform) => {
+      const answered = await platform.searched();
+      [told, takenUp] = [answered.versions.reduce((sum, { instances }) => sum + instances, 0), answered.takenUp];
+      await later(platform);
+    });
+    return { told, takenUp, chains: (await memory.host.processes.instancesSince("bpmn-semantic", null, null)).chains.length };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -84,49 +114,59 @@ const anotherStart = "The start identity already belongs to another start. Nothi
 const answer = ({ status, body }: Started) => ({ status, body: body.error?.message ?? body.status ?? "" });
 
 test("a start repeated after the loss of its row is found again, and answers for the instance it began", async () => {
-  assert.deepEqual(await afterTheLoss(async ({ deploy }) => { await deploy(source); }, async ({ start }) => { await start(1, "since", "one"); }, async ({ start }) => {
-    assert.deepEqual([answer(await start(1, "since", "one")), answer(await start(1, "since", "one"))], [started(201), started(200)]);
-  }), { told: 0, chains: 1 });
+  for (const search of ["first", "later"] as const) {
+    assert.deepEqual(await afterTheLoss({
+      before: async ({ deploy }) => { await deploy(source); }, lost: async ({ start }) => { await start(1, "since", "one"); }, search,
+      repeated: async ({ start }) => {
+        const [one, two] = [await start(1, "since", "one"), await start(1, "since", "one")];
+        assert.deepEqual([answer(one), answer(two), one.body.contentCompared, two.body.contentCompared], [started(search === "first" ? 200 : 201), started(200), true, true]);
+      },
+    }), { told: 0, takenUp: search === "first" ? 1 : 0, chains: 1 });
+  }
 });
 
-test("a start with other values meets the lost one as a conflict, which keeps the lost instance found and its right start open", async () => {
+test("a start with other values meets the lost one as a conflict, and neither keeps it from being taken up nor from its right start", async () => {
+  const before = async ({ deploy }: Platform) => { await deploy(source); };
   const lost = async ({ start }: Platform) => { await start(1, "since", "one"); };
-  assert.deepEqual(await afterTheLoss(async ({ deploy }) => { await deploy(source); }, lost, async ({ start }) => {
-    assert.deepEqual([answer(await start(1, "since", "two")), answer(await start(1, "since", "two"))], [refused(anotherStart), refused(anotherStart)]);
-  }), { told: 1, chains: 1 });
-  assert.deepEqual(await afterTheLoss(async ({ deploy }) => { await deploy(source); }, lost, async ({ start }) => {
-    assert.deepEqual(answer(await start(1, "since", "two")), refused(anotherStart));
-    const right = await start(1, "since", "one");
+  const wrong = async ({ start }: Platform) => { assert.deepEqual(answer(await start(1, "since", "two")), refused(anotherStart)); };
+  const both = async (platform: Platform) => {
+    await wrong(platform);
+    const right = await platform.start(1, "since", "one");
     assert.deepEqual([answer(right), right.body.contentCompared], [started(200), true]);
-    assert.deepEqual(answer(await start(1, "since", "two")), refused(anotherStart));
-  }), { told: 0, chains: 1 });
+    await wrong(platform);
+  };
+  for (const search of ["first", "later"] as const) {
+    assert.deepEqual(await afterTheLoss({ before, lost, search, repeated: wrong, later: both }), { told: 0, takenUp: 1, chains: 1 });
+    assert.deepEqual(await afterTheLoss({ before, lost, search, repeated: both, later: both }), { told: 0, takenUp: search === "first" ? 1 : 0, chains: 1 });
+  }
 });
 
 test("a start whose version number holds another file since the loss is told so", async () => {
-  assert.deepEqual(await afterTheLoss(async ({ deploy }) => { await deploy(source); }, async ({ deploy, start }) => {
+  assert.deepEqual(await afterTheLoss({ before: async ({ deploy }) => { await deploy(source); }, lost: async ({ deploy, start }) => {
     await deploy(`${source}\n<!-- second -->\n`);
     await start(2, "since", "one");
-  }, async ({ deploy, start }) => {
+  }, search: "first", repeated: async ({ deploy, start }) => {
     await deploy(`${source}\n<!-- another second -->\n`);
     const { status, body } = await start(2, "since", "one");
     assert.equal(status, 409);
     assert.match(body.error?.message ?? "", /made when version 2 of the definition had another file/u);
-  }), { told: 1, chains: 1 });
+  } }), { told: 1, takenUp: 0, chains: 1 });
 });
 
 test("a Message start repeated after the loss of its publication is found again, whatever was published under its identity meanwhile", async () => {
   let first: Deployed; let second: Deployed;
   const before = async ({ deploy }: Platform) => { first = await deploy(messageSource); second = await deploy(`${messageSource}\n<!-- second -->\n`); };
   const lost = async ({ publish }: Platform) => { await publish("since", first); };
-  assert.deepEqual(await afterTheLoss(before, lost, async ({ publish }) => {
-    assert.deepEqual([(await publish("since", first)).status, (await publish("since", first)).status], [201, 200]);
-  }), { told: 0, chains: 1 });
-  assert.deepEqual(await afterTheLoss(before, lost, async ({ publish }) => {
-    assert.deepEqual([(await publish("since", second)).status, (await publish("since", second)).status], [409, 409]);
-  }), { told: 1, chains: 1 });
-  assert.deepEqual(await afterTheLoss(before, lost, async ({ publish }) => {
-    assert.deepEqual([(await publish("since", second)).status, (await publish("since", first)).status, (await publish("since", second)).status], [409, 200, 409]);
-  }), { told: 0, chains: 1 });
+  const publishes = (expected: readonly (readonly ["first" | "second", number])[]) => async ({ publish }: Platform) => {
+    for (const [index, [which, status]] of expected.entries()) assert.equal((await publish("since", which === "first" ? first : second)).status, status, `${String(index)}: ${which}`);
+  };
+  for (const search of ["first", "later"] as const) {
+    const takenUp = search === "first" ? 1 : 0;
+    assert.deepEqual(await afterTheLoss({ before, lost, search, repeated: publishes([["first", 201], ["first", 200]]) }), { told: 0, takenUp, chains: 1 });
+    assert.deepEqual(await afterTheLoss({ before, lost, search, repeated: publishes([["second", 409], ["second", 409]]), later: publishes([["second", 409], ["first", 200], ["second", 409]]) }),
+      { told: 0, takenUp: 1, chains: 1 });
+    assert.deepEqual(await afterTheLoss({ before, lost, search, repeated: publishes([["second", 409], ["first", 200], ["second", 409]]) }), { told: 0, takenUp, chains: 1 });
+  }
 });
 
 type Platform = Readonly<{
@@ -135,6 +175,9 @@ type Platform = Readonly<{
   publish: (publicationId: string, definition: Deployed) => Promise<Started>;
   /** The answer once the search at the start came through. */
   searched: () => Promise<PublicInstanceSearch>;
+  listed: () => Promise<ProcessInstanceSearchPage>;
+  /** The status of the answer that the page of the instance reads. */
+  execution: (processInstanceId: string) => Promise<number>;
 }>;
 
 /** A local server over the engine `memory`, whose `clock` it shares, and the stores in `dataDirectory`, for as long as `use` runs. */
@@ -167,6 +210,8 @@ async function withPlatform(memory: ReturnType<typeof createMemoryEngineHostRunt
         { initialVariables: [{ name: "text", value: { kind: "string", value } }] }),
       publish: async (publicationId, { processId, version, startCapabilities }) => await put(messageStartPublicationPath(publicationId),
         { definition: { processId, version }, messageStart: startCapabilities.messageStarts[0] }),
+      listed: async () => decodeProcessInstanceSearchPage((await send("GET", processInstancesPath({}))).body),
+      execution: async (processInstanceId) => (await send("GET", executionPublicationExportPath(processInstanceId))).status,
       searched: async () => {
         for (let asked = 0; asked < 200; asked += 1) {
           const told = decodePublicInstanceSearch((await send("GET", instanceSearchPath())).body);

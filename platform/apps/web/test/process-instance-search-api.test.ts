@@ -59,7 +59,7 @@ test("rejects a result whose source digest drifts from an exact digest filter", 
         source: { ...definition.source, sha256: "e".repeat(64) },
       },
     }],
-    nextCursor: null,
+    takenUp: [], nextCursor: null,
   }));
 
   await assert.rejects(
@@ -95,7 +95,7 @@ test("rejects every exact-filter mismatch", async () => {
   for (const item of cases) {
     const client = createClient(async () => jsonResponse(200, {
       instances: [instance],
-      nextCursor: null,
+      takenUp: [], nextCursor: null,
     }));
     await assert.rejects(
       client.search(item.request),
@@ -115,7 +115,7 @@ test("rejects private fields recursively through the public page decoder", async
         source: { ...definition.source, workflowId: "private-workflow" },
       },
     }],
-    nextCursor: null,
+    takenUp: [], nextCursor: null,
   };
   const client = createClient(async () => jsonResponse(200, privatePage));
 
@@ -129,7 +129,7 @@ test("rejects private fields recursively through the public page decoder", async
 test("rejects duplicate Process-instance IDs within and across pages", async () => {
   const withinPage = createClient(async () => jsonResponse(200, {
     instances: [instance, instance],
-    nextCursor: null,
+    takenUp: [], nextCursor: null,
   }));
   await assert.rejects(
     withinPage.search({}),
@@ -139,7 +139,7 @@ test("rejects duplicate Process-instance IDs within and across pages", async () 
 
   const acrossPages = createClient(async () => jsonResponse(200, {
     instances: [instance],
-    nextCursor: null,
+    takenUp: [], nextCursor: null,
   }));
   await assert.rejects(
     acrossPages.loadMore(
@@ -158,7 +158,7 @@ test("preserves all exact filters and the returned cursor in the next-page URL",
   const client = createClient(async (input, init) => {
     capturedUrl = String(input);
     capturedInit = init;
-    return jsonResponse(200, { instances: [], nextCursor: null });
+    return jsonResponse(200, { instances: [], takenUp: [], nextCursor: null });
   });
 
   const page = await client.loadMore({
@@ -169,7 +169,7 @@ test("preserves all exact filters and the returned cursor in the next-page URL",
     limit: 25,
   }, "v1.NDE", new Set());
 
-  assert.deepEqual(page, { instances: [], nextCursor: null });
+  assert.deepEqual(page, { instances: [], takenUp: [], nextCursor: null });
   assert.equal(
     capturedUrl,
     `https://platform.test/api/v1/process-instances?processInstanceId=process-instance%2F42&processId=Process_Order&version=3&sourceSha256=${"d".repeat(64)}&cursor=v1.NDE&limit=25`,
@@ -188,7 +188,7 @@ test("snapshots and strictly decodes caller filters before the asynchronous resp
   const client = createClient(async (input) => {
     capturedUrl = String(input);
     await release.promise;
-    return jsonResponse(200, { instances: [instance], nextCursor: null });
+    return jsonResponse(200, { instances: [instance], takenUp: [], nextCursor: null });
   });
 
   const pending = client.search(request);
@@ -196,7 +196,7 @@ test("snapshots and strictly decodes caller filters before the asynchronous resp
   request.version = 99;
   release.resolve();
 
-  assert.deepEqual(await pending, { instances: [instance], nextCursor: null });
+  assert.deepEqual(await pending, { instances: [instance], takenUp: [], nextCursor: null });
   assert.equal(
     capturedUrl,
     "https://platform.test/api/v1/process-instances?processId=Process_Order&version=3",
@@ -210,7 +210,7 @@ test("snapshots and strictly decodes caller filters before the asynchronous resp
 test("accepts only HTTP 200 JSON and canonical public API errors", async () => {
   const validPage = {
     instances: [instance],
-    nextCursor: null,
+    takenUp: [], nextCursor: null,
   } as const satisfies ProcessInstanceSearchPage;
   const cases: ReadonlyArray<Readonly<{
     label: string;

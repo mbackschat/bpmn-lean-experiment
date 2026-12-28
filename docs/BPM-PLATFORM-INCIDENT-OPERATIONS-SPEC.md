@@ -400,7 +400,7 @@ A version that the wrong engine registered is not known to the right one: deploy
 
 ### Instances without a record
 
-After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. The engine still has them, so Product 2 searches its list for them, and `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. **It finds and tells. It takes up no instance and deploys no version.** The answer names no instance, no address and no Workflow or Run.
+After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.
 
 ```ts
 type PublicInstanceSearch = DeepReadonly<{
@@ -421,6 +421,8 @@ type PublicInstanceSearch = DeepReadonly<{
   startedByEngine: number;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
+  /** Instances that were taken up, of all rounds until now. */
+  takenUp: number;
   /** What else stands at the engine's address and is no instance of it, of the last two days that were searched. */
   foreign: number;
 }>;
@@ -430,11 +432,24 @@ An instance counts as recorded when a confirmed direct start, a Timer start or a
 
 | What the page says of a version | What to do |
 |---|---|
-| the platform has it | Nothing yet: its instances are counted, and stay out of the lists. |
-| the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. |
+| the platform has it (`present`) | Nothing: its instances are [being taken up](#taking-an-instance-up), at the latest with the next round. |
+| the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay. The next round takes its instances up. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. |
 | the platform has something else under this number (`replaced`) | Another file, profile or overlay took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
 
 Instances that the engine began by itself have no record here either, whether or not the database was restored. The engine names only their deployment and not their version, so they are one number of their own, are no alarm, and stay counted until Temporal removes them.
+
+#### Taking an instance up
+
+An instance is taken up when the engine says that its start went through, Product 2 has its version with the same file, profile and overlay, and a second look at the engine still finds [the known one](#the-engine-of-this-environment). From then on it is an instance like any other: it stands in the lists, its tasks and incidents are shown, and its history is read from the engine, with a [marked gap](#incomplete-histories) where Temporal has removed steps.
+
+- **It stays recognizable.** The page of the instance says that Product 2 found it in the engine and has no record of who started it, when, and with which start data. `takenUp` of the [instance search](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#public-contract) names it. The mark is never removed.
+- **Its start is confirmed without its command.** The engine retained the digest of a direct start and not its values. A [repeat](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) is compared by that digest and brings the values.
+- **One that has ended is recorded as closed** in the lists of tasks and incidents at once, so that neither list waits for an answer about it.
+- **The start's record is written last.** It alone tells the search that the instance is recorded, so after a crash the next round does everything again, and nothing is stored twice.
+- **The start of a caller goes first.** While a start for the same address is open here, the instance is left alone until its outcome is known.
+- An instance that cannot be recorded is reported in the log and tried again in the next round, and holds back no other.
+
+**While instances are taken up, the shared lists of tasks and incidents can be unavailable.** Each never leaves out an instance that is registered, so it is built again after every portion of new ones. After a restore with thousands of lost instances this can last minutes. The task list then answers with 503 `workSnapshotUnavailable` and says how many instances are still to be taken up; the section on the Incidents page tells the same beside the incidents. Local mode reads its lists on demand and has no such time.
 
 #### How the search goes on
 

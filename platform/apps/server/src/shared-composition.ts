@@ -509,18 +509,17 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     population: dependencies.enginePopulation,
     reportInternalFailure,
   });
+  // The recovery Workers search and take up; a server only tells.
+  const instanceSearch = new InstanceSearchService({
+    repository: new PostgresqlInstanceSearchRepository(database),
+    engine: dependencies.processOperations,
+    population: dependencies.enginePopulation,
+    recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
+    version: async (processId, version) => await definitions.get({ processId, version }),
+    takeUp: async () => { throw new TypeError("a server takes up no instance"); },
+  });
   const instanceSearchRoutes = new InstanceSearchHttpRoutes({
-    actors,
-    authorization: operationsAuthorization,
-    // The recovery Workers search; a server only tells.
-    search: new InstanceSearchService({
-      repository: new PostgresqlInstanceSearchRepository(database),
-      engine: dependencies.processOperations,
-      population: dependencies.enginePopulation,
-      recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
-      version: async (processId, version) => await definitions.get({ processId, version }),
-    }),
-    reportInternalFailure,
+    actors, authorization: operationsAuthorization, search: instanceSearch, reportInternalFailure,
   });
   const historyLossRoutes = new HistoryLossesHttpRoutes({
     actors,
@@ -568,6 +567,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     audit: workAudit,
     outbox: backgroundAuditDelivery,
     reportInternalFailure,
+    instancesLeftToTakeUp: async () => await instanceSearch.leftToTakeUp(),
   });
   const operatorAuditRoutes = new OperatorAuditExportHttpRoutes({
     actors,

@@ -242,7 +242,7 @@ export {
   type EngineProcessCancellationRequest,
 } from "./process-operations.js";
 export {
-  EngineInstanceStart,
+  EngineInstanceStart, type EngineInstanceStartAnswer,
   engineInstanceStart,
   engineInstancesSince,
   type EngineListedInstance,

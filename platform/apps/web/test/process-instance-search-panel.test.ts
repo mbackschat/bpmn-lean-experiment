@@ -56,6 +56,7 @@ const panelModule = await import(
   ProcessInstanceSearchPanel: ComponentType<ProcessInstanceSearchPanelProps>;
   ProcessInstanceSearchTable: ComponentType<Readonly<{
     instances: ReadonlyArray<PublicProcessInstanceIdentity>;
+    takenUp?: ReadonlySet<string>;
     onOpen?: (instance: PublicProcessInstanceIdentity, row: HTMLButtonElement) => void;
     registerRow?: (processInstanceId: string, row: HTMLButtonElement | null) => void;
   }>>;
@@ -100,10 +101,10 @@ const instance = {
 
 const inertApi: ProcessInstanceSearchApi = {
   async search() {
-    return { instances: [], nextCursor: null };
+    return { instances: [], takenUp: [], nextCursor: null };
   },
   async loadMore() {
-    return { instances: [], nextCursor: null };
+    return { instances: [], takenUp: [], nextCursor: null };
   },
 };
 const inertExecutionApi = {
@@ -186,6 +187,14 @@ test("renders each distinct returned identity in one row and its exact detail co
 
   assert.equal((html.match(/<tr/gu) ?? []).length, 3);
   assert.equal((html.match(/aria-label="View details instance-4[12]"/gu) ?? []).length, 2);
+});
+
+test("tells an instance that was found in the engine from one that was started here", () => {
+  const html = renderToStaticMarkup(createElement(ProcessInstanceSearchTable, {
+    instances: [instance, { ...instance, processInstanceId: "instance-41" }], takenUp: new Set(["instance-41"]),
+  }));
+  assert.match(html, /<code>instance-41<\/code><p>Found in the engine<\/p>/u);
+  assert.equal(html.match(/Found in the engine/gu)?.length, 1);
 });
 
 test("makes each exact public identity an instance-detail selection", () => {

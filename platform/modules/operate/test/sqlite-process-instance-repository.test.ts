@@ -130,6 +130,7 @@ test("persists private classification across independent connections without a c
           "step_contributions",
           "step_population_totals",
           "step_totals",
+          "taken_up_instances",
           "unrecorded_instances",
         ]);
         assert.equal(tables.some((name) => String(name).includes("current")), false);

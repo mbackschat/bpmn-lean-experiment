@@ -235,7 +235,7 @@ export async function installExecutionPublicationFixtures(
     const url = new URL(request.url());
     const path = url.pathname;
     if (request.method() === "GET" && path === "/api/v1/process-instances") {
-      return json(route, { instances: [selectedInstance], nextCursor: null }, publicResponses);
+      return json(route, { instances: [selectedInstance], takenUp: [], nextCursor: null }, publicResponses);
     }
     const executionPath = `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`;
     if (request.method() === "GET" && path === executionPath) {

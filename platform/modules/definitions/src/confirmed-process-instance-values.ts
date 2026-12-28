@@ -13,8 +13,8 @@ import {
 import type {
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
+  ConfirmedProcessInstanceStart,
   DirectProcessInstanceIntent,
-  DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 
 const sha256Pattern = /^[0-9a-f]{64}$/u;
@@ -97,20 +97,15 @@ export function decodeStartCommandBytes(
   return bytes === null ? null : snapshotStartCommandBytes(bytes);
 }
 
-export function requireDirectEvidencePair(
+/** A row without a command is `confirmed`: another start than a direct one, or a direct one found in the engine, whose intent alone is known. */
+export function requireDirectEvidence(
   intent: DirectProcessInstanceIntent | null,
   startCommandBytes: Uint8Array | null,
-  state?: ConfirmedProcessInstanceState,
+  state: ConfirmedProcessInstanceState,
 ): void {
-  if ((intent === null) !== (startCommandBytes === null)) {
-    throw new TypeError("stored direct intent and start command must both be present or absent");
-  }
-  if (
-    state !== undefined &&
-    state !== ConfirmedProcessInstanceState.Confirmed &&
-    intent === null
-  ) {
-    throw new TypeError("only a confirmed non-direct row may omit direct start evidence");
+  if (intent === null && startCommandBytes !== null) throw new TypeError("a stored start command needs its intent");
+  if (startCommandBytes === null && state !== ConfirmedProcessInstanceState.Confirmed) {
+    throw new TypeError("only a confirmed row may omit the start command");
   }
 }
 
@@ -185,9 +180,15 @@ export function requireAllowedTransition(
   }
 }
 
-/** The row `held` makes in the place of `judged`, which a `confirmed` one never leaves. */
-export function takenOver(judged: ConfirmedProcessInstanceRecord, held: DirectProcessInstanceReservation): ConfirmedProcessInstanceRecord {
-  if (judged.state === ConfirmedProcessInstanceState.Confirmed || judged.instance.processInstanceId !== held.instance.processInstanceId) {
+/** Whether the row is a direct start that was found in the engine, of which the platform knows the intent and not the command. */
+export function lacksStartCommand(record: ConfirmedProcessInstanceRecord): boolean {
+  return record.state === ConfirmedProcessInstanceState.Confirmed && record.intent !== null && record.startCommandBytes === null;
+}
+
+/** The row `held` makes in the place of `judged`, which a `confirmed` one never leaves, unless `held` is the same start and has the command it lacks. */
+export function takenOver(judged: ConfirmedProcessInstanceRecord, held: ConfirmedProcessInstanceStart): ConfirmedProcessInstanceRecord {
+  const completes = lacksStartCommand(judged) && samePublication(judged, held) && sameIntent(judged.intent, held.intent);
+  if ((judged.state === ConfirmedProcessInstanceState.Confirmed && !completes) || judged.instance.processInstanceId !== held.instance.processInstanceId) {
     throw new ConfirmedProcessInstanceIntegrityError(judged.instance.processInstanceId, "only another start of the same address takes the place of an unconfirmed one");
   }
   return snapshotRecord({
@@ -201,7 +202,7 @@ export function snapshotRecord(
 ): ConfirmedProcessInstanceRecord {
   const intent = record.intent === null ? null : snapshotDirectIntent(record.intent);
   const startCommandBytes = decodeStartCommandBytes(record.startCommandBytes);
-  requireDirectEvidencePair(intent, startCommandBytes, record.state);
+  requireDirectEvidence(intent, startCommandBytes, record.state);
   return {
     ...structuredClone(record),
     intent,
