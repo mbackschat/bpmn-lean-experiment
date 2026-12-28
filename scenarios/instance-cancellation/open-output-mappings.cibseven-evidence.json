@@ -1,0 +1,359 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "instance-cancellation-open-output-mappings",
+    "sha256": "996ae80886665c5adf88b5bd893e260bd05286e265c4d139f5d49cacb9b28155"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "unassessed"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "uninspected"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-cancel",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "drafted-amount"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "drafted-report"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-late-assessment",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "drafted-amount"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "drafted-report"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-cancel-again",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "drafted-amount"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "drafted-report"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": [
+          {
+            "elementId": "AssessClaim",
+            "name": "Assess the claim"
+          },
+          {
+            "elementId": "InspectDamage",
+            "name": "Inspect the damage"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-cancel",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s03-late-assessment",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s04-cancel-again",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-cancel",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-late-assessment",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-cancel-again",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-cancel",
+        "state": "EXTERNALLY_TERMINATED"
+      },
+      {
+        "afterCommandId": "s03-late-assessment",
+        "state": "EXTERNALLY_TERMINATED"
+      },
+      {
+        "afterCommandId": "s04-cancel-again",
+        "state": "EXTERNALLY_TERMINATED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "rejected"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "unassessed"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "uninspected"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AssessClaim",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Assess the claim",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "draft",
+                  "value": {
+                    "kind": "string",
+                    "value": "drafted-amount"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "InspectDamage",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Inspect the damage",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "finding",
+                  "value": {
+                    "kind": "string",
+                    "value": "drafted-report"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-cancel",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "cancelled",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "drafted-amount"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "drafted-report"
+            }
+          }
+        ],
+        "openWaits": []
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-late-assessment",
+        "outcome": "rejected"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "cancelled",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "drafted-amount"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "drafted-report"
+            }
+          }
+        ],
+        "openWaits": []
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-cancel-again",
+        "outcome": "rejected"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "cancelled",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "string",
+              "value": "drafted-amount"
+            }
+          },
+          {
+            "name": "report",
+            "value": {
+              "kind": "string",
+              "value": "drafted-report"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
