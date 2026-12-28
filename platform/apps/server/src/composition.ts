@@ -128,6 +128,8 @@ import {
 } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
+/** Nothing here asks the engine again by itself, and it reads one part of an instance's earlier history in 3 to 4 seconds. */
+const earlierPublicationWaitMs = 5_000;
 
 export type PlatformServerCompositionOverrides = Readonly<{
   createLocalServer?: (
@@ -184,6 +186,7 @@ async function createLocalPlatformServer(
     temporalNamespace: snapshot.temporalNamespace,
     temporalTaskQueue: snapshot.temporalTaskQueue,
     temporalConnectTimeoutMs: snapshot.temporalConnectTimeoutMs,
+    earlierPublicationWaitMs,
     ...engineDeploymentRuntimeOptions(snapshot.engineDeployment),
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
     ...(engineHostRuntime === undefined ? {} : { engineHostRuntime }),

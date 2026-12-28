@@ -5,7 +5,7 @@
  */
 import type { FailingChains, FailingReason } from "./failing-step.js";
 import type { CommandResult, HoldRelease, HostConfig, HostSnapshot, ReleaseReceipt } from "./host-contract.js";
-import type { PublicationPage } from "./publication.js";
+import type { PageKind, PublicationPage } from "./publication.js";
 import type {
   CommandAnswer,
   DeploymentRequest,
@@ -99,6 +99,19 @@ export interface ProcessDescription {
   readonly failing: FailingReason | null;
 }
 
+/**
+ * What a reader is told of a chain's publication, whichever of its Runs published it. `headRevision` is the head of the
+ * whole chain at this reading, also beside what an earlier Run published, and never less than what an earlier reading told.
+ *
+ * `pending`: an earlier Run holds what was asked for and is being read, so the same request is answered a little later.
+ * `paused` says that this Run could not be read or found, and is tried again after a growing pause; how a Run failed is
+ * thrown to one caller.
+ */
+export type PublicationReading =
+  | Extract<PublicationPage, { readonly kind: PageKind.Available }>
+  | (Extract<PublicationPage, { readonly kind: PageKind.Gap }> & { readonly headRevision: number })
+  | { readonly kind: "pending"; readonly paused: boolean };
+
 /** What a release is told: its receipt, or the code its chain refused it with, whose hold it left as it was. */
 export type ReleaseAnswer = ReleaseReceipt | { readonly kind: "refused"; readonly code: string };
 
@@ -131,8 +144,11 @@ export interface ProcessHost {
   release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number): Promise<ReleaseAnswer>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
-  /** Throws `EndedUnreadableError` for a chain that was terminated and answers no more. */
-  publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationPage>;
+  /**
+   * The batches of at most `limit` inputs, 100 without one, after `afterRevision`, as far back as Temporal holds the chain's
+   * Runs (`earlier-runs.ts`). Throws `EndedUnreadableError` for a chain that was terminated and answers no more.
+   */
+  publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationReading>;
   /** `null` when Temporal retains no chain under the Workflow ID. */
   describe(workflowId: string): Promise<ProcessDescription | null>;
   /** The running chains of the engine on `taskQueue` whose step fails again and again (`failing-chains.ts`); it takes no Worker. */

@@ -143,7 +143,7 @@ export type FlowNodeOccurrencePublicationResult = DeepReadonly<
       page: FlowNodeOccurrencePage;
     }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.NotFound }
-  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine }
+  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine; paused?: true }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.Gap }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.IntegrityFailure }
 >;

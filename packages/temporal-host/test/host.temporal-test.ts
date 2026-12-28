@@ -290,7 +290,8 @@ test("chain handoff: a Run past its history budget continues as new with its sta
     (history) => history.events?.[0]?.workflowExecutionStartedEventAttributes?.continuedExecutionRunId != null);
   assert.ok(hasUserTask("UserTask_Approve")(await client.hostView(id)));
   const retainedAfter = delivered.revision ?? -1;
-  assert.deepEqual(await client.publication(id, 0), { kind: PageKind.Gap, retainedAfterRevision: retainedAfter });
+  const earlier = await until("the first Run's publication", () => client.publication(id, 0), ({ kind }) => kind !== "pending");
+  assert.ok(earlier.kind === PageKind.Available && earlier.headRevision === retainedAfter && earlier.execution.at(-1)?.throughRevision === retainedAfter);
 
   assert.equal((await client.command(id, stimulus(scenario, 2))).outcome, "committed");
   const page = await client.publication(id, retainedAfter);

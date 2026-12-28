@@ -1,8 +1,9 @@
 /**
  * Committed publication of one process chain: the execution batches (one transition per kernel micro-step, its cause
  * as role) and the flow-node-occurrence batches the host derives from the kernel journal, paged by revision. An
- * execution page that reaches the head also carries the committed state at that head. A chain that no longer retains
- * a requested revision answers with a gap. The caller names the definition and instance it expects; a chain that
+ * execution page that reaches the head also carries the committed state at that head. A revision that an earlier Run of
+ * the chain published is read back from it, which may take several requests; one that Temporal no longer retains answers
+ * with a gap. The caller names the definition and instance it expects; a chain that
  * retains another is an integrity failure, never a page.
  */
 import { ChainState, EndedUnreadableError, PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
@@ -42,14 +43,17 @@ export type EngineCommittedState = Readonly<{ revision: number; state: EngineSta
 
 export type EnginePublicationResult<B, Head = Readonly<Record<never, never>>> =
   | (Readonly<{ status: EnginePublicationStatus.Available; headRevision: number; batches: readonly B[] }> & Head)
-  | Readonly<{ status: EnginePublicationStatus.Gap; retainedAfterRevision: number }>
+  | Readonly<{ status: EnginePublicationStatus.Gap; retainedAfterRevision: number; headRevision: number }>
   | Readonly<{ status: EnginePublicationStatus.Unknown }>
   /**
    * `stopped` where the chain was terminated and answers no Query any more, so that what a reader has of the instance is
    * all there is; without it another reading may tell more. One that closed in another way has no `stopped`: its instance
    * may have ended.
+   *
+   * `paused` where an earlier part of the history could not be read, which the engine tries again after a pause that grows,
+   * so asking sooner is of no use. While such a part is being read the answer has neither.
    */
-  | Readonly<{ status: EnginePublicationStatus.Unavailable; stopped?: EngineStop.EndedOutsideEngine }>
+  | Readonly<{ status: EnginePublicationStatus.Unavailable; stopped?: EngineStop.EndedOutsideEngine; paused?: true }>
   | Readonly<{ status: EnginePublicationStatus.IntegrityFailure; evidence: string }>;
 
 export type EnginePublicationRequest = Readonly<{
@@ -143,7 +147,10 @@ async function observe<B>(
       case PageKind.Available:
         return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, batches: select(page), chain: described.chain };
       case PageKind.Gap:
-        return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision };
+        return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision, headRevision: page.headRevision };
+      // No failure, so nobody is told: how a part could not be read is thrown once and then reported below.
+      case "pending":
+        return { status: EnginePublicationStatus.Unavailable, ...(page.paused ? { paused: true } : {}) };
     }
   } catch (error) {
     if (error instanceof EndedUnreadableError) return { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine };

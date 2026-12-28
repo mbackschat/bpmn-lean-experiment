@@ -150,6 +150,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           structuredClone(result.page),
         );
       case FlowNodeOccurrencePublicationResultKind.Unavailable:
+        if (result.paused !== undefined) return undecided(null);
         if (result.stopped === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
         return settled
           ? undecided(null)

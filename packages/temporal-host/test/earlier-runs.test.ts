@@ -1,0 +1,289 @@
+/**
+ * How a reader is led back to the Run that published what it asks for (`earlier-runs.ts`): what of a chain Temporal is
+ * asked, how often a closed Run is replayed, and when a Run counts as gone. Temporal is a list of Runs here.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { EarlierRunTerms, RunBeginning, RunReads } from "../src/earlier-runs.ts";
+import type { PublicationReading } from "../src/process-port.ts";
+import type { PublicationPage } from "../src/publication.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { EarlierRuns } = await load("earlier-runs") as typeof import("../src/earlier-runs.ts");
+const { PageKind } = await load("publication") as typeof import("../src/publication.ts");
+const { saysNotFound } = await load("status-detail") as typeof import("../src/status-detail.ts");
+
+const minute = 60_000;
+const day = 86_400_000;
+
+interface FakeRun {
+  readonly base: number;
+  readonly head: number;
+  readonly startedAtMs?: number;
+}
+
+/**
+ * Chains whose inputs commit one revision each, by the Runs that published them, the latest last. An answer holds at most
+ * `most` inputs, as one of 192 KiB does.
+ */
+function temporal(chains: Readonly<Record<string, FakeRun[]>>, most = 292) {
+  const asked: string[] = [];
+  const state = {
+    asked, now: 10 * day, retentionMs: day as number | null, removed: new Set<string>(), broken: new Set<string>(),
+    /** The Runs that name another predecessor than the one before them. */
+    predecessors: new Map<string, string>(),
+    /** Holds each replay of an earlier Run until it is let go. */
+    held: null as (() => void)[] | null,
+    count: (what: string) => asked.filter((entry) => entry.startsWith(what)).length,
+  };
+  const runOf = (workflowId: string, runId: string) => {
+    const place = Number(runId.slice(runId.lastIndexOf("#") + 1));
+    const runs = chains[workflowId]!;
+    return { run: runs[place - 1]!, place, latest: place === runs.length };
+  };
+  const reads: RunReads = {
+    current: async (workflowId) => { asked.push(`current ${workflowId}`); return `${workflowId}#${String(chains[workflowId]!.length)}`; },
+    beginning: async (workflowId, runId): Promise<RunBeginning | null> => {
+      asked.push(`beginning ${runId}`);
+      if (state.removed.has(runId)) return null;
+      const { run, place } = runOf(workflowId, runId);
+      return { base: run.base, predecessor: state.predecessors.get(runId) ?? (place === 1 ? null : `${workflowId}#${String(place - 1)}`), startedAtMs: run.startedAtMs ?? 0 };
+    },
+    page: async (workflowId, runId, after, limit): Promise<PublicationPage> => {
+      const { run, latest } = runOf(workflowId, runId);
+      asked.push(`${latest ? "head" : "replay"} ${runId} ${String(after)}`);
+      if (!latest && state.held !== null) await new Promise<void>((resolve) => { state.held!.push(resolve); });
+      if (state.broken.has(runId) || state.removed.has(runId)) throw new Error(`no Worker replays ${workflowId}`);
+      if (after < run.base) return { kind: PageKind.Gap, retainedAfterRevision: run.base };
+      const batches = Array.from({ length: Math.min(limit, most, run.head - after) }, (_, index) =>
+        ({ commandId: `${workflowId}-${String(after + index + 1)}`, fromRevision: after + index, throughRevision: after + index + 1, transitions: [] }));
+      return { kind: PageKind.Available, headRevision: run.head, execution: batches, occurrences: batches };
+    },
+    retentionMs: async () => { asked.push("retention"); return state.retentionMs; },
+  };
+  return { ...state, state, reader: (terms: Partial<EarlierRunTerms> = {}) => new EarlierRuns(reads, terms, () => state.now) };
+}
+
+/** Lets every promise that can go on do so. */
+const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+const through = (reading: PublicationReading): number | undefined => reading.kind === PageKind.Available ? reading.execution.at(-1)?.throughRevision : undefined;
+const reading = { kind: "pending", paused: false };
+const paused = { kind: "pending", paused: true };
+
+const threeRuns = { W: [{ base: 0, head: 150 }, { base: 150, head: 180 }, { base: 180, head: 200 }] };
+
+/** Asks as a reader that comes back at once does. */
+async function patient(runs: InstanceType<typeof EarlierRuns>, workflowId: string, after: number, limit = 100): Promise<PublicationReading> {
+  for (let asked = 0; asked < 5; asked += 1) {
+    const told = await runs.read(workflowId, after, limit);
+    if (told.kind !== "pending") return told;
+    await settled();
+  }
+  throw new Error(`${workflowId} is still being read`);
+}
+
+test("a page of an earlier Run names the head the chain has now, and holds no more inputs than were asked for", async () => {
+  const chains = { W: [...threeRuns.W.slice(0, 2), { base: 180, head: 200 }] };
+  const server = temporal(chains);
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), reading);
+  const first = await patient(runs, "W", 0);
+  assert.deepEqual([first.kind === PageKind.Available && first.headRevision, through(first)], [200, 100]);
+  chains.W[2] = { base: 180, head: 230 };
+  const second = await patient(runs, "W", 100);
+  assert.deepEqual([second.kind === PageKind.Available && second.headRevision, through(second)], [230, 150], "the kept part tells no head of its own");
+  assert.equal(server.count("replay"), 1, "both pages are cut from one answer");
+  assert.equal(through(await patient(runs, "W", 150)), 180);
+  assert.equal(through(await patient(runs, "W", 180)), 230, "and the latest Run answers for itself");
+});
+
+test("the second reader, and one that comes back much later, need no second replay", async () => {
+  const server = temporal(threeRuns);
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), reading);
+  server.state.now += 2 * minute;
+  await settled();
+  for (let reader = 0; reader < 2; reader += 1) assert.equal(through(await runs.read("W", 0, 100)), 100);
+  assert.equal(server.count("replay"), 1);
+});
+
+test("a reader that waits is answered in its first call", async () => {
+  const server = temporal(threeRuns);
+  assert.equal(through(await server.reader({ waitMs: 1_000 }).read("W", 0, 100)), 100);
+  server.state.held = [];
+  assert.deepEqual(await server.reader({ waitMs: 5 }).read("W", 0, 100), reading, "but not without end");
+});
+
+test("closed Runs are replayed one at a time, and a part that several ask for is read once", async () => {
+  const server = temporal({ V: threeRuns.W, W: threeRuns.W });
+  server.state.held = [];
+  const runs = server.reader();
+  for (const chain of ["V", "W", "V"]) assert.deepEqual(await runs.read(chain, 0, 100), reading);
+  assert.equal(server.count("replay"), 1);
+  server.state.held.shift()!();
+  await settled();
+  assert.deepEqual([server.count("replay V"), server.count("replay W")], [1, 1]);
+  assert.equal(through(await runs.read("V", 0, 100)), 100);
+  assert.deepEqual(await runs.read("W", 0, 100), reading);
+});
+
+test("a full line takes no more, and only the parts used last are kept", async () => {
+  const chains = { U: threeRuns.W, V: threeRuns.W, W: threeRuns.W };
+  const full = temporal(chains);
+  full.state.held = [];
+  const busy = full.reader({ partsWaiting: 1 });
+  for (const chain of ["U", "V"]) assert.deepEqual(await busy.read(chain, 0, 100), reading);
+  full.state.held.shift()!();
+  await settled();
+  assert.equal(full.count("replay"), 1, "V was not put in the line and asks again");
+  const server = temporal(chains);
+  const runs = server.reader({ partsKept: 2 });
+  for (const chain of ["U", "V", "U", "W", "U"]) assert.equal(through(await patient(runs, chain, 0)), 100);
+  assert.equal(server.count("replay"), 3, "U was used between and stays");
+  await patient(runs, "V", 0);
+  assert.equal(server.count("replay V"), 2);
+});
+
+test("a Run that cannot be read is tried again after a pause that doubles up to five minutes, and holds nobody else up", async () => {
+  const server = temporal({ V: threeRuns.W, W: threeRuns.W });
+  server.broken.add("W#1");
+  const runs = server.reader();
+  const pauses: number[] = [];
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    assert.deepEqual(await runs.read("W", 0, 100), reading);
+    await settled();
+    await assert.rejects(runs.read("W", 0, 100), /no Worker replays W/u, "one reader is told how it failed");
+    const from = server.state.now;
+    while ((await runs.read("W", 0, 100) as { paused?: boolean }).paused === true) server.state.now += 500;
+    pauses.push((server.state.now - from) / 1_000);
+    await settled();
+    // The reading that found the pause over began the next one, whose failure is told as well.
+    await assert.rejects(runs.read("W", 0, 100), /no Worker replays W/u);
+    server.state.now += 10 * minute;
+  }
+  assert.deepEqual(pauses.slice(0, 6), [1, 4, 16, 64, 256, 300]);
+  assert.equal(Math.max(...pauses), 300);
+  assert.equal(through(await patient(runs, "V", 0)), 100);
+  server.broken.clear();
+  assert.equal(through(await patient(runs, "W", 0)), 100);
+});
+
+test("a Run is taken only where its end meets the beginning of the next one", async () => {
+  const server = temporal({ W: [{ base: 0, head: 149 }, { base: 150, head: 200 }] });
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), reading);
+  await settled();
+  await assert.rejects(runs.read("W", 0, 100), /does not publish the revisions after 0 to 150/u);
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  await assert.rejects(temporal({ W: [{ base: 0, head: 90 }, { base: 90, head: 60 }, { base: 60, head: 70 }] }).reader().read("W", 0, 100), /began after/u);
+});
+
+test("the chain may go on in another Run between two questions of one reading", async () => {
+  const chains = { W: [{ base: 0, head: 150 }, { base: 150, head: 200 }] };
+  const server = temporal(chains);
+  const runs = server.reader();
+  await runs.read("W", 0, 100);
+  await settled();
+  chains.W.push({ base: 200, head: 260 });
+  const told = await runs.read("W", 100, 100);
+  assert.deepEqual([told.kind === PageKind.Available && told.headRevision, through(told)], [260, 150]);
+});
+
+test("Runs that published nothing are passed over, and how a Run began is asked once", async () => {
+  const server = temporal({ W: [{ base: 0, head: 5 }, { base: 5, head: 5 }, { base: 5, head: 5 }, { base: 5, head: 9 }] });
+  const runs = server.reader();
+  assert.equal(through(await patient(runs, "W", 0)), 5);
+  assert.equal(server.count("replay W#1 0"), 1);
+  assert.equal(server.count("replay"), 1);
+  assert.equal(server.count("beginning"), 4);
+});
+
+test("one reading asks for a bounded number of Runs, and the next one goes on from there", async () => {
+  const server = temporal({ W: Array.from({ length: 250 }, (_, index) => ({ base: index, head: index + 1 })) });
+  const runs = server.reader();
+  for (const total of [101, 201]) {
+    assert.deepEqual(await runs.read("W", 0, 100), reading);
+    assert.equal(server.count("beginning"), total, "the latest Run's and a hundred each time");
+    assert.equal(server.count("replay"), 0);
+  }
+  assert.equal(through(await patient(runs, "W", 0)), 1);
+  assert.equal(server.count("beginning"), 250);
+});
+
+test("a Run is gone once Temporal said so twice, a minute apart, and its retention period is over", async () => {
+  const server = temporal(threeRuns);
+  server.removed.add("W#1");
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  server.state.now += minute - 1;
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  server.state.now += 1;
+  assert.deepEqual(await runs.read("W", 0, 100), { kind: PageKind.Gap, retainedAfterRevision: 150, headRevision: 200 });
+  assert.equal(through(await patient(runs, "W", 150)), 180, "what later Runs hold is still read");
+  assert.equal(server.count("replay W#1"), 0);
+});
+
+test("a Run that is found again, or that is looked for behind another one first, is not gone", async () => {
+  const server = temporal(threeRuns);
+  server.removed.add("W#1");
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  server.removed.clear();
+  assert.equal(through(await patient(runs, "W", 0)), 100);
+  server.removed.add("W#1").add("W#2");
+  const later = server.reader();
+  assert.deepEqual(await later.read("W", 0, 100), paused);
+  server.state.now += minute;
+  server.removed.delete("W#2");
+  assert.deepEqual(await later.read("W", 0, 100), paused, "the first look at W#1 begins now");
+});
+
+test("a Run whose successor names another one at the second look is not gone", async () => {
+  const chains = { W: [...threeRuns.W] };
+  const server = temporal(chains);
+  server.removed.add("W#1");
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  server.state.now += minute;
+  server.state.predecessors.set("W#2", "W#3");
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  assert.equal(server.count("retention"), 0);
+});
+
+test("a Run that is gone before its retention period is over is looked for a day", async () => {
+  const server = temporal({ W: [threeRuns.W[0]!, { base: 150, head: 200, startedAtMs: 10 * day - 1 }] });
+  server.state.retentionMs = 7 * day;
+  server.removed.add("W#1");
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  for (const ms of [minute, day - minute - 1]) {
+    server.state.now += ms;
+    assert.deepEqual(await runs.read("W", 0, 100), paused);
+  }
+  server.state.now += 1;
+  assert.equal((await runs.read("W", 0, 100)).kind, PageKind.Gap);
+});
+
+test("a Run that is removed after its beginning was read is found gone by its first Event, not by the Query that fails", async () => {
+  const server = temporal(threeRuns);
+  server.state.held = [];
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), reading);
+  server.removed.add("W#1");
+  server.state.held.shift()!();
+  await settled();
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  server.state.now += minute;
+  assert.equal((await runs.read("W", 0, 100)).kind, PageKind.Gap);
+});
+
+test("only the server's typed detail says that it holds no such Run", () => {
+  const field = (number: number, content: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(number << 3 | 2, content.length), content]);
+  const status = (code: number, name: string, value?: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(8, code), field(3, Buffer.concat([
+    field(1, Buffer.from(`type.googleapis.com/temporal.api.errordetails.v1.${name}`)), ...value === undefined ? [] : [field(2, value)]]))]);
+  assert.equal(saysNotFound([status(5, "NotFoundFailure")]), true);
+  assert.equal(saysNotFound([status(5, "NotFoundFailure", field(1, Buffer.from("active")))]), true);
+  for (const details of [[], ["not found"], [Buffer.of(8, 5)], [status(5, "NamespaceNotFoundFailure")], [status(14, "NotFoundFailure")],
+    [status(5, "NotFoundFailure"), status(5, "NotFoundFailure")]]) assert.equal(saysNotFound(details), false);
+});
