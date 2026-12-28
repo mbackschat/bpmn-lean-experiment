@@ -4,7 +4,7 @@
  * literal, variable or foreign condition on a gateway candidate is refused.
  */
 import {
-  activity, append, boundary, callWork, catchEvent, choice, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
+  activity, append, boundary, callWork, catchEvent, choice, computed, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
   itemRef, juel, literalValue, bool, loop, mapping, message, structuredMapping, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
   variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
@@ -40,6 +40,10 @@ const unsourced = { unread: { form: "unsourced" } };
 const inlineScript = { script: { format: "javascript", source: { inline: { text: "a > 1" } } } };
 const resourceScript = { script: { format: "javascript", source: { resource: { name: "approved.js" } } } };
 const juelInput = (...nodes: Json[]) => underJuel(userTaskMapping(juel(...nodes)));
+const dueIn = (...nodes: Json[]) => underJuel(task(activity("T", userWork({ dueDate: computed(juel(...nodes)) }))));
+/** `dateTime().plusDays(days).toDate()`. */
+const daysFromNow = (days: Json): Json[] => [{ function: { payload: { qualifier: null, name: "dateTime", args: [] } } }, days,
+  { call: { payload: { receiver: 0, target: "plusDays", args: [1] } } }, { call: { payload: { receiver: 2, target: "toDate", args: [] } } }];
 /** The same construct where the profile builds structured parameters (CIB-EXT-0063). */
 const built = (mutate: (program: Json) => Json) => (program: Json): Json => withOptions(mutate(program), { structuredParameters: "built" });
 
@@ -263,13 +267,31 @@ export const rows: readonly Row[] = [
     // The first refused node decides before the depth does.
     code: "expression.juel.function",
     description: "a function call above a sum too deep",
-    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "now", args: [] } } }),
+    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "currentUser", args: [] } } }),
   },
   {
     code: "expression.juel.function",
     description: "a function call",
-    mutate: juelInput({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
+    mutate: juelInput({ function: { payload: { qualifier: null, name: "currentUser", args: [] } } }),
     control: juelInput(a),
+  },
+  {
+    code: "expression.juel.dateTime",
+    description: "a due date from dateTime() without toDate()",
+    mutate: dueIn({ function: { payload: { qualifier: null, name: "dateTime", args: [] } } }),
+    control: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
+  },
+  {
+    code: "expression.juel.dateCount",
+    description: "a due date a text of days from now",
+    mutate: dueIn(...daysFromNow({ stringLiteral: { value: "1" } })),
+    control: dueIn(...daysFromNow(one)),
+  },
+  {
+    code: "expression.juel.dateUse",
+    description: "a due date that joins now() to a text",
+    mutate: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }, { text: { value: "at " } }, { composite: { parts: [1, 0] } }),
+    control: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
   },
   {
     code: "expression.juel.method",

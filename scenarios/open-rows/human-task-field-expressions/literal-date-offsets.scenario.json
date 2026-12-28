@@ -1,0 +1,69 @@
+{
+  "kind": "scenario",
+  "id": "human-task-field-expressions-literal-date-offsets",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "human-task-field-expressions-literal-date-offsets-process",
+    "relativePath": "scenarios/open-rows/human-task-field-expressions/literal-date-offsets.bpmn",
+    "sha256": "8e31ea088ac4917e74a4b0ef7ac5ac82a1088d4bbd72e8f4b940dc56adc29ab6",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Periods",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "Periods",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-CalendarPeriods",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "CalendarPeriods",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Offsets",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "Offsets",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/calendar/DueDateBusinessCalendar.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/calendar/DateTimeUtil.java"
+    ]
+  }
+}

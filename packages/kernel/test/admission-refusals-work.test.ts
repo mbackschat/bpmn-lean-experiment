@@ -649,9 +649,9 @@ const rows: readonly Row[] = [
   },
   {
     code: "work.user.dueDate",
-    description: "a User Task whose due date is a duration from now",
-    mutate: user({ dueDate: text("P3D") }),
-    control: user({ dueDate: text("2028-02-29T23:59:59Z") }),
+    description: "a User Task whose due date is a duration with a decimal comma",
+    mutate: user({ dueDate: text("PT1,5S") }),
+    control: user({ dueDate: text("PT1.5S") }),
   },
   {
     code: "work.user.dueDate",
@@ -661,15 +661,15 @@ const rows: readonly Row[] = [
   },
   {
     code: "work.user.dueDate",
-    description: "a User Task whose due date names a zone offset",
-    mutate: user({ dueDate: text("2026-12-31T00:00:00+01:00") }),
-    control: user({ dueDate: text("2026-12-31T00:00:00Z") }),
+    description: "a User Task whose due date names no zone",
+    mutate: user({ dueDate: text("2026-12-31T00:00:00") }),
+    control: user({ dueDate: text("2026-12-31T00:00:00+01:00") }),
   },
   {
     code: "work.user.followUpDate",
-    description: "a User Task whose follow-up date has fractional seconds",
-    mutate: user({ followUpDate: text("2026-12-24T00:00:00.000Z") }),
-    control: user({ followUpDate: text("2026-12-24T00:00:00Z") }),
+    description: "a User Task whose follow-up date has a fraction finer than milliseconds",
+    mutate: user({ followUpDate: text("2026-12-24T00:00:00.0001Z") }),
+    control: user({ followUpDate: text("2026-12-24T00:00:00.001Z") }),
   },
   {
     code: "work.user.followUpDate",

@@ -74,14 +74,46 @@ export const juelMethodCounts: Readonly<Record<JuelMethod, readonly number[]>> =
   [JuelMethod.Replace]: [2],
 };
 
+/**
+ * The methods of the Joda `DateTime` that `dateTime()` answers, each a Java method name: the steps, whose one argument
+ * counts them, and `toDate`, which ends the chain in the Java `Date` a task or a Timer takes.
+ */
+export enum JuelDateMethod {
+  PlusYears = "plusYears",
+  PlusMonths = "plusMonths",
+  PlusWeeks = "plusWeeks",
+  PlusDays = "plusDays",
+  PlusHours = "plusHours",
+  PlusMinutes = "plusMinutes",
+  PlusSeconds = "plusSeconds",
+  PlusMillis = "plusMillis",
+  MinusYears = "minusYears",
+  MinusMonths = "minusMonths",
+  MinusWeeks = "minusWeeks",
+  MinusDays = "minusDays",
+  MinusHours = "minusHours",
+  MinusMinutes = "minusMinutes",
+  MinusSeconds = "minusSeconds",
+  MinusMillis = "minusMillis",
+  ToDate = "toDate",
+}
+
+/** `JuelDateMethod.arguments`: the arguments a method of the chain takes; any other count is an unlisted call. */
+export const juelDateArguments = (method: JuelDateMethod): number => (method === JuelDateMethod.ToDate ? 0 : 1);
+
 export enum JuelCallTag {
   Listed = "listed",
+  Date = "date",
   Other = "other",
 }
 
-/** A method call's target: a listed method, or another name, which admission refuses (`expression.juel.method`). */
+/**
+ * A method call's target: a listed method, one of a `dateTime()` chain, or another name, which admission refuses
+ * (`expression.juel.method`).
+ */
 export type JuelCall =
   | { readonly tag: JuelCallTag.Listed; readonly method: JuelMethod }
+  | { readonly tag: JuelCallTag.Date; readonly method: JuelDateMethod }
   | { readonly tag: JuelCallTag.Other; readonly name: string };
 
 export enum JuelNodeTag {
@@ -103,8 +135,24 @@ export enum JuelNodeTag {
   Choice = "choice",
 }
 
-/** A function call `qualifier:name(args)`, which the Core level refuses whole. */
+/**
+ * A function call `qualifier:name(args)`, which the Core level refuses whole and a date's site only where it is no
+ * `juelClock`.
+ */
 export type JuelFunctionNode = { readonly qualifier: string | null; readonly name: string; readonly args: readonly number[] };
+
+/**
+ * The two functions that read the engine's clock (`DateTimeFunctions.java:27-37`): `now()` is a Java `Date`, `dateTime()`
+ * a Joda `DateTime`, which no variable, task or Timer takes before `toDate()`.
+ */
+export enum JuelClock { Now = "now", DateTime = "dateTime" }
+
+/** `JuelFunctionNode.clock?`. */
+export function juelClock(call: JuelFunctionNode): JuelClock | null {
+  if (call.qualifier !== null || call.args.length > 0) return null;
+  return call.name === "now" ? JuelClock.Now : call.name === "dateTime" ? JuelClock.DateTime : null;
+}
+
 /** A method call on `receiver` by a written name. */
 export type JuelCallNode = { readonly receiver: number; readonly target: JuelCall; readonly args: readonly number[] };
 /** A method call whose name is computed (`receiver[name](args)`), which the Core level refuses. */

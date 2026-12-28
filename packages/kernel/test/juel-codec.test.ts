@@ -31,6 +31,7 @@ const nodes = [
   { binary: { payload: { op: "add", left: 2, right: 2 } } },
   { choice: { payload: { condition: 10, whenTrue: 14, whenFalse: 2 } } },
   { composite: { parts: [0, 15] } },
+  { call: { payload: { receiver: 1, target: "plusDays", args: [2] } } },
 ];
 
 function programWith(condition: unknown): Json {
@@ -58,6 +59,7 @@ test("a call target decodes to a listed method by its Java name and keeps any ot
   const table = (conditionOf(decoded.value) as { nodes: Json[] }).nodes;
   assert.deepEqual((table[3]?.payload as Json).target, { tag: "listed", method: "substring" });
   assert.deepEqual((table[4]?.payload as Json).target, { tag: "other", name: "getClass" });
+  assert.deepEqual((table[17]?.payload as Json).target, { tag: "date", method: "plusDays" });
 });
 
 test("a call target that is neither a method name nor a String is refused", () => {

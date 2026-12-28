@@ -9,6 +9,7 @@
  * spelling but the six lower-case names CIB registers a transformer for as `foreign`, which admission refuses
  * (`decision.typeRef`).
  */
+// guard-exception(3): DMN's column types, a separate vocabulary from JUEL's values.
 export enum TypeRefTag {
   String = "string",
   Integer = "integer",

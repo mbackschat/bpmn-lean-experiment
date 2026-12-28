@@ -32,10 +32,11 @@ def CanonicalDecimal (coefficient : Int) (scale : Nat) : Prop :=
     coefficient ≤ 9223372036854775807 ∧ (0 < scale → coefficient % 10 ≠ 0)
 
 /-- `value` is a portable value under `bounds` whose node lies `depth` containers below the root: an Integer
-within ±(2^53 − 1), a canonical Decimal, a String of at most `bounds.textBytes` UTF-8 bytes, a null or Boolean, or a List
-or Map at most `bounds.containerLevels` containers deep with at most `bounds.containerMembers` members, each a portable
-value; Map keys are at most `bounds.textBytes` UTF-8 bytes and strictly increasing in Unicode-scalar order; an opaque
-value whose digest is at most `bounds.textBytes` UTF-8 bytes. A String List is no portable value at any depth. -/
+within ±(2^53 − 1), a canonical Decimal, a Date of the years 1 to 9999, a String of at most `bounds.textBytes` UTF-8
+bytes, a null or Boolean, or a List or Map at most `bounds.containerLevels` containers deep with at most
+`bounds.containerMembers` members, each a portable value; Map keys are at most `bounds.textBytes` UTF-8 bytes and
+strictly increasing in Unicode-scalar order; an opaque value whose digest is at most `bounds.textBytes` UTF-8 bytes. A
+String List is no portable value at any depth. -/
 inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exception(3): the portable domain over `Value`'s kinds, a law about values, not a copy of `JVal`.
   | null (depth : Nat) : Portable bounds depth (.null .untyped)
   | bool (depth : Nat) (value : Bool) : Portable bounds depth (.bool value)
@@ -45,6 +46,8 @@ inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exc
   | decimal (depth : Nat) (coefficient : Int) (scale : Nat) :
       CanonicalDecimal coefficient scale → Portable bounds depth (.decimal coefficient scale)
   | double (depth : Nat) (value : KeptDouble) : Portable bounds depth (.double value)
+  | date (depth : Nat) (epochMs : Int) : -62135596800000 ≤ epochMs → epochMs ≤ 253402300799999 →
+      Portable bounds depth (.date epochMs)
   | string (depth : Nat) (text : String) : text.utf8ByteSize ≤ bounds.textBytes → Portable bounds depth (.string text)
   | list (depth : Nat) (items : List Value) : depth < bounds.containerLevels → items.length ≤ bounds.containerMembers →
       (∀ item ∈ items, Portable bounds (depth + 1) item) → Portable bounds depth (.list items)
@@ -94,8 +97,7 @@ def digitBytes (value : Int) : Nat :=
 mutual
 /-- The bytes of a portable value's canonical JSON: no whitespace, each node `{"kind":…,"value":…}` (a Decimal's
 coefficient a string beside its scale), each Map entry `{"name":…,"value":…}`; each constant is the bytes of the
-template its comment shows. A String List, a Double and a Date have no measure here; `Portable` excludes them
-before it is read. -/
+template its comment shows. A String List has no measure here; `Portable` excludes it before it is read. -/
 def jsonBytes : Value → Nat
   | .null _ => 15 -- {"kind":"null"}; a typed null is not `Portable`
   | .bool value => 27 + if value then 4 else 5 -- {"kind":"boolean","value":}
@@ -105,7 +107,8 @@ def jsonBytes : Value → Nat
     -- {"coefficient":,"kind":"decimal","scale":}
   | .string text => 26 + textBytes text -- {"kind":"string","value":}
   | .double value => 25 + 2 + digitBytes value.bits.toNat -- {"bits":,"kind":"double"}
-  | .date _ | .stringList _ => 0
+  | .date epochMs => 26 + 2 + digitBytes epochMs -- {"epochMs":,"kind":"date"}
+  | .stringList _ => 0
   | .list items => 26 + itemBytes items + (items.length - 1) -- {"kind":"list","value":[]}
   | .map entries => 25 + entryBytes entries + (entries.length - 1) -- {"kind":"map","value":[]}
   | .opaque value => 43 + textBytes value.type.wireName + textBytes value.digest + digitBytes value.size
@@ -277,6 +280,14 @@ theorem least_integer_portable : Portable {} 0 (.int (-9007199254740991) .unknow
   .int 0 _ _ (by omega) (by omega)
 
 theorem unsafe_integer_outside : ¬ InDomain {} (.int 9007199254740992 .unknown) :=
+  outside_of_portable nofun fun portable => by cases portable; omega
+
+/-- The first and the last instant of the domain, and the instant after the last. -/
+theorem first_date_portable : Portable {} 0 (.date (-62135596800000)) := .date 0 _ (by omega) (by omega)
+
+theorem last_date_portable : Portable {} 0 (.date 253402300799999) := .date 0 _ (by omega) (by omega)
+
+theorem year_ten_thousand_outside : ¬ InDomain {} (.date 253402300800000) :=
   outside_of_portable nofun fun portable => by cases portable; omega
 
 theorem trailing_zero_outside : ¬ InDomain {} (.decimal 10 1) :=

@@ -49,6 +49,7 @@ public import Kernel.IL.Codec.Stimulus
 public import Kernel.IL.Codec.Value
 public import Kernel.IL.Double
 public import Kernel.IL.Footprint
+public import Kernel.IL.Moment
 public import Kernel.IL.Paths
 public import Kernel.IL.Reads
 public import Kernel.IL.Timer
@@ -103,6 +104,7 @@ public import Kernel.Laws.Hooks
 public import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.IL
 public import Kernel.Laws.IL.Entered
+public import Kernel.Laws.IL.Moment
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
 public import Kernel.Laws.IL.Reads

@@ -624,6 +624,9 @@
           "$ref": "#/$defs/doubleValue"
         },
         {
+          "$ref": "#/$defs/dateValue"
+        },
+        {
           "$ref": "#/$defs/listValue"
         },
         {
@@ -1988,7 +1991,7 @@
       }
     },
     "dateValue": {
-      "description": "A Java Date by its milliseconds since the Unix epoch as a signed decimal string (a Java long), carried for A3; the kernel's value domain rejects it (value-outside-domain) until A3 admits it.",
+      "description": "A Java Date by its milliseconds since the Unix epoch as a signed decimal string (a Java long). The kernel's value domain rejects one outside the years 1 to 9999 (value-outside-domain).",
       "type": "object",
       "additionalProperties": false,
       "required": [

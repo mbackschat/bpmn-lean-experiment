@@ -2,6 +2,7 @@ module
 
 public import Kernel.IL.Values
 public import Kernel.Laws.Data.Values
+public import Kernel.Laws.IL.Moment
 import all Kernel.IL.Values
 
 /-! # Laws of the value domain's executable check
@@ -181,6 +182,12 @@ private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes 
     rw [Laws.Data.toString_nat_bytes]
     unfold Laws.Data.jsonBytes
     congr 2
+  | .date epochMs, _, made => by
+    simp only [valueBytes, Option.some.injEq] at made
+    subst made
+    rw [Laws.Data.toString_int_bytes]
+    unfold Laws.Data.jsonBytes
+    congr 2
   | .string text, _, made => by
     simp only [valueBytes, Option.some.injEq] at made
     subst made
@@ -283,6 +290,13 @@ private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : 
   | depth, .double value, _, made => by
     simp only [domainNodes, Option.some.injEq] at made
     exact ⟨.double depth value, by rw [← made]; rfl⟩
+  | depth, .date epochMs, _, made => by
+    simp only [domainNodes] at made
+    split at made
+    · rename_i bounded
+      simp only [Option.some.injEq] at made
+      exact ⟨.date depth epochMs (withinYears_bounds bounded).1 (withinYears_bounds bounded).2, by rw [← made]; rfl⟩
+    · cases made
   | depth, .string text, _, made => by
     simp only [domainNodes] at made
     split at made

@@ -5,7 +5,7 @@
  * never from a second look at the value. The sites share it through `hooks.ts`, which re-exports it.
  */
 import { ValueTag, assertNever, type Value } from "../il/types.js";
-import { FailureTag, committed, failed, type Result } from "../state.js";
+import { committed, type Result } from "../state.js";
 
 /** The forms of a value where CIB casts to a String: `Other` is every object the cast refuses. */
 export enum TextViewTag { Text = "text", Null = "null", Other = "other" }
@@ -22,14 +22,12 @@ export function asText(value: Value): Result<TextView> {
     case ValueTag.Int:
     case ValueTag.Decimal:
     case ValueTag.Double:
+    case ValueTag.Date:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: TextViewTag.Other });
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
 }
@@ -43,15 +41,13 @@ export function asBool(value: Value): Result<boolean | null> {
     case ValueTag.Int:
     case ValueTag.Decimal:
     case ValueTag.Double:
+    case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed(null);
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
 }
@@ -80,26 +76,26 @@ export function asNumber(value: Value): Result<NumberView> {
     case ValueTag.Null:
       return committed({ tag: NumberViewTag.Null });
     case ValueTag.Bool:
+    case ValueTag.Date:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: NumberViewTag.Other });
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
 }
 
 /**
- * The forms of a value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`, although the two
- * agree while no Date is admitted: a site that waits for a moment must answer for an instant, and a site that casts to a
- * String refuses one.
+ * The forms of a value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`: a site that
+ * waits for a moment answers for an instant, and a site that casts to a String refuses one.
  */
-export enum MomentViewTag { Text = "text", Null = "null", Other = "other" }
+export enum MomentViewTag { Text = "text", Instant = "instant", Null = "null", Other = "other" }
 
-export type MomentView = { readonly tag: MomentViewTag.Text; readonly value: string } | { readonly tag: MomentViewTag.Null | MomentViewTag.Other };
+export type MomentView =
+  | { readonly tag: MomentViewTag.Text; readonly value: string }
+  | { readonly tag: MomentViewTag.Instant; readonly epochMs: bigint }
+  | { readonly tag: MomentViewTag.Null | MomentViewTag.Other };
 
 export function asMoment(value: Value): Result<MomentView> {
   switch (value.tag) {
@@ -117,8 +113,7 @@ export function asMoment(value: Value): Result<MomentView> {
     case ValueTag.Opaque:
       return committed({ tag: MomentViewTag.Other });
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
+      return committed({ tag: MomentViewTag.Instant, epochMs: value.epochMs });
   }
   return assertNever(value);
 }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_LiteralDateOffsets" targetNamespace="urn:bpmn-lean:scenarios:human-task-field-expressions:literal-date-offsets">
+  <process id="Process_LiteralDateOffsets" name="Due dates written as literals" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <parallelGateway id="Gateway_Split" gatewayDirection="Diverging" />
+    <sequenceFlow id="Flow_StartEvent_Start_Gateway_Split" sourceRef="StartEvent_Start" targetRef="Gateway_Split" />
+    <userTask id="Periods" name="Due after a week" camunda:dueDate="P7D" camunda:followUpDate="PT30M" />
+    <endEvent id="End_Periods" />
+    <sequenceFlow id="Flow_Gateway_Split_Periods" sourceRef="Gateway_Split" targetRef="Periods" />
+    <sequenceFlow id="Flow_Periods_End_Periods" sourceRef="Periods" targetRef="End_Periods" />
+    <userTask id="CalendarPeriods" name="Due after calendar fields" camunda:dueDate="P1M" camunda:followUpDate="P1Y2M3W4DT5H6M7.008S" />
+    <endEvent id="End_CalendarPeriods" />
+    <sequenceFlow id="Flow_Gateway_Split_CalendarPeriods" sourceRef="Gateway_Split" targetRef="CalendarPeriods" />
+    <sequenceFlow id="Flow_CalendarPeriods_End_CalendarPeriods" sourceRef="CalendarPeriods" targetRef="End_CalendarPeriods" />
+    <userTask id="Offsets" name="Due at an instant" camunda:dueDate="2026-12-28T10:00:00+02:00" camunda:followUpDate="2026-12-28T10:00:00.250Z" />
+    <endEvent id="End_Offsets" />
+    <sequenceFlow id="Flow_Gateway_Split_Offsets" sourceRef="Gateway_Split" targetRef="Offsets" />
+    <sequenceFlow id="Flow_Offsets_End_Offsets" sourceRef="Offsets" targetRef="End_Offsets" />
+  </process>
+</definitions>

@@ -4,6 +4,7 @@
  * shape (`admission/data.ts` `literal`). `state/values.ts` checks every input's values against it and features
  * measure submissions by it, through `hooks.ts`, which re-exports both.
  */
+import { withinYears } from "./moment.js";
 import {
   NullTypeTag, ValueTag, assertNever, carrierOf, compareStrings, intClassWireName, utf8ByteSize, valueNullType, type Bounds, type Value,
 } from "./types.js";
@@ -46,7 +47,7 @@ function wireCarrierBytes(name: string | null): number {
 export function valueBytes(value: Value): number | null {
   switch (value.tag) {
     case ValueTag.Null:
-      // A typed null is outside the portable arms (`NullType`), as a Date is until A3.
+      // A typed null is outside the portable arms (`NullType`).
       return valueNullType(value).tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
     case ValueTag.Bool:
       return shellBytes("{\"kind\":\"boolean\",\"value\":}") + utf8ByteSize(String(value.value));
@@ -61,6 +62,7 @@ export function valueBytes(value: Value): number | null {
     case ValueTag.Double:
       return shellBytes("{\"kind\":\"double\",\"bits\":}") + stringBytes(value.bits.toString());
     case ValueTag.Date:
+      return shellBytes("{\"kind\":\"date\",\"epochMs\":}") + stringBytes(value.epochMs.toString());
     case ValueTag.StringList:
       return null;
     case ValueTag.List: {
@@ -123,9 +125,10 @@ export function portableInteger(value: number | bigint): boolean {
 /**
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
- * Integers of any class, every Double its type can hold (`KeptDouble`), and an opaque value's digest within
- * `bounds.textBytes`. A String List is outside the portable arms at every depth, and so are a Date until A3 admits it and
- * a typed null until Product 2's forms deliver one, so every input carrying one is rejected (`value-outside-domain`).
+ * Integers of any class, every Double its type can hold (`KeptDouble`), a Date of the years 1 to 9999, which its text can
+ * name (`withinYears`), and an opaque value's digest within `bounds.textBytes`. A String List is outside the portable arms
+ * at every depth, and so is a typed null until Product 2's forms deliver one, so every input carrying one is rejected
+ * (`value-outside-domain`).
  */
 function domainNodes(bounds: Bounds, value: Value, depth: number): number | null {
   switch (value.tag) {
@@ -142,6 +145,7 @@ function domainNodes(bounds: Bounds, value: Value, depth: number): number | null
     case ValueTag.Double:
       return 1;
     case ValueTag.Date:
+      return withinYears(value.epochMs) ? 1 : null;
     case ValueTag.StringList:
       return null;
     case ValueTag.List:

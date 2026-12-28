@@ -12,8 +12,9 @@
  */
 import {
   ValueSourceTag, ValueTag, TaskDescription, TaskOperations, assertNever, candidateSplit, distinctCount, isAscii, parseJavaInt, taskPriority,
-  utcInstant, valueSourceLiteral, withinJavaInt, type UserWork, type Value, type ValueSource,
+  valueSourceLiteral, withinJavaInt, type UserWork, type Value, type ValueSource,
 } from "../../il/types.js";
+import { instantText, resolveTaskDate, taskDate } from "../../il/moment.js";
 import {
   scopeOccurrenceParent,
   FailureTag,
@@ -119,19 +120,24 @@ function textField(code: string): (value: Value) => Result<string | null> {
 }
 
 /**
- * A due or follow-up date (`TaskDecorator.java:82-119`): CIB resolves a String through `DueDateBusinessCalendar`, of
- * which the kernel publishes only the `utcInstant` form, which CIB reads as that same instant; `null` leaves the date
- * unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the task.
+ * A due or follow-up date of a task that opens at `nowMs` (`TaskDecorator.java:82-119`), published as its UTC instant: CIB
+ * takes a `Date` as it is and resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads those of
+ * `taskDate`; `null` leaves the date unset, and any other value throws, which rolls back the input that opened the task.
  */
-function dateField(code: string): (value: Value) => Result<string | null> {
+function dateField(nowMs: number, code: string): (value: Value) => Result<string | null> {
   return (value) => {
     const moment = asMoment(value);
     if (!moment.ok) return moment;
     switch (moment.value.tag) {
-      case MomentViewTag.Text:
-        // dynamic-only(extension CIB-LIM-0092): a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
-        // states statically (`work.user.dueDate`, `work.user.followUpDate`)
-        return utcInstant(moment.value.value) ? committed(moment.value.value) : failed(FailureTag.Unsupported, "task-date-text");
+      case MomentViewTag.Text: {
+        const date = taskDate(moment.value.value);
+        const instant = date === null ? null : resolveTaskDate(BigInt(nowMs), date);
+        // dynamic-only(extension CIB-LIM-0092): a text CIB may read and the kernel does not, which a literal date states statically
+        // (`work.user.dueDate`, `work.user.followUpDate`), or a period that leaves the years 1 to 9999
+        return instant === null ? failed(FailureTag.Unsupported, "task-date-text") : committed(instantText(instant));
+      }
+      case MomentViewTag.Instant:
+        return committed(instantText(moment.value.epochMs));
       case MomentViewTag.Null:
         return committed(null);
       case MomentViewTag.Other:
@@ -262,9 +268,9 @@ export function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, i
     ? declaredField(ctx, context, textField("task-description-type"), task.description)
     : committed(null);
   if (!description.ok) return description;
-  const dueDate = declaredField(ctx, context, dateField("task-date-type"), task.dueDate);
+  const dueDate = declaredField(ctx, context, dateField(context.nowMs, "task-date-type"), task.dueDate);
   if (!dueDate.ok) return dueDate;
-  const followUpDate = declaredField(ctx, context, dateField("task-date-type"), task.followUpDate);
+  const followUpDate = declaredField(ctx, context, dateField(context.nowMs, "task-date-type"), task.followUpDate);
   if (!followUpDate.ok) return followUpDate;
   const priority = declaredField(ctx, context, priorityField, task.priority);
   if (!priority.ok) return priority;

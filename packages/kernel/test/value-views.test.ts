@@ -1,8 +1,7 @@
 /**
  * What each site that reads a value's kind answers for every kind (EXPRESSION-SEMANTICS-SPEC, "Results at a site";
- * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Date, which admission refuses at every
- * source (`value.date`), ends each site `value-kind`, and the runs step past that refusal. Each run
- * is replayed against the Lean kernel through lean-paired.ts. A text or number past the evaluator's capacity ends every site
+ * `Kernel/State/Views.lean`): the value the site takes, or its own failure. Admission refuses a literal Date (`value.date`),
+ * and the runs step past that refusal. Each run is replayed against the Lean kernel through lean-paired.ts. A text or number past the evaluator's capacity ends every site
  * `unsupported`, whatever the site makes of a failed evaluation.
  */
 import assert from "node:assert/strict";
@@ -81,9 +80,9 @@ const taskField = (name: string, options: Json = {}) => (value: Json): unknown =
 const candidate = (entry: (value: Json) => Json) => (value: Json): unknown =>
   answer(underCib(task(activity("T", userWork({ candidateUsers: [computed(entry(value))] })))(base())), [begin], field("candidateUsers"));
 
-/** `refused` for every kind but those of `taken`; a Date is `value-kind`. */
+/** `refused` for every kind but those of `taken`. */
 const answers = (refused: string, taken: Partial<Record<Kind, unknown>>): Record<Kind, unknown> => Object.fromEntries(kinds.map((kind) =>
-  [kind, kind in taken ? taken[kind] : kind === "date" ? "unsupported value-kind" : refused])) as Record<Kind, unknown>;
+  [kind, kind in taken ? taken[kind] : refused])) as Record<Kind, unknown>;
 
 /** The worker's report on the external task `T`, whose one error definition reads the value and raises an Error none catches. */
 const reported = (value: Json): unknown => answer(
@@ -111,7 +110,7 @@ const readers: readonly Reader[] = [
     answers: answers("rolledBack signal-name-type", { string: { tag: "named", name: "2" }, null: "unsupported signal-name-empty" }) },
   { site: "a Timer's text", lexeme: "PT2S", run: (value) => answer(
     catching({ timer: { payload: { schedule: { duration: { value: computed(value) } }, exclusive: null } } }), [begin], field("deadlineMs")),
-    answers: answers("rolledBack timer-value-type", { string: 2000 }) },
+    answers: answers("rolledBack timer-value-type", { string: 2000, date: 1798070400000 }) },
   { site: "a Conditional Event's predicate", run: (value) => answer(
     catching({ condition: { payload: { condition: value, variableName: null, variableEvents: [] } } }), [begin], committed),
     answers: notBoolean("rolledBack condition-not-boolean", "committed") },
@@ -126,17 +125,16 @@ const readers: readonly Reader[] = [
     return "value" in read ? read.value : read;
   }, answers: {
     ...Object.fromEntries(kinds.map((kind) => [kind, valueOf(kind, "2")])) as Record<Kind, unknown>, stringList: valueOf("list", "2"),
-    date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
+    opaque: { unsupported: "value-opaque" },
   } },
-  { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.filter((kind) => kind !== "date")
-    .map((kind) => [kind, kind === "boolean" ? [] : ["T"]]))) },
+  { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.map((kind) => [kind, kind === "boolean" ? [] : ["T"]]))) },
   { site: "a User Task's name", run: taskField("name"), answers: answers("rolledBack task-name-type", { string: "2", null: null }) },
   { site: "a User Task's description", run: taskField("description", { taskDescription: "published" }),
     answers: answers("rolledBack task-description-type", { string: "2", null: null }) },
   { site: "a User Task's assignee", run: taskField("assignee"), answers: answers("rolledBack task-assignee-type", { string: "2", null: null }) },
-  { site: "a User Task's due date", lexeme: instant, run: taskField("dueDate"), answers: answers("rolledBack task-date-type", { string: instant, null: null }) },
+  { site: "a User Task's due date", lexeme: instant, run: taskField("dueDate"), answers: answers("rolledBack task-date-type", { string: instant, date: instant, null: null }) },
   { site: "a User Task's follow-up date", lexeme: instant, run: taskField("followUpDate"),
-    answers: answers("rolledBack task-date-type", { string: instant, null: null }) },
+    answers: answers("rolledBack task-date-type", { string: instant, date: instant, null: null }) },
   { site: "a User Task's priority", run: taskField("priority"),
     answers: answers("rolledBack task-priority-type", { integer: 2, decimal: 2, double: 2, string: 2, null: "unsupported task-priority-default" }) },
   { site: "a candidate entry", run: candidate((value) => value), answers: answers("rolledBack task-candidate-type", { string: ["2"], stringList: ["2"], list: ["2"] }) },

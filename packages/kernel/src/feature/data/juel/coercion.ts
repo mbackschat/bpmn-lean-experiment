@@ -14,6 +14,7 @@ export enum JValTag {
   Int = "int",
   Decimal = "decimal",
   Double = "double",
+  Date = "date",
   String = "string",
   List = "list",
   Map = "map",
@@ -22,7 +23,9 @@ export enum JValTag {
 /**
  * A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any scale, a
  * Double of any bits, `-0.0` included, which no portable value has.
- * Java's `null` carries no type, so a typed null evaluates as `null`.
+ * Java's `null` carries no type, so a typed null evaluates as `null`. A `Date` is a Java `Date`; a Joda `DateTime` is one
+ * here too: admission lets a `dateTime()` chain only reach its next call, and its end only through `toDate()`
+ * (`expression.juel.dateTime`), so no rule below ever meets one.
  */
 export type JVal =
   | { readonly tag: JValTag.Null }
@@ -30,6 +33,7 @@ export type JVal =
   | { readonly tag: JValTag.Int; readonly value: bigint; readonly carrier: IntClass }
   | { readonly tag: JValTag.Decimal; readonly coefficient: bigint; readonly scale: bigint }
   | { readonly tag: JValTag.Double; readonly bits: bigint }
+  | { readonly tag: JValTag.Date; readonly epochMs: bigint }
   | { readonly tag: JValTag.String; readonly value: string }
   | { readonly tag: JValTag.List; readonly items: readonly Value[] }
   | { readonly tag: JValTag.Map; readonly entries: readonly (readonly [string, Value])[] };
@@ -51,6 +55,7 @@ export const bool = (value: boolean): JVal => ({ tag: JValTag.Bool, value });
 export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.asIntN(64, value), carrier: IntClass.Long });
 export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: IntClass.Integer });
 export const double = (bits: bigint): JVal => ({ tag: JValTag.Double, bits });
+export const date = (epochMs: bigint): JVal => ({ tag: JValTag.Date, epochMs });
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
 
 /**
@@ -77,6 +82,8 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
       const bits = keptDouble(value.bits);
       return bits === null ? null : { tag: ValueTag.Double, bits };
     }
+    case JValTag.Date:
+      return { tag: ValueTag.Date, epochMs: value.epochMs };
     case JValTag.String:
       return utf8ByteSize(value.value) <= bounds.textBytes ? { tag: ValueTag.String, value: value.value } : null;
     case JValTag.List:
@@ -105,8 +112,7 @@ export function fromValue(value: Value): Eval<JVal> {
     case ValueTag.Double:
       return ok(double(value.bits));
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-      return unsupported("value-kind");
+      return ok(date(value.epochMs));
     case ValueTag.String:
       return ok(text(value.value));
     case ValueTag.StringList:
@@ -168,6 +174,8 @@ export function siteValue(value: JVal): Value | null {
       const exact = decimalOfDouble(value.bits);
       return exact === null ? null : { tag: ValueTag.Decimal, coefficient: exact[0], scale: Number(exact[1]) };
     }
+    case JValTag.Date:
+      return { tag: ValueTag.Date, epochMs: value.epochMs };
     case JValTag.String:
       return { tag: ValueTag.String, value: value.value };
     case JValTag.List:
@@ -197,6 +205,7 @@ function isBlank(value: JVal): boolean {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return false;
@@ -215,6 +224,7 @@ export function toBool(value: JVal): Eval<boolean> {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return fail(elError);
@@ -239,6 +249,7 @@ export function toLong(value: JVal): Eval<bigint> {
     }
     case JValTag.Null:
     case JValTag.Bool:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return fail(elError);
@@ -270,6 +281,7 @@ export function toDecimal(value: JVal): Eval<Decimal> {
     }
     case JValTag.Null:
     case JValTag.Bool:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return fail(elError);
@@ -316,6 +328,7 @@ export function toDouble(value: JVal): Eval<bigint> {
     }
     case JValTag.Null:
     case JValTag.Bool:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return fail(elError);
@@ -337,6 +350,9 @@ export function toText(value: JVal): Eval<string> {
       return ok(textOfDouble(value.bits));
     case JValTag.String:
       return ok(value.value);
+    case JValTag.Date:
+      // dynamic-only(interpretation CIB-LIM-0211): `Date.toString` reads the JVM's zone and drops the milliseconds.
+      return unsupported("juel.dateText");
     case JValTag.List:
     case JValTag.Map:
       // dynamic-only(extension CIB-LIM-0010): Java renders a collection by its host class.
@@ -371,6 +387,7 @@ export function dotEe(value: JVal): boolean {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return false;
@@ -490,6 +507,7 @@ export function isNull(value: JVal): boolean {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.String:
     case JValTag.List:
     case JValTag.Map:
@@ -507,6 +525,7 @@ export function isList(value: JVal): boolean {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.String:
     case JValTag.Map:
       return false;
@@ -523,6 +542,7 @@ export function isMap(value: JVal): boolean {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.String:
     case JValTag.List:
       return false;
@@ -567,6 +587,7 @@ export function numberClass(value: JVal): NumberClass {
       return dotEe(value) ? NumberClass.Double : NumberClass.Long;
     case JValTag.Bool:
     case JValTag.Int:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return NumberClass.Long;
@@ -577,6 +598,7 @@ export function numberClass(value: JVal): NumberClass {
 export enum OrderClassTag {
   Incomparable = "incomparable",
   Boolean = "boolean",
+  Date = "date",
   Text = "text",
   Long = "long",
   Double = "double",
@@ -584,12 +606,13 @@ export enum OrderClassTag {
 }
 
 /**
- * What decides `BooleanOperations.lt0`: a BigDecimal, then a Double, then a Long, then a String; two Booleans compare, and anything
- * else is no `Comparable`.
+ * What decides `BooleanOperations.lt0`: a BigDecimal, then a Double, then a Long, then a String; two Booleans or two
+ * Dates compare, and anything else is no `Comparable`.
  */
 export type OrderClass =
   | { readonly tag: OrderClassTag.Incomparable }
   | { readonly tag: OrderClassTag.Boolean; readonly value: boolean }
+  | { readonly tag: OrderClassTag.Date; readonly epochMs: bigint }
   | { readonly tag: OrderClassTag.Text }
   | { readonly tag: OrderClassTag.Long }
   | { readonly tag: OrderClassTag.Double }
@@ -600,6 +623,7 @@ export function orderRank(value: OrderClass): number {
     case OrderClassTag.Incomparable:
       return 0;
     case OrderClassTag.Boolean:
+    case OrderClassTag.Date:
       return 1;
     case OrderClassTag.Text:
       return 2;
@@ -625,6 +649,8 @@ export function orderClass(value: JVal): OrderClass {
       return { tag: OrderClassTag.Text };
     case JValTag.Bool:
       return { tag: OrderClassTag.Boolean, value: value.value };
+    case JValTag.Date:
+      return { tag: OrderClassTag.Date, epochMs: value.epochMs };
     case JValTag.Null:
     case JValTag.List:
     case JValTag.Map:
@@ -634,7 +660,7 @@ export function orderClass(value: JVal): OrderClass {
 }
 
 export enum EqualClassTag {
-  Collection = "collection",
+  ByEquals = "byEquals",
   Text = "text",
   Boolean = "boolean",
   Long = "long",
@@ -645,10 +671,10 @@ export enum EqualClassTag {
 
 /**
  * What decides `BooleanOperations.eq`: a null, then a BigDecimal, a Double, a Long, a Boolean and a String; two
- * collections are compared by `equals`, which reads the right one as the context value it is.
+ * collections or Dates are compared by `equals`, which reads the right one as the context value it is.
  */
 export type EqualClass =
-  | { readonly tag: EqualClassTag.Collection; readonly value: Value }
+  | { readonly tag: EqualClassTag.ByEquals; readonly value: Value }
   | { readonly tag: EqualClassTag.Text }
   | { readonly tag: EqualClassTag.Boolean }
   | { readonly tag: EqualClassTag.Long }
@@ -658,7 +684,7 @@ export type EqualClass =
 
 export function equalRank(value: EqualClass): number {
   switch (value.tag) {
-    case EqualClassTag.Collection:
+    case EqualClassTag.ByEquals:
       return 0;
     case EqualClassTag.Text:
       return 1;
@@ -690,10 +716,12 @@ export function equalClass(value: JVal): EqualClass {
       return { tag: EqualClassTag.Boolean };
     case JValTag.String:
       return { tag: EqualClassTag.Text };
+    case JValTag.Date:
+      return { tag: EqualClassTag.ByEquals, value: { tag: ValueTag.Date, epochMs: value.epochMs } };
     case JValTag.List:
-      return { tag: EqualClassTag.Collection, value: { tag: ValueTag.List, items: value.items } };
+      return { tag: EqualClassTag.ByEquals, value: { tag: ValueTag.List, items: value.items } };
     case JValTag.Map:
-      return { tag: EqualClassTag.Collection, value: { tag: ValueTag.Map, entries: value.entries } };
+      return { tag: EqualClassTag.ByEquals, value: { tag: ValueTag.Map, entries: value.entries } };
   }
   return assertNever(value);
 }

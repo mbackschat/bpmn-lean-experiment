@@ -19,20 +19,24 @@ namespace Kernel.Codec
 
 open Lean (Json FromJson ToJson fromJson? toJson)
 
-deriving instance FromJson, ToJson for SimpleBoolean, JuelBinary, JuelUnary, JuelMethod
+deriving instance FromJson, ToJson for SimpleBoolean, JuelBinary, JuelUnary, JuelMethod, JuelDateMethod
 
-/-- A call target travels as the Java method name the reader read. The decoder looks it up among the listed methods,
-whose wire names are the Java names, and keeps any other name as `other`; the argument count stays an admission
+/-- A call target travels as the Java method name the reader read. The decoder looks it up among the listed methods
+and those of a `dateTime()` chain, whose wire names are the Java names, and keeps any other name as `other`; the argument count stays an admission
 check. -/
 instance : FromJson JuelCall where
   fromJson? json :=
     match (fromJson? json : Except String JuelMethod) with
     | .ok method => .ok (.listed method)
-    | .error _ => JuelCall.other <$> json.getStr?
+    | .error _ =>
+      match (fromJson? json : Except String JuelDateMethod) with
+      | .ok method => .ok (.date method)
+      | .error _ => JuelCall.other <$> json.getStr?
 
 instance : ToJson JuelCall where
   toJson
     | .listed method => toJson method
+    | .date method => toJson method
     | .other name => toJson name
 
 deriving instance FromJson, ToJson for JobDefinitionKind, JobSubject, JobDefinitionKey, JobPriorityOverride

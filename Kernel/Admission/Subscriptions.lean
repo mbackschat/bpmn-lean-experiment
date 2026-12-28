@@ -21,6 +21,8 @@ Core JUEL table, which the Events level reuses for Timer values, Message names a
 (ARCHITECTURE-SPEC JUEL levels), and a plain variable read. -/
 structure Reading where
   juel : List JuelNode → Option String := fun _ => none
+  /-- The same table at a Timer's value, which may be a Date (`Kernel.Admission.Data.Site.dates`). -/
+  dates : List JuelNode → Option String := fun _ => none
   name : String → Option String := fun _ => none
 
 /-- An Events-level expression under `Evaluator.juel`: a JUEL table or a plain variable read; any other form, and
@@ -89,12 +91,12 @@ def timer (admitMalformed rootStart : Bool) (trigger : TimerTrigger) : Option St
     | .error _ => literal false <|> some (familyCode trigger.schedule)
 
 /-- A Timer at a subscription site: a value given by an expression is read at the Events level and classified when it
-is armed (PC-TIMER-03); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's. -/
+is armed (PC-TIMER-03), a Date among them (`Reading.dates`); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's. -/
 def timerAt (options : ProfileOptions) (reading : Reading) (rootStart : Bool) (trigger : TimerTrigger) : Option String :=
   let value : ValueSource := match trigger.schedule with
     | .duration value | .date value | .cycle value _ => value
   match value, rootStart with
-  | .expression body, false => eventsExpression options reading (familyCode trigger.schedule) body
+  | .expression body, false => eventsExpression options { reading with juel := reading.dates } (familyCode trigger.schedule) body
   | .expression _, true => timer (options.malformedTimer == .rollsBackArming) rootStart trigger
   | .literal _, _ => timer (options.malformedTimer == .rollsBackArming) rootStart trigger
 

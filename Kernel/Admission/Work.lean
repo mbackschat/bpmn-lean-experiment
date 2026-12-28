@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Moment
 public import Kernel.IL.Types
 public import Kernel.Admission.Work.Decision
 
@@ -547,7 +548,7 @@ def taskListenerRefusal (listeners : List TaskListener) : Option String :=
   else some "listener.task.profile"
 
 /-- The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a
-literal date outside `utcInstant` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
+literal date outside `Moment.taskDate?` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
 pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
 (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
 empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011).
@@ -555,16 +556,18 @@ Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Tim
 run yet (R-18).
 A property that writes is refused (`work.user.property`) until the reader reads one (R-51); one without a write only makes
 the task a scope (`Work.scopeInLoop`). -/
-def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
+def userTask (options : ProfileOptions) (reading : Bool → Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
-  let field := taskField options reading
+  let readableDate (value : String) : Bool := (Moment.taskDate? value).isSome
+  let field := taskField options (reading false)
+  let date (refusal : String) := taskField options (reading true) refusal readableDate
   let splitsEmpty : ValueSource → Bool := fun
     | .literal value => (candidateSplit value).any String.isEmpty
     | .expression _ => false
   let assignee := field "work.user.assignee" always task.assignee
   let users := task.candidateUsers.findSome? (field "work.user.candidateUsers" always ∘ some)
-  let dueDate := field "work.user.dueDate" utcInstant task.dueDate
-  let followUpDate := field "work.user.followUpDate" utcInstant task.followUpDate
+  let dueDate := date "work.user.dueDate" task.dueDate
+  let followUpDate := date "work.user.followUpDate" task.followUpDate
   let priority := field "work.user.priority" (fun value => (taskPriority? value).isSome) task.priority
   let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" always ∘ some)
   let description := if options.taskDescription == .published then
@@ -690,7 +693,7 @@ def loopedCallInputs (envelope : Envelope) (work : CallWork) : Option String :=
 
 /-- `reading` is how the Task fields level reads an expression at the element's site (`Kernel.Admission.Data.loopAt`),
 which `Kernel.AdmissionRegistry` passes, since admission modules do not import each other. -/
-def activity (program : Program) (header : Header) (payload : ActivityPayload) (reading : Expression → Option String) :
+def activity (program : Program) (header : Header) (payload : ActivityPayload) (reading : Bool → Expression → Option String) :
     Option String :=
   let work : Option String :=
     match payload.work with
@@ -698,7 +701,7 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) (
     | .manual => none
     | .user task => userTask program.options reading task
     | .receive work => receive program.options work payload.envelope
-    | .service work => service program.options reading work <|> externalOutflows program.options payload.envelope work
+    | .service work => service program.options (reading false) work <|> externalOutflows program.options payload.envelope work
     | .send _ => some "work.send"
     | .script work => script program.options work
     | .rule work => ruleAcrossDeployments program header <|> Decision.task program header work payload.envelope

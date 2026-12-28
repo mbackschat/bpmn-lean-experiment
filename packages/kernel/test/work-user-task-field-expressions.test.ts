@@ -23,13 +23,17 @@ const published = { taskDescription: "published" };
 const program = (fields: Json, env: Json = {}, options: Json = {}): Json =>
   wired(withOptions(task(activity("T", userWork(fields), env))(base()), { evaluator: "juel", ...options }));
 
-/** What starting an instance of `Start → T → End` with `variables` answers: `T`'s published detail, or the failure. */
-function opened(fields: Json, variables: ReadonlyArray<readonly [string, Json]>, env: Json = {}, options: Json = {}): Json {
+/**
+ * What starting an instance of `Start → T → End` with `variables` at logical time `at` answers: `T`'s published detail,
+ * the failure, or the code that refuses the deployment.
+ */
+function opened(fields: Json, variables: ReadonlyArray<readonly [string, Json]>, env: Json = {}, options: Json = {}, at = 0): Json {
   const decoded = decodeProgram(program(fields, env, options));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admit(decoded.value), null);
+  const refused = admit(decoded.value);
+  if (refused !== null) return { failure: { refused } };
   const stimulus = stimulusFromJson({
-    commandId: "start", kind: "start", instanceId: "I", variables: variables.map(([name, value]) => ({ name, value })),
+    commandId: "start", kind: "start", instanceId: "I", at, variables: variables.map(([name, value]) => ({ name, value })),
   });
   assert.ok(stimulus.ok);
   const started = step(decoded.value, null, stimulus.value[1]);
@@ -77,8 +81,71 @@ test("a negative Integer is a priority, as CIB sets any int (TaskDecorator.java:
   assert.equal(detail.priority, -5);
 });
 
-test("a due date expression yielding a duration is unsupported, where CIB counts it from its clock (due-date-duration)", () => {
-  assert.deepEqual(opened({ dueDate: computed(variable("term")) }, [["term", string("P1D")]]), failure("unsupported", "task-date-text"));
+const epoch = 0;
+const leapDay = Date.UTC(2024, 1, 29);
+const january31 = Date.UTC(2026, 0, 31, 12);
+
+/**
+ * Date texts with the instant a task that opens at `now` publishes. The first group is what CIB answers in
+ * `literal-date-texts` and `due-date-duration`, the second what it is predicted to answer in the `due-date-*` schedules;
+ * the rest follow from Joda's fields being added one by one from the largest, each step of months clamping its own day.
+ */
+const dates: ReadonlyArray<readonly [now: number, text: string, published: string]> = [
+  [epoch, "P1D", "1970-01-02T00:00:00Z"],
+  [epoch, "P7D", "1970-01-08T00:00:00Z"],
+  [epoch, "PT30M", "1970-01-01T00:30:00Z"],
+  [epoch, "P1M", "1970-02-01T00:00:00Z"],
+  [epoch, "P1Y2M3W4DT5H6M7.008S", "1971-03-26T05:06:07.008Z"],
+  [epoch, "2026-12-28T10:00:00+02:00", "2026-12-28T08:00:00Z"],
+  [epoch, "2026-12-28T10:00:00.250Z", "2026-12-28T10:00:00.250Z"],
+
+  [epoch, "P1W2D", "1970-01-10T00:00:00Z"],
+  [epoch, "P-1D", "1969-12-31T00:00:00Z"],
+  [leapDay, "P1Y1M", "2025-03-28T00:00:00Z"],
+
+  [january31, "P1M", "2026-02-28T12:00:00Z"],
+  [january31, "P-2M", "2025-11-30T12:00:00Z"],
+  [january31, "P1M-1D", "2026-02-27T12:00:00Z"],
+  [1234, "PT0.5S", "1970-01-01T00:00:01.734Z"],
+  [epoch, "P-1969Y", "0001-01-01T00:00:00Z"],
+  [epoch, "PT2147483647S", "2038-01-19T03:14:07Z"],
+  [epoch, "1969-12-31T23:59:59Z", "1969-12-31T23:59:59Z"],
+  [epoch, "0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z"],
+  [epoch, "9999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999Z"],
+  [epoch, "2026-12-28t10:00:00.500z", "2026-12-28T10:00:00.500Z"],
+  [epoch, "2026-12-28T10:00:00.5Z", "2026-12-28T10:00:00.500Z"],
+];
+
+/** Texts no due date reads, whether CIB reads them (no zone, a comma) or refuses them. */
+const unreadDates = ["", "P", "PT", "P1DT", "1D", "-P1D", "P+1D", "P1.5D", "P2D1W", "P1H", "PT1S2.5S", "PT.5S", "PT1.S", "PT1.0005S", "PT-1.5S", "PT1,5S",
+  "P99999999999D", "2026-12-28", "2026-12-28T10:00:00", "2026-12-28T10:00Z", "2026-02-29T00:00:00Z", "2026-12-28T24:00:00Z", "0000-01-01T00:00:00Z",
+  "2026-12-28T10:00:00.0001Z", "2026-12-28T10:00:00+24:00", "PT2147483648S", "0001-01-01T00:00:00+00:01", "9999-12-31T23:59:59-00:01", "tomorrow"];
+
+/** `value` as each of the two dates, as a literal and as a computed text. */
+const asDate = (value: string): readonly Json[] =>
+  [{ dueDate: text(value) }, { followUpDate: text(value) }, { dueDate: computed(variable("term")) }, { followUpDate: computed(variable("term")) }];
+
+test("a due and a follow-up date publish the instant their text names or counts from the opening, literal and computed alike", () => {
+  for (const [now, value, published] of dates) {
+    for (const fields of asDate(value)) {
+      const detail = opened(fields, [["term", string(value)]], {}, {}, now);
+      assert.deepEqual(detail.failure ?? [detail.dueDate, detail.followUpDate], "dueDate" in fields ? [published, null] : [null, published], value);
+    }
+  }
+});
+
+test("a period that leaves the years 1 to 9999 is unsupported when the task opens", () => {
+  for (const value of ["P-1970Y", "P8030Y", "P9000Y-108000M", "P-719163D"]) {
+    for (const fields of asDate(value)) assert.deepEqual(opened(fields, [["term", string(value)]]), failure("unsupported", "task-date-text"), value);
+  }
+});
+
+test("a date text the kernel does not read is unsupported when computed and refused at deployment as a literal", () => {
+  for (const value of unreadDates) {
+    assert.deepEqual(opened({ dueDate: computed(variable("term")) }, [["term", string(value)]]), failure("unsupported", "task-date-text"), value);
+    assert.deepEqual(opened({ dueDate: text(value) }, []), { failure: { refused: "work.user.dueDate" } }, value);
+    assert.deepEqual(opened({ followUpDate: text(value) }, []), { failure: { refused: "work.user.followUpDate" } }, value);
+  }
 });
 
 test("each field is evaluated with CIB's result rule: a composite name, a split candidate String, an instant, a parsed priority (fields-composite)", () => {

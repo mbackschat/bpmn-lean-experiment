@@ -389,7 +389,7 @@ const rows: readonly Row[] = [
   { name: "method on a Double", build: (t) => t.call(t.id("ratio"), "equals", t.float("1.5")), expect: { unsupported: "juel.methodReceiver" } },
   { name: "unlisted method is refused", build: (t) => t.other(t.id("word"), "getClass"), expect: { unsupported: "expression.juel.method" } },
   { name: "computed method is refused", build: (t) => t.computed(t.id("word"), t.str("length")), expect: { unsupported: "expression.juel.computedMethod" } },
-  { name: "function is refused", build: (t) => t.fn("now"), expect: { unsupported: "expression.juel.function" } },
+  { name: "function is refused", build: (t) => t.fn("currentUser"), expect: { unsupported: "expression.juel.function" } },
   { name: "List to text is unsupported", build: (t) => t.composite(t.text("x"), t.id("texts")), expect: { unsupported: "juel.collectionText" } },
 ];
 

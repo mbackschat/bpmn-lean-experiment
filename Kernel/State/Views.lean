@@ -25,16 +25,14 @@ inductive TextView where
 def Value.asText : Value → Except Failure TextView
   | .string value => .ok (.text value)
   | .null _ => .ok .null
-  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ | .opaque _ => .ok .other
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-  | .date _ => .error (.unsupported "value-kind")
+  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ =>
+    .ok .other
 
 /-- A value where CIB expects a `Boolean`: `none` is every other object and `null`, which no such site tells apart. -/
 def Value.asBool : Value → Except Failure (Option Bool)
   | .bool value => .ok (some value)
-  | .null _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ => .ok none
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-  | .date _ => .error (.unsupported "value-kind")
+  | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ =>
+    .ok none
 
 /-- A value where CIB reads a `Number`, or parses one from a String. -/
 inductive NumberView where -- guard-exception(3): what a value answers to one question, not a copy of the syntax `JuelNode`.
@@ -51,23 +49,20 @@ def Value.asNumber : Value → Except Failure NumberView
   | .double value => .ok (.double value.bits)
   | .string value => .ok (.text value)
   | .null _ => .ok .null
-  | .bool _ | .stringList _ | .list _ | .map _ | .opaque _ => .ok .other
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-  | .date _ => .error (.unsupported "value-kind")
+  | .bool _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => .ok .other
 
-/-- A value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`, although the two agree while no
-Date is admitted: a site that waits for a moment must answer for an instant, and a site that casts to a String refuses
-one. -/
+/-- A value where CIB reads a `Date`, or resolves one from a String. It is no `TextView`: a site that waits for a
+moment answers for an instant, and a site that casts to a String refuses one. -/
 inductive MomentView where
   | text (value : String)
+  | instant (epochMs : Int)
   | null
   | other
 
 def Value.asMoment : Value → Except Failure MomentView
   | .string value => .ok (.text value)
   | .null _ => .ok .null
+  | .date epochMs => .ok (.instant epochMs)
   | .bool _ | .int _ _ | .decimal _ _ | .double _ | .stringList _ | .list _ | .map _ | .opaque _ => .ok .other
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-  | .date _ => .error (.unsupported "value-kind")
 
 end Kernel
