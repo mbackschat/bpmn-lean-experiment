@@ -369,8 +369,9 @@ export async function readDecisionResources(source: KernelSource, options: Kerne
     if (read.definitionsId !== null && read.decisions.length > 1) {
       const other = requirementsDefinitions.get(read.definitionsId);
       if (other !== undefined) {
+        const [first, second] = other < file.name ? [other, file.name] : [file.name, other];
         throw new ReadRefusal(ReadRefusalCode.SourceDuplicateDefinitionsId, null,
-          `${[other, file.name].sort().map((name) => shortened(name)).join(" and ")} both have the definitions id "${shortened(read.definitionsId)}" and more than one decision`);
+          `${shortened(first)} and ${shortened(second)} both have the definitions id "${shortened(read.definitionsId)}" and more than one decision`);
       }
       requirementsDefinitions.set(read.definitionsId, file.name);
     }
