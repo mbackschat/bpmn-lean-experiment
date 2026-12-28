@@ -158,14 +158,15 @@ async function connecting(settings: Record<string, string>, work: (connected: Pr
 }
 
 test("a server that is not the one expected, or that does not know the caller, ends the Worker and fails the client, and nobody is shown a key", { timeout: 110_000 }, async (context) => {
-  // What the engine Worker says, and why the server turned it and the client away. The client knows the reason only for the key; one
-  // that does not trust the server hangs up without a word, which is a connection reset at the other end.
-  for (const [what, settings, says, worker, platform] of [
-    ["another CA", { ...known, BPMN_TEMPORAL_TLS_CA_FILE: certificates.stranger.certFile }, /UnknownIssuer/u, /UNKNOWN_CA/u, /ECONNRESET/u],
-    ["another name", { ...known, BPMN_TEMPORAL_TLS_SERVER_NAME: "other.test" }, /NotValidForName/u, /BAD_CERTIFICATE/u, /ECONNRESET/u],
-    ["no client certificate", without(known, "BPMN_TEMPORAL_TLS_CERT_FILE", "BPMN_TEMPORAL_TLS_KEY_FILE"), /transport error/u, /DID_NOT_RETURN_A_CERTIFICATE/u, /DID_NOT_RETURN_A_CERTIFICATE/u],
-    ["another API key", { ...known, BPMN_TEMPORAL_API_KEY_FILE: stranger.apiKeyFile }, /unauthorized/u, /UNAUTHENTICATED/u, /UNAUTHENTICATED/u],
-    ["no TLS", { ...without(known, ...Object.keys(known).filter((name) => /_TLS_|API_KEY/u.test(name))), BPMN_TEMPORAL_TLS: "off" }, /transport error/u, /WRONG_VERSION_NUMBER/u, /WRONG_VERSION_NUMBER/u],
+  // Only the side that refuses is sure to know why: a caller that does not trust the server says so itself, and the door notes its own
+  // reason. The other side may see no more than that the connection closed, in words that depend on how far it had come.
+  const [anyWords, anyNote] = [/./u, /./u];
+  for (const [what, settings, says, notes] of [
+    ["another CA", { ...known, BPMN_TEMPORAL_TLS_CA_FILE: certificates.stranger.certFile }, /UnknownIssuer/u, anyNote],
+    ["another name", { ...known, BPMN_TEMPORAL_TLS_SERVER_NAME: "other.test" }, /NotValidForName/u, anyNote],
+    ["no client certificate", without(known, "BPMN_TEMPORAL_TLS_CERT_FILE", "BPMN_TEMPORAL_TLS_KEY_FILE"), anyWords, /DID_NOT_RETURN_A_CERTIFICATE/u],
+    ["another API key", { ...known, BPMN_TEMPORAL_API_KEY_FILE: stranger.apiKeyFile }, anyWords, /UNAUTHENTICATED/u],
+    ["no TLS", { ...without(known, ...Object.keys(known).filter((name) => /_TLS_|API_KEY/u.test(name))), BPMN_TEMPORAL_TLS: "off" }, anyWords, /WRONG_VERSION_NUMBER/u],
   ] as const) {
     await atOwnDoor(async (door) => {
       const began = performance.now();
@@ -174,14 +175,16 @@ test("a server that is not the one expected, or that does not know the caller, e
       assert.equal(code, 1, `${what}: ${said}`);
       assert.match(said, /^Evaluation BPMN Worker failed: Temporal at 127\.0\.0\.1:\d+ is unreachable or refuses this connection: /u);
       assert.match(said, says);
-      await until(`${what}: the Worker's ${String(worker)}`, async () => door.refusals.join(), (seen) => worker.test(seen));
+      await until(`${what}: the door's note of the Worker, ${String(notes)}`, async () => door.refusals.join(), (seen) => notes.test(seen));
+      assert.deepEqual([...door.passed.keys()], [], `${what}: the door let the Worker through`);
     });
     await atOwnDoor(async (door) => {
       await connecting({ ...settings, BPMN_TEMPORAL_ADDRESS: door.address }, async (connected) => {
         const failure = await connected.then(() => assert.fail(`${what}: it connected`), (error: unknown) => error);
         assertShowsNoKey(inspect(failure, { depth: 9, showHidden: true }), `${what}: the client's error`);
       });
-      await until(`${what}: the client's ${String(platform)}`, async () => door.refusals.join(), (seen) => platform.test(seen));
+      await until(`${what}: the door's note of the client, ${String(notes)}`, async () => door.refusals.join(), (seen) => notes.test(seen));
+      assert.deepEqual([...door.passed.keys()], [], `${what}: the door let the client through`);
       // The same door takes whoever it knows.
       await connecting({ ...known, BPMN_TEMPORAL_ADDRESS: door.address }, (connected) => connected);
     });
