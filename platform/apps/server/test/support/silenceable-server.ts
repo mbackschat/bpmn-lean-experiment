@@ -1,9 +1,10 @@
-/** The composed local server over an engine in this process that can stop answering, as one whose Worker is gone. */
+/** The composed local server over an engine in this process that can stop answering, as one whose Worker is gone, or read a history slowly. */
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as sendNodeRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
@@ -51,7 +52,7 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
         profiles, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
       },
       fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
-    }, { engineHostRuntime: engine.runtime, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }) });
+    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }) });
     await runtime.listen();
   };
   const send = (...sent: Sent) => request(port, ...sent);
@@ -89,11 +90,14 @@ function silenceable() {
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
   let silent: Readonly<{ asked: (name: string) => boolean; answered: Promise<void>; answer: () => void }> | null = null;
   let unanswered = 0;
+  let pageMs: number | null = null;
+  let waitMs: number | undefined;
   const wrap = <Host extends object>(host: Host): Host => new Proxy(host, {
     get: (target, name) => {
       const value: unknown = Reflect.get(target, name);
       if (typeof value !== "function") return value;
       return (...given: unknown[]): unknown => {
+        if (pageMs !== null && name === "publication") return delay(pageMs).then(() => Reflect.apply(value, target, [given[0], given[1], 1]) as unknown);
         if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
         unanswered += 1;
         return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
@@ -101,8 +105,16 @@ function silenceable() {
     },
   });
   const { processes, schedules, population } = memory.host;
+  const runtime = { ...memory, host: { ...memory.host, processes: wrap(processes), schedules: wrap(schedules), population: wrap(population) } };
   return {
-    runtime: { ...memory, host: { ...memory.host, processes: wrap(processes), schedules: wrap(schedules), population: wrap(population) } },
+    opened: (earlierPublicationWaitMs: number | undefined) => {
+      waitMs = earlierPublicationWaitMs;
+      return runtime;
+    },
+    /** How long the server lets the engine read an earlier part of a publication back within one call. */
+    earlierPublicationWaitMs: () => waitMs,
+    /** From now on a page of a publication holds one input and takes `ms`. */
+    readSlowly: (ms: number) => { pageMs = ms; },
     /** From now on nothing that `asked` names is answered, by default nothing at all. */
     fallSilent: (asked: (name: string) => boolean = () => true) => {
       const { promise, resolve } = Promise.withResolvers<void>();
