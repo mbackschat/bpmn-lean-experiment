@@ -6,8 +6,9 @@
  * undeclared attribute is unknown, both refused. What the descriptor declares and the IL has no field for has no part in a
  * decision's result: the diagram, the editor's own attributes, captions, comments, input data and knowledge sources. Lists of
  * allowed values have one in DMN and none in CIB, so only a profile that selects decision tables skips them, with a notice
- * (CIB-LIM-0216). Within the declared types a violation of the DMN 1.3 XSD's required attributes, enumerations and
- * cardinalities, which CIB refuses at deployment (`DmnParser.java:56`), is refused as `decision.schema`. A
+ * (CIB-LIM-0216). In what the program carries, a violation of the DMN 1.3 XSD's required attributes, enumerations and
+ * cardinalities, which CIB refuses at deployment (`DmnParser.java:56`), is refused as `decision.schema`; what is skipped is
+ * not checked beyond a repeated single child (CIB-EXT-0032). A
  * resource in another DMN namespace is kept with its namespace alone, which admission refuses whole (`decision.namespace`).
  */
 import { BpmnModdle } from "bpmn-moddle";
