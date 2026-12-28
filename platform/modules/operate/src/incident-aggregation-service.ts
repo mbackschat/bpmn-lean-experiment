@@ -2,10 +2,11 @@ import {
   comparePublicIncidents,
   DiagnosedFailure,
   FailureDiagnosis,
+  publicHeldSteps,
   publicUnreadInstances,
   publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
-import type { PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicHeldStep, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
@@ -78,6 +79,7 @@ export class IncidentAggregationService {
     }
     const incidents: CurrentIncident[] = [];
     const unsupported: PublicUnsupportedIncident[] = [];
+    const held: PublicHeldStep[] = [];
     for (const { registration: { instance }, observed } of read.readings) {
       for (const { incident, interactions } of observed.incidents) {
         incidents.push({
@@ -87,14 +89,17 @@ export class IncidentAggregationService {
         });
       }
       for (const entry of observed.unsupportedIncidents) unsupported.push({ hostingInstance: structuredClone(instance), entry });
+      for (const heldStep of observed.heldSteps) held.push({ hostingInstance: structuredClone(instance), heldStep });
     }
-    if (incidents.length + unsupported.length > this.#maxIncidents) throw new IncidentSnapshotUnavailableError();
+    if (incidents.length + unsupported.length + held.length > this.#maxIncidents) throw new IncidentSnapshotUnavailableError();
     incidents.sort(comparePublicIncidents);
     const unsupportedIncidents = publicUnsupportedEntries(unsupported);
+    const heldSteps = publicHeldSteps(held);
     const unread = publicUnreadInstances(read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })));
     return {
       incidents,
       ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
+      ...(heldSteps === null ? {} : { heldSteps }),
       ...(unread === null ? {} : { unread }),
     };
   }

@@ -56,6 +56,28 @@ test("an incident that cannot be shown is told with its step and reason, and the
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with notices");
 });
 
+test("a held step is told with its reason and takes one more attempt after a warning @responsive", async ({ page }) => {
+  const captured = await openIncidents(page, { incidents: FixtureIncidentCollectionState.Held });
+  const held = page.getByRole("table", { name: "Held steps" });
+  await expect(held).toContainText(operationsFixtureLabels.element);
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with a held step");
+
+  const allow = held.getByRole("button", { name: "Allow one more attempt", exact: true });
+  await allow.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("calls the handler of the step again");
+  await dialog.getByRole("button", { name: "Keep the step held" }).click();
+  expect(captured.actions).toEqual([]);
+  await allow.click();
+  await dialog.getByRole("button", { name: "Allow one more attempt" }).click();
+  await expect(held).toContainText("One more attempt is allowed");
+  await expect(allow).toHaveCount(0);
+  expect(captured.actions.map(({ body }) => JSON.parse(body) as unknown)).toMatchObject([
+    { kind: "releaseHeldStep", heldStepId: { life: "life-000001", number: 1 } },
+  ]);
+});
+
 test("an incomplete incident list names the instance it could not read and is not called empty @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Incomplete });
   const note = page.getByRole("region", { name: "This list is incomplete" });

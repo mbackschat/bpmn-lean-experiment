@@ -450,7 +450,9 @@ export type { ProcessCommandOutcome, ProcessCommandResult } from "./process-comm
 export {
   BpmnProcessOperationsGateway,
   ProcessIncidentObservationStatus,
+  processHeldStep,
   processIncident,
+  type ProcessHeldStepReleaseRequest,
   type ProcessIncident,
   type ProcessIncidentId,
   type ProcessIncidentObservationRequest,

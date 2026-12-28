@@ -232,7 +232,13 @@ function requireInteraction(
   actual: IncidentActionRequest,
   expected: IncidentActionRequest,
 ): void {
-  if (actual.kind !== expected.kind) {
+  if (actual.kind === "releaseHeldStep" && expected.kind === "releaseHeldStep") {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new IncidentOperationsProtocolError("Incident action response held step identity drifted");
+    }
+    return;
+  }
+  if (actual.kind !== expected.kind || actual.kind === "releaseHeldStep" || expected.kind === "releaseHeldStep") {
     throw new IncidentOperationsProtocolError("Incident action response interaction drifted");
   }
   requireIncidentIdentity(actual.incidentId, expected.incidentId, "Incident action response");

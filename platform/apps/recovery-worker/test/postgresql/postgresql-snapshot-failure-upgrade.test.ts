@@ -103,7 +103,7 @@ if (baseUrl === undefined) {
       runtime, maxIncidentsPerProcess: 10,
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => hostingProcessInstanceId === damaged ? unreadable
-          : { status: "observed", incidents: [], unsupportedIncidents: [unshowableIncident] },
+          : { status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [unshowableIncident] },
       },
     });
     const work = new PostgresqlWorkRecoveryCandidateSource(runtime);
@@ -169,7 +169,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 27 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 28 }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-26`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-26` }));

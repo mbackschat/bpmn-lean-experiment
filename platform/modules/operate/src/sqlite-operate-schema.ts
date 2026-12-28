@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import {
   currentProcessInstanceDatabaseSchemaEpoch,
+  incidentOnlyDatabaseSchemaEpoch,
   OperateSchemaResetRequiredError,
 } from "./database-schema-epoch.js";
 
@@ -20,6 +21,51 @@ export const processInstanceTableSql = `
     public_identity_json TEXT NOT NULL CHECK (length(public_identity_json) > 0),
     process_locator TEXT NOT NULL CHECK (length(process_locator) > 0),
     observation TEXT NOT NULL CHECK (observation IN ('active','closed','indeterminate'))
+  ) STRICT
+`;
+
+const incidentOnlyActionsSql = `
+  CREATE TABLE incident_actions (
+    action_id TEXT PRIMARY KEY NOT NULL,
+    actor_id TEXT NOT NULL,
+    hosting_process_instance_id TEXT NOT NULL,
+    incident_process_instance_id TEXT NOT NULL,
+    incident_element_id TEXT NOT NULL,
+    incident_activation INTEGER NOT NULL CHECK (incident_activation > 0),
+    incident_generation INTEGER NOT NULL CHECK (
+      incident_generation > 0 AND incident_generation <= 9007199254740991
+    ),
+    action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess')),
+    binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
+    result_json TEXT
+  ) STRICT
+`;
+
+const actionsSql = `
+  CREATE TABLE incident_actions (
+    action_id TEXT PRIMARY KEY NOT NULL,
+    actor_id TEXT NOT NULL,
+    hosting_process_instance_id TEXT NOT NULL,
+    incident_process_instance_id TEXT NOT NULL,
+    incident_element_id TEXT NOT NULL,
+    incident_activation INTEGER NOT NULL CHECK (incident_activation > 0),
+    incident_generation INTEGER CHECK (
+      incident_generation > 0 AND incident_generation <= 9007199254740991
+    ),
+    held_step_life TEXT,
+    held_step_number INTEGER CHECK (
+      held_step_number > 0 AND held_step_number <= 9007199254740991
+    ),
+    action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess','releaseHeldStep')),
+    binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
+    state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
+    result_json TEXT,
+    CHECK (
+      (incident_generation IS NULL) = (action_kind = 'releaseHeldStep')
+      AND (held_step_life IS NULL) = (action_kind <> 'releaseHeldStep')
+      AND (held_step_number IS NULL) = (action_kind <> 'releaseHeldStep')
+    )
   ) STRICT
 `;
 
@@ -50,23 +96,7 @@ const schemaObjects = new Map<string, string>([
         ordinal ASC
       )
   `],
-  ["incident_actions", `
-    CREATE TABLE incident_actions (
-      action_id TEXT PRIMARY KEY NOT NULL,
-      actor_id TEXT NOT NULL,
-      hosting_process_instance_id TEXT NOT NULL,
-      incident_process_instance_id TEXT NOT NULL,
-      incident_element_id TEXT NOT NULL,
-      incident_activation INTEGER NOT NULL CHECK (incident_activation > 0),
-      incident_generation INTEGER NOT NULL CHECK (
-        incident_generation > 0 AND incident_generation <= 9007199254740991
-      ),
-      action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess')),
-      binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
-      state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
-      result_json TEXT
-    ) STRICT
-  `],
+  ["incident_actions", actionsSql],
   ["incident_action_audit_outbox", `
     CREATE TABLE incident_action_audit_outbox (
       ordinal INTEGER PRIMARY KEY AUTOINCREMENT CHECK (
@@ -174,7 +204,9 @@ const schemaObjects = new Map<string, string>([
   `],
 ]);
 
-/** Creates or verifies the one exact pre-release Operate schema. */
+const incidentOnlySchemaObjects = new Map(schemaObjects).set("incident_actions", incidentOnlyActionsSql);
+
+/** Creates, widens or verifies the one exact pre-release Operate schema. */
 export function initializeOperateSchema(database: DatabaseSync): void {
   database.exec("BEGIN IMMEDIATE");
   try {
@@ -185,8 +217,14 @@ export function initializeOperateSchema(database: DatabaseSync): void {
     if (version === 0 && objects.size === 0) {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
+    } else if (version === incidentOnlyDatabaseSchemaEpoch) {
+      requireExactSchema(objects, incidentOnlySchemaObjects, database);
+      widenActions(database);
+      requireExactSchema(readSchemaObjects(database), schemaObjects, database);
+      database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else {
-      requireExactSchema(version, objects, database);
+      if (version !== currentProcessInstanceDatabaseSchemaEpoch) throw new OperateSchemaResetRequiredError();
+      requireExactSchema(objects, schemaObjects, database);
     }
     database.exec("COMMIT");
   } catch (error: unknown) {
@@ -195,18 +233,23 @@ export function initializeOperateSchema(database: DatabaseSync): void {
   }
 }
 
+/** Takes every action of the earlier epoch over as it is, into the table whose actions may also name a held step. */
+function widenActions(database: DatabaseSync): void {
+  const taken = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+    incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
+  database.exec("ALTER TABLE incident_actions RENAME TO earlier_incident_actions");
+  database.exec(actionsSql);
+  database.exec(`INSERT INTO incident_actions (${taken}) SELECT ${taken} FROM earlier_incident_actions`);
+  database.exec("DROP TABLE earlier_incident_actions");
+}
+
 function requireExactSchema(
-  version: number,
   objects: ReadonlyMap<string, string>,
+  expected: ReadonlyMap<string, string>,
   database: DatabaseSync,
 ): void {
-  if (
-    version !== currentProcessInstanceDatabaseSchemaEpoch ||
-    objects.size !== schemaObjects.size
-  ) {
-    throw new OperateSchemaResetRequiredError();
-  }
-  for (const [name, expectedSql] of schemaObjects) {
+  if (objects.size !== expected.size) throw new OperateSchemaResetRequiredError();
+  for (const [name, expectedSql] of expected) {
     const actualSql = objects.get(name);
     if (
       actualSql === undefined ||

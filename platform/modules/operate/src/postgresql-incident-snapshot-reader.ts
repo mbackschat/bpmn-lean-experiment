@@ -1,16 +1,20 @@
 import {
   comparePublicIncidents,
+  decodeHeldSteps,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
   decodeUnreadCause,
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
+  publicHeldSteps,
   publicUnreadInstances,
   publicUnsupportedEntries,
   UnreadCause,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  HeldStep,
   ProjectionRead,
+  PublicHeldStep,
   PublicIncident,
   PublicIncidentSnapshot,
   PublicUnreadInstance,
@@ -111,7 +115,7 @@ const incidentSnapshotReadSql = `
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation
           AND counted.expected_observation = 'closed'
-          AND counted.unsupported_incidents_json <> '[]')
+          AND (counted.unsupported_incidents_json <> '[]' OR counted.held_steps_json <> '[]'))
         + (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
           JOIN bpmn_platform.operate_incident_snapshot_generation_items AS emptied
             ON emptied.generation = counted.generation
@@ -178,6 +182,7 @@ const incidentSnapshotReadSql = `
     item.state AS item_state,
     item.observed_at AS item_observed_at,
     item.unsupported_incidents_json,
+    item.held_steps_json,
     item.unread_cause,
     item.unread_since_at,
     process.ordinal,
@@ -265,6 +270,7 @@ function decodeRead(
   const incidentKeys = new Set<string>();
   const incidents: PublicIncident[] = [];
   const unsupported: PublicUnsupportedIncident[] = [];
+  const held: PublicHeldStep[] = [];
   const unread: PublicUnreadInstance[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation) !== generation || (row.item_state !== "succeeded" && row.item_state !== "unread")) {
@@ -298,8 +304,10 @@ function decodeRead(
     }
     if (prior === undefined) {
       const notices = decodeStoredUnsupportedIncidents(row.unsupported_incidents_json);
-      countOfProcess(ordinal, notices.length);
+      const heldSteps = decodeStoredHeldSteps(row.held_steps_json);
+      countOfProcess(ordinal, notices.length + heldSteps.length);
       for (const entry of notices) unsupported.push({ hostingInstance: current.instance, entry });
+      for (const heldStep of heldSteps) held.push({ hostingInstance: current.instance, heldStep });
     }
     registrations.set(ordinal, registrationKey);
 
@@ -324,13 +332,15 @@ function decodeRead(
   if (registrations.size !== openItems || incidentKeys.size !== incidentCount) {
     throw new TypeError("snapshot coverage is incomplete");
   }
-  if (incidents.length + unsupported.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
+  if (incidents.length + unsupported.length + held.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
   incidents.sort(comparePublicIncidents);
   const unsupportedIncidents = publicUnsupportedEntries(unsupported);
+  const heldSteps = publicHeldSteps(held);
   const missing = publicUnreadInstances(unread);
   const value = decodePublicIncidentSnapshot({
     incidents,
     ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
+    ...(heldSteps === null ? {} : { heldSteps }),
     ...(missing === null ? {} : { unread: missing }),
   });
   return {
@@ -346,7 +356,7 @@ function decodeUnread(
 ): PublicUnreadInstance {
   const cause = decodeUnreadCause(row.unread_cause, "stored unread cause");
   const sinceEpochMs = epochMs(row.unread_since_at);
-  if (sinceEpochMs > nowEpochMs || row.unsupported_incidents_json !== "[]" ||
+  if (sinceEpochMs > nowEpochMs || row.unsupported_incidents_json !== "[]" || row.held_steps_json !== "[]" ||
       (row.item_observed_at !== null && cause !== UnreadCause.Unreadable)) {
     throw new TypeError("unread snapshot item contradicts itself");
   }
@@ -357,6 +367,13 @@ function decodeStoredUnsupportedIncidents(encoded: unknown): readonly Unsupporte
   const text = requireString(encoded);
   const decoded = decodeUnsupportedEntries(JSON.parse(text), "stored incident notices", decodeUnsupportedIncident);
   if (JSON.stringify(decoded) !== text) throw new TypeError("stored incident notices are not exact canonical JSON");
+  return decoded;
+}
+
+function decodeStoredHeldSteps(encoded: unknown): readonly HeldStep[] {
+  const text = requireString(encoded);
+  const decoded = decodeHeldSteps(JSON.parse(text), "stored held steps");
+  if (JSON.stringify(decoded) !== text) throw new TypeError("stored held steps are not exact canonical JSON");
   return decoded;
 }
 
@@ -437,6 +454,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_state: unknown;
   item_observed_at: unknown;
   unsupported_incidents_json: unknown;
+  held_steps_json: unknown;
   unread_cause: unknown;
   unread_since_at: unknown;
   expected_ordinal: unknown;

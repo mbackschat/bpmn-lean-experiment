@@ -1,7 +1,14 @@
-import { decodeUnsupportedEntries, decodeUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import {
+  decodeHeldSteps,
+  decodePublicHeldStepId,
+  decodeUnsupportedEntries,
+  decodeUnsupportedIncident,
+  incidentAuditSubjectParts,
+} from "@bpmn-lean/platform-contracts";
+import type { IncidentAuditSubject } from "@bpmn-lean/platform-contracts";
 
 import type {
-  CancelIncidentProcessInteraction,
+  BoundIncidentAction,
   ConfirmedProcessOperationsPublication,
   EffectIncident,
   IncidentActionBinding,
@@ -54,7 +61,7 @@ export function snapshotObservationResult(
     case "unreadable":
       return { status: value.status, cause: value.cause };
     case "observed": {
-      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents"]) || !Array.isArray(value.incidents)) {
+      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents", "heldSteps"]) || !Array.isArray(value.incidents)) {
         throw new TypeError("incident observation is malformed");
       }
       const incidents = value.incidents.map((candidate) =>
@@ -73,6 +80,7 @@ export function snapshotObservationResult(
           "unsupportedIncidents",
           decodeUnsupportedIncident,
         ),
+        heldSteps: decodeHeldSteps(value.heldSteps, "heldSteps"),
       };
     }
     default:
@@ -99,40 +107,64 @@ export function snapshotIncidentActionRequest(value: unknown): IncidentActionReq
         processInstanceId: requireNonemptyString(value.processInstanceId, "processInstanceId"),
         incidentId: snapshotIncidentId(value.incidentId),
       };
+    case "releaseHeldStep":
+      if (!hasOnlyKeys(value, ["kind", "heldStepId"])) {
+        throw new TypeError("release of a held step is malformed");
+      }
+      return { kind: "releaseHeldStep", heldStepId: decodePublicHeldStepId(value.heldStepId) };
     default:
       throw new TypeError("incident interaction has an unsupported kind");
   }
 }
 
 export function snapshotActionBinding(value: IncidentActionBinding): IncidentActionBinding {
-  if (!isRecord(value) || !hasOnlyKeys(value, [
-    "actionId",
-    "actorId",
-    "hostingInstance",
-    "locator",
-    "incident",
-    "interaction",
-  ])) {
+  if (!isRecord(value)) throw new TypeError("incident action binding must be exact");
+  const { incident: incidentValue }: Readonly<Record<string, unknown>> = value;
+  const interaction = snapshotIncidentActionRequest(value.interaction);
+  const incidentKey = interaction.kind === "releaseHeldStep" ? [] : ["incident"];
+  if (!hasOnlyKeys(value, ["actionId", "actorId", "hostingInstance", "locator", ...incidentKey, "interaction"])) {
     throw new TypeError("incident action binding must be exact");
   }
   const publication = snapshotConfirmedPublication({
     instance: value.hostingInstance,
     locator: value.locator,
   });
-  const incident = snapshotEffectIncident(
-    value.incident,
-    publication.instance.processInstanceId,
-  );
-  const interaction = snapshotIncidentActionRequest(value.interaction);
-  requireInteractionMatches(interaction, incident.id, publication.instance.processInstanceId);
-  return {
+  const bound = {
     actionId: requireNonemptyString(value.actionId, "actionId"),
     actorId: requireNonemptyString(value.actorId, "actorId"),
     hostingInstance: publication.instance,
     locator: publication.locator,
-    incident,
-    interaction,
   };
+  if (interaction.kind === "releaseHeldStep") return { ...bound, interaction };
+  const incident = snapshotEffectIncident(incidentValue, publication.instance.processInstanceId);
+  requireInteractionMatches(interaction, incident.id, publication.instance.processInstanceId);
+  return { ...bound, incident, interaction };
+}
+
+/** What an action is about, as its audit names it. */
+export function auditSubject({ interaction }: IncidentActionBinding): IncidentAuditSubject {
+  return interaction.kind === "releaseHeldStep"
+    ? { heldStepId: interaction.heldStepId, actionKind: interaction.kind }
+    : { incidentId: interaction.incidentId, actionKind: interaction.kind };
+}
+
+export function requireAuditMatches(
+  event: IncidentAuditEvent,
+  binding: IncidentActionBinding,
+  outcome: IncidentAuditEvent["outcome"],
+): void {
+  const expected = snapshotAuditEvent({
+    eventId: event.eventId,
+    recordedAt: event.recordedAt,
+    actorId: binding.actorId,
+    hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
+    ...auditSubject(binding),
+    actionId: binding.actionId,
+    outcome,
+  });
+  if (!sameJson(snapshotAuditEvent(event), expected)) {
+    throw new TypeError("incident audit event does not match its action transition");
+  }
 }
 
 export function snapshotActionResult(value: IncidentActionResult): IncidentActionResult {
@@ -157,6 +189,9 @@ export function snapshotActionResult(value: IncidentActionResult): IncidentActio
         throw new TypeError("incident action rejection is malformed");
       }
       const engineResult = snapshotRejectedEngineResult(value.engineResult);
+      if (engineResult.kind === "heldStepOver" && common.interaction.kind !== "releaseHeldStep") {
+        throw new TypeError("incident action rejection tells of a held step the action does not name");
+      }
       return { state: "rejected", ...common, engineResult };
     }
     default:
@@ -170,14 +205,15 @@ export function snapshotAuditEvent(value: IncidentAuditEvent): IncidentAuditEven
     "actorId",
     "recordedAt",
     "hostingProcessInstanceId",
-    "incidentId",
+    value.actionKind === "releaseHeldStep" ? "heldStepId" : "incidentId",
     "actionId",
     "actionKind",
     "outcome",
   ])) {
     throw new TypeError("incident audit event must be exact");
   }
-  const event: IncidentAuditEvent = {
+  const named: Readonly<Record<string, unknown>> = value;
+  const recorded = {
     eventId: requireNonemptyString(value.eventId, "eventId"),
     actorId: requireNonemptyString(value.actorId, "actorId"),
     recordedAt: requireCanonicalTimestamp(value.recordedAt),
@@ -185,15 +221,19 @@ export function snapshotAuditEvent(value: IncidentAuditEvent): IncidentAuditEven
       value.hostingProcessInstanceId,
       "hostingProcessInstanceId",
     ),
-    incidentId: snapshotIncidentId(value.incidentId),
-    actionId: requireNonemptyString(value.actionId, "actionId"),
-    actionKind: requireActionKind(value.actionKind),
-    outcome: requireAuditOutcome(value.outcome),
   };
-  if (event.hostingProcessInstanceId !== event.incidentId.effectId.processInstanceId) {
+  const actionId = requireNonemptyString(value.actionId, "actionId");
+  const actionKind = requireActionKind(value.actionKind);
+  const outcome = requireAuditOutcome(value.outcome);
+  // A held step may stand in an instance the hosting one called, so its occurrence names that instance.
+  if (actionKind === "releaseHeldStep") {
+    return { ...recorded, heldStepId: decodePublicHeldStepId(named.heldStepId), actionId, actionKind, outcome };
+  }
+  const incidentId = snapshotIncidentId(named.incidentId);
+  if (recorded.hostingProcessInstanceId !== incidentId.effectId.processInstanceId) {
     throw new TypeError("incident audit Process identities disagree");
   }
-  return event;
+  return { ...recorded, incidentId, actionId, actionKind, outcome };
 }
 
 export function decodeStoredAction(
@@ -228,6 +268,19 @@ export function decodeStoredAction(
   return { binding, state: exactState, result };
 }
 
+/** The columns that name what an action is about: a held step's occurrence stands in those of an incident's. */
+export function subjectColumns(binding: IncidentActionBinding) {
+  const { occurrence, generation, life, number } = incidentAuditSubjectParts(auditSubject(binding));
+  return {
+    incident_process_instance_id: occurrence.processInstanceId,
+    incident_element_id: occurrence.elementId,
+    incident_activation: occurrence.activation,
+    incident_generation: generation,
+    held_step_life: life,
+    held_step_number: number,
+  };
+}
+
 /**
  * Requires the identity columns a stored action was read with to be those of its binding. The stores select and constrain
  * actions by the columns and submit by the binding, so an action of which the two disagree is damaged.
@@ -238,23 +291,18 @@ export function requireActionColumns(
     | "action_id"
     | "actor_id"
     | "hosting_process_instance_id"
-    | "incident_process_instance_id"
-    | "incident_element_id"
-    | "incident_activation"
-    | "incident_generation"
-    | "action_kind",
+    | "action_kind"
+    | keyof ReturnType<typeof subjectColumns>,
     unknown
   >>,
 ): void {
-  const { effectId, generation } = binding.incident.id;
+  const subject = subjectColumns(binding);
+  const columns = Object.keys(subject) as (keyof typeof subject)[];
   if (
     stored.action_id !== binding.actionId ||
     stored.actor_id !== binding.actorId ||
     stored.hosting_process_instance_id !== binding.hostingInstance.processInstanceId ||
-    stored.incident_process_instance_id !== effectId.processInstanceId ||
-    stored.incident_element_id !== effectId.elementId ||
-    stored.incident_activation !== effectId.activation ||
-    stored.incident_generation !== generation ||
+    columns.some((column) => stored[column] !== subject[column]) ||
     stored.action_kind !== binding.interaction.kind
   ) {
     throw new TypeError("stored incident-action columns disagree");
@@ -392,7 +440,7 @@ function snapshotOccurrenceId(value: unknown) {
 }
 
 function requireInteractionMatches(
-  interaction: IncidentActionRequest,
+  interaction: BoundIncidentAction["interaction"],
   incidentId: IncidentId,
   hostingProcessInstanceId: string,
 ): void {
@@ -429,6 +477,9 @@ function snapshotRejectedEngineResult(
         throw new TypeError("closed rejection is malformed");
       }
       return { kind: "processClosed" as const, status: value.status };
+    case "heldStepOver":
+      if (!hasOnlyKeys(value, ["kind"])) throw new TypeError("rejection of an ended hold is malformed");
+      return { kind: "heldStepOver" as const };
     default:
       throw new TypeError("rejected engine result is malformed");
   }
@@ -441,7 +492,7 @@ function requireActionState(value: unknown): StoredIncidentAction["state"] {
 }
 
 function requireActionKind(value: unknown): IncidentActionRequest["kind"] {
-  if (value === "retryIncident" || value === "cancelIncidentProcess") return value;
+  if (value === "retryIncident" || value === "cancelIncidentProcess" || value === "releaseHeldStep") return value;
   throw new TypeError("incident action kind is invalid");
 }
 

@@ -1,0 +1,38 @@
+.held {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.held h3,
+.held p {
+  margin: 0;
+}
+
+.warning,
+.status,
+.success,
+.error {
+  border-radius: var(--ui-radius-control);
+  padding: var(--ui-space-3) var(--ui-space-4);
+}
+
+.warning {
+  background: var(--ui-color-warning-surface);
+  color: var(--ui-color-warning);
+}
+
+.status {
+  background: var(--ui-color-inset);
+  color: var(--ui-color-muted);
+}
+
+.success {
+  background: var(--ui-color-success-surface);
+  color: var(--ui-color-success);
+}
+
+.error {
+  background: var(--ui-color-error-surface);
+  color: var(--ui-color-error);
+}

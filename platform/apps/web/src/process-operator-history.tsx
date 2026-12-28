@@ -14,7 +14,7 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
-import { auditedIncidentOutcomeLabel } from "./incident-action-operation.ts";
+import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import {
   downloadOperatorAudit,
@@ -248,15 +248,15 @@ const incidentColumns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
   cell: (event) => <code>{event.hostingProcessInstanceId}</code>,
 }, {
   id: "incident",
-  header: "Incident occurrence",
-  responsiveLabel: "Incident occurrence",
+  header: "Incident or held step",
+  responsiveLabel: "Incident or held step",
   cardWidth: DataTableCardWidth.Full,
-  cell: (event) => <code>{incidentLabel(event)}</code>,
+  cell: (event) => <code>{auditedSubjectLabel(event)}</code>,
 }, {
   id: "action",
   header: "Action",
   responsiveLabel: "Action",
-  cell: (event) => <><code>{event.actionId}</code><br />{incidentActionLabel(event)}</>,
+  cell: (event) => <><code>{event.actionId}</code><br />{auditedIncidentActionLabel(event.actionKind)}</>,
 }, {
   id: "outcome",
   header: "Outcome",
@@ -268,23 +268,11 @@ function occurrenceLabel(value: WorkAuditEvent["taskId"]): string {
   return `${value.processInstanceId} / ${value.elementId} / activation ${value.activation}`;
 }
 
-function incidentLabel(event: IncidentAuditEvent): string {
-  const { effectId } = event.incidentId;
-  return `${effectId.processInstanceId} / ${effectId.elementId} / activation ${effectId.activation} / generation ${event.incidentId.generation}`;
-}
-
 function workActionLabel(event: WorkAuditEvent): string {
   switch (event.action.kind) {
     case "claim": return "Claim";
     case "release": return "Release";
     case "completion": return "Complete";
-  }
-}
-
-function incidentActionLabel(event: IncidentAuditEvent): string {
-  switch (event.actionKind) {
-    case "retryIncident": return "Retry";
-    case "cancelIncidentProcess": return "Cancel Process";
   }
 }
 

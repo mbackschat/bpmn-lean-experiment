@@ -15,7 +15,7 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
-import { auditedIncidentOutcomeLabel } from "./incident-action-operation.ts";
+import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import {
   beginIncidentAuditLoad,
@@ -174,6 +174,7 @@ function AuditFilters({
           <option value="">All actions</option>
           <option value="retryIncident">Retry</option>
           <option value="cancelIncidentProcess">Cancel Process</option>
+          <option value="releaseHeldStep">Allow one more attempt</option>
         </select>
       </label>
       <Button type="submit" isDisabled={disabled}>Apply audit filters</Button>
@@ -204,15 +205,15 @@ function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAudi
     cell: (event) => <code>{event.hostingProcessInstanceId}</code>,
   }, {
     id: "incident",
-    header: "Incident",
-    responsiveLabel: "Incident",
+    header: "Incident or held step",
+    responsiveLabel: "Incident or held step",
     cardWidth: DataTableCardWidth.Full,
-    cell: (event) => <code>{auditIncidentLabel(event)}</code>,
+    cell: (event) => <code>{auditedSubjectLabel(event)}</code>,
   }, {
     id: "action",
     header: "Action",
     responsiveLabel: "Action",
-    cell: (event) => <><code>{event.actionId}</code><br />{auditActionLabel(event.actionKind)}</>,
+    cell: (event) => <><code>{event.actionId}</code><br />{auditedIncidentActionLabel(event.actionKind)}</>,
   }, {
     id: "outcome",
     header: "Outcome",
@@ -250,7 +251,8 @@ export function auditRequestFromForm(form: FormData): IncidentAuditRequest {
   if (
     actionKind !== undefined &&
     actionKind !== "retryIncident" &&
-    actionKind !== "cancelIncidentProcess"
+    actionKind !== "cancelIncidentProcess" &&
+    actionKind !== "releaseHeldStep"
   ) {
     throw new TypeError("Unknown incident audit action.");
   }
@@ -294,20 +296,6 @@ function optionalPositiveInteger(form: FormData, name: string): number | undefin
     throw new TypeError(`${name} must be a positive integer.`);
   }
   return value;
-}
-
-function auditIncidentLabel(event: IncidentAuditEvent): string {
-  const { effectId } = event.incidentId;
-  return `${effectId.processInstanceId} / ${effectId.elementId} / activation ${effectId.activation} / generation ${event.incidentId.generation}`;
-}
-
-function auditActionLabel(kind: IncidentAuditEvent["actionKind"]): string {
-  switch (kind) {
-    case "retryIncident":
-      return "Retry";
-    case "cancelIncidentProcess":
-      return "Cancel Process";
-  }
 }
 
 function queueAuditFocus(

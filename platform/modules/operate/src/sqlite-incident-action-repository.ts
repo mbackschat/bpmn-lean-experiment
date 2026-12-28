@@ -23,12 +23,14 @@ import {
   decodeStoredAction,
   outcomeEffect,
   requireActionColumns,
+  requireAuditMatches,
   requireNonemptyString,
   requirePositiveSafeInteger,
   sameJson,
   snapshotActionBinding,
   snapshotActionResult,
   snapshotAuditEvent,
+  subjectColumns,
 } from "./incident-values.js";
 import {
   decodeStoredProcessInstanceIdentity,
@@ -96,6 +98,7 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
           : { kind: "conflict" };
       }
       this.#requireRegistration(binding);
+      const subject = subjectColumns(binding);
       this.#database.prepare(`
         INSERT INTO incident_actions (
           action_id,
@@ -105,19 +108,23 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
           incident_element_id,
           incident_activation,
           incident_generation,
+          held_step_life,
+          held_step_number,
           action_kind,
           binding_json,
           state,
           result_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', NULL)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', NULL)
       `).run(
         binding.actionId,
         binding.actorId,
         binding.hostingInstance.processInstanceId,
-        binding.incident.id.effectId.processInstanceId,
-        binding.incident.id.effectId.elementId,
-        binding.incident.id.effectId.activation,
-        binding.incident.id.generation,
+        subject.incident_process_instance_id,
+        subject.incident_element_id,
+        subject.incident_activation,
+        subject.incident_generation,
+        subject.held_step_life,
+        subject.held_step_number,
         binding.interaction.kind,
         JSON.stringify(binding),
       );
@@ -268,6 +275,8 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
         CAST(incident_element_id AS BLOB) AS incident_element_id,
         incident_activation,
         incident_generation,
+        held_step_life,
+        held_step_number,
         action_kind,
         binding_json,
         state,
@@ -335,6 +344,8 @@ function decodeActionRow(row: Record<string, SQLOutputValue>): StoredIncidentAct
       incident_element_id,
       incident_activation: row.incident_activation,
       incident_generation: row.incident_generation,
+      held_step_life: row.held_step_life,
+      held_step_number: row.held_step_number,
       action_kind: row.action_kind,
     });
     return action;
@@ -375,23 +386,6 @@ function decodeReservedAuditDelivery(
   } catch (error: unknown) {
     if (error instanceof OperateIncidentStoredValueError) throw error;
     throw new OperateIncidentStoredValueError(error);
-  }
-}
-
-function requireAuditMatches(
-  event: IncidentAuditEvent,
-  binding: IncidentActionBinding,
-  outcome: IncidentAuditEvent["outcome"],
-): void {
-  if (
-    event.actorId !== binding.actorId ||
-    event.hostingProcessInstanceId !== binding.hostingInstance.processInstanceId ||
-    !sameJson(event.incidentId, binding.incident.id) ||
-    event.actionId !== binding.actionId ||
-    event.actionKind !== binding.interaction.kind ||
-    event.outcome !== outcome
-  ) {
-    throw new TypeError("incident audit event does not match its action transition");
   }
 }
 

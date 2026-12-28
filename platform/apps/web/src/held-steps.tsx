@@ -1,0 +1,162 @@
+import { useMemo, useRef, useState } from "react";
+
+import type { PublicHeldStep, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
+import {
+  Button,
+  ConfirmationDialog,
+  DataTable,
+  DataTableCardWidth,
+  DataTableResponsiveMode,
+} from "@bpmn-lean/platform-ui-kit";
+import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
+
+import {
+  heldStepReasonText,
+  heldStepReceivedText,
+  releaseHeldStepLabel,
+  releaseNotices,
+} from "./held-step-release.ts";
+import type { HeldStepReleaseNotice } from "./held-step-release.ts";
+import { IncidentActionOperation, retainedIncidentActionLabel } from "./incident-action-operation.ts";
+import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import styles from "./held-steps.module.css";
+
+export type HeldStepReleases = Readonly<{
+  notice: HeldStepReleaseNotice | null;
+  busy: boolean;
+  /** Whether this page gave the permission of this hold, which a list read before that still shows. */
+  allowed: (held: PublicHeldStep) => boolean;
+  release: (held: PublicHeldStep) => void;
+  resubmit: () => void;
+}>;
+
+/** One release at a time under one action ID, until the server tells how it ended; the list is read again before that is told. */
+export function useHeldStepReleases(
+  api: Pick<IncidentOperationsApi, "submitAction">,
+  readList: () => Promise<PublicIncidentSnapshot | null>,
+): HeldStepReleases {
+  const operation = useMemo(() => new IncidentActionOperation(api), [api]);
+  const submitted = useRef<PublicHeldStep | null>(null);
+  const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
+  const [notice, setNotice] = useState<HeldStepReleaseNotice | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(held: PublicHeldStep): Promise<void> {
+    setBusy(true);
+    try {
+      for await (const next of releaseNotices(operation, held, readList)) {
+        if (next.tone === "success") setAllowed((earlier) => new Set(earlier).add(heldStepKey(held)));
+        setNotice(next);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return {
+    notice,
+    busy,
+    allowed: (held) => allowed.has(heldStepKey(held)),
+    release: (held) => {
+      operation.begin(crypto.randomUUID(), { kind: "releaseHeldStep", heldStepId: held.heldStep.id });
+      submitted.current = held;
+      void submit(held);
+    },
+    resubmit: () => {
+      if (submitted.current !== null) void submit(submitted.current);
+    },
+  };
+}
+
+const warningId = "held-step-release-warning";
+
+/** The steps that wait because the engine could not use what their attempt brought, each with the one operation there is on it. */
+export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly PublicHeldStep[]; releases: HeldStepReleases }>) {
+  const [asked, setAsked] = useState<PublicHeldStep | null>(null);
+  const { notice, busy } = releases;
+  if (entries.length === 0 && notice === null) return null;
+  const heading = "Held steps";
+  return (
+    <section className={styles.held} data-ui="held-steps" aria-label={heading}>
+      <h3>{heading}</h3>
+      {entries.length === 0 ? null : (
+        <>
+          <p>The engine could not use what these steps brought. Each one waits, and the rest of its Process goes on.</p>
+          <p className={styles.warning} id={warningId}>
+            One more attempt calls the handler of the step again, and anything the handler writes outside this Process can be written again.
+            The call has the same idempotency key: a handler that keeps its answers under that key brings the same answer until the kept one is repaired too.
+          </p>
+        </>
+      )}
+      {notice === null ? null : <p className={styles[notice.tone]} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p>}
+      {notice?.resubmit === true ? (
+        <div><Button isDisabled={busy} onPress={releases.resubmit}>{retainedIncidentActionLabel("releaseHeldStep")}</Button></div>
+      ) : null}
+      {entries.length === 0 ? null : (
+        <DataTable
+          aria-label={heading}
+          columns={columnsFor(releases, setAsked)}
+          responsiveMode={DataTableResponsiveMode.Cards}
+          rowId={heldStepKey}
+          rows={entries}
+        />
+      )}
+      <ConfirmationDialog
+        cancelLabel="Keep the step held"
+        confirmLabel={releaseHeldStepLabel}
+        isOpen={asked !== null}
+        title={`Allow one more attempt of step ${asked?.heldStep.id.occurrence.elementId ?? ""}?`}
+        onCancel={() => { setAsked(null); }}
+        onConfirm={() => {
+          setAsked(null);
+          if (asked !== null) releases.release(asked);
+        }}
+      >
+        <p>This allows one attempt, not a series. It calls the handler of the step again, and anything the handler writes outside this Process can be written again.</p>
+        <p>If the engine cannot use that attempt either, the step is held again.</p>
+      </ConfirmationDialog>
+    </section>
+  );
+}
+
+function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => void): readonly DataTableColumn<PublicHeldStep>[] {
+  return [{
+    id: "processId", header: "Process ID", responsiveLabel: "Process ID",
+    cell: ({ hostingInstance }) => <code>{hostingInstance.definition.processId}</code>,
+  }, {
+    id: "hostingInstance", header: "Hosting Process instance", responsiveLabel: "Hosting Process instance",
+    cell: ({ hostingInstance }) => <code>{hostingInstance.processInstanceId}</code>,
+  }, {
+    id: "step", header: "Step", responsiveLabel: "Step",
+    cell: ({ hostingInstance, heldStep: { id: { occurrence } } }) => (
+      <>
+        <code>{occurrence.elementId}</code>
+        {occurrence.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{occurrence.processInstanceId}</code></>}
+      </>
+    ),
+  }, {
+    id: "since", header: "Held since", responsiveLabel: "Held since",
+    cell: ({ heldStep: { heldAt } }) => <time dateTime={heldAt}>{new Date(heldAt).toLocaleString()}</time>,
+  }, {
+    id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
+    cell: ({ heldStep: { reason } }) => heldStepReasonText[reason],
+  }, {
+    id: "received", header: "What had arrived", responsiveLabel: "What had arrived", cardWidth: DataTableCardWidth.Full,
+    cell: ({ heldStep: { received } }) => heldStepReceivedText[received],
+  }, {
+    id: "action", header: "Action", responsiveLabel: "Action", cardWidth: DataTableCardWidth.Full,
+    cell: (held) => releases.allowed(held) ? "One more attempt is allowed" : (
+      <Button
+        aria-describedby={warningId}
+        isDisabled={releases.busy || releases.notice?.resubmit === true}
+        onPress={() => { ask(held); }}
+      >
+        {releaseHeldStepLabel}
+      </Button>
+    ),
+  }];
+}
+
+function heldStepKey({ heldStep: { id: { life, number } } }: PublicHeldStep): string {
+  return `${life} ${number}`;
+}

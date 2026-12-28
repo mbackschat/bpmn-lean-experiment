@@ -22,7 +22,7 @@ test("tells an instance that does not answer beside the incidents of the others 
     await repository.recordConfirmed(publication("first"));
     await repository.recordConfirmed(publication("second"));
     const outcomes = new Map<string, unknown>([
-      ["first", { status: "observed", incidents: [operationsIncident("first", "Task_A")], unsupportedIncidents: [] }],
+      ["first", { status: "observed", incidents: [operationsIncident("first", "Task_A")], heldSteps: [], unsupportedIncidents: [] }],
       ["second", { status: "unavailable" }],
     ]);
     const service = aggregation({
@@ -41,7 +41,7 @@ test("tells an instance that does not answer beside the incidents of the others 
     assert.equal((await repository.getRegistration("first"))?.observation, "active");
     assert.equal((await repository.getRegistration("second"))?.observation, "indeterminate");
 
-    outcomes.set("second", { status: "observed", incidents: [], unsupportedIncidents: [] });
+    outcomes.set("second", { status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] });
     const recovered = await service.currentSnapshot();
     assert.equal(recovered.unread, undefined);
     assert.deepEqual(
@@ -63,7 +63,7 @@ test("reports each instance that failed to be read once, by its name and with it
         observeIncidents: async ({ hostingProcessInstanceId }) => {
           const failure = failures.get(hostingProcessInstanceId);
           if (failure !== undefined) throw failure;
-          return { status: "observed", incidents: [], unsupportedIncidents: [] };
+          return { status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] };
         },
       },
     }, reported);
@@ -103,7 +103,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => ({
           status: "observed",
-          unsupportedIncidents: [],
+          heldSteps: [], unsupportedIncidents: [],
           incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
         }),
       },
@@ -119,7 +119,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
     await assert.rejects(
       aggregation({
         repository,
-        gateway: { observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }) },
+        gateway: { observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] }) },
         maxRegistrations: 1,
         maxIncidents: 10,
       }).currentSnapshot(),
@@ -131,7 +131,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
         gateway: {
           observeIncidents: async ({ hostingProcessInstanceId }) => ({
             status: "observed",
-            unsupportedIncidents: [],
+            heldSteps: [], unsupportedIncidents: [],
             incidents: [operationsIncident(hostingProcessInstanceId, "A"), operationsIncident(hostingProcessInstanceId, "B")],
           }),
         },
@@ -162,7 +162,7 @@ test("registrations over the ceiling recover by themselves once enough instances
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => {
           asked.push(hostingProcessInstanceId);
-          return ended.has(hostingProcessInstanceId) ? { status: "closed" } : { status: "observed", incidents: [], unsupportedIncidents: [] };
+          return ended.has(hostingProcessInstanceId) ? { status: "closed" } : { status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] };
         },
       },
       maxRegistrations: 1,
@@ -200,7 +200,7 @@ test("accepts any positive engine generation and orders by it after the effect o
       gateway: {
         observeIncidents: async () => ({
           status: "observed",
-          unsupportedIncidents: [],
+          heldSteps: [], unsupportedIncidents: [],
           incidents: [operationsIncident("instance", "Task", 2), operationsIncident("instance", "Task", 3)],
         }),
       },
@@ -214,7 +214,7 @@ test("accepts any positive engine generation and orders by it after the effect o
       gateway: {
         observeIncidents: async () => ({
           status: "observed",
-          unsupportedIncidents: [],
+          heldSteps: [], unsupportedIncidents: [],
           incidents: [operationsIncident("instance", "Task", 3), operationsIncident("instance", "Task", 2)],
         }),
       },
@@ -226,7 +226,7 @@ test("accepts any positive engine generation and orders by it after the effect o
         gateway: {
           observeIncidents: async () => ({
             status: "observed",
-            unsupportedIncidents: [],
+            heldSteps: [], unsupportedIncidents: [],
             incidents: [operationsIncident("instance", "Task", generation)],
           }),
         },
@@ -245,7 +245,7 @@ test("keeps the readable incidents beside the ones it cannot present, under one 
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
         status: "observed",
         incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
-        unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, { ...notice, elementId: "Job", reason: "job" }] : [notice],
+        heldSteps: [], unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, { ...notice, elementId: "Job", reason: "job" }] : [notice],
       }),
     };
     const snapshot = await aggregation({ repository, gateway }).currentSnapshot();
@@ -256,6 +256,34 @@ test("keeps the readable incidents beside the ones it cannot present, under one 
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
     const limited = aggregation({ repository, gateway, maxIncidents: 4 });
     await assert.rejects(limited.currentSnapshot(), IncidentSnapshotUnavailableError);
+  });
+});
+
+test("lists the held steps of every instance by instance and number, under the ceiling of the incidents", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["second", "first"]) await repository.recordConfirmed(publication(id));
+    const step = (processInstanceId: string, number: number) => ({
+      id: { life: "life-1", number, occurrence: { processInstanceId, elementId: "Task", activation: 1 } },
+      heldAt: "2026-12-28T00:00:00.000Z", reason: "stepFailed", received: "failure",
+    });
+    let numbers = [2, 10];
+    const gateway = {
+      observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
+        status: "observed",
+        incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
+        unsupportedIncidents: [],
+        heldSteps: hostingProcessInstanceId === "first" ? numbers.map((number) => step("called", number)) : [step("second", 1)],
+      }),
+    };
+    const snapshot = await aggregation({ repository, gateway, maxIncidents: 5 }).currentSnapshot();
+    assert.deepEqual(snapshot.heldSteps?.map(({ hostingInstance, heldStep }) => [hostingInstance.processInstanceId, heldStep]), [
+      ["first", step("called", 2)], ["first", step("called", 10)], ["second", step("second", 1)],
+    ]);
+    assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+    await assert.rejects(aggregation({ repository, gateway, maxIncidents: 4 }).currentSnapshot(), IncidentSnapshotUnavailableError);
+    numbers = [10, 2];
+    const disordered = await aggregation({ repository, gateway }).currentSnapshot();
+    assert.deepEqual(disordered.unread?.instances?.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["first", "unreadable"]]);
   });
 });
 
@@ -277,7 +305,7 @@ test("classifies exact closed results and rejects malformed Product 1 incident b
           hostingProcessInstanceId === "malformed"
             ? {
                 status: "observed",
-                unsupportedIncidents: [],
+                heldSteps: [], unsupportedIncidents: [],
                 incidents: [{
                   ...operationsIncident("malformed", "Task"),
                   privateWorkflowId: "must-not-cross",

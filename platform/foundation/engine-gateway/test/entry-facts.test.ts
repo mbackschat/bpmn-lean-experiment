@@ -244,4 +244,5 @@ test("one entry Product 2 cannot present leaves the instance's others in its obs
   assert.ok(incidents.status === ProcessIncidentObservationStatus.Observed);
   assert.deepEqual(incidents.incidents.map(({ incident: { id: { effectId } } }) => effectId.elementId), ["Effect"]);
   assert.deepEqual(incidents.unsupportedIncidents, [{ processInstanceId: hosting, elementId: "Job", reason: "job" }]);
+  assert.deepEqual(incidents.heldSteps, []);
 });

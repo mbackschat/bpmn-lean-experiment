@@ -222,7 +222,7 @@ for (const [file, epoch] of [
         database.exec(sql);
         database.close();
       };
-      // The two stores a start brings to the present epoch in place.
+      // Two of the stores a start brings to the present epoch in place.
       execute("definitions.sqlite", [
         ...["definition_versions", "definition_schedules", "message_start_publications"]
           .flatMap((table) => ["source_overlay_id", "source_overlay_sha256"].map((column) => `ALTER TABLE ${table} DROP COLUMN ${column}`)),

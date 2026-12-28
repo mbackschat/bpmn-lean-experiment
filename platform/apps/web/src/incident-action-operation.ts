@@ -1,10 +1,13 @@
 import {
   decodeIncidentActionRequest,
+  incidentAuditSubjectParts,
 } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentActionRequest,
   IncidentActionResult,
+  IncidentAuditActionKind,
   IncidentAuditOutcome,
+  IncidentAuditSubject,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 
@@ -98,7 +101,21 @@ export function unknownIncidentActionMessage(
   result: Readonly<{ actionId: string; interaction: IncidentActionRequest }>,
 ): string {
   const { actionId, interaction } = result;
-  return `The outcome of ${incidentActionLabel(interaction.kind)} action ${actionId} on generation ${interaction.incidentId.generation} is unknown. ${unknownIncidentOutcomeText}`;
+  const subject = interaction.kind === "releaseHeldStep"
+    ? `step ${interaction.heldStepId.occurrence.elementId}`
+    : `generation ${interaction.incidentId.generation}`;
+  return `The outcome of ${incidentActionLabel(interaction.kind)} action ${actionId} on ${subject} is unknown. ${unknownIncidentOutcomeText}`;
+}
+
+export function auditedIncidentActionLabel(kind: IncidentAuditActionKind): string {
+  return kind === "releaseHeldStep" ? "Allow one more attempt" : incidentActionLabel(kind);
+}
+
+/** What an audited action was about: the incident by its occurrence and generation, or the held step by its occurrence and hold. */
+export function auditedSubjectLabel(subject: IncidentAuditSubject): string {
+  const { occurrence, generation, number } = incidentAuditSubjectParts(subject);
+  const { processInstanceId, elementId, activation } = occurrence;
+  return `${processInstanceId} / ${elementId} / activation ${activation} / ${generation === null ? `hold ${number}` : `generation ${generation}`}`;
 }
 
 /** An audited outcome by its public name, and one that names no effect with what it means. */
@@ -158,6 +175,8 @@ export function incidentActionLabel(kind: IncidentActionRequest["kind"]): string
       return "Retry";
     case "cancelIncidentProcess":
       return "Cancel Process";
+    case "releaseHeldStep":
+      return "One more attempt";
   }
 }
 
@@ -171,7 +190,7 @@ export function incidentActionView(
     case "indeterminate":
       return IncidentActionView.Indeterminate;
     case "rejected":
-      return result.engineResult.kind === "processClosed" || !incidentStillPublished
+      return result.engineResult.kind !== "semantic" || !incidentStillPublished
         ? IncidentActionView.RejectedNoLongerCurrent
         : IncidentActionView.RejectedCurrent;
     case "outcomeUnknown":
@@ -189,6 +208,8 @@ export function retainedIncidentActionLabel(
       return "Submit Retry again";
     case "cancelIncidentProcess":
       return "Submit Cancel Process again";
+    case "releaseHeldStep":
+      return "Submit the same permission again";
   }
 }
 

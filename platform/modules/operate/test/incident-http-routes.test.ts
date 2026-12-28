@@ -44,6 +44,10 @@ const cancel = {
   processInstanceId: "process-1",
   incidentId,
 } as const;
+const release = {
+  kind: "releaseHeldStep",
+  heldStepId: { life: "life-1", number: 1, occurrence },
+} as const;
 const incident = {
   hostingInstance: {
     processInstanceId: "process-1",
@@ -133,6 +137,21 @@ test("adds shared freshness only to successful projected list and detail respons
   assert.equal(unavailable?.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms"), null);
 });
 
+test("serves the held steps beside the incidents and takes the release of one", async () => {
+  const calls = counters();
+  const result = { state: "indeterminate", actionId: "release-1", interaction: release } as const;
+  const heldSteps = [{
+    hostingInstance: incident.hostingInstance,
+    heldStep: { id: release.heldStepId, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" },
+  }] as const;
+  const routes = createRoutes({ calls, heldSteps, mutationResult: { kind: "result", result } });
+  assert.deepEqual(await (await routes.handle(request("/api/v1/incidents")))?.json(), { incidents: [incident], heldSteps });
+  const response = await routes.handle(actionRequest("release-1", release));
+  assert.equal(response?.status, 202);
+  assert.deepEqual(await response?.json(), result);
+  assert.deepEqual(calls.mutations, [{ actor: { actorId: "operator-1" }, actionId: "release-1", interaction: release }]);
+});
+
 test("maps committed, rejected, and indeterminate action results without changing content", async () => {
   const cases = [
     {
@@ -185,6 +204,7 @@ test("denies every surface before a known foreign action or any protected access
     request("/api/v1/incidents"),
     request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
     actionRequest("known-foreign-action", retry),
+    actionRequest("release-1", release),
     request("/api/v1/incident-audit"),
   ];
 
@@ -457,13 +477,18 @@ function createRoutes(options: Readonly<{
   freshness?: Readonly<{ observedAfterEpochMs: number; maxAgeMs: number }>;
   mutationResult?: IncidentMutationResult;
   unread?: PublicIncidentSnapshot["unread"];
+  heldSteps?: PublicIncidentSnapshot["heldSteps"];
   submit?: (
     actor: Readonly<{ actorId: string }>,
     actionId: string,
     interaction: IncidentActionRequest,
   ) => Promise<IncidentMutationResult>;
 }>): IncidentHttpRoutes {
-  const snapshot: PublicIncidentSnapshot = { incidents: [incident], ...options.unread === undefined ? {} : { unread: options.unread } };
+  const snapshot: PublicIncidentSnapshot = {
+    incidents: [incident],
+    ...options.heldSteps === undefined ? {} : { heldSteps: options.heldSteps },
+    ...options.unread === undefined ? {} : { unread: options.unread },
+  };
   return new IncidentHttpRoutes({
     actors: {
       resolveActor: () => {

@@ -1,6 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { compareStrings } from "./decoder-primitives.js";
+import type { PublicHeldStep, PublicReleaseHeldStepInteraction } from "./held-steps.js";
 import type { IncidentAuditPage } from "./incident-audit.js";
 import type {
   IncidentActionApiErrorResponse,
@@ -47,9 +48,11 @@ export type PublicCancelIncidentProcessInteraction = DeepReadonly<{
   incidentId: PublicEffectIncidentId;
 }>;
 
+/** The actions of the operations group on what has gone wrong. A held step is no incident, and shares their route and audit. */
 export type IncidentActionRequest =
   | PublicRetryIncidentInteraction
-  | PublicCancelIncidentProcessInteraction;
+  | PublicCancelIncidentProcessInteraction
+  | PublicReleaseHeldStepInteraction;
 
 /** One exact current incident and only its engine-published interactions. */
 export type PublicIncident = DeepReadonly<{
@@ -62,18 +65,20 @@ export type PublicIncident = DeepReadonly<{
 
 /**
  * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
- * `unread` is present exactly when an open instance could not be read, so its incidents are missing here.
+ * `heldSteps` is present exactly when an open instance has a held step.
+ * `unread` is present exactly when an open instance could not be read, so its incidents and held steps are missing here.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
+  heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
   unread?: PublicUnreadInstances;
 }>;
 
 /**
  * `indeterminate` is open: the action is submitted again until the engine answers. `outcomeUnknown` is final for the
  * action, not for the step: an earlier submission's answer was lost, the engine no longer holds it and refuses the
- * command by now, so the action may have taken effect or not.
+ * command by now, so the action may have taken effect or not. `heldStepOver` refuses only a release: its hold stands no more.
  */
 export type IncidentActionResult =
   | DeepReadonly<{
@@ -93,7 +98,8 @@ export type IncidentActionResult =
         | {
             kind: "processClosed";
             status: "completed" | "cancelled" | "failed" | "terminated";
-          };
+          }
+        | { kind: "heldStepOver" };
     }>
   | DeepReadonly<{
       state: "indeterminate" | "outcomeUnknown";
