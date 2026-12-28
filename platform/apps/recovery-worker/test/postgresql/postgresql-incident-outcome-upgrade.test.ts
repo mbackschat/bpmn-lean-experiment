@@ -8,7 +8,6 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 import {
   IncidentActionAuditOutboxService,
   IncidentMutationDeliveryMode,
@@ -129,7 +128,7 @@ if (baseUrl === undefined) {
     await deliver();
     assert.deepEqual((await actions.get(uncertain.actionId))?.result, unknown);
     assert.deepEqual(
-      (await sink.search({ limit: 100 })).map(({ event }) => [event.actionId, incidentAuditSubjectParts(event).generation, event.outcome]),
+      (await sink.search({ limit: 100 })).map(({ event }) => [event.actionId, event.actionKind === "releaseHeldStep" ? null : event.incidentId.generation, event.outcome]),
       [
         ["uncertain-before", 1, "reserved"],
         ["sending-before", 2, "reserved"],

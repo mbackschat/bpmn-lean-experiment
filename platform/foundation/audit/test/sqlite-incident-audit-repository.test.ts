@@ -23,9 +23,8 @@ const incidentId = {
   generation: 1,
 } as const;
 
-const event = (
-  overrides: Partial<Extract<IncidentAuditEvent, Readonly<{ incidentId: unknown }>>> = {},
-): IncidentAuditEvent => ({
+type IncidentEvent = Extract<IncidentAuditEvent, Readonly<{ incidentId: unknown }>>;
+const event = (overrides: Partial<IncidentEvent> = {}): IncidentEvent => ({
   eventId: "event-1",
   actorId: "operator-1",
   recordedAt: "2026-08-14T10:00:00.000Z",

@@ -2,12 +2,12 @@ import type {
   IncidentAuditPage,
   IncidentAuditRequest,
 } from "../src/incident-audit.js";
+import type { PublicReleaseHeldStepInteraction } from "../src/held-steps.js";
 import type {
   IncidentActionRequest,
   IncidentActionResult,
   PublicIncident,
   PublicIncidentSnapshot,
-  PublicReleaseHeldStepInteraction,
   PublicRetryIncidentInteraction,
 } from "../src/incidents.js";
 

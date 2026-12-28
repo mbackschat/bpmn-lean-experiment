@@ -259,8 +259,8 @@ export function workItem(
 export function incidentItem(
   ordinal: number,
   overrides: Partial<IncidentAuditEventOf<PublicEffectIncidentId>> = {},
-): StoredIncidentAuditEvent {
-  const event: IncidentAuditEvent = {
+): StoredIncidentAuditEvent & Readonly<{ event: IncidentAuditEventOf<PublicEffectIncidentId> }> {
+  const event: IncidentAuditEventOf<PublicEffectIncidentId> = {
     eventId: `incident-event-${ordinal}`,
     actorId: "operator",
     recordedAt: `2026-08-17T11:00:${String(ordinal).padStart(2, "0")}.000Z`,

@@ -102,7 +102,7 @@ test("a release whose end stays uncertain is submitted again under its own actio
   } });
   operation.begin("allow", interaction);
   let reads = 0;
-  const course = async () => await Array.fromAsync(releaseNotices(operation, held, async () => { reads += 1; return listOf([]); }));
+  const course = async () => await collected(releaseNotices(operation, held, async () => { reads += 1; return listOf([]); }));
   for (const text of [/network unavailable/u, /not known yet/u]) {
     const last = (await course()).at(-1)!;
     assert.deepEqual([last.tone, last.resubmit, reads], ["status", true, 0]);
@@ -121,7 +121,13 @@ test("the action history names a release by its step and hold", () => {
 async function notices(submitAction: () => Promise<IncidentActionResult>, readList: () => Promise<PublicIncidentSnapshot | null>) {
   const operation = new IncidentActionOperation({ submitAction });
   operation.begin("allow", interaction);
-  return await Array.fromAsync(releaseNotices(operation, held, readList));
+  return await collected(releaseNotices(operation, held, readList));
+}
+
+async function collected(course: AsyncIterable<HeldStepReleaseNotice>): Promise<readonly HeldStepReleaseNotice[]> {
+  const all: HeldStepReleaseNotice[] = [];
+  for await (const notice of course) all.push(notice);
+  return all;
 }
 
 type Section = Readonly<{ entries: readonly PublicHeldStep[]; releases: HeldStepReleases }>;
