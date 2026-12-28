@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ScriptDate" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-date">
+  <process id="Process_ScriptDate" name="Script Tasks that read a Date" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_StartEvent_Start_SubProcess_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="later">${dateTime().plusMillis(1500).toDate()}</camunda:inputParameter>
+          <camunda:inputParameter name="kind">unset</camunda:inputParameter>
+          <camunda:inputParameter name="written">unset</camunda:inputParameter>
+          <camunda:inputParameter name="milliseconds">unset</camunda:inputParameter>
+          <camunda:inputParameter name="order">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <scriptTask id="ScriptTask_Kind" name="Name the kind the script sees" scriptFormat="javascript" camunda:resultVariable="kind">
+        <script>(function () { try { return typeof later + ' ' + (later instanceof Date); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <scriptTask id="ScriptTask_Written" name="Write the Date as text" scriptFormat="javascript" camunda:resultVariable="written">
+        <script>(function () { try { return String(later); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <scriptTask id="ScriptTask_Milliseconds" name="Read its milliseconds" scriptFormat="javascript" camunda:resultVariable="milliseconds">
+        <script>(function () { try { return String(later.getTime()); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <scriptTask id="ScriptTask_Order" name="Compare it with a number" scriptFormat="javascript" camunda:resultVariable="order">
+        <script>(function () { try { return String(later &gt; 1000); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="kind">${kind}</camunda:inputParameter>
+            <camunda:inputParameter name="written">${written}</camunda:inputParameter>
+            <camunda:inputParameter name="milliseconds">${milliseconds}</camunda:inputParameter>
+            <camunda:inputParameter name="order">${order}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <endEvent id="EndEvent_Held" />
+      <sequenceFlow id="Flow_StartEvent_Hold_ScriptTask_Kind" sourceRef="StartEvent_Hold" targetRef="ScriptTask_Kind" />
+      <sequenceFlow id="Flow_ScriptTask_Kind_ScriptTask_Written" sourceRef="ScriptTask_Kind" targetRef="ScriptTask_Written" />
+      <sequenceFlow id="Flow_ScriptTask_Written_ScriptTask_Milliseconds" sourceRef="ScriptTask_Written" targetRef="ScriptTask_Milliseconds" />
+      <sequenceFlow id="Flow_ScriptTask_Milliseconds_ScriptTask_Order" sourceRef="ScriptTask_Milliseconds" targetRef="ScriptTask_Order" />
+      <sequenceFlow id="Flow_ScriptTask_Order_UserTask_Inspect" sourceRef="ScriptTask_Order" targetRef="UserTask_Inspect" />
+      <sequenceFlow id="Flow_UserTask_Inspect_EndEvent_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_SubProcess_Hold_EndEvent_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

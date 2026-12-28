@@ -18,6 +18,7 @@ Every scenario binds the DMN resource [decisions.dmn](decisions.dmn) by its exac
 - [long-columns.bpmn](long-columns.bpmn) and [double-columns.bpmn](double-columns.bpmn): in a Sub-Process, one Business Rule Task collects every test of an input column of type `long` or `double` that the start variable `amount` meets, and a second gives the output of the same type for the `region`. *Inspect results* shows one Boolean per test and the output as text, so that a `Long` (`5`) and a `Double` (`5.0`) differ, and for a `Long` whether a List of Longs contains it. The schedules bind [long-columns.dmn](long-columns.dmn) or [double-columns.dmn](double-columns.dmn). An output the kernel refuses at deployment stands in a resource of its own, [long-fraction-output.dmn](long-fraction-output.dmn) and [double-negative-zero-output.dmn](double-negative-zero-output.dmn), because one refused entry refuses the whole resource.
 - [long-large-columns.bpmn](long-large-columns.bpmn) and [long-large-computed.bpmn](long-large-computed.bpmn): the same over the tests and outputs beyond 2^53 of [long-large-columns.dmn](long-large-columns.dmn). The second computes its `amount` by a formula, because no input of a scenario holds so large an Integer.
 - [double-any-outputs.bpmn](double-any-outputs.bpmn): one Business Rule Task over the table `doubleAny` of [double-any-outputs.dmn](double-any-outputs.dmn), alone, so that a failure hides no other answer.
+- [date-columns.bpmn](date-columns.bpmn) and [date-text-columns.bpmn](date-text-columns.bpmn): the same shape over the columns of type `date` of [date-columns.dmn](date-columns.dmn), with the `moment` a Date or a text; the output is also the due date of *Inspect results*.
 
 Except in the column schedules, every number below is a numeric String that the decision's `integer` type reference converts.
 
@@ -168,6 +169,8 @@ Every schedule starts the process; the two on `decision-contexts.bpmn` that reac
 | [double-column-nan](double-column-nan.scenario.json) | the same, `amount` the Double NaN | The same for a variable that holds the NaN. Predicted CIB answer: `none` alone. |
 | [double-column-negative-zero-output](double-column-negative-zero-output.scenario.json) | `double-negative-zero-output.dmn`, `north` | The output text `"-0.0"`, which no value of the kernel can be. Predicted CIB answer: the Double −0.0. |
 | [double-column-any-outputs](double-column-any-outputs.scenario.json) | `doubleAny`, `amount` the Double 2.5 | ANY over two rules that both give 2.5. Predicted CIB answer: they agree, and the output is 2.5. |
+| [date-column-date](date-column-date.scenario.json) | `dateTests` and `dateOutputs`, `moment` a Date one day after the clock's start, `north` | A `java.util.Date` under `date`, and an output `date and time(…)`. Predicted CIB answer: `equal` alone, and the output is a Date, due `1970-01-03T00:00:00Z`. |
+| [date-column-text](date-column-text.scenario.json) | the same, `moment = "1970-01-02T00:00:00"`, `south` | A text without an offset under `date`, as input and as output. Predicted CIB answer: `equal` alone, and due `1970-01-04T00:00:00Z`. |
 
 ## Question for the next CIB run
 

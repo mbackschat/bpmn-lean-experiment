@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateFunctionsLater" targetNamespace="urn:bpmn-lean:scenarios:human-task-field-expressions:date-functions-later">
+  <process id="Process_DateFunctionsLater" name="Read the clock after a Timer" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <intermediateCatchEvent id="Catch_Wait" name="Wait a day and a half">
+      <timerEventDefinition>
+        <timeDuration xsi:type="tFormalExpression">PT36H</timeDuration>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <userTask id="Review" name="Review request" camunda:dueDate="${dateTime().plusDays(1).toDate()}" camunda:followUpDate="${now()}" />
+    <endEvent id="EndEvent_Done" />
+    <sequenceFlow id="Flow_StartEvent_Start_Catch_Wait" sourceRef="StartEvent_Start" targetRef="Catch_Wait" />
+    <sequenceFlow id="Flow_Catch_Wait_Review" sourceRef="Catch_Wait" targetRef="Review" />
+    <sequenceFlow id="Flow_Review_EndEvent_Done" sourceRef="Review" targetRef="EndEvent_Done" />
+  </process>
+</definitions>

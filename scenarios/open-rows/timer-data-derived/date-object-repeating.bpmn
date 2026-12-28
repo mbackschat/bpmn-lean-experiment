@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateObjectRepeating" targetNamespace="urn:bpmn-lean:scenarios:timer-data-derived:date-object-repeating">
+  <process id="Process_DateObjectRepeating" name="A repeating Timer whose cycle is a Date" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <userTask id="Host" name="Work with reminders" />
+    <boundaryEvent id="Cadence" name="Limit" attachedToRef="Host" cancelActivity="false">
+      <timerEventDefinition>
+        <timeCycle xsi:type="tFormalExpression">${dateTime().plusSeconds(90).toDate()}</timeCycle>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <endEvent id="End_Cadence" />
+    <sequenceFlow id="Flow_Cadence_End_Cadence" sourceRef="Cadence" targetRef="End_Cadence" />
+    <endEvent id="EndEvent_Done" />
+    <sequenceFlow id="Flow_StartEvent_Start_Host" sourceRef="StartEvent_Start" targetRef="Host" />
+    <sequenceFlow id="Flow_Host_EndEvent_Done" sourceRef="Host" targetRef="EndEvent_Done" />
+  </process>
+</definitions>
