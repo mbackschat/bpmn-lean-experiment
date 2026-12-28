@@ -27,7 +27,7 @@ const expenseProfile = "bpmn-2.0.2";
 const retryProfile = "cibseven-2.2.0";
 const cancellationProfile =
   "cibseven-2.2.0";
-const instanceIdPattern = /^bpmn-platform-start-instance-sha256:[0-9a-f]{64}$/u;
+const instanceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 test("captures the ordered text-first platform walkthrough landmarks", async ({ page }) => {
   const captured: string[] = [];

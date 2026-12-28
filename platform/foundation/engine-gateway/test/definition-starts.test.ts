@@ -190,7 +190,9 @@ test("a start's instance is named by its whole identity, apart from every other 
   const start = { processId: "P", version: 1, startId: "s" };
   const named = definitionStartProcessInstanceId(start);
   assert.equal(definitionStartProcessInstanceId({ ...start }), named);
-  assert.match(named, /^bpmn-platform-start-instance-sha256:[0-9a-f]{64}$/u);
+  assert.match(named, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  // Computed once with another implementation: a stored start is found under this name for ever.
+  assert.equal(named, "53c26e18-8a08-8e2e-a086-b689eabbdac7");
   const others = [
     { ...start, processId: "Q" }, { ...start, version: 11 }, { ...start, startId: "t" },
     // The same characters, divided otherwise between the three.
