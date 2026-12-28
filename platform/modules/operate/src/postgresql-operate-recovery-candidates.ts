@@ -63,54 +63,9 @@ export class PostgresqlOperateRecoveryCandidateSource {
           WHERE delivered = false
         `);
       case OperatePostgresqlRecoveryFamily.CommittedExecution:
-        return await this.#pager.page(this.runtime, {
-          family,
-          text: `
-            SELECT process.process_instance_id AS candidate_key
-            FROM bpmn_platform.operate_process_instances AS process
-            LEFT JOIN bpmn_platform.operate_execution_publications AS execution
-              ON execution.process_instance_id = process.process_instance_id
-            WHERE process.observation <> 'closed'
-               OR execution.process_instance_id IS NULL
-               OR execution.status <> 'healthy'
-               OR execution.current_json IS NULL
-               OR execution.head_revision <> execution.producer_head_revision
-               OR (execution.current_process_status = 'running' AND execution.current_stopped IS NULL)
-          `,
-          key: columnKey("candidate_key"),
-        }, limit);
+        return await this.#pager.page(this.runtime, { family, text: executionCandidates(allInstances), key: columnKey("candidate_key") }, limit);
       case OperatePostgresqlRecoveryFamily.FlowNodeOccurrence:
-        return await this.#pager.page(this.runtime, {
-          family,
-          text: `
-            SELECT process.process_instance_id AS candidate_key
-            FROM bpmn_platform.operate_process_instances AS process
-            INNER JOIN bpmn_platform.operate_execution_publications AS execution
-              ON execution.process_instance_id = process.process_instance_id
-             AND execution.status = 'healthy'
-            LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-              ON occurrence.process_instance_id = process.process_instance_id
-            WHERE process.observation <> 'closed'
-               OR (
-                 execution.current_json IS NOT NULL
-                 AND execution.head_revision = execution.producer_head_revision
-                 AND (execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
-                 AND (
-                   occurrence.process_instance_id IS NULL
-                   OR occurrence.status <> 'healthy'
-                   OR occurrence.head_revision <> execution.head_revision
-                   OR occurrence.producer_head_revision <> execution.head_revision
-                   OR (execution.current_stopped IS NULL AND EXISTS (
-                     SELECT 1
-                     FROM bpmn_platform.operate_flow_node_occurrences AS open_occurrence
-                     WHERE open_occurrence.hosting_process_instance_id = process.process_instance_id
-                       AND ${isOpenOccurrenceSql("open_occurrence")}
-                   ))
-                 )
-               )
-          `,
-          key: columnKey("candidate_key"),
-        }, limit);
+        return await this.#pager.page(this.runtime, { family, text: occurrenceCandidates(allInstances), key: columnKey("candidate_key") }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentSnapshot:
         if (incidentSnapshotMaxAgeMs === undefined) {
           throw new TypeError("incident snapshot maximum age is required");
@@ -139,6 +94,83 @@ export class PostgresqlOperateRecoveryCandidateSource {
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }
   }
+
+  /**
+   * The instances of which the family has stored nothing at all, the one registered first at the front, since the step
+   * metrics count an instance only once both families have read it. It looks at the 1,000 newest instances alone, so what it
+   * costs does not grow with the installation; an older one that was never read waits for its turn in the pages.
+   */
+  async listNeverRead(
+    family: OperatePostgresqlRecoveryFamily.CommittedExecution | OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
+  ): Promise<RecoveryCandidatePage> {
+    const unread = family === OperatePostgresqlRecoveryFamily.CommittedExecution
+      ? executionCandidates(newestWithout("operate_execution_publications"))
+      : occurrenceCandidates(newestWithout("operate_flow_node_occurrence_publications"));
+    return await this.#pager.neverRead(this.runtime, {
+      text: `SELECT candidate_key FROM (${unread}) AS unread ORDER BY population_ordinal LIMIT $1`,
+      key: columnKey("candidate_key"),
+    }, newestInstances);
+  }
+}
+
+const allInstances = "bpmn_platform.operate_process_instances";
+const newestInstances = 1_000;
+
+/** The scalar subquery is asked for each of the newest instances by its key; a join could read all of `table` instead. */
+function newestWithout(table: "operate_execution_publications" | "operate_flow_node_occurrence_publications"): string {
+  return `(
+    SELECT process_instance_id, observation, population_ordinal
+    FROM (
+      SELECT process_instance_id, observation, population_ordinal
+      FROM ${allInstances} ORDER BY population_ordinal DESC LIMIT ${newestInstances}
+    ) AS newest
+    WHERE (SELECT true FROM bpmn_platform.${table} AS stored WHERE stored.process_instance_id = newest.process_instance_id) IS NULL
+  )`;
+}
+
+function executionCandidates(instances: string): string {
+  return `
+    SELECT process.process_instance_id AS candidate_key, process.population_ordinal
+    FROM ${instances} AS process
+    LEFT JOIN bpmn_platform.operate_execution_publications AS execution
+      ON execution.process_instance_id = process.process_instance_id
+    WHERE process.observation <> 'closed'
+       OR execution.process_instance_id IS NULL
+       OR execution.status <> 'healthy'
+       OR execution.current_json IS NULL
+       OR execution.head_revision <> execution.producer_head_revision
+       OR (execution.current_process_status = 'running' AND execution.current_stopped IS NULL)
+  `;
+}
+
+function occurrenceCandidates(instances: string): string {
+  return `
+    SELECT process.process_instance_id AS candidate_key, process.population_ordinal
+    FROM ${instances} AS process
+    INNER JOIN bpmn_platform.operate_execution_publications AS execution
+      ON execution.process_instance_id = process.process_instance_id
+     AND execution.status = 'healthy'
+    LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+      ON occurrence.process_instance_id = process.process_instance_id
+    WHERE process.observation <> 'closed'
+       OR (
+         execution.current_json IS NOT NULL
+         AND execution.head_revision = execution.producer_head_revision
+         AND (execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
+         AND (
+           occurrence.process_instance_id IS NULL
+           OR occurrence.status <> 'healthy'
+           OR occurrence.head_revision <> execution.head_revision
+           OR occurrence.producer_head_revision <> execution.head_revision
+           OR (execution.current_stopped IS NULL AND EXISTS (
+             SELECT 1
+             FROM bpmn_platform.operate_flow_node_occurrences AS open_occurrence
+             WHERE open_occurrence.hosting_process_instance_id = process.process_instance_id
+               AND ${isOpenOccurrenceSql("open_occurrence")}
+           ))
+         )
+       )
+  `;
 }
 
 /**

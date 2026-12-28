@@ -319,6 +319,24 @@ test("every family tells each item it gives up for good in one line, with the re
   }
 });
 
+test("a family's items never read reach the claims of its loop", async () => {
+  const claims: unknown[] = [];
+  const family = RecoveryWorkerFamily.OperateCommittedExecution;
+  const options = loopOptions();
+  const key = encoder.encode("new");
+  const loop = createRecoveryLoops({
+    ...options,
+    store: { ...options.store, claimCandidates: async (input) => { claims.push([input.family, input.neverRead]); return []; } },
+    bindings: recoveryWorkerFamilies.map((each) => ({
+      ...binding(each), listCandidateKeys: async () => [key],
+      ...(each === family ? { listNeverRead: async () => [key] } : {}),
+    })),
+  }).find((each) => each.family === family)!;
+  const controller = new AbortController();
+  await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
+  assert.deepEqual(claims, [[family, { keys: [key], turn: true }]]);
+});
+
 test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
   const lines: string[] = [];
   const text = "customer 4711 owes 12.50";

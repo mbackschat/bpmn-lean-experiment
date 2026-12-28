@@ -26,6 +26,11 @@ export type RecoveryLease = Readonly<{
 export type ClaimCandidatesInput = Readonly<{
   family: string;
   candidateKeys: readonly Uint8Array[];
+  /**
+   * The candidates among `keys` were never read. While other candidates are due, a claim takes those of them that had no
+   * attempt yet before the others where it is their `turn`, and after them where it is not.
+   */
+  neverRead?: Readonly<{ keys: readonly Uint8Array[]; turn: boolean }>;
   batchSize: number;
   leaseDurationMs: number;
   workerId: Uint8Array;
@@ -146,6 +151,11 @@ export type RecoveryLoopOptions = Readonly<{
   pollingDelayMs: number;
   createLeaseToken: () => string;
   listCandidateKeys: () => Promise<RecoveryCandidatePage>;
+  /**
+   * Which items the family never read, for a family whose readers miss such an item more than they miss a fresh reading of
+   * another; the item waiting longest comes first. One of each four claims is for their first attempts while others are due too.
+   */
+  listNeverRead?: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,

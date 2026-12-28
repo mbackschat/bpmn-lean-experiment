@@ -16,6 +16,7 @@ import {
 import type {
   ClaimCandidatesInput,
   FailLeaseInput,
+  RecoveryCandidatePage,
   RecoveryCause,
   RecoveryLease,
   RecoveryLeaseStore,
@@ -667,6 +668,75 @@ test("propagates an observer failure without starting another batch", async () =
   }
 });
 
+test("one of four claims is for an item never read, from batch to batch, and an endless flow of them delays the others no further", async () => {
+  for (const batchSize of [1, 3]) {
+    const store = new QueueStore();
+    const read: number[] = [];
+    const known = [1, 2, 3, 4, 5];
+    let newest = 100;
+    const unread = [100];
+    const loop = new RecoveryLoop(store, loopOptions({
+      batchSize,
+      listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      listCandidateKeys: async () => [...known, ...unread].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      handle: async ({ itemKey }) => {
+        const id = itemKey[0]!;
+        read.push(id);
+        if (unread.includes(id)) unread.splice(unread.indexOf(id), 1);
+        // More start than are read.
+        for (let count = 0; count < 2 && newest < 160; count += 1) unread.push(newest += 1);
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+      },
+    }));
+    while (read.length < 40) await loop.runOnce();
+    const kinds = read.slice(0, 40).map((id) => id >= 100);
+    assert.deepEqual(kinds, kinds.map((_, index) => index % 4 === 0), String(batchSize));
+    // The items of one batch wait again in the order in which they are supplied, so a round may begin with another of them.
+    const others = read.slice(0, 40).filter((id) => id < 100);
+    assert.ok(known.every((id) => Math.abs(others.filter((other) => other === id).length - 6) <= 1), "each of the others keeps its share of the rounds");
+    const news = read.filter((id) => id >= 100);
+    assert.deepEqual(news, news.toSorted((left, right) => left - right), "the one waiting longest first");
+  }
+});
+
+test("an item never read is claimed first however many wait, and without a listing of its own after them", async () => {
+  const order = async (listed: boolean) => {
+    const read: number[] = [];
+    const known = Array.from({ length: 50 }, (_, index) => index + 1);
+    const page = async () => [...known, 200].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
+    await new RecoveryLoop(new QueueStore(), loopOptions({
+      batchSize: 100, listCandidateKeys: page,
+      ...(listed ? { listNeverRead: async () => [Uint8Array.of(200)] as unknown as RecoveryCandidatePage } : {}),
+      handle: async ({ itemKey }) => { read.push(itemKey[0]!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+    })).runOnce();
+    assert.equal(read.length, 51, "each once");
+    return read.indexOf(200);
+  };
+  assert.deepEqual([await order(true), await order(false)], [0, 50]);
+});
+
+test("an item whose first reading failed waits in the round like the others, and takes no turn from the next new one", async () => {
+  const read: number[] = [];
+  const unread = [100];
+  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+    batchSize: 1,
+    listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    listCandidateKeys: async () => [1, 2, 3, 4, 5, ...unread].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    handle: async ({ itemKey }) => {
+      const id = itemKey[0]!;
+      read.push(id);
+      if (id === 100) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      if (id === 101) unread.pop();
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  while (read.length < 7) await loop.runOnce();
+  assert.deepEqual(read.splice(0), [100, 1, 2, 3, 4, 5, 100]);
+  unread.push(101);
+  while (read.length < 4) await loop.runOnce();
+  assert.deepEqual(read, [101, 1, 2, 3]);
+});
+
 function loopOptions(
   overrides: Partial<RecoveryLoopOptions> = {},
 ): RecoveryLoopOptions {
@@ -700,6 +770,41 @@ function lease(id: number): RecoveryLease {
     leaseExpiresAtEpochMs: 1,
     attempt: 1,
   };
+}
+
+/** Keeps a queue as the database does: a candidate gets its place when it is first supplied and a new one after it was completed. */
+class QueueStore implements RecoveryLeaseStore {
+  #queue: number[] = [];
+  readonly #attempts = new Map<number, number>();
+
+  async claimCandidates({ candidateKeys, neverRead, batchSize }: ClaimCandidatesInput): Promise<readonly RecoveryLease[]> {
+    const supplied = candidateKeys.map(([id]) => id!);
+    for (const id of supplied) if (!this.#queue.includes(id)) this.#queue.push(id);
+    const unread = new Set((neverRead?.keys ?? []).map(([id]) => id!).filter((id) => !this.#attempts.has(id)));
+    const due = this.#queue.filter((id) => supplied.includes(id));
+    const [own, others] = [due.filter((id) => unread.has(id)), due.filter((id) => !unread.has(id))];
+    const claimed = (neverRead?.turn === true ? [...own, ...others] : [...others, ...own]).slice(0, batchSize);
+    this.#queue = this.#queue.filter((id) => !claimed.includes(id));
+    return claimed.map((id) => {
+      const attempt = (this.#attempts.get(id) ?? 0) + 1;
+      this.#attempts.set(id, attempt);
+      return { ...lease(id), attempt };
+    });
+  }
+
+  async retry({ itemKey }: RecoveryLease): Promise<LeaseMutationResult> {
+    this.#queue.push(itemKey[0]!);
+    return LeaseMutationResult.Applied;
+  }
+
+  async complete({ itemKey }: RecoveryLease, apply: Parameters<RecoveryLeaseStore["complete"]>[1]): Promise<LeaseMutationResult> {
+    this.#attempts.delete(itemKey[0]!);
+    await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
+    return LeaseMutationResult.Applied;
+  }
+
+  applyWhileOwned = async () => assert.fail("no intermediate write");
+  fail = async () => assert.fail("no failure");
 }
 
 /** Leases each of `leases` once, as many as a claim asks for. */

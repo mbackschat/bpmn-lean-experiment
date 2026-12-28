@@ -85,6 +85,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
+  listNeverRead?: NonNullable<RecoveryLoopOptions["listNeverRead"]>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
@@ -136,6 +137,7 @@ export function createRecoveryLoops(
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
+      ...(binding.listNeverRead === undefined ? {} : { listNeverRead: binding.listNeverRead }),
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       reportFailure: (error) => { options.reportFailure(family, error); },
     });

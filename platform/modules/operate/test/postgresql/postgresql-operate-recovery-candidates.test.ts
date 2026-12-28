@@ -109,6 +109,32 @@ if (baseUrl === undefined) {
     assert.deepEqual(snapshots, [["a", "b"], ["a", "c"], ["b", "c"]]);
   });
 
+  test("the instances a family never read are listed apart, the oldest first, and only among the 1,000 newest", async () => {
+    await resetOperateDatabase(runtime);
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const neverRead = async () => [
+      textKeys(await source.listNeverRead(OperatePostgresqlRecoveryFamily.CommittedExecution)),
+      textKeys(await source.listNeverRead(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence)),
+    ];
+    assert.deepEqual(await neverRead(), [[], []]);
+    for (const processInstanceId of ["z", "b\u0000", "a"]) await insertProcess(runtime, processInstanceId, "active");
+    assert.deepEqual(await neverRead(), [["z", "b\u0000", "a"], []]);
+    await insertExecution(runtime, "z", "healthy");
+    await insertExecution(runtime, "a", "gap");
+    assert.deepEqual(await neverRead(), [["b\u0000"], ["z"]]);
+
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.operate_process_instances (
+          process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
+        ) SELECT convert_to('later-' || number, 'UTF8'), convert_to('process', 'UTF8'), 1, $1, '{}', convert_to('locator', 'UTF8'), 'active', number FROM generate_series(4, 1001) AS number
+      `,
+      values: ["0".repeat(64)],
+    });
+    const [executions, steps] = await neverRead();
+    assert.deepEqual([executions!.length, executions![0], steps], [999, "b\u0000", []], "1,000 newer ones pass over the oldest");
+  });
+
   for (const terminal of ["completed", "cancelled", "failed", "terminated"] as const) {
     test(`retains a ${terminal} Process as a candidate until both final projections are complete`, async () => {
       await resetOperateDatabase(runtime);

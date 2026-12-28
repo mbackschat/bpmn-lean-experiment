@@ -1,6 +1,6 @@
 # Failure log
 
-`@bpmn-lean/platform-failure-log` writes the operator log's line about a failure, for the platform server and the recovery worker alike. It owns the one list of what such a line may tell of an error: its class, a listed code, locations in installed files and Node's modules, and the message of a failure the platform [diagnoses itself](../../contracts/src/diagnosed-failure.ts). Every other message stays out, because it can quote a stored business value.
+`@bpmn-lean/platform-failure-log` writes the operator log's line about a failure, for the platform server and the recovery worker alike. It owns the one list of what such a line may tell of an error: its class, a listed code, locations in installed files and Node's modules, the message of a failure the platform [diagnoses itself](../../contracts/src/diagnosed-failure.ts), and the id of the Process instance concerned, which no user chooses. Every other message stays out, because it can quote a stored business value.
 
 `writeFailureLine` writes one line for each call. `createFailureReporter` is for failures that are answered with a value and tried again, which an engine that is down repeats for hours:
 
