@@ -148,7 +148,7 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 | Retained publication batches of one Run | 2 MiB canonical bytes | rollover trigger once one more batch could cross it | — |
 | Accepted Updates per Run | 1,500 | rollover trigger; a caller's Update beyond it, but for a new input that ends its instance, is refused until the next Run, which `ProcessClient` throws as `NotTakenError`, never a verdict | `host.capacity.updates` |
 | Caller Updates in flight | 8 | refused in the validator, thrown as `NotTakenError` likewise | `host.capacity.updatesInFlight` |
-| Service steps with an Activity at a time | 32 (raised 2026-11-13) | further steps wait for a slot (OD11, 2026-11-17; [slots](#slots-for-service-steps)) | none |
+| Service steps with an Activity at a time | 32 (raised 2026-11-13) | further steps wait for a slot (OD11, 2026-11-17; [slots](#slots-for-service-steps)) | — |
 | Pending durable Timers: the Timers that are due at a time and the jobs of asynchronous continuations that a firing runs, a Timer or job whose incident is open left out. The delayed next runs of failed effects sleep beside them, only the 32 due earliest, so up to 96 durable timers stand in one Run | 64 | candidate refused | `host.capacity.pendingTimers` |
 | Pending Child Workflows, external Signals and external cancellation requests | 0 | the host emits none | — |
 | Program | 192 KiB | start or deployment refused before any Workflow starts | `host.capacity.program` |
