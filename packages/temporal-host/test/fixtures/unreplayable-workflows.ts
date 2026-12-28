@@ -5,16 +5,16 @@
  */
 import { sleep, upsertMemo, workflowInfo } from "@temporalio/workflow";
 
-import { runProcess as run, type ProcessResult, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
+import { runProcess as run, type ProcessResult, type ProgramVerdict, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
 
 export {
   runCommandRecord, runDeployment, runKeyShard, runPopulationIngress, runRegistryShard, runSettledRecord, runTimerStartFiring,
 } from "@bpmn-lean/temporal-host/workflow";
 
-export async function runProcess(args: RunProcessArgs): Promise<ProcessResult> {
+export async function runProcess(args: RunProcessArgs, verdict: ProgramVerdict): Promise<ProcessResult> {
   if (workflowInfo().workflowId.includes("-silent-")) {
     upsertMemo({ unreplayable: true });
     await sleep("1 day");
   }
-  return run(args);
+  return run(args, verdict);
 }

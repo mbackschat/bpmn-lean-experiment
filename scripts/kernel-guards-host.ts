@@ -3,10 +3,10 @@
  * the platform and the CIB runner import only the contract types and the host interface.
  *
  * The host surface is read from the kernel's own layer table rather than listed by name, so no second list of kernel
- * exports exists: a consumer reaches the kernel through its package index alone, and each name it imports is one the
- * index takes from a surface module (the IL and its codecs, the State codec, `Host`, `Population`, `Publish`, the run
- * layer and the admission registry). A type or an enum tag may also come from `State`, where the stimulus, failure and
- * reference contracts live. A kernel function that takes the hooks record is never surface: the run layer is the only
+ * exports exists: a consumer reaches the kernel through its package index, and the kernel's admission through an entry of
+ * its own (`kernel-guards-admission.ts`); each name it imports from the index is one the index takes from a surface module
+ * (the IL and its codecs, the State codec, `Host`, `Population`, `Publish` and the run layer). A type or an enum tag may
+ * also come from `State`, where the stimulus, failure and reference contracts live. A kernel function that takes the hooks record is never surface: the run layer is the only
  * importer of the registries (module table), so a consumer that supplies the hooks record is a second runner. A surface
  * module offers a name of a lower layer by re-exporting it, which is the kernel's declaration that the host may see it.
  * Tests are not consumers: they read the kernel's internals to check them.
@@ -18,6 +18,8 @@ import { emptyInputFinding, TokenKind, tokenizeTypeScript, type Token } from "./
 import { classify, Layer, projectRoot, stateCodecModule } from "./kernel-structure.ts";
 
 const kernelPackage = "@bpmn-lean/kernel";
+/** The one entry beside the index that consumers import: the kernel's admission. */
+const admissionEntry = `${kernelPackage}/admission`;
 
 /** One name a module imports or re-exports from another, and whether it crosses as a type only. */
 export type ImportedName = Readonly<{ name: string; typeOnly: boolean }>;
@@ -117,7 +119,6 @@ function surfaceModule(module: string): boolean {
     case Layer.Il:
     case Layer.Codec:
     case Layer.Run:
-    case Layer.AdmissionRegistry:
       return true;
     case Layer.Dispatch:
       return family === "host" || family === "population" || family === "publish";
@@ -126,6 +127,7 @@ function surfaceModule(module: string): boolean {
     case Layer.Feature:
     case Layer.Admission:
     case Layer.Registry:
+    case Layer.AdmissionRegistry:
     case Layer.Laws:
     case Layer.Proofs:
     case Layer.Root:
@@ -166,6 +168,8 @@ export function hostSurfaceFindings(root = projectRoot, files: readonly string[]
     const relative = path.relative(root, file).split(path.sep).join("/");
     for (const clause of importClauses(readFileSync(file, "utf8"))) {
       const { specifier } = clause;
+      // Who may admit is the admission clause's question (`kernel-guards-admission.ts`).
+      if (specifier === admissionEntry) continue;
       const deep = specifier.startsWith(".") && `${path.resolve(path.dirname(file), specifier)}${path.sep}`.startsWith(`${kernel}${path.sep}`);
       if (deep || specifier.startsWith(`${kernelPackage}/`)) {
         findings.push(`G4 ${relative}:${clause.line}: imports ${specifier}; a consumer reaches the kernel through ${kernelPackage} alone`);
@@ -180,31 +184,6 @@ export function hostSurfaceFindings(root = projectRoot, files: readonly string[]
         else if (surfaceModule(entry.module)) continue;
         else if ((typeOnly || entry.typeOnly || enums.has(name)) && classify(entry.module.split("/"))[0] === Layer.State) continue;
         else findings.push(`${at} comes from ${entry.module}, outside the host surface`);
-      }
-    }
-  }
-  return findings;
-}
-
-/** The kernel's admission of a whole program. */
-const admissionNames: ReadonlySet<string> = new Set(["admit", "admitAll", "admitLocated"]);
-
-/** The consumers that may call it: the admission thread, which its owner can end, and the Temporal host's own port. */
-const admissionCallers: ReadonlySet<string> = new Set(["packages/temporal-host/src/admission-thread.ts", "packages/temporal-host/src/kernel-port.ts"]);
-
-/**
- * Guard 4's admission clause over `files`, production sources of consumers: nothing bounds what the admission of a program
- * costs, so the engine API and the platform reach it only through the thread that can be ended (`admission-service.ts`).
- * The thread's file refuses to load anywhere else.
- */
-export function admissionCallerFindings(root = projectRoot, files: readonly string[] = consumerSources(root)): string[] {
-  const findings: string[] = [];
-  for (const file of files) {
-    const relative = path.relative(root, file).split(path.sep).join("/");
-    for (const { specifier, names, line } of importClauses(readFileSync(file, "utf8"))) {
-      if (specifier !== kernelPackage || admissionCallers.has(relative)) continue;
-      for (const { name, typeOnly } of names) {
-        if (!typeOnly && admissionNames.has(name)) findings.push(`G4 ${relative}:${line}: ${name} admits a program in its caller's thread`);
       }
     }
   }

@@ -1,6 +1,7 @@
 /**
  * The kernel's public entry points: the scenario, host-view, population and kernel-fixture runners, the IL codec and the
- * host interface.
+ * host interface. Admission is an entry of its own, `@bpmn-lean/kernel/admission` (`admission-registry.ts`), since nothing
+ * bounds what it costs and no Workflow may reach it (guard 4's admission clause).
  */
 export {
   capabilitiesJson,
@@ -40,12 +41,6 @@ export {
   stimulusFromJson,
   type TimerFiring,
 } from "./il/codec/stimulus.js";
-export {
-  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, standingPlaces, standingTogether, startLanding,
-  type AdmissionRefusal,
-  type AdmissionReport,
-} from "./admission-registry.js";
-export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 export { hooks } from "./registry.js";
 export { integerBound, publishedNameCharacters } from "./hooks.js";
 export { defaultBounds, type Bounds } from "./il/types/options.js";

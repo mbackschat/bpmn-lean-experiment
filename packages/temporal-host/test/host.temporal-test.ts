@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
-import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
+import { decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
+import { admit } from "@bpmn-lean/kernel/admission";
 import { Context } from "@temporalio/activity";
 import { ApplicationFailure, Client, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";

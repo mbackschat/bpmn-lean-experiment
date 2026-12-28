@@ -37,7 +37,7 @@ export type DeploymentCandidate =
   | { readonly refused: string };
 
 /** The candidate a program admission accepted registers as. */
-export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): DeploymentCandidate {
+export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): Exclude<DeploymentCandidate, { readonly refused: string }> {
   return { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program), identityBytes: port.identityBytes(program) };
 }
 

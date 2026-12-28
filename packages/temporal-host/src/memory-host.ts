@@ -23,8 +23,11 @@
  * joins by its Update ID alone: it remembers a committed input only under a name of the form `inputUpdateId` makes of its
  * content, and judges one sent again under any other ID as a new input. A continuation drops the answers of refused
  * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
- * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
+ * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input. It admits a
+ * program itself, as it starts or registers it, and keeps a registration that admission refuses, where the ingress takes any
+ * program it can decode and leaves its admission to the sender and the Worker (`run-verdict.ts`).
  */
+import { admittingPort, type AdmittingPort } from "./admitting-port.js";
 import { canonicalJson } from "./canonical-json.js";
 import type { FailingChains } from "./failing-step.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
@@ -50,7 +53,6 @@ import {
   type HoldCause, type Holds,
 } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
-import { kernelPort } from "./kernel-port.js";
 import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { inputUpdateId, populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import { PopulationGoneError, populationAbsentCode } from "./population-gone.js";
@@ -72,6 +74,7 @@ import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
 import { registeredDeploymentIds } from "./population-registration.js";
 
+export { admittingPort } from "./admitting-port.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
@@ -151,7 +154,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
 
   constructor(
-    private readonly port: KernelPort<P, S, I>,
+    private readonly port: AdmittingPort<P, S, I>,
     private readonly populationPort: PopulationPort<P, S, M>,
     private readonly taskQueue: string,
     private readonly now: () => number,
@@ -561,7 +564,7 @@ function arrivalOf(view: HostView, stimulus: JsonValue): {
 
 /** A `ProcessHost` bound to the TypeScript kernel. */
 export function createMemoryProcessHost(options: MemoryProcessHostOptions): MemoryProcessHost {
-  return new MemoryHost(kernelPort, populationPort, options.taskQueue, options.now ?? Date.now, options.populationContinuationBytes ?? null);
+  return new MemoryHost(admittingPort, populationPort, options.taskQueue, options.now ?? Date.now, options.populationContinuationBytes ?? null);
 }
 
 /**

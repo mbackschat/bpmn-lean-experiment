@@ -170,6 +170,13 @@ export type ProcessResult =
   /** A starting Run's program is refused: the admission registry's code, or `malformed-program: …` when the codec cannot read it. */
   | { readonly kind: ResultKind.Refused; readonly code: string } & KeptStart;
 
+/**
+ * What the Worker found out about the admission of a Run's program before it built the Workflow, the process Workflow's
+ * second argument: the code that refuses the program, or `null`. The Worker puts it there and drops whatever a caller
+ * sent in its place (`run-verdict.ts`), so no history holds one.
+ */
+export type ProgramVerdict = Readonly<{ refused: string | null }>;
+
 /** A host view without its journal, which the publication pages carry. */
 export type SnapshotView = Omit<HostView, "journal">;
 

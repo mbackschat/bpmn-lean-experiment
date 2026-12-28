@@ -5,13 +5,13 @@
  */
 import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  type AdmissionRefusal,
   capabilitiesJson,
   decodeProgram,
   definitionCapabilities,
   hostRequirements,
   type Program,
 } from "@bpmn-lean/kernel";
+import type { AdmissionRefusal } from "@bpmn-lean/kernel/admission";
 
 import { programAdmission, type AdmissionReporter } from "@bpmn-lean/temporal-host/admission";
 import {

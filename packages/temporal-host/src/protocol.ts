@@ -59,6 +59,7 @@ export {
   type HostSnapshot,
   type ProcessResult,
   type ReleaseReceipt,
+  type ProgramVerdict,
   type RunProcessArgs,
 } from "./host-contract.js";
 

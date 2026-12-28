@@ -533,14 +533,13 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
 
   setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, (request) => {
     return inTurn(async (): Promise<DeploymentAnswer> => {
-      const program = kernel.decodeProgram(request.program);
-      const refusal = kernel.admit(program);
-      const candidate = refusal === null
-        ? deploymentCandidate(port, program) : { refused: refusal };
+      // The ingress admits nothing: whoever sends a deployment had it admitted, and the Worker judges the program again
+      // for every Run that starts on it (`run-verdict.ts`).
+      const candidate = deploymentCandidate(port, kernel.decodeProgram(request.program));
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
       const atMs = Date.now();
-      const records = "summary" in candidate ? await readRegistration(refusedAt, args.population, port.registryReads(candidate.summary)) : noRecords;
+      const records = await readRegistration(refusedAt, args.population, port.registryReads(candidate.summary));
       const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       // The room is measured for the writes the request leaves whatever the ingress's own room, which other inputs change
       // during the awaits: an evaluation refused for that room before them may be taken after them.

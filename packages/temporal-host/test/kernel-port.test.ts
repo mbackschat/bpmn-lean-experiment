@@ -11,6 +11,8 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 
 const { hostRecorded, kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
   typeof import("../src/kernel-port.ts");
+const { admittingPort } = await import(new URL("../dist/admitting-port.js", import.meta.url).href) as
+  typeof import("../src/admitting-port.ts");
 
 const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta.url).href) as
   typeof import("../src/port.ts");
@@ -299,7 +301,7 @@ test("a durable timer arrival that raises a Conditional contest is unsupported, 
   </bpmn:process>
 </bpmn:definitions>`;
   const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
-  assert.equal(kernelPort.admit(program), null);
+  assert.equal(admittingPort.admit(program), null);
   const started = kernelPort.step(program, null,
     kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
   assert.ok(started.committed);

@@ -10,6 +10,7 @@
  * `script-result:<element>:<activation>:<failures>:<retries>`, so a result opening another Script, or a failed run
  * leaving the Script for its next run, is answered in turn. Inputs after the run ends are kept as written.
  */
+import { admittingPort } from "./admitting-port.js";
 import { hostWork, WorkKind } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
 import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
@@ -38,7 +39,7 @@ export function withScriptResults(programJson: JsonValue, scenarioJson: JsonValu
   const stimuli: Stimulus[] = [];
   const answered = new Set<string>();
   let state: Parameters<typeof kernelPort.encodeState>[0] | null = null;
-  let running = kernelPort.admit(program) === null;
+  let running = admittingPort.admit(program) === null;
   while (pending.length > 0) {
     const stimulus = pending.shift()!;
     stimuli.push(stimulus);

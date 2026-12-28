@@ -17,7 +17,6 @@ import {
   type Failure,
   type RecordedFailure,
   WorkTag,
-  admit,
   bindingsFromJson,
   capabilitiesJson,
   compareStrings,
@@ -197,8 +196,8 @@ function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
  */
 export type HostInput = Readonly<{ input: Input; firing: TimerFiring | null }>;
 
-/** The kernel's owners of what the Script evaluator must match: the JavaScript format names and the String bound. */
-export { defaultBounds, isJavascriptFormat } from "@bpmn-lean/kernel";
+/** The kernel's owner of the String bound, which the Script evaluator must match. */
+export { defaultBounds } from "@bpmn-lean/kernel";
 
 /**
  * A step's failure as the host records it. A host request, a script's or a listener's, is a host failure, never an
@@ -249,7 +248,6 @@ export const sameEnds: Same<WaitEnds, KernelWaitEnds> = true;
 
 export const kernelPort: KernelPort<Program, State, HostInput> = {
   decodeProgram: (json) => decoded(decodeProgram(json), "program"),
-  admit,
   requirements: hostRequirements,
   capabilities: (program) => capabilitiesJson(definitionCapabilities(program)),
   decodeStimulus: (json) => {

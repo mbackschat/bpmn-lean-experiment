@@ -3,8 +3,6 @@
  * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
  * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
-// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (764 nonblank lines on 2026-12-28, under
-// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,228 nonblank lines.
 import {
   DeploymentErrors,
   DeploymentFactKind,
@@ -92,6 +90,7 @@ import { catchWrites, writes } from "./il/footprint.js";
 
 // The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
 // imports `Admission.Work` publicly.
+export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 export { isJavascriptFormat } from "./admission/work.js";
 // The accounts admission compares branches by, which the runner answers for (`run.ts#readsAnswer`).
 export { footprint, heldReads, type NameSet } from "./il/footprint.js";

@@ -15,7 +15,6 @@ import {
   DeploymentOutcomeTag,
   cascadeBound,
   StimulusTag,
-  admit,
   definitionRefFromJson,
   deploy,
   deploymentSourceFromJson,
@@ -33,6 +32,9 @@ import {
   type Program,
   type State,
 } from "@bpmn-lean/kernel";
+// guard-exception(16): harness: the hosted ingress driver's own kernel binding, the subject compared with the paired
+// `runPopulation` answer.
+import { admit } from "@bpmn-lean/kernel/admission";
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 import { Scheduling, canonicalBytes, chainCapacity, type HostView, type JsonValue } from "@bpmn-lean/temporal-host/host";
 import { MemoryPopulation, heldChains, populationPort, type PopulationChain } from "@bpmn-lean/temporal-host/memory-host";

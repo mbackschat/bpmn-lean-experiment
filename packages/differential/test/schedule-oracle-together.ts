@@ -16,9 +16,11 @@
  */
 // guard-exception(16): lean-law Kernel.AdmissionRegistry.standingTogether: holds the states the schedule oracle reaches under every choice, which Lean's runner never runs beyond the default, to the rules both kernels state
 import {
-  ElementTag, EventRoleTag, ScopeKindTag, TriggerTag, elementHeader, elementScope, instanceText, occurrenceList, parkedList, programElement, scopeList, scopeParent, standingPlaces, standingTogether,
+  ElementTag, EventRoleTag, ScopeKindTag, TriggerTag, elementHeader, elementScope, instanceText, occurrenceList, parkedList, programElement, scopeList, scopeParent,
   type Element, type Occurrence, type Program, type ScopeOccurrenceId, type State,
 } from "@bpmn-lean/kernel";
+// guard-exception(16): lean-law Kernel.AdmissionRegistry.standingTogether: holds the states the schedule oracle reaches under every choice, which Lean's runner never runs beyond the default, to the rules both kernels state
+import { standingPlaces, standingTogether } from "@bpmn-lean/kernel/admission";
 
 export type Together = Readonly<{ once: boolean; alone: boolean; begins: ReadonlySet<string>; beside: ReadonlySet<string> }>;
 

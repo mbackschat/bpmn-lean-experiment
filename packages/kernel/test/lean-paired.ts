@@ -19,6 +19,7 @@ import path from "node:path";
 import { beforeEach } from "node:test";
 
 import * as kernel from "@bpmn-lean/kernel";
+import * as kernelAdmission from "@bpmn-lean/kernel/admission";
 import * as kernelTesting from "@bpmn-lean/kernel/testing";
 import type {
   Decoded, Input, JsonValue, Outcome, Program, ScopeOccurrenceId, State, TimerFiring,
@@ -29,9 +30,9 @@ export {
   ElementTag, EventRoleTag, FailureTag, FanOutEntryTag, FanOutNextTag, GatewayKindTag, HaltTag, InputTag, MappingDialect,
   MessageAddressTag, MultiInstanceMode, PendingTag, Placement, PublishMode, ReceiverTag, ResolutionTag, ScopeKindTag,
   SignalAddressTag, SignalReach, StartTriggerTag, StimulusTag, ThrowTag, TimerScheduleTag, TriggerTag, UnlistedThrow,
-  UnlistedTrigger, VisitTag, WorkTag,
+  UnlistedTrigger, WorkTag,
 } from "@bpmn-lean/kernel";
-export { Check } from "@bpmn-lean/kernel";
+export { Check, VisitTag } from "@bpmn-lean/kernel/admission";
 export { ShapeTag } from "@bpmn-lean/kernel/testing";
 
 export const rootScope = "" as ScopeOccurrenceId;
@@ -112,7 +113,7 @@ function wireOf<K extends object, V>(map: WeakMap<K, V>, key: K, what: string): 
 
 /** The run of `stimuli` over `program`; `ungated` steps it past an admission refusal, as `step` does. */
 const run = (program: Program, stimuli: readonly unknown[], ungated = false): Json =>
-  ({ entry: ungated && kernel.admit(program) !== null ? "ungated" : "hostView", program: wireOf(programJson, program, "program"), scenario: { stimuli } });
+  ({ entry: ungated && kernelAdmission.admit(program) !== null ? "ungated" : "hostView", program: wireOf(programJson, program, "program"), scenario: { stimuli } });
 
 /** The strict program codec over `json`; the decode is replayed from the JSON's text. */
 export function decodeProgram(json: unknown): Decoded<Program> {
@@ -137,19 +138,19 @@ export function encodeProgram(program: Program): JsonValue {
 /** The admission registry's verdict; the replay is a run of no input, which also reads the host requirements. */
 export function admit(program: Program): string | null {
   record(run(program, []));
-  return kernel.admit(program);
+  return kernelAdmission.admit(program);
 }
 
 /** The admission registry's every refusal, replayed as the `admitAll` fixture. */
-export function admitAll(program: Program): ReturnType<typeof kernel.admitAll> {
+export function admitAll(program: Program): ReturnType<typeof kernelAdmission.admitAll> {
   record({ entry: "fixture", fixture: { entry: "admitAll", programs: [wireOf(programJson, program, "program")], input: {} } });
-  return kernel.admitAll(program);
+  return kernelAdmission.admitAll(program);
 }
 
 /** The admission registry's located verdict, replayed as the `admitLocated` fixture. */
-export function admitLocated(program: Program): ReturnType<typeof kernel.admitLocated> {
+export function admitLocated(program: Program): ReturnType<typeof kernelAdmission.admitLocated> {
   record({ entry: "fixture", fixture: { entry: "admitLocated", programs: [wireOf(programJson, program, "program")], input: {} } });
-  return kernel.admitLocated(program);
+  return kernelAdmission.admitLocated(program);
 }
 
 /** The stimulus codec over `json`, remembering the stimulus and the Timer firing it states. */
@@ -180,7 +181,7 @@ function requireDeclaredJobs(program: Program, state: State): void {
   const undeclared = valuesOf(state.openItems).filter(({ element, kind }) => {
     if (kind.tag !== kernel.OpenKindTag.Job) return false;
     const exempt = (kind.detail.phase.tag as string) === "delivery" || kernel.programElement(program, element) === null;
-    return !exempt || kernel.admit(program) === null;
+    return !exempt || kernelAdmission.admit(program) === null;
   });
   if (undeclared.length > 0) throw new Error(`a job waits at ${undeclared.map(({ element }) => element).join(", ")}, and the program asks for no timers`);
 }
