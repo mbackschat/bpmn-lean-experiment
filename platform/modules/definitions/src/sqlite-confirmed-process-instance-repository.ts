@@ -69,16 +69,20 @@ export class SqliteConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has any record of: a start that may have begun the instance, or an identity that a
-   * schedule or a Message start keeps for the instance it begins. A failed start is none, since it began no instance.
+   * Which of `processInstanceIds` the platform has a record of: a confirmed start, an accepted Message start or the identity that a
+   * schedule keeps for the instance it begins. A start whose end is `open` is none yet, since the instance at its address may be that
+   * of another start, and a failed one is none at all.
    */
-  async recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> {
-    const recorded = this.#database.prepare(`
-      SELECT 1 WHERE EXISTS (SELECT 1 FROM confirmed_process_instances WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken'))
-        OR EXISTS (SELECT 1 FROM definition_schedules WHERE process_instance_id = ?1)
-        OR EXISTS (SELECT 1 FROM message_start_publications WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken'))
+  async recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> {
+    const decided = this.#database.prepare(`
+      SELECT max(decided) AS decided FROM (
+        SELECT state = 'confirmed' AS decided FROM confirmed_process_instances WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken')
+        UNION ALL SELECT 1 FROM definition_schedules WHERE process_instance_id = ?1
+        UNION ALL SELECT state = 'accepted' FROM message_start_publications WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken')
+      )
     `);
-    return new Set(processInstanceIds.filter((processInstanceId) => recorded.get(processInstanceId) !== undefined));
+    const read = processInstanceIds.map((processInstanceId) => [processInstanceId, decided.get(processInstanceId)?.decided] as const);
+    return { recorded: new Set(read.filter(([, one]) => one === 1).map(([id]) => id)), open: new Set(read.filter(([, one]) => one === 0).map(([id]) => id)) };
   }
 
   async confirm(

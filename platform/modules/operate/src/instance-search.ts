@@ -70,7 +70,8 @@ export type InstanceSearchChange = Readonly<{
   anew?: boolean;
   /** Instances to be added; one that is there stays as it is. */
   found?: readonly UnrecordedInstance[];
-  answered?: readonly Readonly<{ processInstanceId: string; committed: boolean; asksAtEpochMs: number }>[];
+  /** When each is to be asked for again; `committed` is `null` for one that was put off without a question, which leaves what is known of it. */
+  answered?: readonly Readonly<{ processInstanceId: string; committed: boolean | null; asksAtEpochMs: number }>[];
   /** Instances that are recorded, never began or are gone. */
   settled?: readonly string[];
 }>;
@@ -107,12 +108,18 @@ export interface InstanceSearchEngine {
   instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<"committed" | "notCommitted" | "undecided" | "missing">;
 }
 
+export type RecordedInstances = Readonly<{
+  /** Those that the platform has a record of. */
+  recorded: ReadonlySet<string>;
+  /** Those with a start here whose end is open: it may turn out to have begun the instance, or to have met the one of another start. */
+  open: ReadonlySet<string>;
+}>;
+
 type InstanceSearchServiceOptions = Readonly<{
   repository: InstanceSearchRepository;
   engine: InstanceSearchEngine;
   population: Pick<EnginePopulationService, "look" | "known">;
-  /** Which of these the platform has a record of, a start that is not confirmed yet included. */
-  recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>>;
+  recordedInstances(processInstanceIds: readonly string[]): Promise<RecordedInstances>;
   /** The version of this process and number, `null` where there is none. */
   version(processId: string, version: number): Promise<DeployedDefinitionVersion | null>;
 }>;
@@ -185,7 +192,8 @@ export class InstanceSearchService {
     const round = state.round ?? begunRound(state, nowEpochMs);
     const { instances, foreign: others, next } = await this.options.engine.instancesSince(round.fromEpochMs, round.page, sendBeforeEpochMs);
     // The list comes first: a start is recorded before it is sent, so whatever is listed and recorded is found so.
-    const recorded = await this.options.recordedInstances(instances.map(({ processInstanceId }) => processInstanceId));
+    // One whose start here is open is kept as found, since no later round would list an old one again; #ask puts it off.
+    const { recorded } = await this.options.recordedInstances(instances.map(({ processInstanceId }) => processInstanceId));
     let foreign = round.foreign + others;
     const found: UnrecordedInstance[] = [];
     for (const { processInstanceId, startedAtEpochMs, definition: told, deploymentId } of instances) {
@@ -211,10 +219,11 @@ export class InstanceSearchService {
     const { repository, engine, recordedInstances } = this.options;
     const nextRound = (state.searchedToEpochMs ?? nowEpochMs) + instanceSearchEveryMs;
     const due = await repository.due(nowEpochMs, askedPerStep);
-    const recorded = await recordedInstances(due.map(({ processInstanceId }) => processInstanceId));
+    const { recorded, open } = await recordedInstances(due.map(({ processInstanceId }) => processInstanceId));
     const settled = [...recorded];
+    const putOff = [...open].map((processInstanceId) => ({ processInstanceId, committed: null, asksAtEpochMs: nextRound }));
     const answered: { processInstanceId: string; committed: boolean; asksAtEpochMs: number }[] = [];
-    const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId)).values();
+    const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId) && !open.has(processInstanceId)).values();
     let left = 0;
     await Promise.all(Array.from({ length: askedAtOnce }, async () => {
       for (const { processInstanceId, committed } of unasked) {
@@ -234,7 +243,7 @@ export class InstanceSearchService {
     // Where nothing was decided nobody runs the instances now, and the others would only wait as long.
     const silent = settled.length === 0 && answered.length > 0 && answered.every(({ asksAtEpochMs }) => asksAtEpochMs === nextRound);
     const more = !silent && (left > 0 || due.length === askedPerStep);
-    return { answered, settled, state: { ...state, restsUntilEpochMs: more ? nowEpochMs : nextRound } };
+    return { answered: [...answered, ...putOff], settled, state: { ...state, restsUntilEpochMs: more ? nowEpochMs : nextRound } };
   }
 
   async #engine(): Promise<Readonly<{ firstRunId: string | null; failure: InstanceSearchStep["failure"] }>> {

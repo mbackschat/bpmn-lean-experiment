@@ -47,11 +47,14 @@ export async function exerciseInstanceSearchRepository(repository: InstanceSearc
     ...nobody, undecided: 1, startedByEngine: 1, versions: [{ definition: orderVersion(2), instances: 2 }, { definition: orderVersion(10), instances: 1 }],
   }, "in the order of the numbers and not of their digits");
   assert.equal((await repository.tell(2_000, 1)).versions.length, 1);
+  const toldBefore = await repository.tell(2_000, 10);
+  assert.equal(await repository.write(2, { state: searched, answered: ["a", "young"].map((processInstanceId) => ({ processInstanceId, committed: null, asksAtEpochMs: 90_000 })) }), true);
+  assert.deepEqual([await repository.tell(2_000, 10), (await due(90_000)).slice(-2)], [toldBefore, [["a", true], ["young", false]]], "put off, and told as before");
   await register("a");
   assert.deepEqual((await repository.tell(2_000, 10)).versions, [{ definition: orderVersion(2), instances: 2 }]);
-  assert.equal(await repository.write(2, { state: searched, settled: [odd, "never there"] }), true);
+  assert.equal(await repository.write(3, { state: searched, settled: [odd, "never there"] }), true);
   assert.deepEqual((await repository.tell(2_000, 10)).versions, [{ definition: orderVersion(2), instances: 1 }]);
   const other = { ...state, firstRunId: "run-2", round: { ...state.round!, fromEpochMs: 0, page: null } };
-  assert.equal(await repository.write(3, { state: other, anew: true, found: found.slice(1, 2) }), true);
-  assert.deepEqual([await read(), await due(99_000), await repository.tell(1_001, 10)], [[4, other], [["b", false]], { ...nobody, firstUnaskedAtEpochMs: 1_001, unasked: 1 }]);
+  assert.equal(await repository.write(4, { state: other, anew: true, found: found.slice(1, 2) }), true);
+  assert.deepEqual([await read(), await due(99_000), await repository.tell(1_001, 10)], [[5, other], [["b", false]], { ...nobody, firstUnaskedAtEpochMs: 1_001, unasked: 1 }]);
 }

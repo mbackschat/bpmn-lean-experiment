@@ -396,10 +396,10 @@ function matchRoute(pathname: string): DefinitionRoute | null {
 
 function heldStartMessage(held: HeldStartAddress, version: string): string {
   switch (held) {
-    case HeldStartAddress.OtherValues:
-      return "The start identity already names a start with other values.";
-    case HeldStartAddress.OtherFile:
-      return `This start identity began an instance when version ${version} of the definition was another file. Nothing was started now. Use a new start identity to start the present file.`;
+    case HeldStartAddress.OtherStart:
+      return "The start identity already belongs to another start. Nothing was started now.";
+    case HeldStartAddress.OtherDefinition:
+      return `The start identity belongs to a start made when version ${version} of the definition had another file, semantic profile or overlay. Nothing was started now. Use a new start identity to start the present version.`;
     case HeldStartAddress.Gone:
       return "The start identity belongs to an earlier start that the engine no longer keeps. Nothing was started now. Use a new start identity.";
     default:

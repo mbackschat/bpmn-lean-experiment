@@ -203,7 +203,7 @@ export class DefinitionStartService {
       await this.#confirmedInstances.reconcileDelivery(instance.processInstanceId);
       return startedBefore(held, false);
     }
-    if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) return conflict(HeldStartAddress.OtherValues, reference);
+    if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) return conflict(HeldStartAddress.OtherStart, reference);
     return await this.#sendOrContest(
       { instance, locator, intent, startCommandBytes: held.startCommandBytes },
       this.directStartRecoveryHost(),
@@ -262,7 +262,7 @@ export class DefinitionStartService {
         return conflict(heldStartAddress(found.held, definition), reference);
       case "missing":
         if (held.state === ConfirmedProcessInstanceState.AddressTaken) return conflict(HeldStartAddress.Gone, reference);
-        if (!isOwn) return conflict(HeldStartAddress.OtherValues, reference);
+        if (!isOwn) return conflict(HeldStartAddress.OtherStart, reference);
         throw new DefinitionStartIntegrityError(reference);
       case "failing":
         throw new DefinitionStartFailingError(reference);

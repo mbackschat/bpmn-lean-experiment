@@ -53,23 +53,29 @@ export class PostgresqlConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has any record of: a start that may have begun the instance, or an identity that a
-   * schedule or a Message start keeps for the instance it begins. A failed start is none, since it began no instance.
+   * Which of `processInstanceIds` the platform has a record of: a confirmed start, an accepted Message start or the identity that a
+   * schedule keeps for the instance it begins. A start whose end is `open` is none yet, since the instance at its address may be that
+   * of another start, and a failed one is none at all.
    */
-  async recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> {
-    if (processInstanceIds.length === 0) return new Set();
+  async recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> {
+    if (processInstanceIds.length === 0) return { recorded: new Set(), open: new Set() };
     const { rows } = await this.#runtime.query({
       text: `
-        SELECT asked.process_instance_id FROM unnest($1::bytea[]) AS asked (process_instance_id)
-        WHERE EXISTS (SELECT 1 FROM bpmn_platform.confirmed_process_instances AS one
-            WHERE one.process_instance_id = asked.process_instance_id AND one.state NOT IN ('integrityFailure', 'addressTaken'))
-          OR EXISTS (SELECT 1 FROM bpmn_platform.definition_schedules AS one WHERE one.process_instance_id = asked.process_instance_id)
-          OR EXISTS (SELECT 1 FROM bpmn_platform.message_start_publications AS one
-            WHERE one.process_instance_id = asked.process_instance_id AND one.state NOT IN ('integrityFailure', 'addressTaken'))
+        SELECT asked.process_instance_id, bool_or(one.decided) AS decided
+        FROM unnest($1::bytea[]) AS asked (process_instance_id)
+        CROSS JOIN LATERAL (
+          SELECT state = 'confirmed' AS decided FROM bpmn_platform.confirmed_process_instances
+          WHERE process_instance_id = asked.process_instance_id AND state NOT IN ('integrityFailure', 'addressTaken')
+          UNION ALL SELECT true FROM bpmn_platform.definition_schedules WHERE process_instance_id = asked.process_instance_id
+          UNION ALL SELECT state = 'accepted' FROM bpmn_platform.message_start_publications
+          WHERE process_instance_id = asked.process_instance_id AND state NOT IN ('integrityFailure', 'addressTaken')
+        ) AS one
+        GROUP BY asked.process_instance_id
       `,
       values: [processInstanceIds.map(encodePostgresqlText)],
     });
-    return new Set(rows.map((row) => requireNonemptyByteText(row, "process_instance_id")));
+    const those = (decided: boolean) => new Set(rows.filter((row) => row.decided === decided).map((row) => requireNonemptyByteText(row, "process_instance_id")));
+    return { recorded: those(true), open: those(false) };
   }
 
   async confirm(

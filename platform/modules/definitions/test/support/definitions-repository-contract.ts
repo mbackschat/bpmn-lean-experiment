@@ -34,7 +34,7 @@ import { judgedIn } from "./judged-row.ts";
 export type DefinitionsRepositoryContractFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & HumanTaskCatalogRepository;
   presentations: DefinitionPresentationRepository;
-  confirmed: ConfirmedProcessInstanceRepository & Readonly<{ recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> }>;
+  confirmed: ConfirmedProcessInstanceRepository & Readonly<{ recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> }>;
   schedules: DefinitionScheduleRepository;
   messages: MessageStartPublicationRepository;
   dispose: () => Promise<void>;
@@ -299,7 +299,7 @@ export function registerDefinitionsRepositoryContract(
     });
   });
 
-  test(`${label}: an instance is recorded by its start, its schedule or its Message start, in whatever state`, async () => {
+  test(`${label}: an instance is recorded by its confirmed start, its schedule or its accepted Message start, and an open one is told apart`, async () => {
     await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
       await confirmed.confirm(confirmedPublication("confirmed 😀"));
       await confirmed.reserveDirect({
@@ -313,8 +313,14 @@ export function registerDefinitionsRepositoryContract(
         dueAt: "2026-08-17T12:00:01.000Z", identity: { processInstanceId: "by schedule", hostScheduleId: "host" },
       });
       const known = ["confirmed 😀", "reserved", byMessage.identity.processInstanceId, "by schedule"];
-      assert.deepEqual([...await confirmed.recordedInstances(["nobody", ...known])].sort(), [...known].sort());
-      assert.equal((await confirmed.recordedInstances([])).size, 0);
+      const read = async (asked: readonly string[] = known) => {
+        const { recorded, open } = await confirmed.recordedInstances(asked);
+        return [[...recorded].sort(), [...open].sort()];
+      };
+      const lasting = ["by schedule", "confirmed 😀"];
+      const sentHere = [byMessage.identity.processInstanceId, "reserved"].sort();
+      assert.deepEqual(await read(["nobody", ...known]), [lasting, sentHere]);
+      assert.deepEqual(await read([]), [[], []]);
 
       // A failed start began no instance, whatever runs at its address.
       const direct = await confirmed.get("reserved");
@@ -322,13 +328,17 @@ export function registerDefinitionsRepositoryContract(
       assert.ok(direct !== null && publication !== null);
       const sent = [await confirmed.compareAndSetState(direct, "starting"), await messages.compareAndSet(publication, "starting")] as const;
       assert.ok(sent[0] !== null && sent[1] !== null);
-      await confirmed.compareAndSetState(sent[0], "addressTaken");
-      await messages.compareAndSet(sent[1], "integrityFailure");
-      assert.deepEqual([...await confirmed.recordedInstances(known)].sort(), ["by schedule", "confirmed 😀"]);
+      assert.deepEqual(await read(), [lasting, sentHere]);
+      const unanswered = [await confirmed.compareAndSetState(sent[0], "indeterminate"), await messages.compareAndSet(sent[1], "indeterminate")] as const;
+      assert.ok(unanswered[0] !== null && unanswered[1] !== null);
+      assert.deepEqual(await read(), [lasting, sentHere]);
+      await confirmed.compareAndSetState(unanswered[0], "addressTaken");
+      await messages.compareAndSet(unanswered[1], "integrityFailure");
+      assert.deepEqual(await read(), [lasting, []]);
       const failed = await messages.get("publication-a");
       assert.ok(failed !== null);
       await messages.compareAndSet(failed, "addressTaken");
-      assert.deepEqual([...await confirmed.recordedInstances(known)].sort(), ["by schedule", "confirmed 😀"]);
+      assert.deepEqual(await read(), [lasting, []]);
     });
   });
 
@@ -541,7 +551,7 @@ export function timerMetadata(durationMs: number | null = 1_000): NewDefinitionM
   };
 }
 
-function messageMetadata(): NewDefinitionMetadata {
+export function messageMetadata(): NewDefinitionMetadata {
   return {
     ...metadata("Message_Process"),
     startCapabilities: { messageStarts: [messageStart()], timerStarts: [] },
@@ -604,7 +614,7 @@ export function sidecar(diagramInterchangeXml: string) {
   };
 }
 
-function confirmedPublication(processInstanceId: string = "confirmed-instance") {
+export function confirmedPublication(processInstanceId: string = "confirmed-instance") {
   const definition = { ...metadata("Confirmed_Process"), version: 1 };
   return {
     instance: { processInstanceId, definition },
@@ -652,7 +662,7 @@ function messageStart() {
   };
 }
 
-function messagePublication(
+export function messagePublication(
   definition: DefinitionMetadata,
   publicationId: string,
   identity: number,

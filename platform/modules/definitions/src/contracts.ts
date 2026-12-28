@@ -162,18 +162,19 @@ export type MissingDefinitionVersionStart = Readonly<{
   reference: DefinitionReference;
 }>;
 
-/** The identity already names a start with other values. */
 /** What is known of the other start that holds the address of a refused one. */
 export const HeldStartAddress = {
-  OtherValues: "otherValues",
-  /** It began under the same version number while that number held another file, as before a database was restored. */
-  OtherFile: "otherFile",
+  /** It is of the same definition, or its definition is not known. */
+  OtherStart: "otherStart",
+  /** It was sent under the same version number while that number held another file, profile or overlay, as before a database was restored. */
+  OtherDefinition: "otherDefinition",
   /** The engine once held it there and keeps it no longer. */
   Gone: "gone",
 } as const;
 
 export type HeldStartAddress = typeof HeldStartAddress[keyof typeof HeldStartAddress];
 
+/** The identity belongs to another start, so nothing was started. */
 export type ConflictingDefinitionVersionStart = Readonly<{
   status: typeof DefinitionVersionStartStatus.Conflict;
   held: HeldStartAddress;

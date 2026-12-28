@@ -332,14 +332,17 @@ test("reports the caught start failure with the start route's route, method and 
 
 test("a start whose address another one holds is a conflict that says what the identity names and what to do about it", async () => {
   const { processId, semanticProfile, version, source } = storedDefinition;
-  const holding = (sourceSha256: string) =>
-    ({ status: DefinitionStartDescriptionStatus.Divergent, held: { processId, semanticProfile, sourceOverlay: null, version, sourceSha256 } });
+  const holding = (other: Readonly<{ sourceSha256?: string; semanticProfile?: string }>) =>
+    ({ status: DefinitionStartDescriptionStatus.Divergent, held: { processId, semanticProfile, sourceOverlay: null, version, sourceSha256: source.sha256, ...other } });
   const { routes } = createFixture(StartBehavior.AddressTaken, [storedDefinition], unexpectedInternalFailure, [
-    holding(source.sha256), holding("c".repeat(64)), { status: DefinitionStartDescriptionStatus.Missing },
+    holding({}), { status: DefinitionStartDescriptionStatus.Divergent },
+    holding({ sourceSha256: "c".repeat(64) }), holding({ semanticProfile: "another-profile" }), { status: DefinitionStartDescriptionStatus.Missing },
   ]);
   for (const told of [
-    /already names a start with other values/u,
-    /when version 1 of the definition was another file.*Use a new start identity/u,
+    /already belongs to another start\. Nothing was started now/u,
+    /already belongs to another start\. Nothing was started now/u,
+    /belongs to a start made when version 1 of the definition had another file, semantic profile or overlay\. .*Use a new start identity/u,
+    /belongs to a start made when version 1 of the definition had another file, semantic profile or overlay\. .*Use a new start identity/u,
     /that the engine no longer keeps.*Use a new start identity/u,
   ]) {
     const response = await routes.handle(startRequest({ initialVariables: [] }));

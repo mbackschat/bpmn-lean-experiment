@@ -80,7 +80,7 @@ async function afterTheLoss(before: (platform: Platform) => Promise<void>, lost:
 
 const started = (status: number) => ({ status, body: "started" });
 const refused = (body: string) => ({ status: 409, body });
-const otherValues = "The start identity already names a start with other values.";
+const anotherStart = "The start identity already belongs to another start. Nothing was started now.";
 const answer = ({ status, body }: Started) => ({ status, body: body.error?.message ?? body.status ?? "" });
 
 test("a start repeated after the loss of its row is found again, and answers for the instance it began", async () => {
@@ -92,13 +92,13 @@ test("a start repeated after the loss of its row is found again, and answers for
 test("a start with other values meets the lost one as a conflict, which keeps the lost instance found and its right start open", async () => {
   const lost = async ({ start }: Platform) => { await start(1, "since", "one"); };
   assert.deepEqual(await afterTheLoss(async ({ deploy }) => { await deploy(source); }, lost, async ({ start }) => {
-    assert.deepEqual([answer(await start(1, "since", "two")), answer(await start(1, "since", "two"))], [refused(otherValues), refused(otherValues)]);
+    assert.deepEqual([answer(await start(1, "since", "two")), answer(await start(1, "since", "two"))], [refused(anotherStart), refused(anotherStart)]);
   }), { told: 1, chains: 1 });
   assert.deepEqual(await afterTheLoss(async ({ deploy }) => { await deploy(source); }, lost, async ({ start }) => {
-    assert.deepEqual(answer(await start(1, "since", "two")), refused(otherValues));
+    assert.deepEqual(answer(await start(1, "since", "two")), refused(anotherStart));
     const right = await start(1, "since", "one");
     assert.deepEqual([answer(right), right.body.contentCompared], [started(200), true]);
-    assert.deepEqual(answer(await start(1, "since", "two")), refused(otherValues));
+    assert.deepEqual(answer(await start(1, "since", "two")), refused(anotherStart));
   }), { told: 0, chains: 1 });
 });
 
@@ -110,7 +110,7 @@ test("a start whose version number holds another file since the loss is told so"
     await deploy(`${source}\n<!-- another second -->\n`);
     const { status, body } = await start(2, "since", "one");
     assert.equal(status, 409);
-    assert.match(body.error?.message ?? "", /when version 2 of the definition was another file/u);
+    assert.match(body.error?.message ?? "", /made when version 2 of the definition had another file/u);
   }), { told: 1, chains: 1 });
 });
 
