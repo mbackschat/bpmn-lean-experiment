@@ -721,19 +721,20 @@ test("a scan's page whose attempt times out goes on in the next from the place t
 // shows an hour and twelve instances).
 test("standing: Temporal repeats a call the service refuses as invalid without an Event in the ingress's history, and the call takes effect once it can", async () => {
   const [queue, population, config] = [`${taskQueue}-standing`, `capacity-standing-${randomUUID()}`, external(null)];
+  const id = populationIngressWorkflowId(population);
   const parts = workerParts({ taskQueue: queue, effects: [], scriptTimeoutMs: 1_000 });
   const activities = parts.engine.activities as PopulationActivities;
   let refused = false;
-  // The server refuses a Workflow ID beyond `limit.maxIDLength`, and the Activity makes of it what it makes of any such refusal.
+  // The server refuses an Update ID beyond `limit.maxIDLength`, and the Activity makes of it what it makes of any such refusal. A
+  // Workflow ID of that length is no such case: an Update to it never failed for good (Verify 52244615738).
   const registerInShard: PopulationActivities["registerInShard"] = async (request) => {
-    if (refused) await activities.refuseRegistration({ workflowId: "x".repeat(2_000), refusal: { revision: 1, code: "never told" } });
+    if (refused) await activities.refuseRegistration({ workflowId: id, refusal: { revision: "1".repeat(2_000) as unknown as number, code: "never told" } });
     return activities.registerInShard(request);
   };
   const connection = environment.nativeConnection;
   const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities: { ...activities, registerInShard } });
   const waiting = await Worker.create({ connection, ...parts.waiting });
   const ingress = await createdPopulation(environment.client, queue, population, config);
-  const id = populationIngressWorkflowId(population);
   /** How often Temporal tried the pending registration. */
   const attempts = async (): Promise<number> => (await environment.client.workflow.getHandle(id).describe()).raw.pendingActivities
     ?.find(({ activityType }) => activityType?.name === "registerInShard")?.attempt ?? 0;
