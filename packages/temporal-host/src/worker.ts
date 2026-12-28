@@ -105,8 +105,8 @@ export interface HostWorkerOptions {
    */
   readonly callsPerHandler?: number;
   /**
-   * The bound on one Script's evaluation, after which it is the effect's technical failure. A Script of a chain whose
-   * Activities have less time (`HostConfig.effectStartToCloseMs`) ends within that instead.
+   * The bound on one Script's evaluation, after which it is the effect's technical failure: a whole number of milliseconds of at most
+   * 55,000, since the time of a Script's Activity (`scriptActivityOptions`) could not hold a longer one.
    */
   readonly scriptTimeoutMs: number;
   readonly identity?: string;

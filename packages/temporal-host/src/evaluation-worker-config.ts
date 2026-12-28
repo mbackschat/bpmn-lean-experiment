@@ -2,6 +2,7 @@
  * The evaluation Worker's configuration: its container environment, read once and checked completely before anything
  * connects. The business handlers it serves are `BPMN_WORKER_EFFECTS_JSON`, decoded by `configured-effects.ts`.
  */
+import { longestScriptMs } from "./activity-retry.js";
 import { parseConfiguredEffects, type ConfiguredEffect } from "./configured-effects.js";
 import { engineQueueRefusal } from "./handler-queue.js";
 import { readTemporalTls, temporalTlsSettings, type TemporalServer } from "./temporal-server.js";
@@ -11,7 +12,7 @@ export interface EvaluationWorkerConfig extends TemporalServer {
   readonly taskQueue: string;
   readonly identity: string;
   readonly healthPort: number;
-  /** The bound on one Script Task's evaluation, after which it is the effect's technical failure. */
+  /** The bound on one Script Task's evaluation, after which it is the effect's technical failure: at most `longestScriptMs`. */
   readonly scriptTimeoutMs: number;
   readonly effects: readonly ConfiguredEffect[];
 }
@@ -25,9 +26,6 @@ const variables = {
   scriptTimeoutMs: "BPMN_WORKER_SCRIPT_TIMEOUT_MS",
   effects: "BPMN_WORKER_EFFECTS_JSON",
 } as const;
-
-/** The largest timeout `vm` and the timers accept, a signed 32-bit millisecond count. */
-const maximumTimeoutMs = 2 ** 31 - 1;
 
 const knownVariables: ReadonlySet<string> = new Set([...Object.values(variables), ...temporalTlsSettings("BPMN_TEMPORAL_")]);
 
@@ -51,7 +49,7 @@ export function loadEvaluationWorkerConfig(environment: NodeJS.ProcessEnv): Eval
     taskQueue: readEngineQueue(environment, variables.taskQueue),
     identity: readText(environment, variables.identity),
     healthPort: readInteger(environment, variables.healthPort, 65_535),
-    scriptTimeoutMs: readInteger(environment, variables.scriptTimeoutMs, maximumTimeoutMs),
+    scriptTimeoutMs: readInteger(environment, variables.scriptTimeoutMs, longestScriptMs),
     effects: parseConfiguredEffects(readText(environment, variables.effects), variables.effects),
   });
 }

@@ -66,13 +66,14 @@ const shown = (t: Table, node: number): number => t.composite(t.text("v="), node
 const double = (bits: bigint): Value => ({ kind: "double", bits: String(bits) });
 const [nanBits, onePointFive] = [0x7ff8000000000000n, 0x3ff8000000000000n];
 
-/** The longest text the domain stores, and the longest a computed one may be: 1,025 of it inserted into itself. */
+/** The longest text the domain stores. */
 const page = "a".repeat(1024);
-const longest = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str(page));
+/** The longest a computed text may be, 32,768 units: 330 in each of the 99 places between 98. */
+const longest = (t: Table): number => t.call(t.str("a".repeat(98)), "replace", t.str(""), t.str("a".repeat(330)));
 /** `longest` with `b` for its first letter. */
 const marked = (t: Table): number => t.call(t.str("b"), "concat", t.call(longest(t), "substring", t.int("1")));
-/** 525,824 code units, of which 524,800 make 262,400 letters outside the basic plane. */
-const faces = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str("\u{1F600}".repeat(256)));
+/** 16,730 code units, of which 16,632 make 8,316 letters outside the basic plane. */
+const faces = (t: Table): number => t.call(t.str("a".repeat(98)), "replace", t.str(""), t.str("\u{1F600}".repeat(84)));
 const tooLong: Expected = { unsupported: "juel.textCapacity" };
 const tooManyDigits: Expected = { unsupported: "juel.decimalRange" };
 /** The greatest whole number of 4,096 digits. */
@@ -329,14 +330,14 @@ const rows: readonly Row[] = [
   { name: "lastIndexOf takes the last of overlapping matches", build: (t) => t.call(t.str("baaa"), "lastIndexOf", t.str("aa")), expect: { value: classed(2, "integer") } },
   { name: "lastIndexOf without a match", build: (t) => t.call(t.id("word"), "lastIndexOf", t.str("cb")), expect: { value: classed(-1, "integer") } },
   { name: "contains a text longer than the receiver", build: (t) => t.call(t.id("word"), "contains", t.str("abcd")), expect: { value: bool(false) } },
-  // The capacity of a computed text, 1,050,624 UTF-16 units (CIB-LIM-0209), decided before the text is built.
-  { name: "replace of an empty target at the capacity", build: (t) => t.call(longest(t), "length"), expect: { value: classed(1_050_624, "integer") } },
-  { name: "replace of an empty target one unit above the capacity", build: (t) => t.call(t.str("b"), "replace", t.str(""), t.call(longest(t), "substring", t.int("525312"))), expect: tooLong },
-  { name: "replace of a letter at the capacity", build: (t) => t.call(t.call(marked(t), "replace", t.str("b"), t.str("c")), "length"), expect: { value: classed(1_050_624, "integer") } },
+  // The capacity of a computed text, 32,768 UTF-16 units (CIB-LIM-0209), decided before the text is built.
+  { name: "replace of an empty target at the capacity", build: (t) => t.call(longest(t), "length"), expect: { value: classed(32_768, "integer") } },
+  { name: "replace of an empty target one unit above the capacity", build: (t) => t.call(t.str("b"), "replace", t.str(""), t.call(longest(t), "substring", t.int("16384"))), expect: tooLong },
+  { name: "replace of a letter at the capacity", build: (t) => t.call(t.call(marked(t), "replace", t.str("b"), t.str("c")), "length"), expect: { value: classed(32_768, "integer") } },
   { name: "replace of a letter one unit above the capacity", build: (t) => t.call(marked(t), "replace", t.str("b"), t.str("cc")), expect: tooLong },
   { name: "replace that shortens the longest text", build: (t) => t.call(longest(t), "replace", t.str(page), t.str("")), expect: { value: str("") } },
   { name: "replace of every letter of the longest text by that text", build: (t) => t.call(longest(t), "replace", t.str("a"), longest(t)), expect: tooLong },
-  { name: "concat at the capacity", build: (t) => t.call(marked(t), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "concat at the capacity", build: (t) => t.call(marked(t), "length"), expect: { value: classed(32_768, "integer") } },
   { name: "concat one unit above the capacity", build: (t) => t.call(longest(t), "concat", t.str("b")), expect: tooLong },
   { name: "concat counts a letter outside the basic plane as two units", build: (t) => t.call(faces(t), "concat", faces(t)), expect: tooLong },
   { name: "replace above the capacity that would also split a surrogate pair", build: (t) => t.call(faces(t), "replace", t.str(""), t.str(page)), expect: tooLong },

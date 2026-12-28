@@ -57,7 +57,7 @@ function served({ ingress, workflows = 0, schedules = {}, unknown = 0, rival = f
       } }),
     },
   } as unknown as Client;
-  return { asked, setUp: () => setUpEnginePopulation(client, 'a "queue"', 30_000), afresh: () => setUpFreshEnginePopulation(client, "queue", 30_000) };
+  return { asked, setUp: () => setUpEnginePopulation(client, 'a "queue"'), afresh: () => setUpFreshEnginePopulation(client, "queue") };
 }
 
 const free = 'TaskQueue = "a \\"queue\\""';

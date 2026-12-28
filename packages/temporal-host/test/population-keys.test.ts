@@ -20,7 +20,7 @@ const { MemoryPopulation, heldChains } = await import(new URL("../dist/populatio
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as import("../src/population-carry.ts").IngressFrame;
 
 /** Code-unit order, which no host locale changes. */

@@ -290,7 +290,7 @@ function expectSchedule(host: EngineHost, scheduleId: string, definition: Engine
   deployment: EngineRegisteredDeployment, startEventId: string, dueAtEpochMs: number): PreparedSchedule {
   const firing: TimerFiringArgs = {
     population: host.population.population,
-    config: engineHostConfig(host),
+    config: engineHostConfig,
     deploymentId: deployment.deploymentId,
     startEvent: startEventId,
     dueMs: dueAtEpochMs,

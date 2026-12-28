@@ -29,8 +29,6 @@ export type EngineHost = Readonly<{
   /** The Task Queue the deployment's Workers poll; retained by Temporal and compared on recovery. */
   taskQueue: string;
   served: EngineServedRequirements;
-  /** Activity start-to-close bound, a transport limit that never reaches the kernel. */
-  effectStartToCloseMs: number;
   /** Told each error that an operation answers with a value naming no cause; what it throws changes no answer. */
   reportFailure: (error: unknown) => void;
 }>;
@@ -45,9 +43,7 @@ export function reportUnanswered(host: EngineHost, error: unknown): void {
 }
 
 /** Every process an engine operation starts runs under durable scheduling: the host owns timers, effects and time. */
-export function engineHostConfig(host: Pick<EngineHost, "effectStartToCloseMs">): HostConfig {
-  return engineConfig(host.effectStartToCloseMs);
-}
+export const engineHostConfig: HostConfig = engineConfig;
 
 /**
  * The population registration request of a definition version: a digest of its identity, so a version, source, profile
@@ -94,7 +90,6 @@ export type EngineHostRuntimeOptions = Readonly<{
    */
   earlierPublicationWaitMs?: number;
   served: EngineServedRequirements;
-  effectStartToCloseMs: number;
   reportFailure: EngineHost["reportFailure"];
 }>;
 
@@ -114,15 +109,13 @@ export function createEngineHostRuntime(options: EngineHostRuntimeOptions): Engi
     connectTimeoutMs: options.connectTimeoutMs,
     ...(options.earlierPublicationWaitMs === undefined ? {} : { earlierRunWaitMs: options.earlierPublicationWaitMs }),
   });
-  const config = engineHostConfig(options);
   return {
     host: {
       processes: runtime.processes,
       schedules: runtime.schedules,
-      population: runtime.population(options.taskQueue, config),
+      population: runtime.population(options.taskQueue, engineHostConfig),
       taskQueue: options.taskQueue,
       served: { ...options.served },
-      effectStartToCloseMs: options.effectStartToCloseMs,
       reportFailure: options.reportFailure,
     },
     ensureConnected: () => runtime.ensureConnected(),

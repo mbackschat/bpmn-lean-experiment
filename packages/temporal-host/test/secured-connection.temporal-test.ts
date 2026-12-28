@@ -32,7 +32,6 @@ const engineWorker = fileURLToPath(new URL("../dist/evaluation-worker-main.js", 
 const exampleWorker = fileURLToPath(new URL("../../../examples/effect-worker/dist/main.js", import.meta.url));
 const apiKey = `key-${randomUUID()}`;
 const [namespace, queue] = [`secured-${randomUUID()}`, "secured"];
-const population = ["--effect-start-to-close-ms", "30000"];
 
 let environment: TestWorkflowEnvironment;
 let certificates: TestCertificates;
@@ -105,8 +104,8 @@ const clientOf = (settings: Record<string, string>) => createHostClientRuntime({
   namespace, taskQueue: queue, connectTimeoutMs: 5_000 });
 
 test("the commands, the engine Worker, a process of handlers and the client bring an instance to its end by a secured connection", { timeout: 110_000 }, async () => {
-  assert.deepEqual(await started(engineWorker, known, "initialize-fresh-namespace", "--retention-seconds", "86400", ...population).ended(), [0, ""]);
-  assert.deepEqual(await started(engineWorker, { ...known, BPMN_TEMPORAL_TASK_QUEUE: "second" }, "create-population", ...population).ended(), [0, ""]);
+  assert.deepEqual(await started(engineWorker, known, "initialize-fresh-namespace", "--retention-seconds", "86400").ended(), [0, ""]);
+  assert.deepEqual(await started(engineWorker, { ...known, BPMN_TEMPORAL_TASK_QUEUE: "second" }, "create-population").ended(), [0, ""]);
 
   const engine = started(engineWorker, known);
   // Without a CA file, a process trusts what Node does.
@@ -115,7 +114,7 @@ test("the commands, the engine Worker, a process of handlers and the client brin
   try {
     const workflowId = `secured-${randomUUID()}`;
     const begun = await client.processes.start({ workflowId, program: await exampleModel(),
-      config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 30_000, historyEventBudget: null },
+      config: { scheduling: Scheduling.Durable, historyEventBudget: null },
       start: { kind: "start", commandId: "start", instanceId, variables: orderOf("4711", "valid") } satisfies JsonValue });
     assert.equal(begun.outcome, "committed");
     await until("the charged card", () => client.processes.hostView(workflowId), hasUserTask("Done"));
@@ -170,7 +169,7 @@ test("a server that is not the one expected, or that does not know the caller, e
   ] as const) {
     await atOwnDoor(async (door) => {
       const began = performance.now();
-      const [code, said] = await started(engineWorker, { ...settings, BPMN_TEMPORAL_ADDRESS: door.address }, "create-population", ...population).ended();
+      const [code, said] = await started(engineWorker, { ...settings, BPMN_TEMPORAL_ADDRESS: door.address }, "create-population").ended();
       context.diagnostic(`${what}: ${String(Math.round(performance.now() - began))} ms: ${said.trim().slice(0, 400)}`);
       assert.equal(code, 1, `${what}: ${said}`);
       assert.match(said, /^Evaluation BPMN Worker failed: Temporal at 127\.0\.0\.1:\d+ is unreachable or refuses this connection: /u);

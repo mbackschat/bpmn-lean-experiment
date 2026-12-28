@@ -20,7 +20,7 @@ const { createHostActivities } = await load("activities") as typeof import("../.
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../../src/client.ts");
 const { inputUpdateId, processInstanceWorkflowId } = await load("population-address") as typeof import("../../src/population-address.ts");
 
-const external: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+const external: HostConfig = { scheduling: "external" as HostConfig["scheduling"], historyEventBudget: null };
 
 /** The Process an instance runs: `receiver` or `listener`. */
 export type Role = "R" | "L";

@@ -516,7 +516,6 @@ function createFixture(
           temporalConnectTimeoutMs: 100,
           profileRelations: () => [],
           servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-          effectStartToCloseMs: 1_000,
           reportFailure: () => undefined,
         });
         try {

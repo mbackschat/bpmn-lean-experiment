@@ -366,7 +366,7 @@ test("a deployment that serves no Messages answers correlated Messages as unavai
 test("a runtime whose engine host cannot be reached answers unavailable and tells its owner why", async () => {
   const told: unknown[] = [];
   const runtime = createBpmnEngineGatewayRuntime({
-    ...limits, profileRelations, effectStartToCloseMs: 1_000,
+    ...limits, profileRelations,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "127.0.0.1:1", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "unreachable", temporalConnectTimeoutMs: 100,
     reportFailure: (error) => { told.push(error); },

@@ -25,7 +25,7 @@ const { RunFence, countedDigits, loads, receiverLoad, updateBudget } = await loa
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { fanOutCapacityCode, historyBudgetCode, populationCapacity } = population;
 
-const frame = { population: "P", config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 60_000, historyEventBudget: null },
+const frame = { population: "P", config: { scheduling: Scheduling.Durable, historyEventBudget: null },
   rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
 /** The ingress with every registry shard open, as after its first few hundred instances. */
 const idle = { ...population.emptyIngress, shards: { ...noShards, registry: noShards.registry.replace(/./gu, "_") } };

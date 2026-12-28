@@ -10,7 +10,6 @@ import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker, type EffectRegistration } from "@bpmn-lean/temporal-host/worker";
 
-import { showcaseEffectStartToCloseMs } from "../../engine-deployment.ts";
 
 export type TemporalEnvironment = Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 type Worker = Awaited<ReturnType<typeof createHostWorker>>;
@@ -49,7 +48,7 @@ export class ShowcaseWorker {
     options: Readonly<{ taskQueue: string; identity: string; effects: readonly EffectRegistration[] }>,
   ): Promise<ShowcaseWorker> {
     // A Worker started again finds the population there, which stays as it is.
-    await setUpEnginePopulation(environment.client, options.taskQueue, showcaseEffectStartToCloseMs);
+    await setUpEnginePopulation(environment.client, options.taskQueue);
     const worker = await createHostWorker({
       connection: environment.nativeConnection,
       namespace: environmentNamespace(environment),

@@ -24,7 +24,7 @@ const { EarlierUnreadError, NotTakenError } = await import(new URL("../dist/not-
 const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
 
-const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };
+const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 /**
  * A Temporal client whose every Update of the ingress fails with `failure`, and which finds nothing of an earlier request: the

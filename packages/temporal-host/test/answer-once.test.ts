@@ -32,7 +32,7 @@ const completing = (elementId: string, commandId = `complete-${elementId}`): Jso
   occurrence: { processInstanceId: "W", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } });
 
 const waiting: Omit<StartRequest, "workflowId"> = { program,
-  config: { scheduling: "external" as StartRequest["config"]["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null },
+  config: { scheduling: "external" as StartRequest["config"]["scheduling"], historyEventBudget: null },
   start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } };
 
 /**
