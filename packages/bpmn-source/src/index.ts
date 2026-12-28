@@ -13,5 +13,6 @@ export type {
   KernelSource,
   ReaderNotice,
 } from "./kernel-reader/index.js";
+export { shortened } from "./kernel-reader/model.js";
 export { assembleProgram, carriedId } from "./kernel-reader/assembly.js";
 export type { AssemblyDeployment } from "./kernel-reader/assembly.js";

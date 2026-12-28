@@ -52,11 +52,24 @@ export async function changedTableJourney(host: EngineHost, profile: EngineProfi
     assert.equal(result.kind === "semantic" ? result.outcome : result.kind, "committed");
   };
   const bonuses = async (request: Version, instance: string): Promise<readonly unknown[]> => {
-    const observe = () => observeEngineProcessExecution({ host, locator: locatorOf(instance), processInstanceId: instance, afterRevision: 0,
+    // An answer reaches no further than its Run, and only the page at the head has the state; one batch a page makes the
+    // memory host, which has a chain in one piece, answer in parts as well.
+    const observe = (afterRevision: number) => observeEngineProcessExecution({ host, locator: locatorOf(instance), processInstanceId: instance, afterRevision, limit: 1,
       definition: { ref: { definitionKey: "Bonuses", version: request.version, sha256: request.expectedSha256 }, profile: profile.id, sourceOverlay: null } });
-    let page = await observe();
-    // While an earlier Run is read the answer is that nothing can be told yet.
-    for (const stop = Date.now() + 20_000; page.status === EnginePublicationStatus.Unavailable && Date.now() < stop; page = await observe()) await delay(50);
+    let after = 0;
+    let page = await observe(after);
+    for (const stop = Date.now() + 20_000; Date.now() < stop;) {
+      if (page.status === EnginePublicationStatus.Available) {
+        const through = page.batches.at(-1)?.throughRevision;
+        if (page.current !== null || through === undefined) break;
+        after = through;
+        page = await observe(after);
+      } else if (page.status === EnginePublicationStatus.Unavailable) {
+        // While an earlier Run is read the answer is that nothing can be told yet.
+        await delay(50);
+        page = await observe(after);
+      } else break;
+    }
     if (page.status !== EnginePublicationStatus.Available || page.current === null) return assert.fail(JSON.stringify(page));
     const { variables } = page.current.state;
     return ["First", "Second"].flatMap((task) => variables.filter(({ name }) => name === task).map(({ value }) => (value.kind === "integer" ? value.value : value)));

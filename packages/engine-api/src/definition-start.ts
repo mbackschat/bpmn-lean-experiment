@@ -172,7 +172,7 @@ async function sendable(request: EngineDefinitionStartReadinessRequest):
       },
     };
   }
-  const start = sendableStart(host, prepared, deployment);
+  const start = await sendableStart(host, prepared, deployment);
   return "failure" in start ? refusedDispatch(prepared, start) : { send: async () => dispatchResult(prepared, await start.send()) };
 }
 

@@ -3,6 +3,7 @@ import metamodelManifest from "./bpmn-2.0.2-semantic-process-metamodel.json" wit
 };
 import { asElement, asElementArray, localNameOf } from "./moddle-graph.js";
 import type { ElementRecord } from "./moddle-graph.js";
+import { tagsOf } from "./opaque-rendering-retention.js";
 
 type ContainmentCardinalityMismatch = Readonly<{
   property: string;
@@ -38,7 +39,7 @@ export function firstContainmentCardinalityMismatch(
   elements: ReadonlyMap<ElementRecord, unknown>,
   exactCardinalities: ReadonlyArray<ExactContainmentCardinality> = [],
 ): ContainmentCardinalityMismatch | undefined {
-  const searchableXml = removeOpaqueXmlRegions(xml);
+  const opened = startTagCounts(xml);
   const generic = genericDescendants(elements);
   for (const property of metamodelManifest.properties) {
     if (!property.containment || property.upper !== 1) {
@@ -54,7 +55,7 @@ export function firstContainmentCardinalityMismatch(
       };
     }
     const sourceOccurrences = spec.xmlLocalNames.reduce(
-      (count, localName) => count + countOpeningElements(searchableXml, localName), 0,
+      (count, localName) => count + (opened.get(localName) ?? 0), 0,
     );
     const projectedOccurrences = [...elements.keys()].filter(
       (element) =>
@@ -71,10 +72,7 @@ export function firstContainmentCardinalityMismatch(
     }
   }
   for (const cardinality of exactCardinalities) {
-    const sourceOccurrences = countOpeningElements(
-      searchableXml,
-      cardinality.xmlLocalName,
-    );
+    const sourceOccurrences = opened.get(cardinality.xmlLocalName) ?? 0;
     const projectedOccurrences = [...elements.keys()].filter(
       ({ $type }) => $type === cardinality.projectedType,
     ).length;
@@ -146,18 +144,12 @@ function genericDescendants(elements: ReadonlyMap<ElementRecord, unknown>): Read
   return [...found];
 }
 
-function countOpeningElements(xml: string, localName: string): number {
-  const escaped = localName.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const opening = new RegExp(
-    `<(?:[^\\s<>/:]+:)?${escaped}(?=[\\s/>])`,
-    "gu",
-  );
-  return [...xml.matchAll(opening)].length;
-}
-
-export function removeOpaqueXmlRegions(xml: string): string {
-  return xml
-    .replace(/<!--[\s\S]*?-->/gu, "")
-    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/gu, "")
-    .replace(/<\?[\s\S]*?\?>/gu, "");
+/** How many elements of each local name `xml` opens. What a comment or a CDATA section holds is text, whatever it looks like. */
+function startTagCounts(xml: string): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const { start, end } of tagsOf(xml)) {
+    const name = /^<(?:[^\s<>/:]+:)?([^\s<>/:]+)(?=[\s/>])/u.exec(xml.slice(start, end + 1))?.[1];
+    if (name !== undefined) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return counts;
 }
