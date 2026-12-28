@@ -103,10 +103,10 @@ test("a publication whose earlier part is being read, or is tried again only aft
   const { at, publication } = await started();
   for (const observe of [observeEngineProcessExecution, observeEngineProcessFlowNodeOccurrences]) {
     for (const [paused, expected] of [[false, {}], [true, { paused: true }]] as const) {
-      assert.deepEqual(await at({ publication: async () => ({ kind: "pending", paused }) }, (host) => observe({ ...publication, host })),
+      assert.deepEqual(await at({ publication: async () => ({ kind: "pending", paused }) }, async (host) => await observe({ ...publication, host })),
         { answer: { status: EnginePublicationStatus.Unavailable, ...expected }, told: [] });
     }
-    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9 }) }, (host) => observe({ ...publication, host }))).answer,
+    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9 }) }, async (host) => await observe({ ...publication, host }))).answer,
       { status: EnginePublicationStatus.Gap, retainedAfterRevision: 3, headRevision: 9 });
   }
 });

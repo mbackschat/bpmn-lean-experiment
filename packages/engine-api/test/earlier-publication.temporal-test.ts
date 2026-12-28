@@ -44,7 +44,7 @@ const runtimes: EngineHostRuntime[] = [];
 function engine(): EngineHost {
   const runtime = createEngineHostRuntime({
     address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
-    served: servesEverything, effectStartToCloseMs: 10_000, taskQueue, reportFailure: () => undefined,
+    served: servesEverything, taskQueue, reportFailure: () => undefined,
   });
   runtimes.push(runtime);
   return runtime.host;
@@ -70,7 +70,7 @@ before(async () => {
   });
   worker = await createHostWorker({ connection: environment.nativeConnection, taskQueue, scriptTimeoutMs: 1_000, effects: [] });
   running = worker.run();
-  await setUpEnginePopulation(environment.client, taskQueue, 10_000);
+  await setUpEnginePopulation(environment.client, taskQueue);
 });
 
 after(async () => {
