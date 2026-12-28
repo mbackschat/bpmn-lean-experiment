@@ -38,7 +38,6 @@ export async function recompileStoredDefinition(
 ): Promise<StoredDefinitionResolution> {
   const result = await compileStoredBpmnDefinition({
     host: context.host,
-    version: stored.version,
     bytes,
     sourceId: stored.source.id,
     expectedSha256: stored.source.sha256,

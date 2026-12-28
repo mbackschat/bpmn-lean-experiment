@@ -1,6 +1,6 @@
 /**
  * What the engine API answers when the admission of a program does not finish: a document is not accepted and not judged,
- * a stored version stays undecided, and one whose registered program is the very same starts all the same.
+ * a stored version stays undecided, and what is asked of a stored version is judged by its registration alone.
  */
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
@@ -10,10 +10,15 @@ import {
   EngineDefinitionStartStatus,
   EngineDeploymentStatus,
   EngineStartReadinessStatus,
+  EngineTimerStartOccurrencesStatus,
   compileBpmnDefinition,
   compileDefinitionForDeployment,
   compileStoredBpmnDefinition,
   engineAdmissionNoVerdictCode,
+  engineDefinitionNotDeployedCode,
+  engineDefinitionMessageStartWorkflowId,
+  engineProgramChangedCode,
+  listEngineTimerStartOccurrences,
   prepareBpmnDefinitionVersionStart,
   readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
@@ -21,8 +26,7 @@ import {
 } from "@bpmn-lean/engine-api";
 import { AdmissionTookTooLong, admissionLimits, programAdmission } from "@bpmn-lean/temporal-host/admission";
 
-import { limits, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
-
+import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
 
 const unfinished = new AdmissionTookTooLong(admissionLimits);
 /** From now on no admission finishes, as for a program whose check takes too long. */
@@ -69,10 +73,9 @@ test("a registered version starts although its admission does not finish", async
   noVerdicts();
   const started = await startBpmnDefinitionVersion({ ...stored, host, processInstanceId: "instance-1", initialVariables: [] });
   assert.equal(started.status, EngineDefinitionStartStatus.Started);
-  assert.equal((await compileStoredBpmnDefinition({ ...document, host, version: 1 })).status, EngineDefinitionCompilationStatus.Accepted);
 });
 
-test("without a registration of the same version and program, a start stays undecided", async () => {
+test("a start of a version that is not registered stays undecided, and it is the registration that is missing", async () => {
   const host = testHost();
   const start = { ...stored, host, processInstanceId: "instance-1", initialVariables: [] };
   const prepared = await prepareBpmnDefinitionVersionStart(start);
@@ -84,5 +87,37 @@ test("without a registration of the same version and program, a start stays unde
   noVerdicts();
   const ready = await readyBpmnDefinitionVersionStart({ ...start, expectedIntent: admitted.intent, deployment: null });
   assert.ok(ready.status === EngineStartReadinessStatus.Undecided, ready.status);
-  assert.equal(ready.failure.code, engineAdmissionNoVerdictCode);
+  assert.equal(ready.failure.code, engineDefinitionNotDeployedCode);
+  const again = await prepareBpmnDefinitionVersionStart(start);
+  assert.ok(again.status === EngineDefinitionStartStatus.Rejected, again.status);
+  assert.equal(again.failure.code, engineDefinitionNotDeployedCode);
+  assert.equal(await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")), null, "and nothing started");
+});
+
+test("a start of a version registered with another program names the remedy that helps, although no admission finishes", async () => {
+  const host = testHost();
+  await deployed({ ...stored, host });
+  noVerdicts();
+  const changed = { ...stored, host, profile: { ...standardProfile, relations: ["CIB-OP-0016"] }, processInstanceId: "instance-1", initialVariables: [] };
+  const refused = await startBpmnDefinitionVersion(changed);
+  assert.ok(refused.status === EngineDefinitionStartStatus.Rejected, refused.status);
+  assert.equal(refused.failure.code, engineProgramChangedCode);
+  assert.equal(await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")), null);
+});
+
+test("a Timer start of a version that is not registered is refused as that, and its stored definition passes for no damaged one", async () => {
+  const source = await scenarioBytes("timer-start-event/process.bpmn");
+  const timed = { bytes: source, sourceId: "timed", profile: standardProfile, limits };
+  const compiled = await compileBpmnDefinition(timed);
+  assert.ok(compiled.status === EngineDefinitionCompilationStatus.Accepted);
+  const [start] = compiled.capabilities.starts;
+  assert.ok(start !== undefined && start.schedule !== null);
+  noVerdicts();
+  const host = testHost();
+  assert.deepEqual(await compileStoredBpmnDefinition({ ...timed, host }), compiled);
+  const listed = await listEngineTimerStartOccurrences({ ...timed, host, version: 1, expectedSha256: await sha256(source), expectedByteLength: source.byteLength,
+    expectedProcessId: compiled.definition.ref.definitionKey, expectedStarts: compiled.capabilities.starts,
+    timerStart: { startEventId: start.startEventId, schedule: start.schedule }, fromEpochMs: 0, limit: 1 });
+  assert.ok(listed.status === EngineTimerStartOccurrencesStatus.Rejected, listed.status);
+  assert.equal(listed.failure.code, engineDefinitionNotDeployedCode);
 });

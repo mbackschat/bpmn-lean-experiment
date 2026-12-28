@@ -261,6 +261,9 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
   }
 }
 
+/** The engine's one diagnostic that judges nothing of the model. */
+const noVerdictCode = "host.admission.noVerdict";
+
 function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult | null }>) {
   if (result === null) return null;
   switch (result.status) {
@@ -276,7 +279,10 @@ function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult 
       return (
         <section className={`${styles.result} ${styles.rejected}`} aria-live="polite">
           <strong>Not deployed</strong>
-          <p>The engine returned {result.diagnostics.length} admission finding{result.diagnostics.length === 1 ? "" : "s"}.</p>
+          <p>
+            {result.diagnostics.some(({ code }) => code === noVerdictCode) ? "The engine did not finish checking this model."
+              : <>The engine returned {result.diagnostics.length} admission finding{result.diagnostics.length === 1 ? "" : "s"}.</>}
+          </p>
           <ol>
             {result.diagnostics.map((diagnostic, index) => (
               <li key={`${diagnostic.code}:${index}`}>

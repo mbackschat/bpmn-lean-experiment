@@ -132,7 +132,6 @@ export type DefinitionScheduleValidationRequest = Readonly<{
   expectedSha256: string;
   semanticProfile: string;
   expectedProcessId: string;
-  version: number;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
 }>;
 
