@@ -1719,7 +1719,7 @@ CIB Seven `2.2.0` resolves a Business Rule Task's `latest` `camunda:decisionRef`
 
 A key deployed again takes effect in CIB at the next evaluation of every process that names it. In the kernel four groups keep the table their own deployment carried: a running instance, a decision task that one instance reaches again in a loop, a new instance of an older version of the process, and every other process that shares the table and was not deployed again. The last one shows nowhere: process A is deployed with a new table, and process B goes on with the old one.
 
-A `deployment` binding means the decision of the process's own deployment, which is the one the program carries, also where that key is missing: CIB then fails the evaluation, the kernel refuses the model. The kernel does not admit that binding yet. It and the bindings `version` and `versionTag` are refused (`work.rule.binding`), not read as `latest`.
+A `deployment` binding means the decision of the process's own deployment, which is the one the program carries, also where that key is missing: CIB then fails the evaluation, the kernel refuses the model. That binding and the bindings `version` and `versionTag` are refused (`work.rule.binding`), not read as `latest`.
 
 **Boundary:** Decision references only; the Call Activity's version binding is PC-SCOPE-03's. What CIB does after a redeployment rests on the source until it has answered the `table-deployed-again-*` schedules of [decision-files](../scenarios/open-rows/decision-files/README.md). A key undeployed or deleted after assembly is outside the claim.
 
