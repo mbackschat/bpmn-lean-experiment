@@ -39,6 +39,7 @@ const answers = {
   formValueIncompatible: { status: 422, firstSubmission: "notAccepted" },
   formValidationFailed: { status: 422, firstSubmission: "validationFailed" },
   workSnapshotUnavailable: { status: 503, firstSubmission: "notAccepted" },
+  listCeilingExceeded: { status: 503, firstSubmission: "notAccepted" },
   internalFailure: { status: 500, firstSubmission: "transportFailed" },
 } as const satisfies Record<WorkApiErrorCode, Readonly<{
   status: number;
@@ -57,7 +58,9 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(outdatesTaskDetail(resolution), firstSubmission !== "transportFailed");
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
-      assert.equal(view.submitAgain, code === "workSnapshotUnavailable");
+      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "listCeilingExceeded");
+      assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
+      assert.equal(view.message.includes(`server reason for ${code}`), code === "listCeilingExceeded");
     }
   });
 

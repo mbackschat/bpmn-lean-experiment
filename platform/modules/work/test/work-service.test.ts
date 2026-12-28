@@ -11,6 +11,7 @@ import {
 } from "@bpmn-lean/platform-identity-policy";
 
 import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 
 import {
   SqliteWorkRepository,
@@ -53,7 +54,7 @@ test("keeps the readable tasks beside one it cannot present and tells only opera
   assert.deepEqual(reviewer, { tasks: operations.tasks });
 
   const limited = createService(observations, { limits: { maxProcesses: 10, maxTasks: 3 } });
-  await assert.rejects(limited.listTasks(), WorkSnapshotUnavailableError);
+  await assert.rejects(limited.listTasks(), exceeding({ counted: "entries", limit: 3 }));
   const unknownReason = createService({
     "host-a": { status: "open", openUserTasks: [], unsupportedTasks: [{ ...notice, reason: "weather" }] },
   }, { registrations: [registration("host-a")], reported: [] });
@@ -293,6 +294,7 @@ test("enforces both configured aggregation ceilings", async () => {
       registrations: [registration("host-a"), registration("host-b")],
       observations: { "host-a": { status: "open" as const, openUserTasks: [] }, "host-b": { status: "open" as const, openUserTasks: [] } },
       limits: { maxProcesses: 1, maxTasks: 10 },
+      ceiling: { counted: "openInstances", limit: 1 },
     },
     {
       name: "task ceiling",
@@ -304,6 +306,7 @@ test("enforces both configured aggregation ceilings", async () => {
         },
       },
       limits: { maxProcesses: 1, maxTasks: 1 },
+      ceiling: { counted: "entries", limit: 1 },
     },
   ] as const;
   for (const example of cases) {
@@ -311,8 +314,29 @@ test("enforces both configured aggregation ceilings", async () => {
       registrations: example.registrations,
       limits: example.limits,
     });
-    await assert.rejects(service.observeSystemTasks(), WorkSnapshotUnavailableError, example.name);
+    await assert.rejects(service.observeSystemTasks(), exceeding(example.ceiling), example.name);
   }
+});
+
+/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
+function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError);
+    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
+    return true;
+  };
+}
+
+test("a list above its ceiling keeps the answer nobody could read as the cause, and names no ceiling while the engine is silent", async () => {
+  const cause = new TypeError("damaged");
+  const read = async (observation: WorkObservation) => await createService({ "host-a": observation, "host-b": observation },
+    { registrations: [registration("host-a"), registration("host-b")], limits: { maxProcesses: 1, maxTasks: 10 } }).observeSystemTasks();
+  await assert.rejects(read({ status: "unreadable", cause }), (error: unknown) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError && error.cause instanceof DiagnosedFailure);
+    assert.deepEqual([error.ceiling, error.cause.cause], [{ counted: "openInstances", limit: 1 }, cause]);
+    return true;
+  });
+  await assert.rejects(read({ status: "unavailable" }), exceeding(null));
 });
 
 test("one hundred and one open registrations over the default ceiling recover by themselves once one instance has ended", async () => {
@@ -342,15 +366,6 @@ test("one hundred and one open registrations over the default ceiling recover by
     assert.deepEqual((await service.listTasks()).tasks, []);
     assert.deepEqual(asked, [ended, ...ids.filter((id) => id !== ended)]);
   });
-});
-
-test("a work list above its ceiling keeps the cause of a state nobody can read", async () => {
-  const cause = new TypeError("damaged state");
-  const service = createService({ "host-a": { status: "unreadable", cause }, "host-b": { status: "unreadable", cause } }, {
-    limits: { maxProcesses: 1, maxTasks: 10 },
-  });
-  await assert.rejects(service.listTasks(), (error: unknown) =>
-    error instanceof DiagnosedFailure && error.processInstanceId === "host-b" && error.cause instanceof TypeError);
 });
 
 test("counts only the hosts that are not closed toward the Process ceiling", async () => {

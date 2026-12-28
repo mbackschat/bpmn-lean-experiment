@@ -214,6 +214,7 @@ function retainForRepeat(operation: RetainedCompletionOperation): RetainedComple
 }
 
 function completionRefusalMessage(error: WorkApiError): string {
+  if (error.code === "listCeilingExceeded") return `Completion was not accepted, and nothing was sent. ${error.message}`;
   switch (error.status) {
     case 404:
     case 409:

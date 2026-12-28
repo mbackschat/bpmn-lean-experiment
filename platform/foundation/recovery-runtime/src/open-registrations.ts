@@ -30,8 +30,9 @@ export type OpenRegistrationsOptions<Registration, Observation extends Readonly<
 }>;
 
 /**
- * The readings of the open instances and the ones that could not be read; or no list at all, because there are more than
- * the ceiling allows or the engine answered for none of them, with the first failure of this read.
+ * The readings of the open instances and the ones that could not be read; or no list at all, with the first failure of this
+ * read: because there are more open instances than `exceededLimit`, or because the engine answered for none it was asked for.
+ * Without an answer nobody knows how many of them have ended, so that is told as the engine's silence and not as the limit.
  */
 export type OpenRegistrationsRead<Registration, Observation> =
   | Readonly<{
@@ -39,7 +40,7 @@ export type OpenRegistrationsRead<Registration, Observation> =
       readings: readonly Readonly<{ registration: Registration; observed: Exclude<Observation, NoReading> }>[];
       unread: readonly Readonly<{ registration: Registration; cause: UnreadCause; sinceEpochMs: number }>[];
     }>
-  | Readonly<{ complete: false; failure?: Failure<Registration> }>;
+  | Readonly<{ complete: false; exceededLimit?: number; failure?: Failure<Registration> }>;
 
 /**
  * What a local list has to cover: every registration that is not closed, each asked once and all at the same time, so that
@@ -64,7 +65,12 @@ export class OpenRegistrations<Registration, Observation extends Readonly<{ stat
 
   async read(): Promise<OpenRegistrationsRead<Registration, Observation>> {
     const open = await this.#withinCeiling();
-    return "failure" in open ? { complete: false, ...open.failure === undefined ? {} : { failure: open.failure } } : await this.#readAll(open.registrations);
+    if ("registrations" in open) return await this.#readAll(open.registrations);
+    return {
+      complete: false,
+      ...open.answered ? { exceededLimit: this.#options.limit } : {},
+      ...open.failure === undefined ? {} : { failure: open.failure },
+    };
   }
 
   async #readAll(registrations: readonly Registration[]): Promise<OpenRegistrationsRead<Registration, Observation>> {
@@ -102,7 +108,9 @@ export class OpenRegistrations<Registration, Observation extends Readonly<{ stat
     return { complete: true, readings, unread };
   }
 
-  async #withinCeiling(): Promise<Readonly<{ registrations: readonly Registration[] }> | Readonly<{ failure: Failure<Registration> | undefined }>> {
+  async #withinCeiling(): Promise<
+    Readonly<{ registrations: readonly Registration[] }> | Readonly<{ answered: boolean; failure: Failure<Registration> | undefined }>
+  > {
     const { limit, list, observe, record } = this.#options;
     const within = async () => {
       const registrations = await list(limit + 1);
@@ -112,6 +120,7 @@ export class OpenRegistrations<Registration, Observation extends Readonly<{ stat
     if (open !== null) return open;
     const behind = await list(limit, this.#last);
     const turn = behind.length === limit ? behind : [...behind, ...await list(limit - behind.length)];
+    let answered = false;
     let failure: Failure<Registration> | undefined;
     for (const registration of turn) {
       this.#last = registration;
@@ -119,13 +128,14 @@ export class OpenRegistrations<Registration, Observation extends Readonly<{ stat
       const failed = failureOf(reply!);
       if (failed !== null) failure ??= { registration, cause: failed.cause };
       const missing = missingBecause(reply!);
-      if (missing === "unanswered") return { failure };
+      if (missing === "unanswered") return { answered, failure };
+      if (missing !== "unknown") answered = true;
       if (missing !== null || (reply as Readonly<{ observed: Observation | NoReading }>).observed.status !== "closed") continue;
       await record(registration, "closed");
       const remaining = await within();
       if (remaining !== null) return remaining;
     }
-    return { failure };
+    return { answered, failure };
   }
 }
 

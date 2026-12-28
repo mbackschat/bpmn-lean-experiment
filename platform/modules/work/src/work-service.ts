@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1,
+  ListCeiling,
   PublicUnreadInstance,
   PublicUnsupportedTask,
   PublicWorkTask,
@@ -40,9 +41,12 @@ import {
   projectWorkTaskSnapshot,
 } from "./work-task-projection.js";
 
-/** `cause` is set only when a caught failure made the snapshot unavailable, which the HTTP boundary then reports. */
+/**
+ * `cause` is set only when a caught failure was met, which the HTTP boundary then reports, and `ceiling` only when the list
+ * holds too much, so that the engine's state is not why there is none.
+ */
 export class WorkSnapshotUnavailableError extends Error {
-  constructor(cause?: unknown) {
+  constructor(cause?: unknown, readonly ceiling: ListCeiling | null = null) {
     super("complete Work snapshot is unavailable", { cause });
     this.name = "WorkSnapshotUnavailableError";
   }
@@ -190,12 +194,17 @@ export class WorkService {
   async observeSystemTasks(): Promise<SystemWorkSnapshot> {
     const read = await this.#open.read();
     if (!read.complete) {
-      throw read.failure === undefined ? new WorkSnapshotUnavailableError() : unreadableTasks(read.failure.registration, read.failure.cause);
+      const failure = read.failure && unreadableTasks(read.failure.registration, read.failure.cause);
+      if (read.exceededLimit === undefined) throw failure ?? new WorkSnapshotUnavailableError();
+      throw new WorkSnapshotUnavailableError(failure, { counted: "openInstances", limit: read.exceededLimit });
     }
     const unsupportedTasks = read.readings.flatMap(({ registration: { instance }, observed }) =>
       observed.unsupportedTasks.map((entry) => ({ hostingInstance: structuredClone(instance), entry })));
     const openTasks = read.readings.flatMap(({ registration, observed }) => observed.tasks.map((task) => ({ registration, task })));
-    if (openTasks.length + unsupportedTasks.length > this.#options.limits.maxTasks) throw new WorkSnapshotUnavailableError();
+    const { maxTasks } = this.#options.limits;
+    if (openTasks.length + unsupportedTasks.length > maxTasks) {
+      throw new WorkSnapshotUnavailableError(undefined, { counted: "entries", limit: maxTasks });
+    }
     const tasks: SystemWorkTask[] = [];
     for (const { registration, task } of openTasks) {
       tasks.push({

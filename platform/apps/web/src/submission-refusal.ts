@@ -12,14 +12,15 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   formValidationFailed: 422,
   incidentSnapshotUnavailable: 503,
   workSnapshotUnavailable: 503,
+  listCeilingExceeded: 503,
 };
 
 /**
  * Whether an error answer proves that this submission sent nothing new, now or later, so that its action may be released.
  *
  * It does not say that nothing is stored under the action ID: 403, 404 and 409 can name an ID that another request bound,
- * and a completion refused with 409 may be reserved, but lost its claim before it was sent. The two 503 answers say that
- * the snapshot could not be read which the server needs before it reserves.
+ * and a completion refused with 409 may be reserved, but lost its claim before it was sent. The 503 answers say that
+ * the server got no snapshot, which it needs before it reserves.
  *
  * Only a first submission can be refused. The answer to a repeat says nothing about the earlier submission, which may
  * still be on its way, or stored and no longer matched by the state the server judged now.

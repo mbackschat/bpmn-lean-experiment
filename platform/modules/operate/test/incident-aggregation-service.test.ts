@@ -11,11 +11,35 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-operate";
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { ListCeiling, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 function aggregation(options: Omit<IncidentAggregationServiceOptions, "reportUnread">, reported: DiagnosedFailure[] = []) {
   return new IncidentAggregationService({ ...options, reportUnread: (failure) => { reported.push(failure); } });
 }
+
+/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
+function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof IncidentSnapshotUnavailableError);
+    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
+    return true;
+  };
+}
+
+test("a list above its ceiling keeps the answer nobody could read as the cause, and names no ceiling while the engine is silent", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "second"]) await repository.recordConfirmed(publication(id));
+    const cause = new TypeError("damaged");
+    const read = async (answer: unknown) =>
+      await aggregation({ repository, gateway: { observeIncidents: async () => answer as never }, maxRegistrations: 1 }).currentSnapshot();
+    await assert.rejects(read({ status: "unreadable", cause }), (error: unknown) => {
+      assert.ok(error instanceof IncidentSnapshotUnavailableError && error.cause instanceof DiagnosedFailure);
+      assert.deepEqual([error.ceiling, error.cause.cause], [{ counted: "openInstances", limit: 1 }, cause]);
+      return true;
+    });
+    await assert.rejects(read({ status: "unavailable" }), exceeding(null));
+  });
+});
 
 test("tells an instance that does not answer beside the incidents of the others until it answers", async () => {
   await withRepository(async (repository) => {
@@ -123,7 +147,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
         maxRegistrations: 1,
         maxIncidents: 10,
       }).currentSnapshot(),
-      IncidentSnapshotUnavailableError,
+      exceeding({ counted: "openInstances", limit: 1 }),
     );
     await assert.rejects(
       aggregation({
@@ -138,7 +162,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
         maxRegistrations: 10,
         maxIncidents: 3,
       }).currentSnapshot(),
-      IncidentSnapshotUnavailableError,
+      exceeding({ counted: "entries", limit: 3 }),
     );
   });
   assert.throws(
@@ -255,7 +279,7 @@ test("keeps the readable incidents beside the ones it cannot present, under one 
     ]), [["first", "Timer", "timer"], ["second", "Job", "job"], ["second", "Timer", "timer"]]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
     const limited = aggregation({ repository, gateway, maxIncidents: 4 });
-    await assert.rejects(limited.currentSnapshot(), IncidentSnapshotUnavailableError);
+    await assert.rejects(limited.currentSnapshot(), exceeding({ counted: "entries", limit: 4 }));
   });
 });
 
@@ -281,7 +305,7 @@ test("lists the held steps of every instance by instance and number, under the c
       ["first", step("called", 2)], ["first", step("called", 10)], ["second", step("second", 1)],
     ]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-    await assert.rejects(aggregation({ repository, gateway, maxIncidents: 4 }).currentSnapshot(), IncidentSnapshotUnavailableError);
+    await assert.rejects(aggregation({ repository, gateway, maxIncidents: 4 }).currentSnapshot(), exceeding({ counted: "entries", limit: 4 }));
     numbers = [10, 2];
     const disordered = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(disordered.unread?.instances?.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["first", "unreadable"]]);

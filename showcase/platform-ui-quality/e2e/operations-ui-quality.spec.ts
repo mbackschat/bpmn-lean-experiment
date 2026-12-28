@@ -8,6 +8,7 @@ import {
   FixtureIncidentActionState,
   FixtureIncidentAuditState,
   FixtureIncidentCollectionState,
+  incidentCeilingMessage,
   installOperationsApiFixtures,
   operationsFixtureLabels,
 } from "./operations-fixtures.ts";
@@ -364,6 +365,11 @@ for (const stateCase of [{
   state: FixtureIncidentCollectionState.Unavailable,
   role: "alert",
   message: "The current incident snapshot is unavailable.",
+}, {
+  name: "above their ceiling",
+  state: FixtureIncidentCollectionState.AboveCeiling,
+  role: "alert",
+  message: incidentCeilingMessage,
 }] as const) {
   test(`${stateCase.name} incident snapshots are explicit`, async ({ page }) => {
     await openOperations(page, { incidents: stateCase.state });

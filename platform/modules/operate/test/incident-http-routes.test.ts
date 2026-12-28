@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  incidentListLimits,
   IncidentSnapshotUnavailableError,
   IncidentHttpRoutes,
 } from "@bpmn-lean/platform-operate";
@@ -350,6 +351,30 @@ test("maps incomplete list and detail aggregates to only the canonical 503 error
       "incidentSnapshotUnavailable",
       "The current incident snapshot is unavailable.",
     );
+  }
+});
+
+test("answers a list above its ceiling with a code and words of its own to the list, the detail and a new action", async () => {
+  for (const [ceiling, counted] of [
+    [{ counted: "openInstances", limit: incidentListLimits.openInstances }, "100 Process instances"],
+    [{ counted: "entries", limit: incidentListLimits.entries }, "1,000 entries"],
+  ] as const) {
+    const exceeded = new IncidentSnapshotUnavailableError(undefined, ceiling);
+    const recorded = recordingInternalFailures();
+    const routes = createRoutes({
+      calls: counters(), aggregateFailure: exceeded, submit: async () => { throw exceeded; }, reportInternalFailure: recorded.reporter,
+    });
+    for (const each of [
+      request("/api/v1/incidents"),
+      request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
+      actionRequest("unseen-action", retry),
+    ]) {
+      const response = await routes.handle(each);
+      assert.equal(response?.status, 503);
+      await assertError(response, "listCeilingExceeded", `More than ${counted} are open, which is more than this list can hold. ` +
+        "This is a limit of this version, not a failure. The list comes back once there are fewer.");
+    }
+    assert.deepEqual(recorded.reports, []);
   }
 });
 

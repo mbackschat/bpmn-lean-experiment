@@ -51,7 +51,7 @@ function list(ids: readonly string[], limit: number, answer: (id: string) => Ans
       return {
         ...read.complete
           ? { open: read.readings.map(({ registration }) => registration), unread: read.unread.map(({ registration, cause }) => [registration, cause]) }
-          : { open: null, ...read.failure },
+          : { open: null, ...read.failure, ...read.exceededLimit === undefined ? {} : { exceededLimit: read.exceededLimit } },
         asked: asked.splice(0),
       };
     },
@@ -145,7 +145,7 @@ test("a list above its ceiling stops looking for ends as soon as enough instance
 
 test("above the ceiling each read asks at most as many as the ceiling and goes on where the last one stopped", async () => {
   const { read } = list(["a", "b", "c", "d", "e"], 2, (id) => status(id === "b" ? "unknown" : "open"));
-  for (const asked of [["a", "b"], ["c", "d"], ["e", "a"], ["b", "c"]]) assert.deepEqual(await read(), { open: null, asked });
+  for (const asked of [["a", "b"], ["c", "d"], ["e", "a"], ["b", "c"]]) assert.deepEqual(await read(), { open: null, exceededLimit: 2, asked });
 });
 
 test("above the ceiling an instance that does not answer ends the questions of one read and holds up no later one", async () => {
@@ -162,9 +162,15 @@ test("above the ceiling an instance that does not answer ends the questions of o
 
 test("a list that stays above its ceiling names the first answer nobody could read, and asks on behind it", async () => {
   const { read } = list(["a", "b", "c", "d", "e"], 3, (id) => id === "a" || id === "b" ? damage(id) : status(id === "d" ? "unavailable" : "open"));
-  assert.deepEqual(await read(), { open: null, registration: "a", cause: "damage of a", asked: ["a", "b", "c"] });
+  assert.deepEqual(await read(), { open: null, registration: "a", cause: "damage of a", exceededLimit: 3, asked: ["a", "b", "c"] });
   assert.deepEqual(await read(), { open: null, asked: ["d"] });
-  assert.deepEqual(await read(), { open: null, registration: "a", cause: "damage of a", asked: ["e", "a", "b"] });
+  assert.deepEqual(await read(), { open: null, registration: "a", cause: "damage of a", exceededLimit: 3, asked: ["e", "a", "b"] });
+});
+
+test("above the ceiling a read nobody answered does not name the limit, because it cannot know how many have ended", async () => {
+  for (const nobody of ["unavailable", "unknown"] as const) {
+    assert.deepEqual(await list(["a", "b"], 1, () => status(nobody)).read(), { open: null, asked: ["a"] });
+  }
 });
 
 test("above the ceiling a question that fails ends the questions of one read, which names the failure", async () => {

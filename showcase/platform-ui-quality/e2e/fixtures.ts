@@ -10,7 +10,10 @@ export enum FixtureWorkState {
   EmptyAfterDetail = "emptyAfterDetail",
   Unsupported = "unsupported",
   Incomplete = "incomplete",
+  AboveCeiling = "aboveCeiling",
 }
+
+export const workCeilingMessage = "More than 100 Process instances are open, which is more than this list can hold. This is a limit of this installation, not a failure. The list comes back once there are fewer.";
 
 export enum FixtureTaskDetailState {
   Compatible = "compatible",
@@ -100,6 +103,9 @@ export async function installPublicApiFixtures(
             message: "The current Work snapshot is unavailable.",
           },
         }, 503);
+      }
+      if (work === FixtureWorkState.AboveCeiling) {
+        return json(route, { error: { code: "listCeilingExceeded", message: workCeilingMessage } }, 503);
       }
       if (
         work === FixtureWorkState.Empty ||

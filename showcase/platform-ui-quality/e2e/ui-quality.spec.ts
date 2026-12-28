@@ -13,6 +13,7 @@ import {
   FixturePresentationState,
   FixtureTaskDetailState,
   FixtureWorkState,
+  workCeilingMessage,
   fixtureLabels,
   installPublicApiFixtures,
   waitForStableUi,
@@ -333,6 +334,11 @@ test("unclaimed tasks cannot enter the completion flow", async ({ page }) => {
 test("task snapshot errors are explicit", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.Error });
   await expect(page.getByRole("alert")).toHaveText("The current Work snapshot is unavailable.");
+});
+
+test("a task list above its ceiling says which limit it met", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.AboveCeiling });
+  await expect(page.getByRole("alert")).toHaveText(workCeilingMessage);
 });
 
 test("incompatible form data remains non-editable", async ({ page }) => {

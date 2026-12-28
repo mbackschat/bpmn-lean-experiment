@@ -31,6 +31,7 @@ import {
 import {
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 
 import { processPublication } from "../support/process-instance-repository-contract.ts";
@@ -196,7 +197,7 @@ if (baseUrl === undefined) {
     await completeCandidates(runtime, keys, "open");
     const read = await reader(runtime, { processes: 2 }).read();
     assert.deepEqual(read.value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["open-1", "open-2"]);
-    await assert.rejects(reader(runtime, { processes: 1 }).read(), IncidentSnapshotUnavailableError);
+    await assert.rejects(reader(runtime, { processes: 1 }).read(), exceeding({ counted: "openInstances", limit: 1 }));
   });
 
   test("the ceilings count what is open when the list is read, not when the generation was built", async () => {
@@ -206,10 +207,20 @@ if (baseUrl === undefined) {
     for (const id of ids) await repository.recordConfirmed(processPublication(id));
     await completeCandidates(runtime, await list(candidates(runtime), 200), "open");
     const read = async () => await reader(runtime, { processes: 100, total: 100 }).read();
-    await assert.rejects(read(), IncidentSnapshotUnavailableError);
+    const exceeded = exceeding({ counted: "openInstances", limit: 100 });
+    await assert.rejects(read(), exceeded);
+    const answeredEarlier = async (difference: string) => {
+      await runtime.query({ text: `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET observed_at = observed_at ${difference}` });
+    };
+    await answeredEarlier("- interval '1 day'");
+    await assert.rejects(read(), exceeding(null), "an engine silent for so long tells nobody how many have ended");
+    await answeredEarlier("+ interval '1 day'");
     await repository.recordObservation("host-050", "closed");
     assert.deepEqual((await read()).value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId),
       ids.filter((id) => id !== "host-050"));
+    // A start leaves the generation behind the registrations, and the list is above its ceiling all the same.
+    await repository.recordConfirmed(processPublication("host-101"));
+    await assert.rejects(read(), exceeded);
   });
 
   test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
@@ -345,7 +356,8 @@ if (baseUrl === undefined) {
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("unreachable");
     await runtime.transaction(prepared.apply);
     await assert.rejects(reader(runtime, { perProcess: 3 }).read(), IncidentSnapshotUnavailableError);
-    await assert.rejects(reader(runtime, { total: 3 }).read(), IncidentSnapshotUnavailableError);
+    await assert.rejects(reader(runtime, { total: 3 }).read(), exceeding({ counted: "entries", limit: 3 }));
+    await assert.rejects(reader(runtime, { total: 1 }).read(), exceeding({ counted: "entries", limit: 1 }));
 
     const counted = countingRuntime(runtime);
     const projectionReader = reader(counted.runtime);
@@ -472,4 +484,13 @@ function countingRuntime(delegate: PostgresqlRuntime) {
     },
   };
   return { runtime, queries: () => queryCount, closes: () => closeCount };
+}
+
+/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
+function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof IncidentSnapshotUnavailableError);
+    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
+    return true;
+  };
 }

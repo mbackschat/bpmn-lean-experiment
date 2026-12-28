@@ -15,6 +15,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   HeldStep,
+  ListCeiling,
   ProjectionRead,
   PublicHeldStep,
   PublicIncident,
@@ -119,6 +120,8 @@ const incidentSnapshotReadSql = `
       (SELECT count(*) FROM open_items) AS open_item_count,
       (SELECT count(*) FROM bpmn_platform.operate_process_instances) AS registration_count,
       (SELECT count(*) FROM bpmn_platform.operate_process_instances AS process
+        WHERE process.observation IN ('active', 'indeterminate')) AS open_registration_count,
+      (SELECT count(*) FROM bpmn_platform.operate_process_instances AS process
         WHERE process.observation IN ('active', 'indeterminate') AND NOT EXISTS (
           SELECT 1 FROM bpmn_platform.operate_incident_snapshot_generation_items AS covering
           WHERE covering.generation = generation.generation
@@ -154,15 +157,11 @@ const incidentSnapshotReadSql = `
         AND generation.target_population_head = control.population_head
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
-        AND (SELECT count(*) FROM open_items) <= $2
         AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation) + generation.closed_count = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation
             AND counted.state IN ('succeeded', 'unread')) + generation.closed_count = control.population_head
-        AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
-          JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
-          WHERE counted.generation = generation.generation) <= $3
         AND generation.observed_after_at IS NOT DISTINCT FROM (
           SELECT min(counted.observed_at)
           FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
@@ -173,15 +172,24 @@ const incidentSnapshotReadSql = `
           AND clock.observed_now - generation.observed_after_at
             <= ($1::bigint * interval '1 millisecond')
         ))
-      ) AS valid
+      ) AS sound,
+      EXISTS (
+        SELECT 1 FROM bpmn_platform.operate_incident_snapshot_generation_items AS answered
+        WHERE answered.observed_at <= clock.observed_now
+          AND clock.observed_now - answered.observed_at <= ($1::bigint * interval '1 millisecond')
+      ) AS engine_answers
     FROM statement_clock AS clock
     LEFT JOIN bpmn_platform.operate_incident_snapshot_control AS control
       ON control.singleton = true
     LEFT JOIN bpmn_platform.operate_incident_snapshot_generations AS generation
       ON generation.generation = control.completed_generation
+  ),
+  judged AS MATERIALIZED (
+    SELECT context.*, (context.sound AND context.open_item_count <= $2 AND context.incident_count <= $3) AS valid
+    FROM context
   )
   SELECT
-    context.*,
+    judged.*,
     item.population_ordinal AS item_population_ordinal,
     item.process_instance_id AS item_process_instance_id,
     item.expected_ordinal,
@@ -212,16 +220,16 @@ const incidentSnapshotReadSql = `
     image.incident_activation,
     image.incident_generation,
     image.incident_json
-  FROM context
+  FROM judged
   LEFT JOIN open_items
-    ON context.valid
+    ON judged.valid
   LEFT JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
-    ON item.generation = context.completed_generation
+    ON item.generation = judged.completed_generation
       AND item.population_ordinal = open_items.population_ordinal
   LEFT JOIN bpmn_platform.operate_process_instances AS process
     ON process.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.operate_incident_snapshot_incidents AS image
-    ON image.generation = context.completed_generation
+    ON image.generation = judged.completed_generation
       AND image.process_instance_id = item.process_instance_id
   ORDER BY
     item.population_ordinal ASC,
@@ -237,7 +245,8 @@ function decodeRead(
 ): ProjectionRead<PublicIncidentSnapshot> {
   const first = rows[0];
   // The statement itself found no complete, fresh generation. That is an ordinary state, not a failure to report.
-  if (first === undefined || first.valid !== true) throw new IncidentSnapshotUnavailableError();
+  if (first === undefined) throw new IncidentSnapshotUnavailableError();
+  if (first.valid !== true) throw new IncidentSnapshotUnavailableError(undefined, exceededCeiling(first, options));
   const nowEpochMs = safeCount(first.now_epoch_ms);
   const populationHead = safeCount(first.population_head);
   const generation = positive(first.completed_generation);
@@ -351,7 +360,9 @@ function decodeRead(
   if (registrations.size !== openItems || incidentKeys.size !== incidentCount) {
     throw new TypeError("snapshot coverage is incomplete");
   }
-  if (incidents.length + unsupported.length + held.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
+  if (incidents.length + unsupported.length + held.length > options.maxIncidents) {
+    throw new IncidentSnapshotUnavailableError(undefined, { counted: "entries", limit: options.maxIncidents });
+  }
   incidents.sort(comparePublicIncidents);
   const unsupportedIncidents = publicUnsupportedEntries(unsupported);
   const heldSteps = publicHeldSteps(held);
@@ -368,6 +379,20 @@ function decodeRead(
     value: structuredClone(value),
     freshness: { observedAfterEpochMs, maxAgeMs: options.maxAgeMs },
   };
+}
+
+/**
+ * The ceiling that keeps the list back, `null` where something else may. Too many open instances do so whatever the
+ * generation is like: it is often too old just because there are so many. But while the engine answers nobody, no one
+ * learns how many have ended, so that is not told as the limit. Only a sound generation tells how many entries there are.
+ */
+function exceededCeiling(row: SnapshotReadRow, options: PostgresqlIncidentSnapshotReaderOptions): ListCeiling | null {
+  if (row.engine_answers === true && safeCount(row.open_registration_count) > options.maxProcesses) {
+    return { counted: "openInstances", limit: options.maxProcesses };
+  }
+  return row.sound === true && safeCount(row.incident_count) > options.maxIncidents
+    ? { counted: "entries", limit: options.maxIncidents }
+    : null;
 }
 
 function decodeUnread(
@@ -467,6 +492,8 @@ function requirePositive(value: number, label: string): void {
 
 type SnapshotReadRow = PostgresqlRow & Readonly<{
   valid: unknown;
+  sound: unknown;
+  engine_answers: unknown;
   now_epoch_ms: unknown;
   population_head: unknown;
   completed_generation: unknown;
@@ -477,6 +504,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   closed_count: unknown;
   item_count: unknown;
   registration_count: unknown;
+  open_registration_count: unknown;
   uncovered_count: unknown;
   open_item_count: unknown;
   closed_content_count: unknown;

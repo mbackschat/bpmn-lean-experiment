@@ -16,7 +16,10 @@ export enum FixtureIncidentCollectionState {
   Held = "held",
   Untaken = "untaken",
   Incomplete = "incomplete",
+  AboveCeiling = "aboveCeiling",
 }
+
+export const incidentCeilingMessage = "More than 100 Process instances are open, which is more than this list can hold. This is a limit of this version, not a failure. The list comes back once there are fewer.";
 
 export enum FixtureIncidentActionState {
   Stable = "stable",
@@ -233,6 +236,8 @@ async function fulfillIncidentCollection(
         "The current incident snapshot is unavailable.",
         "incidentSnapshotUnavailable",
       ), 503);
+    case FixtureIncidentCollectionState.AboveCeiling:
+      return json(route, apiError(incidentCeilingMessage, "listCeilingExceeded"), 503);
   }
 }
 

@@ -1,5 +1,5 @@
 import { decodeUnreadCause, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import type { ListCeiling, ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -61,11 +61,7 @@ export class PostgresqlWorkSnapshotReader {
       ],
     });
     try {
-      return decodeRead(
-        result.rows,
-        this.#options.maxAgeMs,
-        this.#options.maxTasks,
-      );
+      return decodeRead(result.rows, this.#options);
     } catch (error: unknown) {
       throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
     }
@@ -106,6 +102,8 @@ const workSnapshotReadSql = `
       (SELECT count(*) FROM open_items) AS open_item_count,
       (SELECT count(*) FROM bpmn_platform.work_processes) AS registration_count,
       (SELECT count(*) FROM bpmn_platform.work_processes AS process
+        WHERE process.observation IN ('active', 'indeterminate')) AS open_registration_count,
+      (SELECT count(*) FROM bpmn_platform.work_processes AS process
         WHERE process.observation IN ('active', 'indeterminate') AND NOT EXISTS (
           SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS covering
           WHERE covering.generation = generation.generation
@@ -140,15 +138,11 @@ const workSnapshotReadSql = `
         AND generation.target_population_head = control.population_head
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
-        AND (SELECT count(*) FROM open_items) <= $2
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation) + generation.closed_count = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation
             AND counted.state IN ('succeeded', 'unread')) + generation.closed_count = control.population_head
-        AND (SELECT count(*) FROM bpmn_platform.work_snapshot_tasks AS counted
-          JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
-          WHERE counted.generation = generation.generation) <= $3
         AND generation.observed_after_at IS NOT DISTINCT FROM (
           SELECT min(counted.observed_at)
           FROM bpmn_platform.work_snapshot_generation_items AS counted
@@ -160,15 +154,24 @@ const workSnapshotReadSql = `
           AND clock.observed_now - generation.observed_after_at
             <= ($1::bigint * interval '1 millisecond')
         ))
-      ) AS valid
+      ) AS sound,
+      EXISTS (
+        SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS answered
+        WHERE answered.observed_at <= clock.observed_now
+          AND clock.observed_now - answered.observed_at <= ($1::bigint * interval '1 millisecond')
+      ) AS engine_answers
     FROM statement_clock AS clock
     LEFT JOIN bpmn_platform.work_snapshot_control AS control
       ON control.singleton = true
     LEFT JOIN bpmn_platform.work_snapshot_generations AS generation
       ON generation.generation = control.completed_generation
+  ),
+  judged AS MATERIALIZED (
+    SELECT context.*, (context.sound AND context.open_item_count <= $2 AND context.task_count <= $3) AS valid
+    FROM context
   )
   SELECT
-    context.*,
+    judged.*,
     item.population_ordinal AS item_population_ordinal,
     item.process_instance_id AS item_process_instance_id,
     item.expected_public_instance_json,
@@ -192,16 +195,16 @@ const workSnapshotReadSql = `
     task.worklist_priority,
     claim.claim_generation,
     claim.actor_id
-  FROM context
+  FROM judged
   LEFT JOIN open_items
-    ON context.valid
+    ON judged.valid
   LEFT JOIN bpmn_platform.work_snapshot_generation_items AS item
-    ON item.generation = context.completed_generation
+    ON item.generation = judged.completed_generation
       AND item.population_ordinal = open_items.population_ordinal
   LEFT JOIN bpmn_platform.work_processes AS process
     ON process.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.work_snapshot_tasks AS task
-    ON task.generation = context.completed_generation
+    ON task.generation = judged.completed_generation
       AND task.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.work_claims AS claim
     ON claim.hosting_process_instance_id = task.process_instance_id
@@ -218,12 +221,12 @@ const workSnapshotReadSql = `
 
 function decodeRead(
   rows: readonly SnapshotReadRow[],
-  maxAgeMs: number,
-  maxTasks: number,
+  { maxAgeMs, maxProcesses, maxTasks }: PostgresqlWorkSnapshotReaderOptions,
 ): ProjectionRead<SystemWorkSnapshot> {
   const first = rows[0];
   // The statement itself found no complete, fresh generation. That is an ordinary state, not a failure to report.
-  if (first === undefined || first.valid !== true) throw new WorkSnapshotUnavailableError();
+  if (first === undefined) throw new WorkSnapshotUnavailableError();
+  if (first.valid !== true) throw new WorkSnapshotUnavailableError(undefined, exceededCeiling(first, maxProcesses, maxTasks));
   const nowEpochMs = safeCount(first.now_epoch_ms, "statement clock");
   const populationHead = safeCount(first.population_head, "population head");
   const completedGeneration = positive(first.completed_generation, "completed generation");
@@ -349,11 +352,25 @@ function decodeRead(
   if (registrations.size !== openItems || taskKeys.size !== taskCount) {
     throw new TypeError("snapshot row coverage is incomplete");
   }
-  if (tasks.length + unsupportedTasks.length > maxTasks) throw new WorkSnapshotUnavailableError();
+  if (tasks.length + unsupportedTasks.length > maxTasks) {
+    throw new WorkSnapshotUnavailableError(undefined, { counted: "entries", limit: maxTasks });
+  }
   return {
     value: structuredClone({ tasks, unsupportedTasks, unread }),
     freshness: { observedAfterEpochMs, maxAgeMs },
   };
+}
+
+/**
+ * The ceiling that keeps the list back, `null` where something else may. Too many open instances do so whatever the
+ * generation is like: it is often too old just because there are so many. But while the engine answers nobody, no one
+ * learns how many have ended, so that is not told as the limit. Only a sound generation tells how many entries there are.
+ */
+function exceededCeiling(row: SnapshotReadRow, maxProcesses: number, maxTasks: number): ListCeiling | null {
+  if (row.engine_answers === true && safeCount(row.open_registration_count, "open registration count") > maxProcesses) {
+    return { counted: "openInstances", limit: maxProcesses };
+  }
+  return row.sound === true && safeCount(row.task_count, "task count") > maxTasks ? { counted: "entries", limit: maxTasks } : null;
 }
 
 function decodeUnread(
@@ -409,6 +426,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   closed_count: unknown;
   item_count: unknown;
   registration_count: unknown;
+  open_registration_count: unknown;
   uncovered_count: unknown;
   open_item_count: unknown;
   closed_content_count: unknown;
@@ -416,6 +434,8 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   task_count: unknown;
   actual_observed_after_at: unknown;
   valid: unknown;
+  sound: unknown;
+  engine_answers: unknown;
   item_population_ordinal: unknown;
   item_process_instance_id: unknown;
   expected_public_instance_json: unknown;

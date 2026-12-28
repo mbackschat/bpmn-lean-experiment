@@ -9,6 +9,7 @@ export type IncidentListApiErrorCode =
   | typeof PublicApiErrorCode.MethodNotAllowed
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.IncidentSnapshotUnavailable
+  | typeof PublicApiErrorCode.ListCeilingExceeded
   | typeof PublicApiErrorCode.InternalFailure;
 
 export const IncidentListApiErrorCodes = [
@@ -16,6 +17,7 @@ export const IncidentListApiErrorCodes = [
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.IncidentSnapshotUnavailable,
+  PublicApiErrorCode.ListCeilingExceeded,
   PublicApiErrorCode.InternalFailure,
 ] as const satisfies readonly IncidentListApiErrorCode[];
 
@@ -36,6 +38,7 @@ export type IncidentActionApiErrorCode =
   | typeof PublicApiErrorCode.Conflict
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.IncidentSnapshotUnavailable
+  | typeof PublicApiErrorCode.ListCeilingExceeded
   | typeof PublicApiErrorCode.InternalFailure;
 
 export const IncidentActionApiErrorCodes = [
@@ -46,6 +49,7 @@ export const IncidentActionApiErrorCodes = [
   PublicApiErrorCode.Conflict,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.IncidentSnapshotUnavailable,
+  PublicApiErrorCode.ListCeilingExceeded,
   PublicApiErrorCode.InternalFailure,
 ] as const satisfies readonly IncidentActionApiErrorCode[];
 
