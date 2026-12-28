@@ -79,6 +79,15 @@ test("the old interactions are withheld while the incident is being read again",
   assert.match(current, />Retry<\/button>[\s\S]*>Cancel Process<\/button>/u);
 });
 
+test("an incident without a Cancel leads to the page of its instance, which has one", () => {
+  const onOpenInstance = () => undefined;
+  const { availableInteractions: [retry] } = incident;
+  const withoutCancel = render({ incident: { ...incident, availableInteractions: [retry] }, onOpenInstance });
+  assert.doesNotMatch(withoutCancel, />Cancel Process<\/button>/u);
+  assert.match(withoutCancel, />Open the instance to cancel it<\/button>/u);
+  assert.doesNotMatch(render({ onOpenInstance }), /Open the instance/u, "one page offers one Cancel");
+});
+
 test("a repeated Retry is offered with the warning that the handler runs and may write again", () => {
   assert.doesNotMatch(render({}), warning);
   for (const generation of [2, 3]) {

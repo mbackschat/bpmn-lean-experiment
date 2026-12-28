@@ -66,6 +66,7 @@ export function OperationsWorkspace({
               api={processInstanceSearchApi}
               definitionApi={definitionApi}
               executionApi={processExecutionApi}
+              incidentApi={incidentApi}
               operatorAuditApi={operatorAuditApi}
               isActive={tab === "process-instances"}
               {...(navigation === undefined ? {} : { navigation })}

@@ -8,6 +8,7 @@ import type {
   IncidentAuditActionKind,
   IncidentAuditOutcome,
   IncidentAuditSubject,
+  PublicEffectOccurrenceId,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 
@@ -94,33 +95,56 @@ export class IncidentActionOperation {
 }
 
 /** What an operator is told of an action that may have taken effect or not, on its page and in every audit. */
-export const unknownIncidentOutcomeText =
-  "The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state.";
+export function unknownIncidentOutcomeText(kind: IncidentAuditActionKind): string {
+  const subject = kind === "cancelInstance" ? "the instance's current status" : "the step's current state";
+  return `The engine's answer was lost and is no longer held, so the action may have taken effect. Look at ${subject}.`;
+}
 
 export function unknownIncidentActionMessage(
   result: Readonly<{ actionId: string; interaction: IncidentActionRequest }>,
 ): string {
   const { actionId, interaction } = result;
-  const subject = interaction.kind === "releaseHeldStep"
-    ? `step ${interaction.heldStepId.occurrence.elementId}`
-    : `generation ${interaction.incidentId.generation}`;
-  return `The outcome of ${incidentActionLabel(interaction.kind)} action ${actionId} on ${subject} is unknown. ${unknownIncidentOutcomeText}`;
+  return `The outcome of ${incidentActionLabel(interaction.kind)} action ${actionId} on ${unknownSubject(interaction)} is unknown. ${unknownIncidentOutcomeText(interaction.kind)}`;
+}
+
+function unknownSubject(interaction: IncidentActionRequest): string {
+  switch (interaction.kind) {
+    case "retryIncident":
+    case "cancelIncidentProcess":
+      return `generation ${interaction.incidentId.generation}`;
+    case "releaseHeldStep":
+      return `step ${interaction.heldStepId.occurrence.elementId}`;
+    case "cancelInstance":
+      return `instance ${interaction.processInstanceId}`;
+  }
 }
 
 export function auditedIncidentActionLabel(kind: IncidentAuditActionKind): string {
   return kind === "releaseHeldStep" ? "Allow one more attempt" : incidentActionLabel(kind);
 }
 
-/** What an audited action was about: the incident by its occurrence and generation, or the held step by its occurrence and hold. */
+/** What an audited action was about: the incident or the held step by its occurrence, or the instance that every event names. */
 export function auditedSubjectLabel(subject: IncidentAuditSubject): string {
-  const { occurrence, generation, number } = incidentAuditSubjectParts(subject);
-  const { processInstanceId, elementId, activation } = occurrence;
-  return `${processInstanceId} / ${elementId} / activation ${activation} / ${generation === null ? `hold ${number}` : `generation ${generation}`}`;
+  const parts = incidentAuditSubjectParts(subject);
+  switch (parts.kind) {
+    case "incident":
+      return `${occurrenceLabel(parts.occurrence)} / generation ${parts.generation}`;
+    case "heldStep":
+      return `${occurrenceLabel(parts.occurrence)} / hold ${parts.number}`;
+    case "instance":
+      return "The whole instance";
+  }
+}
+
+function occurrenceLabel({ processInstanceId, elementId, activation }: PublicEffectOccurrenceId): string {
+  return `${processInstanceId} / ${elementId} / activation ${activation}`;
 }
 
 /** An audited outcome by its public name, and one that names no effect with what it means. */
-export function auditedIncidentOutcomeLabel(outcome: IncidentAuditOutcome): string {
-  return outcome === "outcomeUnknown" ? `${outcome}. ${unknownIncidentOutcomeText}` : outcome;
+export function auditedIncidentOutcomeLabel(
+  { actionKind, outcome }: Readonly<{ actionKind: IncidentAuditActionKind; outcome: IncidentAuditOutcome }>,
+): string {
+  return outcome === "outcomeUnknown" ? `${outcome}. ${unknownIncidentOutcomeText(actionKind)}` : outcome;
 }
 
 export function refusedIncidentActionMessage(refusal: IncidentActionRefusal): string {
@@ -174,6 +198,7 @@ export function incidentActionLabel(kind: IncidentActionRequest["kind"]): string
     case "retryIncident":
       return "Retry";
     case "cancelIncidentProcess":
+    case "cancelInstance":
       return "Cancel Process";
     case "releaseHeldStep":
       return "One more attempt";
@@ -207,6 +232,7 @@ export function retainedIncidentActionLabel(
     case "retryIncident":
       return "Submit Retry again";
     case "cancelIncidentProcess":
+    case "cancelInstance":
       return "Submit Cancel Process again";
     case "releaseHeldStep":
       return "Submit the same permission again";

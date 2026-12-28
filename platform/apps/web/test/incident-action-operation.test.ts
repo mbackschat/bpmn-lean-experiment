@@ -102,10 +102,10 @@ test("an action whose outcome nobody can tell any more ends as neither rejected 
     "The outcome of Retry action repair-2 on generation 2 is unknown. The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state.",
   );
   assert.equal(
-    auditedIncidentOutcomeLabel("outcomeUnknown"),
+    auditedIncidentOutcomeLabel({ actionKind: "retryIncident", outcome: "outcomeUnknown" }),
     "outcomeUnknown. The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state.",
   );
-  assert.equal(auditedIncidentOutcomeLabel("rejected"), "rejected");
+  assert.equal(auditedIncidentOutcomeLabel({ actionKind: "retryIncident", outcome: "rejected" }), "rejected");
 });
 
 test("names exact resubmission from the retained interaction rather than semantic Retry availability", () => {

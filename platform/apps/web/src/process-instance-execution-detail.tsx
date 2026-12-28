@@ -16,7 +16,11 @@ import {
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
 
+import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
+import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
+import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { isCancellable } from "./instance-cancellation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
@@ -29,10 +33,12 @@ import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
-import { processStopLabels } from "./process-stop-label.ts";
+import { currentStatus, processStopLabels } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
+import { useInstanceCancellation } from "./use-instance-cancellation.ts";
+import type { InstanceCancellation } from "./use-instance-cancellation.ts";
 
 export enum ProcessExecutionDetailLoadKind {
   Pending = "pending",
@@ -63,6 +69,8 @@ type PublishSelection = (state: ProcessExecutionDetailSelection) => void;
 /** Corroborates a selected public identity with one fresh complete committed publication. */
 export class ProcessExecutionDetailLoader {
   readonly #requests = new LatestRequest();
+  /** Counts how often an instance was left, by which a reading begun before finds out that nobody waits for it. */
+  #left = 0;
 
   async load(
     requested: PublicProcessInstanceIdentity,
@@ -119,12 +127,40 @@ export class ProcessExecutionDetailLoader {
     }
   }
 
+  /**
+   * Reads the instance again and publishes what it read, `null` where it could not. A poll may supersede the first reading;
+   * the second supersedes that poll, and no other is due until something is published. Once the instance is left, nothing
+   * more is read of it.
+   */
+  async readAgain(
+    previous: ProcessExecutionDetailLoadState,
+    api: ProcessExecutionApi,
+    publish: PublishSelection,
+  ): Promise<CurrentCommittedExecution | null> {
+    let read: ProcessExecutionDetailSelection = null;
+    const publishRead = (state: ProcessExecutionDetailSelection): void => {
+      read = state;
+      publish(state);
+    };
+    const settled = (): ProcessExecutionDetailSelection => read;
+    const left = this.#left;
+    for (let attempt = 0; attempt < 2 && left === this.#left; attempt += 1) {
+      if (previous.kind === ProcessExecutionDetailLoadKind.Current) await this.refresh(previous, api, publishRead);
+      else await this.load(previous.requested, api, publishRead);
+      const state = settled();
+      if (state?.kind === ProcessExecutionDetailLoadKind.Current) return state.publication.current;
+      if (state?.kind === ProcessExecutionDetailLoadKind.Failed) return null;
+    }
+    return null;
+  }
+
   clear(api: ProcessExecutionApi, publish: PublishSelection): void {
     this.invalidate(api);
     publish(null);
   }
 
   invalidate(api: ProcessExecutionApi): void {
+    this.#left += 1;
     this.#requests.invalidate();
     api.invalidate();
   }
@@ -134,8 +170,11 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   api: ProcessExecutionApi;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   operatorAuditApi: OperatorAuditApi;
   onBack: () => void;
+  /** Reads the shown instance again, `null` where it could not. */
+  onReadAgain: (shown: ProcessExecutionDetailLoadState) => Promise<CurrentCommittedExecution | null>;
   onUnavailable: (requested: PublicProcessInstanceIdentity, message: string) => void;
   state: ProcessExecutionDetailSelection;
 }>;
@@ -144,8 +183,10 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
 export function ProcessInstanceExecutionDetailBoundary({
   api,
   definitionApi,
+  incidentApi,
   operatorAuditApi,
   onBack,
+  onReadAgain,
   onUnavailable,
   state,
   navigation,
@@ -156,10 +197,13 @@ export function ProcessInstanceExecutionDetailBoundary({
     : state.requested;
   return (
     <ProcessInstanceExecutionDetail
+      key={instance.processInstanceId}
       api={api}
       definitionApi={definitionApi}
+      incidentApi={incidentApi}
       instance={instance}
       onBack={onBack}
+      onReadAgain={async () => await onReadAgain(state)}
       onUnavailable={(message) => { onUnavailable(instance, message); }}
       operatorAuditApi={operatorAuditApi}
       state={state}
@@ -172,8 +216,10 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   api: ProcessExecutionApi;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
+  onReadAgain: () => Promise<CurrentCommittedExecution | null>;
   onUnavailable: (message: string) => void;
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
@@ -182,8 +228,10 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
 function ProcessInstanceExecutionDetail({
   api,
   definitionApi,
+  incidentApi,
   instance,
   onBack,
+  onReadAgain,
   onUnavailable,
   operatorAuditApi,
   state,
@@ -200,6 +248,7 @@ function ProcessInstanceExecutionDetail({
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const downloadRequests = useMemo(() => new LatestRequest(), []);
+  const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, onReadAgain);
 
   useEffect(() => {
     interactiveFocusClaimed.current = false;
@@ -317,8 +366,14 @@ function ProcessInstanceExecutionDetail({
           <p><code>{instance.definition.processId}</code></p>
           {navigation === undefined ? null : <ProcessDescriptionLink definition={instance.definition} />}
         </div>
-        <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
+        <div className={styles.headerActions}>
+          <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
+          {state.kind === ProcessExecutionDetailLoadKind.Current ? (
+            <CancelInstance cancellation={cancellation} current={state.publication.current} />
+          ) : null}
+        </div>
       </div>
+      <CancellationNotice cancellation={cancellation} />
       {showcase?.showcase?.mode === "guided" ? (
         <div className={styles.demonstration}>
           <strong>{showcase.title}</strong>
@@ -337,6 +392,46 @@ function ProcessInstanceExecutionDetail({
         tabs={tabs}
       />
     </section>
+  );
+}
+
+/** Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells. */
+export function CancelInstance({ cancellation, current }: Readonly<{
+  cancellation: InstanceCancellation;
+  current: CurrentCommittedExecution;
+}>) {
+  const [asked, setAsked] = useState(false);
+  const { busy, notice } = cancellation;
+  if (!isCancellable(current) || notice?.over === true) return null;
+  return (
+    <>
+      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
+      <CancelProcessDialog
+        isOpen={asked}
+        onCancel={() => { setAsked(false); }}
+        onConfirm={() => {
+          setAsked(false);
+          cancellation.cancel();
+        }}
+      />
+    </>
+  );
+}
+
+/** Stands above the tabs, so that neither a tab nor a failed reading of the instance hides how the cancellation stands. */
+export function CancellationNotice({ cancellation: { busy, notice, resubmit } }: Readonly<{ cancellation: InstanceCancellation }>) {
+  const told = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (notice !== null) requestAnimationFrame(() => { told.current?.focus(); });
+  }, [notice]);
+  if (notice === null) return null;
+  return (
+    <>
+      <p className={styles[notice.tone]} ref={told} role={notice.tone === "error" ? "alert" : "status"} tabIndex={-1}>{notice.message}</p>
+      {notice.resubmit ? (
+        <div className={styles.actions}><Button isDisabled={busy} onPress={resubmit}>{retainedIncidentActionLabel("cancelInstance")}</Button></div>
+      ) : null}
+    </>
   );
 }
 
@@ -392,11 +487,6 @@ function ExecutionOverview({
       </div>
     </section>
   );
-}
-
-/** An instance that stopped without a BPMN end shows its last status beside why it goes on no more. */
-export function currentStatus({ state: { status }, stopped }: CurrentCommittedExecution): string {
-  return stopped === undefined ? status : `${processStopLabels[stopped]}, last status ${status}`;
 }
 
 function FailureDetails({ failure }: Readonly<{ failure: StateInstanceFailure }>) {
