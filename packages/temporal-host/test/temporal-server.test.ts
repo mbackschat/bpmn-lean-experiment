@@ -83,11 +83,11 @@ test("the settings name files, which stay where they are", async () => {
   const tls = readTemporalTls({ ...address, BPMN_TEMPORAL_TLS: "on", BPMN_TEMPORAL_TLS_CA_FILE: authority.certFile, BPMN_TEMPORAL_TLS_SERVER_NAME: "temporal.test",
     BPMN_TEMPORAL_TLS_CERT_FILE: client.certFile, BPMN_TEMPORAL_TLS_KEY_FILE: client.keyFile, BPMN_TEMPORAL_API_KEY_FILE: key }, "BPMN_TEMPORAL_");
   assert.deepEqual(tls, { caFile: authority.certFile, serverName: "temporal.test", clientCertificate: client, apiKeyFile: key });
-  assert.deepEqual(connectionSecurity(tls), {
-    tls: { serverRootCACertificate: await readFile(authority.certFile), serverNameOverride: "temporal.test",
-      clientCertPair: { crt: await readFile(client.certFile), key: await readFile(client.keyFile) } },
-    apiKey: secret,
-  });
+  const { tls: given, apiKey } = connectionSecurity(tls);
+  assert.deepEqual([given?.serverNameOverride, apiKey], ["temporal.test", secret]);
+  for (const [content, file] of [[given?.serverRootCACertificate, authority.certFile], [given?.clientCertPair?.crt, client.certFile], [given?.clientCertPair?.key, client.keyFile]] as const) {
+    assert.equal(Buffer.from(content ?? []).equals(await readFile(file)), true, path.basename(file));
+  }
   assert.deepEqual(connectionSecurity(null), {});
 });
 
