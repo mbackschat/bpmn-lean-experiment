@@ -99,10 +99,13 @@ export enum RecoveryHandlerOutcomeKind {
  */
 export type RecoveryCause = Readonly<{ error: unknown }> | null;
 
+/** That a write ended its item for good without what the item was for. `reason` is one of a few fixed codes and quotes nothing stored. */
+export type RecoveryGivenUp = Readonly<{ reason: string }>;
+
 export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{
       kind: RecoveryHandlerOutcomeKind.Complete;
-      apply: (session: PostgresqlSession) => Promise<void>;
+      apply: (session: PostgresqlSession) => Promise<RecoveryGivenUp | void>;
     }>
   | Readonly<{
       kind: RecoveryHandlerOutcomeKind.Undecided;
@@ -147,7 +150,11 @@ export type RecoveryLoopOptions = Readonly<{
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
   ) => Promise<RecoveryHandlerOutcome>;
-  /** Told each error the loop or a handler caught, before the item is settled; what it throws changes nothing. */
+  /**
+   * Told each error the loop or a handler caught, before the item is settled, and a `RecoveryItemGivenUpError` once for each
+   * item that is given up for good, after that is stored; the error behind it is then its cause and has no report of its
+   * own. What it throws changes nothing.
+   */
   reportFailure: FailureReport;
 }>;
 
@@ -166,6 +173,19 @@ export type RecoveryLoopObserver = (
   run: RecoveryLoopRun,
   settlementFailure: RecoveryCause,
 ) => void | Promise<void>;
+
+/** An item that no Worker takes again. The same item has no second one, unless its stored failure is removed by hand. */
+export class RecoveryItemGivenUpError extends Error {
+  readonly itemKey: Uint8Array;
+  readonly reason: string;
+
+  constructor(itemKey: Uint8Array, reason: string, cause: RecoveryCause) {
+    super(`recovery gave an item up for good: ${reason}`, cause === null ? undefined : { cause: cause.error });
+    this.name = "RecoveryItemGivenUpError";
+    this.itemKey = Uint8Array.from(itemKey);
+    this.reason = reason;
+  }
+}
 
 export class InvalidRecoveryInputError extends Error {
   readonly field: string;

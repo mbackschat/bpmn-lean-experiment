@@ -14,6 +14,8 @@ export type FlowNodeMetricsFixtureOptions = Readonly<{
   failVersionSevenOnce?: boolean;
   /** One of version 8's instances was ended before its steps were read. */
   withoutSteps?: boolean;
+  /** Two of version 8's instances were started a moment ago, and their steps were not read yet. */
+  notYetCounted?: boolean;
 }>;
 
 const processId = "Metrics_Process";
@@ -55,7 +57,7 @@ export async function installFlowNodeMetricsFixtures(
           return failMetrics(route, FlowNodeMetricsFixtureFailure.Unavailable);
         }
       }
-      return json(route, metrics(exactDefinition, options.withoutSteps === true && version === 8 ? 1 : 0));
+      return json(route, metrics(exactDefinition, version === 8 ? options : {}));
     }
     return notFound(route);
   });
@@ -80,7 +82,8 @@ function definition(version: number) {
   } as const;
 }
 
-function metrics(exactDefinition: ReturnType<typeof definition>, withoutSteps: number) {
+function metrics(exactDefinition: ReturnType<typeof definition>, options: FlowNodeMetricsFixtureOptions) {
+  const withoutSteps = options.withoutSteps === true ? 1 : 0;
   return {
     kind: "available",
     snapshot: {
@@ -90,6 +93,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>, withoutSteps: n
         label: "allRetainedEvidence",
         stopped: { stoppedByEngine: 0, endedOutsideEngine: withoutSteps, stoppedUnknown: 0 },
         withoutSteps,
+        notYetCounted: options.notYetCounted === true ? 2 : 0,
       },
       flowNodes: [{
         elementId: "EndEvent_1",

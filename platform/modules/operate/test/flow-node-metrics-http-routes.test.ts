@@ -76,7 +76,7 @@ test("serves available exact-version metrics and maps absence to 404", async () 
     kind: "available" as const,
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence" as const, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
+      population: { processInstances: 0, label: "allRetainedEvidence" as const, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0 },
       flowNodes: [],
     },
   };
@@ -109,7 +109,7 @@ test("adds shared freshness only to successful metrics responses", async () => {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
+      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0 },
       flowNodes: [],
     },
   };

@@ -1,5 +1,5 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import type { RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCause, RecoveryGivenUp } from "@bpmn-lean/platform-recovery-runtime";
 
 export const PostgresqlDefinitionsRecoveryStepKind = {
   Complete: "complete",
@@ -36,6 +36,9 @@ export type PostgresqlDefinitionsRecoveryFailureCode =
     keyof typeof PostgresqlDefinitionsRecoveryFailureCode
   ];
 
+/** Why a start is given up whose row keeps the state `integrityFailure`: the engine refused it, or holds another one in its place. */
+export const startGivenUp = { reason: "startIntegrityFailure" } as const satisfies RecoveryGivenUp;
+
 export const PostgresqlDefinitionsRecoveryFailureEvidence = {
   StoredRow: "storedRow",
   RetainedIntent: "retainedIntent",
@@ -61,9 +64,12 @@ export type PostgresqlDefinitionsRecoveryIntermediateResult =
 
 export type PostgresqlDefinitionsRecoveryStepResult =
   | Readonly<{
-      kind:
-        | typeof PostgresqlDefinitionsRecoveryStepKind.Complete
-        | typeof PostgresqlDefinitionsRecoveryStepKind.Undecided;
+      kind: typeof PostgresqlDefinitionsRecoveryStepKind.Complete;
+      apply: (session: PostgresqlSession) => Promise<RecoveryGivenUp | void>;
+      cause: RecoveryCause;
+    }>
+  | Readonly<{
+      kind: typeof PostgresqlDefinitionsRecoveryStepKind.Undecided;
       apply: (session: PostgresqlSession) => Promise<void>;
       cause: RecoveryCause;
     }>

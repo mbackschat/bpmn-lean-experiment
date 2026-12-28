@@ -32,6 +32,9 @@ export type PostgresqlWorkCompletionRecoveryStepOptions = Readonly<{
   repository?: (database: RecoveryDatabase) => WorkCompletionRecoveryRepository;
 }>;
 
+/** Why a completion action is given up whose stored rows contradict each other or cannot be read. */
+export const workCompletionIntegrityReason = "work-completion-integrity";
+
 /** Takes one open completion action a submission further under its lease, in a platform that several servers share. */
 export class PostgresqlWorkCompletionRecoveryStep {
   constructor(private readonly options: PostgresqlWorkCompletionRecoveryStepOptions) {}
@@ -67,7 +70,7 @@ export class PostgresqlWorkCompletionRecoveryStep {
         return {
           kind: RecoveryHandlerOutcomeKind.Fail,
           cause: { error },
-          failureCode: "work-completion-integrity",
+          failureCode: workCompletionIntegrityReason,
           failureEvidence: new TextEncoder().encode(JSON.stringify([error.name, error.message.slice(0, 500)])),
         };
       }

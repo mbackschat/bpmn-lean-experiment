@@ -17,6 +17,7 @@ import {
   PostgresqlDefinitionsRecoveryStoredValueError,
   retryHostUnavailable,
   retryStartPending,
+  startGivenUp,
   undecidedStart,
   unreadyStart,
   completeWithoutDatabaseChange,
@@ -180,7 +181,7 @@ function transition(
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      await applyConfirmedRecoveryState(session, expected, next);
+      if (await applyConfirmedRecoveryState(session, expected, next) && next === ConfirmedProcessInstanceState.IntegrityFailure) return startGivenUp;
     },
   };
 }

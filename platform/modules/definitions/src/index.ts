@@ -209,6 +209,7 @@ export {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryRetryReason,
   PostgresqlDefinitionsRecoveryStepKind,
+  startGivenUp,
 } from "./postgresql-definitions-recovery-step.js";
 export type {
   PostgresqlDefinitionsRecoveryStepResult,

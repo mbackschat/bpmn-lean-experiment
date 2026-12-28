@@ -89,7 +89,7 @@ if (baseUrl === undefined) {
     await assert.rejects(work.getCompletionAction(binding.actionId), WorkRepositoryStoredValueError);
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 32 }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 33 }]);
     const stored = await work.getCompletionAction(binding.actionId);
     assert.deepEqual([stored?.binding, stored?.state], [binding, "indeterminate"]);
     const texts = await runtime.query({

@@ -63,13 +63,15 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  *
  * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
  * comes with its stored contribution, whose steps must be whole at its revision and seen there within the maximum age, or,
- * where it was stored before the statistics were, with its history. So each counts at one moment of its own. An instance that was ended outside the engine and can be read no
- * more counts with what is retained of it, however old. An empty exact population is available with empty metrics.
- * Missing, stale, future-dated, incomplete, corrupt, or over-limit retained facts fail
- * closed as `Unavailable`; a database query failure still propagates as infrastructure failure. The result carries the
- * cause of what nobody expects, a stored value no writer leaves, which is judged for every member first, so that it is
- * reported also while another member is only not current. Damage in the history of an instance that is already counted is not
- * seen here. Returned values are detached, and this reader neither owns nor closes the supplied runtime.
+ * where it was stored before the statistics were, with its history. So each counts at one moment of its own. An instance
+ * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
+ * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. An
+ * empty exact population is available with empty metrics. Other missing, stale, future-dated, incomplete, corrupt, or
+ * over-limit retained facts fail closed as `Unavailable`; a database query failure still propagates as infrastructure
+ * failure. The result carries the cause of what nobody expects, a stored value no writer leaves, which is judged for
+ * every member first, so that it is reported also while another member is only not current. Damage in the history of an
+ * instance that is already counted is not seen here. Returned values are detached, and this reader neither owns nor closes
+ * the supplied runtime.
  */
 export class PostgresqlFlowNodeMetricsReader {
   readonly #runtime: PostgresqlRuntime;
@@ -211,6 +213,7 @@ const metricsReadSql = `
     p.public_identity_json,
     p.process_locator,
     p.observation,
+    p.registered_at_epoch_ms::text,
     p.contribution_json,
     CASE WHEN history.process_instance_id IS NOT NULL THEN p.execution_identity_json END AS execution_identity_json,
     p.execution_status,
@@ -302,7 +305,13 @@ function decodeMetricsRead(
     if (registration.observation === "indeterminate") {
       throw new ProjectionNotCurrentError("indeterminate registration cannot prove metrics coverage");
     }
-    if (contribution === null) throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
+    if (contribution === null) {
+      if (!stepsWereNeverRead(row)) throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
+      // Nothing is known of it since its registration, so that is how old the answer is, and its age limit is the answer's.
+      observedAfterEpochMs = Math.min(observedAfterEpochMs, registeredAt(row, nowEpochMs));
+      tally.addUnread();
+      continue;
+    }
     // Nothing can be added to a final instance, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
     if (!contribution.final) {
       observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentSteps(row, registration, contribution, nowEpochMs));
@@ -351,6 +360,19 @@ function decodeMember(row: MetricsReadRow): Readonly<{ registration: OperateProc
     throw new TypeError("metrics execution state drifted from redundant columns");
   }
   return { registration, contribution: stepContribution(registration.instance.processInstanceId, execution, occurrence) };
+}
+
+/** An execution that was read and has a fault, or steps that were read in part, are not the same as nothing read yet. */
+function stepsWereNeverRead(row: MetricsReadRow): boolean {
+  return row.occurrence_status === null &&
+    (row.execution_status === null || row.execution_status === ExecutionPublicationProjectionStatus.Healthy);
+}
+
+function registeredAt(row: MetricsReadRow, nowEpochMs: number): number {
+  if (row.registered_at_epoch_ms === null) throw new ProjectionNotCurrentError("metrics registration is older than its stored time");
+  const registeredAtEpochMs = nonnegative(row.registered_at_epoch_ms);
+  if (registeredAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError("metrics registration is from the future");
+  return registeredAtEpochMs;
 }
 
 /**
@@ -481,6 +503,7 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   process_id: unknown;
   definition_version: unknown;
   source_sha256: unknown;
+  registered_at_epoch_ms: unknown;
   contribution_json: unknown;
   with_history: unknown;
   execution_status: unknown;
