@@ -1,7 +1,7 @@
 /**
  * A held step on the pinned server. The Run that holds a step continues as new at once, so every release here reaches a
- * later Run than the one that held it. A release starts one more attempt from the handler of an Update, which answers while
- * that attempt is under way; the Run is told to continue as new and its Worker is replaced, and the Activity still answers
+ * later Run than the one that held it. A release is an Update, answered while the one more
+ * attempt it permits is under way; the Run is told to continue as new and its Worker is replaced, and the Activity still answers
  * the Run that scheduled it before the next one begins.
  */
 import assert from "node:assert/strict";

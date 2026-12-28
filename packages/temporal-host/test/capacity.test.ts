@@ -54,7 +54,7 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
   const over = (change: Partial<typeof fitting>) => capacity.chainRefusal({ ...fitting, ...change });
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1 }), CapacityBound.State);
   assert.equal(over({ batchBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
-  assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), CapacityBound.PendingActivities);
+  assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), null, "a further effect waits for a slot");
   assert.equal(over({ activityRequestBytes: [chainCapacity.effectRequestBytes + 1] }), CapacityBound.EffectRequest);
   assert.equal(over({ unservableHandlers: 1 }), CapacityBound.HandlerKey);
   assert.equal(over({ timers: chainCapacity.pendingTimers + 1 }), CapacityBound.PendingTimers);

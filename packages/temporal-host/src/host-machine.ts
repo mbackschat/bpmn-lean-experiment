@@ -21,12 +21,25 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
+import { chainCapacity } from "./capacity.js";
+import { isCount, isRecord } from "./population-attempt.js";
 import type { HandlerRequest } from "./handler-contract.js";
 import { Scheduling, type HeldStep } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest extends HandlerRequest {
   readonly key: string;
+}
+
+/** What the attempts of one run of an effect hand on: the errors its handler threw so far, and that handler's own last heartbeat, absent where it had no details. */
+export interface AttemptRecord {
+  readonly handlerErrors: number;
+  readonly details?: unknown;
+}
+
+/** The record in an Activity's heartbeat details, `null` where no attempt left one. */
+export function attemptRecord(found: unknown): AttemptRecord | null {
+  return isRecord(found) && isCount(found["handlerErrors"]) ? found as Readonly<Record<string, unknown>> & AttemptRecord : null;
 }
 
 /** One Script evaluation: the Script Task's source over the effect's arguments, read-only. */
@@ -63,6 +76,8 @@ export interface HostPlan {
 export interface LiveWork {
   readonly timers: ReadonlySet<string>;
   readonly effects: ReadonlySet<string>;
+  /** The effects known to be due, whatever the clock reads: those in the line for a slot (`effect-slots.ts`). */
+  readonly due?: ReadonlySet<string>;
 }
 
 /** An identity's parts, its role only when it names one, so an instance's work keys keep their bytes. */
@@ -129,7 +144,8 @@ export function effectRun(wait: WaitView, { key, effect }: Extract<HostWork, { r
  * committed due time. A due time delays a start and never withdraws one: an effect in `live` stays there while its wait is
  * open, though `nowMs` be less than its due time again, as a Workflow's clock may move back, since withdrawing it would start
  * the same run twice. `startEffects = false` while the host drains towards Continue-As-New: no Activity starts, nor a
- * timer that would only start one, so the Run quiesces, and the next Run starts the work afresh.
+ * timer that would only start one, so the Run quiesces, and the next Run starts the work afresh. Of the runs that are due
+ * later only the earliest have a timer, as many as there are slots: when one fires the host plans again, and the next has its.
  */
 export function planHost(
   view: HostView,
@@ -143,7 +159,7 @@ export function planHost(
   const scripts: ScriptRequest[] = [];
   const moved: DueRun[] = [];
   const planEffect = (wait: WaitView, work: Extract<HostWork, { readonly kind: WorkKind.Effect }>): void => {
-    if (work.dueMs !== null && work.dueMs > nowMs && !live.effects.has(work.key)) {
+    if (work.dueMs !== null && work.dueMs > nowMs && !live.effects.has(work.key) && live.due?.has(work.key) !== true) {
       moved.push({ key: work.key, dueMs: work.dueMs });
       return;
     }
@@ -160,13 +176,14 @@ export function planHost(
       default: assertNever(work);
     }
   }
-  const timerKeys = new Set([...timers, ...moved].map((timer) => timer.key));
+  const next = moved.sort((one, other) => one.dueMs - other.dueMs).slice(0, chainCapacity.pendingActivities);
+  const timerKeys = new Set([...timers, ...next].map((timer) => timer.key));
   const effectKeys = new Set([...effects, ...scripts].map((effect) => effect.key));
   const fresh = <T extends { readonly key: string }>(work: readonly T[]): T[] =>
     startEffects ? work.filter((entry) => !live.effects.has(entry.key)) : [];
   return {
     armTimers: timers.filter((timer) => !live.timers.has(timer.key)),
-    awaitDue: startEffects ? moved.filter((run) => !live.timers.has(run.key)) : [],
+    awaitDue: startEffects ? next.filter((run) => !live.timers.has(run.key)) : [],
     cancelTimers: [...live.timers].filter((key) => !timerKeys.has(key)),
     startEffects: fresh(effects),
     evaluateScripts: fresh(scripts),
@@ -313,8 +330,8 @@ export function arrivalCommandId(arrival: Pick<Arrival, "key">): string {
 }
 
 /**
- * Whether a Run told to continue as new may do so: no Activity is under way, one that a release started included, since the
- * next Run hears no answer of it, no arrival waits for its turn, and the instance goes on.
+ * Whether a Run told to continue as new may do so: no Activity is under way, since the next Run hears
+ * no answer of it, no arrival waits for its turn, and the instance goes on.
  */
 export function mayRoll({ activities, arrivals, over }: { readonly activities: number; readonly arrivals: number; readonly over: boolean }): boolean {
   return activities === 0 && arrivals === 0 && !over;

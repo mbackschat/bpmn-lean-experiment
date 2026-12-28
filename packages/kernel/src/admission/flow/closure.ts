@@ -303,7 +303,11 @@ export function passing(program: Program, entries: readonly Entry[], [element, t
 export const passed = (calls: readonly Raise[]): Task[] =>
   calls.flatMap(([call, within]) => [...visiting([toPass(call)], within), { tag: TaskTag.Raise, raise: [call, within] } as const]);
 
-/** Whether an element is a compensation handler: a Compensation Activity (`elementIsCompensationActivity`) or a Compensation Event Sub-Process. */
+/**
+ * Whether an element is a compensation handler: a Compensation Activity (`elementIsCompensationActivity`) or a
+ * Compensation Event Sub-Process. An admitted program marks no Event Sub-Process with another start (`handlerPlacement` in
+ * `admission-registry.ts`), whose end completes its parent as a handler's does not.
+ */
 export function handler(reading: Reading, element: Element): boolean {
   const start = eventSubProcessStart(element);
   return elementIsCompensationActivity(element) || (start !== null && reading.compensationStart(start));

@@ -332,7 +332,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const open = this.#open(workflowId, chain);
     // One start holds a Workflow ID here for good, so the ID names the life, and the population answers within the start.
     return pagedAnswer({ firstRunId: workflowId, startAnswered: chain.instance !== null, revision: chain.log.cursor.revision, view: chain.instance === null ? null : snapshotView(chain.instance.view), halt,
-      owed: chain.instance === null || open ? null : owedSignals(this.#held(workflowId, chain)), holds: open ? heldSteps(chain.holds) : [] });
+      owed: chain.instance === null || open ? null : owedSignals(this.#held(workflowId, chain)), holds: open ? heldSteps(chain.holds) : [],
+      // It starts no Activity, so no step waits for one.
+      slots: { waiting: 0, givenBack: [] } });
   }
 
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationPage> {
