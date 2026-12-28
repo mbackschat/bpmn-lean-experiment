@@ -151,7 +151,10 @@ export interface ProcessHost {
   publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationReading>;
   /** `null` when Temporal retains no chain under the Workflow ID. */
   describe(workflowId: string): Promise<ProcessDescription | null>;
-  /** The running chains of the engine on `taskQueue` whose step fails again and again (`failing-chains.ts`); it takes no Worker. */
+  /**
+   * The running chains of the engine on `taskQueue` whose step fails again and again, and beside them the population's own
+   * Workflows (`failing-chains.ts`). It takes no Worker.
+   */
   failing(taskQueue: string): Promise<FailingChains>;
 }
 

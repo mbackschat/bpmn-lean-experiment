@@ -117,7 +117,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
   const statements: string[] = [];
   const readiness = fakeDatabase(statements, []);
   const engine = { ...fakeEngine([]), processOperations: {
-    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false }),
+    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false } }),
   } } as unknown as BpmnEngineGatewayRuntime;
   const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin }, {
     createSharedServer: (config) => createSharedPlatformServer(config, {
@@ -137,7 +137,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
     statements.length = 0;
     const response = await fetch(`${origin}${failingInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.equal(response.status, 200);
-    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false });
+    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false } });
     assert.equal(statements.length, 1);
     assert.match(statements[0]!, /confirmed_process_instances/u);
   } finally {

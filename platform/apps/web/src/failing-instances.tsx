@@ -9,7 +9,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { LatestRequest } from "./latest-request.ts";
 
 // Temporal keeps the end of the first attempt alone; a later one may end otherwise.
-const reasonText: Readonly<Record<FailingInstanceReason, string>> = {
+export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> = {
   failed: "The engine failed at this step at least five times in a row.",
   notFinished: "The engine failed at this step at least five times in a row. The first time, an engine Worker took it and did not finish it in time.",
   otherRelease: "The engine failed at this step at least five times in a row. The first time, its release could not continue what an earlier one began.",
@@ -92,7 +92,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ instance: { definition: { processId, version } } }) => <><code>{processId}</code> version {version}</>,
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ reason }) => reasonText[reason],
+    cell: ({ reason }) => failingReasonText[reason],
   }, {
     id: "since", header: "Since", responsiveLabel: "Since",
     cell: ({ since }) => since === null ? "Not known" : <time dateTime={since}>{new Date(since).toLocaleString()}</time>,

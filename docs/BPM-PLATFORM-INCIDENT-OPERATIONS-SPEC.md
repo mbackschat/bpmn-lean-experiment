@@ -303,6 +303,16 @@ type PublicFailingInstances = DeepReadonly<{
   unnamed: number;
   /** Whether there are others beyond these. */
   more: boolean;
+  /** What stands of the engine itself, which all instances share: one entry for each kind and reason. */
+  engine: {
+    parts: {
+      part: "ingress" | "registryShard" | "keyShard" | "deployment";
+      reason: "failed" | "notFinished" | "otherRelease";
+      count: number;
+      since: string | null;
+    }[];
+    more: boolean;
+  };
 }>;
 ```
 
@@ -311,6 +321,8 @@ The reason is one of three fixed words for the end of the first failed attempt, 
 No operation of the platform reaches such an instance, Cancel Process included. It goes on by itself once the engine is repaired, at the latest after ten minutes. Until then it can only be ended in Temporal, after which the platform shows it as [ended outside the engine](#an-instance-that-stopped-without-an-end). That is no advice for a start that is not confirmed: such a start stays open on the platform.
 
 The person who started it learns it too: the [open answer of a direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) says so when the same start is sent again after the fifth failure. A Message start keeps the answer that its delivery is indeterminate.
+
+The engine also runs [Workflows of its own](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-engines-own-workflows-that-stand) for all instances of an environment together: one that takes Messages, Signals, Timer starts and new deployments, and others that keep the waits, the versions and the programs. When one of them fails so, `engine` tells it, and the page says above the instances that Messages and new starts stand still, what waits for each part, why, and since when. A release that breaks one of them mostly breaks many, which nobody can tell apart, so those of one kind and reason are one line with their number and the earliest known time. The page names what helps, which is the repair of the engine or the engine Workers of the earlier release, and warns against ending the part in Temporal. It says that nobody has tried a Reset yet.
 
 ### Cancelling an instance
 

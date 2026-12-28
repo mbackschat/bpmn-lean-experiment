@@ -12,6 +12,7 @@ import {
 import type { IncidentDetailSelection } from "./incident-detail-load.tsx";
 import { FailingInstancesSection, tellsFailingInstance, useFailingInstances } from "./failing-instances.tsx";
 import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
+import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
 import { LatestRequest } from "./latest-request.ts";
 import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
@@ -250,7 +251,7 @@ export function IncidentsPanel({
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing)
+      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing)
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {incidents.length === 0 ? null : (
@@ -270,6 +271,7 @@ export function IncidentsPanel({
           }}
         />
       )}
+      <StandingEngineSection view={failing} />
       <FailingInstancesSection
         view={failing}
         {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}

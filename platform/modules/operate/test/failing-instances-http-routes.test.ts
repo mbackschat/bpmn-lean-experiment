@@ -13,6 +13,7 @@ const instance = (processInstanceId: string) => ({
     source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" as const },
   },
 });
+const goesOn = { parts: [], more: false };
 const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
 
 /** The routes over an engine that answers `reading` and a platform that knows `known`, by whether its start is confirmed. */
@@ -39,7 +40,7 @@ function platform(reading: () => Promise<FailingInstancesReading>, known: Readon
 
 test("the operations group reads the instances the longest waiting first, a start as such, and the unnamed ones as a number", async () => {
   const { ask, reports } = platform(async () => ({
-    instances: [failing("no-time", null), failing("late", 2_000), failing("foreign", 1), failing("start", 1_000), failing("damaged", 1)], more: true,
+    instances: [failing("no-time", null), failing("late", 2_000), failing("foreign", 1), failing("start", 1_000), failing("damaged", 1)], more: true, engine: goesOn,
   }), { "no-time": true, late: true, start: false, damaged: "unreadable" });
   assert.deepEqual(await ask(), { status: 200, body: {
     instances: [
@@ -49,13 +50,27 @@ test("the operations group reads the instances the longest waiting first, a star
     ],
     unnamed: 2,
     more: true,
+    engine: goesOn,
   } });
   assert.equal(reports.length, 1, "the unreadable row is reported");
 });
 
+test("the engine's own parts are told by kind and reason, with their number and since when the first stands", async () => {
+  const part = (kind: "ingress" | "keyShard" | "registryShard", sinceEpochMs: number | null, reason: "failed" | "otherRelease" = "failed") => ({ part: kind, reason, sinceEpochMs });
+  const { ask } = platform(async () => ({ instances: [], more: false, engine: { more: true, parts: [
+    part("keyShard", null), part("keyShard", 2_000), part("registryShard", null), part("keyShard", 1_000), part("keyShard", 3_000, "otherRelease"), part("ingress", 4_000),
+  ] } }));
+  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, parts: [
+    { part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:04.000Z" },
+    { part: "registryShard", reason: "failed", count: 1, since: null },
+    { part: "keyShard", reason: "failed", count: 3, since: "1970-01-01T00:00:01.000Z" },
+    { part: "keyShard", reason: "otherRelease", count: 1, since: "1970-01-01T00:00:03.000Z" },
+  ] } });
+});
+
 test("nobody else is told, and the engine is not asked for them", async () => {
   let asked = 0;
-  const { ask } = platform(async () => { asked += 1; return { instances: [], more: false }; }, {}, false);
+  const { ask } = platform(async () => { asked += 1; return { instances: [], more: false, engine: goesOn }; }, {}, false);
   assert.equal((await ask()).status, 403);
   assert.equal(asked, 0);
 });
@@ -67,8 +82,8 @@ test("an engine that cannot be asked is no empty list, and its cause goes to the
 });
 
 test("the route takes a plain GET alone", async () => {
-  const { ask } = platform(async () => ({ instances: [], more: false }));
+  const { ask } = platform(async () => ({ instances: [], more: false, engine: goesOn }));
   assert.equal((await ask({ method: "POST" })).status, 405);
   assert.equal((await ask(undefined, `${address}?all=1`)).status, 400);
-  assert.deepEqual(await ask(), { status: 200, body: { instances: [], unnamed: 0, more: false } });
+  assert.deepEqual(await ask(), { status: 200, body: { instances: [], unnamed: 0, more: false, engine: goesOn } });
 });

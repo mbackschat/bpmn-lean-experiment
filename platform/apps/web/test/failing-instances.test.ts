@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { PublicFailingInstance } from "@bpmn-lean/platform-contracts";
+import type { PublicFailingInstance, PublicFailingInstances } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
-type View = Readonly<{ instances: readonly PublicFailingInstance[]; unnamed: number; more: boolean }> | "unknown" | null;
+type View = Omit<PublicFailingInstances, "engine"> | "unknown" | null;
 type Section = Readonly<{ view: View; openInstance?: (id: string) => void }>;
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;

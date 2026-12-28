@@ -9,7 +9,7 @@ import {
   parseEngineProcessLocator,
   releaseEngineHold,
   submitEngineIncidentOperation,
-  type EngineFailingInstance,
+  type EngineFailing,
   type EngineHeldStep,
   type EngineHoldReleaseResult,
   type EngineHost,
@@ -181,8 +181,8 @@ export class BpmnProcessOperationsGateway {
     }, sendBeforeEpochMs);
   }
 
-  /** The instances whose step the engine itself fails to carry out again and again, and whether there are more; no instance is asked. */
-  failingInstances(): Promise<Readonly<{ instances: readonly EngineFailingInstance[]; more: boolean }>> {
+  /** The instances and the engine's own Workflows whose step the engine fails to carry out again and again; none of them is asked. */
+  failingInstances(): Promise<EngineFailing> {
     return failingEngineInstances(this.#host);
   }
 

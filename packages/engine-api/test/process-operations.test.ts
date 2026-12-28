@@ -10,6 +10,7 @@ import { test } from "node:test";
 import {
   EngineDefinitionStartStatus,
   EngineFailingReason,
+  EnginePart,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   EngineUntakenReason,
@@ -158,12 +159,13 @@ test("the instances whose step the engine fails to carry out are told by their o
     return { more: true, chains: [
       { workflowId, memo, reason: EngineFailingReason.OtherRelease, sinceMs: 5_000 },
       { workflowId: "of another client", memo: { kind: "something else" }, reason: EngineFailingReason.Failed, sinceMs: null },
-    ] };
+    ], population: { more: false, parts: [{ part: EnginePart.Ingress, reason: EngineFailingReason.NotFinished, sinceMs: 6_000 }] } };
   };
   assert.deepEqual(await failingEngineInstances({ ...host, processes: { ...answeringAs(host.processes), failing } }),
-    { instances: [{ processInstanceId: "incident-instance", reason: EngineFailingReason.OtherRelease, sinceEpochMs: 5_000 }], more: true });
+    { instances: [{ processInstanceId: "incident-instance", reason: EngineFailingReason.OtherRelease, sinceEpochMs: 5_000 }], more: true,
+      engine: { more: false, parts: [{ part: EnginePart.Ingress, reason: EngineFailingReason.NotFinished, sinceEpochMs: 6_000 }] } });
   assert.deepEqual(asked, [testPopulation]);
-  assert.deepEqual(await failingEngineInstances(host), { instances: [], more: false });
+  assert.deepEqual(await failingEngineInstances(host), { instances: [], more: false, engine: { parts: [], more: false } });
 });
 
 /** The members of `processes` as an object that can be spread. */

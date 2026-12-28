@@ -52,7 +52,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
     incident,
     { state: "indeterminate", actionId: "action-1", interaction: retry },
     { events: [], nextCursor: null },
-    { instances: [], unnamed: 1, more: false },
+    { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false } },
   ];
   const statuses = [200, 200, 202, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {

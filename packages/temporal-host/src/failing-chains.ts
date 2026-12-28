@@ -1,17 +1,18 @@
 /**
- * The instances whose Workflow Task fails again and again: a Worker takes the step each time and never completes it. Nothing in
- * the engine knows of them, since a Workflow cannot tell that its own step fails, and such a Run answers no Query from its third
- * failure on. The server knows: from five failures in a row on it sets a mark on the Run, and it takes the mark back with the
+ * The instances and the population's own Workflows whose Workflow Task fails again and again: a Worker takes the step each time
+ * and never completes it. Nothing in the engine knows of them, since a Workflow cannot tell that its own step fails, and such a
+ * Run answers no Query from its third failure on. The server knows: from five failures in a row on it sets a mark on the Run, and it takes the mark back with the
  * next success (Server 1.31.2, `service/history/workflow/workflow_task_state_machine.go`, `failWorkflowTask`; the number is
  * `system.numConsecutiveWorkflowTaskProblemsToTriggerSearchAttribute`, and 0 turns the mark off). The attempt a description
  * names is no such count: it begins at 1 again with every Event that arrives meanwhile.
  *
  * A step that waits for a Worker is never told here: only a task that a Worker took can fail or run out.
  */
-import type { Client } from "@temporalio/client";
+import type { Client, WorkflowExecutionInfo } from "@temporalio/client";
 
-import { FailingReason, failingChainsShown, type FailingChain, type FailingChains } from "./failing-step.js";
+import { FailingReason, PopulationPart, failingChainsShown, type FailingChains } from "./failing-step.js";
 import { workflowType } from "./host-contract.js";
+import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType } from "./population-contract.js";
 import { runHistoryBackwards } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 
@@ -19,9 +20,9 @@ import { sendingBefore } from "./send-limit.js";
 const eventsBack = 40;
 
 /**
- * What an answer costs at most: ten seconds for the list and five for all histories together, half of what an HTTP request may
- * wait, and, repeats aside, one request for the list with ten pages for each of the fifty histories, five of them at a time.
- * Whatever is not answered by then is given up, and nothing more is sent for it.
+ * What an answer costs at most: ten seconds for the lists and five for all histories together, half of what an HTTP request may
+ * wait, and, repeats aside, three requests for the lists with ten pages for each history: of fifty instances and of fifty
+ * Workflows of the population, five of either at a time. Whatever is not answered by then is given up, and nothing more is sent for it.
  */
 const listMs = 10_000;
 const historiesMs = 5_000;
@@ -40,33 +41,62 @@ export function failingReason(searchAttributes: Readonly<Record<string, unknown>
   return problems.includes(nonDeterministic) ? FailingReason.OtherRelease : FailingReason.Failed;
 }
 
+/** The Workflow types of the population that never close by themselves. Its others end in their first Workflow Task or fire one Timer start. */
+const partOf: Readonly<Record<string, PopulationPart>> = {
+  [populationIngressWorkflowType]: PopulationPart.Ingress,
+  [registryShardWorkflowType]: PopulationPart.RegistryShard,
+  [keyShardWorkflowType]: PopulationPart.KeyShard,
+  [deploymentWorkflowType]: PopulationPart.Deployment,
+};
+
 /**
- * The running instances on `taskQueue` that the server marked. One request finds them, however many instances run; it reads the
- * server's visibility store, which follows a Run by seconds: one that went on meanwhile is left out by its history. Throws when the
- * list does not come in time, since no list says nothing; a history that does not come costs its instance only the time.
+ * The running instances on `taskQueue` that the server marked, and the population's own Workflows there. One request finds the
+ * instances, however many run, and two the others, of which the ingress has its own: a release that breaks hundreds of shards
+ * must not push it off the list. They read the server's visibility store, which follows a Run by seconds: one that went on
+ * meanwhile is left out by its history. Throws when a list does not come in time, since no list says nothing; a history that does
+ * not come costs its Workflow only the time.
  */
 export async function readFailingChains(client: Client, taskQueue: string): Promise<FailingChains> {
-  const query = `TaskQueue = "${taskQueue.replaceAll(/["\\]/gu, "\\$&")}" AND WorkflowType = "${workflowType}" AND ExecutionStatus = "Running" AND ` +
-    `${mark} IN ("${taskFailed}", "${taskTimedOut}")`;
-  const found = await sendingBefore(Date.now() + listMs, async () => {
-    const runs = [];
-    for await (const run of client.workflow.list({ query, pageSize: failingChainsShown + 1 })) {
-      runs.push(run);
-      if (runs.length > failingChainsShown) break;
-    }
-    return runs;
-  });
+  const [instances, ingress, others] = await sendingBefore(Date.now() + listMs, () => Promise.all([
+    marked(client, taskQueue, [workflowType]),
+    marked(client, taskQueue, [populationIngressWorkflowType]),
+    marked(client, taskQueue, Object.keys(partOf).filter((type) => type !== populationIngressWorkflowType)),
+  ]));
+  const [chains, population] = await sendingBefore(Date.now() + historiesMs, () =>
+    Promise.all([standing(client, instances), standing(client, [...ingress, ...others])]));
+  return {
+    chains: chains.told.map(({ run: { workflowId, memo }, ...step }) => ({ workflowId, memo: (memo ?? null) as FailingChains["chains"][number]["memo"], ...step })),
+    more: chains.more,
+    population: { parts: population.told.map(({ run, ...step }) => ({ part: partOf[run.type]!, ...step })), more: population.more },
+  };
+}
+
+type Marked = Pick<WorkflowExecutionInfo, "workflowId" | "runId" | "type" | "memo" | "searchAttributes">;
+
+/** The running Workflows of `types` on `taskQueue` that the server marked, one more than are told at most. */
+async function marked(client: Client, taskQueue: string, types: readonly string[]): Promise<readonly Marked[]> {
+  const query = `TaskQueue = "${taskQueue.replaceAll(/["\\]/gu, "\\$&")}" AND WorkflowType IN (${String(types.map((type) => `"${type}"`))}) AND ` +
+    `ExecutionStatus = "Running" AND ${mark} IN ("${taskFailed}", "${taskTimedOut}")`;
+  const runs: Marked[] = [];
+  for await (const run of client.workflow.list({ query, pageSize: failingChainsShown + 1 })) {
+    runs.push(run);
+    if (runs.length > failingChainsShown) break;
+  }
+  return runs;
+}
+
+/** What is told of `found`, without those that went on since. */
+async function standing(client: Client, found: readonly Marked[]) {
   const shown = found.slice(0, failingChainsShown);
-  const chains: (FailingChain | null)[] = shown.map(() => null);
+  const told: ({ readonly run: Marked; readonly reason: FailingReason; readonly sinceMs: number | null } | null)[] = shown.map(() => null);
   const unread = shown.entries();
-  await sendingBefore(Date.now() + historiesMs, () => Promise.all(Array.from({ length: historiesAtOnce }, async () => {
-    for (const [index, { workflowId, runId, memo, searchAttributes }] of unread) {
-      const step = await failingStep(client, workflowId, runId);
-      if (step === "went on") continue;
-      chains[index] = { workflowId, memo: (memo ?? null) as FailingChain["memo"], reason: failingReason(searchAttributes) ?? FailingReason.Failed, ...step };
+  await Promise.all(Array.from({ length: historiesAtOnce }, async () => {
+    for (const [index, run] of unread) {
+      const step = await failingStep(client, run.workflowId, run.runId);
+      if (step !== "went on") told[index] = { run, reason: failingReason(run.searchAttributes) ?? FailingReason.Failed, ...step };
     }
-  })));
-  return { chains: chains.filter((chain) => chain !== null), more: found.length > failingChainsShown };
+  }));
+  return { told: told.filter((one) => one !== null), more: found.length > failingChainsShown };
 }
 
 /**
