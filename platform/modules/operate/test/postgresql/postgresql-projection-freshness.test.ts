@@ -35,6 +35,7 @@ import {
   completedPage,
   firstPage,
   failedPage,
+  pageOf,
   registration,
   secondPage,
 } from "../execution-publication-fixture.ts";
@@ -383,6 +384,21 @@ if (baseUrl === undefined) {
     assert.equal((await reader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
     assert.equal((await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 }).read(exact.instance.definition)).kind,
       PostgresqlProjectionReadKind.Available);
+  });
+
+  test("an instance whose id has characters that jsonb refuses or that look like an open step is read and searched like any other", async () => {
+    await resetOperateDatabase(runtime);
+    const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
+    for (const id of ["\u0000", '"terminal":null', "\\u0000"]) {
+      const exact = await register(runtime, id);
+      await observeExecution(runtime, exact, pageOf(firstPage(), id));
+      await observeOccurrence(runtime, exact, pageOf(occurrenceFirstPage(), id));
+      await observeExecution(runtime, exact, pageOf(completedPage(), id));
+      assert.deepEqual(await candidates(runtime), [[], [candidateKey(exact)]], "its last step is missing");
+      await observeOccurrence(runtime, exact, pageOf(occurrenceSecondPage(), id));
+      assert.deepEqual(await candidates(runtime), [[], []]);
+      assert.equal((await reader.export(id)).kind, PostgresqlProjectionReadKind.Available);
+    }
   });
 
   test("exact no-suffix observations advance both database-clock completion watermarks", async () => {

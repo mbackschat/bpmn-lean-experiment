@@ -3,6 +3,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import { columnKey, RecoveryCandidatePager, replacedSnapshotsPending } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
+import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import { incidentSnapshotTables, PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
 import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
 
@@ -26,7 +27,8 @@ export enum OperatePostgresqlRecoveryFamily {
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
  * exact `stream` singleton at cardinality zero or one, the clean-up of replaced snapshots likewise `replaced`, and incident snapshots additionally require an
- * explicit positive freshness threshold. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
+ * explicit positive freshness threshold. The step statistics list the instances that could be counted and are not, which only
+ * those stored before the statistics are. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
 export class PostgresqlOperateRecoveryCandidateSource {
@@ -102,7 +104,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
                      SELECT 1
                      FROM bpmn_platform.operate_flow_node_occurrences AS open_occurrence
                      WHERE open_occurrence.hosting_process_instance_id = process.process_instance_id
-                       AND open_occurrence.occurrence_json::jsonb ->> 'terminal' IS NULL
+                       AND ${isOpenOccurrenceSql("open_occurrence")}
                    ))
                  )
                )
