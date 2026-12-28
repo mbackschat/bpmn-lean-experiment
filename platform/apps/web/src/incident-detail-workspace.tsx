@@ -154,16 +154,16 @@ export function IncidentDetailWorkspace({
   async function handleRejection(
     result: Extract<IncidentActionResult, { state: "rejected" }>,
   ): Promise<void> {
-    if (result.engineResult.kind === "processClosed") {
+    const { engineResult } = result;
+    if (engineResult.kind === "processClosed" || engineResult.kind === "processStopped") {
       setActionNotice({
-        message: `Rejected, no longer current. The root Process is ${result.engineResult.status}.`,
+        message: `Rejected, no longer current. The root Process ${engineResult.kind === "processClosed" ? `is ${engineResult.status}` : "has stopped"}.`,
         retryable: false,
         checking: false,
         view: incidentActionView(result, false),
       });
       return;
     }
-    const { engineResult } = result;
     await showCurrentIncident(
       `${incidentActionLabel(result.interaction.kind)} rejected with ${engineResult.kind === "semantic" ? engineResult.outcome : engineResult.kind}.`,
       incidentActionView(result, true),

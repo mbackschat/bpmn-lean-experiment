@@ -455,9 +455,6 @@ function isCancellation(binding: BoundHeldStepRelease | BoundInstanceCancellatio
   return binding.interaction.kind === "cancelInstance";
 }
 
-/** The engine's refusal to publish the end of an instance in one piece, because too much is open in it. */
-const publicationBatchExceeded = "host.capacity.publicationBatch";
-
 function stimulusFor(binding: BoundIncidentAction): IncidentOperationStimulus {
   switch (binding.interaction.kind) {
     case "retryIncident":
@@ -485,7 +482,7 @@ function classifyEngineResult(
   }
   switch (value.kind) {
     case "semantic":
-      // Of the engine's refusal codes only the one an operator can act on is told: the public result names the outcome class.
+      // The public result names the outcome class and not the engine's refusal code.
       if (!hasOnlyKeys(value, ["kind", "commandId", "outcome", "code"]) ||
           (value.code !== null && typeof value.code !== "string")) {
         return indeterminateResult(binding);
@@ -505,13 +502,20 @@ function classifyEngineResult(
             state: "rejected",
             actionId: binding.actionId,
             interaction: structuredClone(binding.interaction),
-            engineResult: binding.interaction.kind === "cancelInstance" && value.code === publicationBatchExceeded
-              ? { kind: "tooManyOpenSteps" }
-              : { kind: "semantic", outcome: value.outcome },
+            engineResult: { kind: "semantic", outcome: value.outcome },
           };
         default:
           return indeterminateResult(binding);
       }
+    case "tooManyOpenSteps":
+      return binding.interaction.kind === "cancelInstance" && hasOnlyKeys(value, ["kind", "commandId"])
+        ? {
+            state: "rejected",
+            actionId: binding.actionId,
+            interaction: structuredClone(binding.interaction),
+            engineResult: { kind: "tooManyOpenSteps" },
+          }
+        : indeterminateResult(binding);
     case "processClosed":
       return classifyClosedProcess(value, binding);
     // A full instance took nothing, but recovery submits an open action again without being asked, while a rejection would end it.
@@ -546,6 +550,11 @@ function classifyReleaseResult(value: unknown, binding: IncidentActionBinding): 
   }
 }
 
+/**
+ * What the end of the instance proves. The engine gives this answer only for good: of an instance that ended or was halted,
+ * neither of which it takes back, and of a chain whose last Run closed without a successor. So a last status of `running`
+ * says that the instance stopped without a BPMN end. A status that could not be read may be told to a later sending.
+ */
 function classifyClosedProcess(value: Record<string, unknown>, binding: IncidentActionBinding): IncidentActionResult {
   if (!hasOnlyKeys(value, ["kind", "commandId", "receipt"]) ||
       !isRecord(value.receipt) ||
@@ -553,15 +562,19 @@ function classifyClosedProcess(value: Record<string, unknown>, binding: Incident
       value.receipt.processInstanceId !== binding.hostingInstance.processInstanceId) {
     return indeterminateResult(binding);
   }
-  const status = value.receipt.status;
-  return status === "completed" || status === "cancelled" || status === "failed" || status === "terminated"
-    ? {
-        state: "rejected",
-        actionId: binding.actionId,
-        interaction: structuredClone(binding.interaction),
-        engineResult: { kind: "processClosed", status },
-      }
-    : indeterminateResult(binding);
+  const { status } = value.receipt;
+  const of = { actionId: binding.actionId, interaction: structuredClone(binding.interaction) };
+  switch (status) {
+    case "completed":
+    case "cancelled":
+    case "failed":
+    case "terminated":
+      return { state: "rejected", ...of, engineResult: { kind: "processClosed", status } };
+    case "running":
+      return { state: "rejected", ...of, engineResult: { kind: "processStopped" } };
+    default:
+      return indeterminateResult(binding);
+  }
 }
 
 function indeterminateResult(binding: IncidentActionBinding): IncidentActionResult {

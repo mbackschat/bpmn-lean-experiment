@@ -387,6 +387,29 @@ test("reports a filter column that contradicts its event before the filter can h
   }
 });
 
+test("reports a row without a step whose event names an incident before the filter can hide it", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+  const databaseFile = join(directory, "incident-audit.sqlite");
+  try {
+    const repository = new SqliteIncidentAuditRepository(databaseFile);
+    await repository.record({ ordinal: 1, event: event() });
+    repository.close();
+    const { DatabaseSync } = requireSqlite();
+    const database = new DatabaseSync(databaseFile);
+    database.exec(`UPDATE incident_audit_events SET action_kind = 'cancelInstance', incident_process_instance_id = NULL,
+      incident_element_id = NULL, incident_activation = NULL, incident_generation = NULL`);
+    database.close();
+    const reopened = new SqliteIncidentAuditRepository(databaseFile);
+    try {
+      await assert.rejects(reopened.search({ incidentId, limit: 50 }), IncidentAuditStoredValueError);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("rejects the previous incident-audit schema epoch without migration", () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
   const databaseFile = join(directory, "incident-audit.sqlite");

@@ -96,6 +96,7 @@ test("each end of a release is told for what it is, and only a given permission 
     [async () => answered({ state: "committed" }), "success", /^One more attempt of step Charge is allowed\./u],
     [async () => answered({ state: "rejected", engineResult: { kind: "heldStepOver" } }), "error", /not held in that way any more/u],
     [async () => answered({ state: "rejected", engineResult: { kind: "processClosed", status: "completed" } }), "error", /root Process is completed, so no attempt can follow\.$/u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "processStopped" } }), "error", /^The root Process has stopped, so no attempt can follow\.$/u],
     [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", /^The engine refused one more attempt of step Charge\.$/u],
     [async () => { throw refused; }, "error", /sent nothing to the Process\. The action conflicts\./u],
   ];

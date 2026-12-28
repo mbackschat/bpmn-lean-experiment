@@ -115,7 +115,8 @@ async function told(mutations: IncidentMutationService, actionId: string, action
   return state === "rejected" ? answered.result.engineResult : state;
 }
 
-const refusedBy = (code: string) => async ({ commandId }: InstanceCancellation) => ({ kind: "semantic", commandId, outcome: "rejected", code });
+const refused = async ({ commandId }: InstanceCancellation) => ({ kind: "semantic", commandId, outcome: "rejected", code: "host.capacity.stimulus" });
+const tooManyOpenSteps = async ({ commandId }: InstanceCancellation) => ({ kind: "tooManyOpenSteps", commandId });
 
 test("a cancellation is stored and audited before it is sent, about the instance and no step of it", async () => {
   await withStores(async (stores) => {
@@ -225,19 +226,37 @@ test("a cancellation beside an open Retry or an open release, in both orders, le
   }
 });
 
-test("too many open steps refuse only this action, and say so only for the engine's own limit", async () => {
+test("an instance that stopped without an end ends each action, and after an uncertain sending as unknown", async () => {
+  await withStores(async (stores) => {
+    const stopped: Engine = engine();
+    const mutations = service(stores, stopped);
+    const answer = (commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "running" } });
+    stopped.cancelInstance = async ({ commandId }) => answer(commandId);
+    stopped.releaseHeldStep = async ({ commandId }) => answer(commandId);
+    stopped.submitIncidentOperation = async ({ stimulus: { commandId } }) => answer(commandId);
+    for (const [actionId, action] of Object.entries({ cancel, retry, release })) {
+      assert.deepEqual(await told(mutations, actionId, action), { kind: "processStopped" }, actionId);
+      assert.deepEqual((await stores.actions.get(actionId))?.result, { state: "rejected", actionId, interaction: action, engineResult: { kind: "processStopped" } });
+    }
+    const lost: Engine = engine({ "cancel-later": "before" });
+    assert.equal(await told(service(stores, lost), "cancel-later", cancel), "indeterminate");
+    assert.equal(await told(mutations, "cancel-later", cancel), "outcomeUnknown");
+  });
+});
+
+test("too many open steps refuse only this action, and only where the engine's gateway says so", async () => {
   await withStores(async (stores) => {
     const gateway: Engine = engine();
     const mutations = service(stores, gateway);
-    gateway.cancelInstance = refusedBy("host.capacity.publicationBatch");
+    gateway.cancelInstance = tooManyOpenSteps;
     assert.deepEqual(await told(mutations, "too-large", cancel), { kind: "tooManyOpenSteps" });
-    gateway.submitIncidentOperation = async ({ stimulus: { commandId } }) => ({ kind: "semantic", commandId, outcome: "rejected", code: "host.capacity.publicationBatch" });
-    assert.deepEqual(await told(mutations, "retry", retry), { kind: "semantic", outcome: "rejected" });
-    gateway.cancelInstance = refusedBy("host.capacity.stimulus");
+    gateway.submitIncidentOperation = async ({ stimulus: { commandId } }) => ({ kind: "tooManyOpenSteps", commandId });
+    assert.equal(await told(mutations, "retry", retry), "indeterminate");
+    gateway.cancelInstance = refused;
     assert.deepEqual(await told(mutations, "refused", cancel), { kind: "semantic", outcome: "rejected" });
     const lost: Engine = engine({ "too-large-later": "before" });
     assert.equal(await told(service(stores, lost), "too-large-later", cancel), "indeterminate");
-    lost.cancelInstance = refusedBy("host.capacity.publicationBatch");
+    lost.cancelInstance = tooManyOpenSteps;
     assert.equal(await told(service(stores, lost), "too-large-later", cancel), "outcomeUnknown");
   });
 });
@@ -249,7 +268,9 @@ test("an answer that proves nothing leaves the cancellation open", async () => {
       noInstance: (commandId) => ({ kind: "processUnknown", commandId, processInstanceId: "incident-instance" }),
       closedElsewhere: (commandId) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "another", status: "cancelled" } }),
       endUnknown: (commandId) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "unknown" } }),
-      stillRunning: (commandId) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "running" } }),
+      endUnread: (commandId) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: null } }),
+      stoppedElsewhere: (commandId) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "another", status: "running" } }),
+      moreThanTooMany: (commandId) => ({ kind: "tooManyOpenSteps", commandId, limit: 1 }),
       anotherCommand: () => ({ kind: "semantic", commandId: "another", outcome: "committed", code: null }),
       noKind: () => null,
     };

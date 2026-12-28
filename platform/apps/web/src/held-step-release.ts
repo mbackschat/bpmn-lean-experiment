@@ -92,6 +92,8 @@ function rejectedReleaseText(
       return `Step ${step} is not held in that way any more: an attempt was allowed, or the step went on or ended. ${afterOver(held, snapshot)}`;
     case "processClosed":
       return `The root Process is ${result.status}, so no attempt can follow.`;
+    case "processStopped":
+      return "The root Process has stopped, so no attempt can follow.";
     case "semantic":
     case "tooManyOpenSteps":
       return `The engine refused one more attempt of step ${step}.`;

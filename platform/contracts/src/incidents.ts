@@ -87,7 +87,8 @@ export type PublicIncidentSnapshot = DeepReadonly<{
  * action, not for the step: an earlier submission's answer was lost, the engine no longer holds it and refuses the
  * command by now, so the action may have taken effect or not. `heldStepOver` refuses only a release: its hold stands no more.
  * `tooManyOpenSteps` refuses only the cancellation of an instance, which goes on unchanged and can be cancelled once some of
- * its steps are completed.
+ * its steps are completed. `processStopped` is what `processClosed` is for an instance that stopped without a BPMN end: the
+ * engine halted it, or it was ended outside the engine, and it takes nothing more.
  */
 export type IncidentActionResult =
   | DeepReadonly<{
@@ -108,7 +109,7 @@ export type IncidentActionResult =
             kind: "processClosed";
             status: "completed" | "cancelled" | "failed" | "terminated";
           }
-        | { kind: "heldStepOver" | "tooManyOpenSteps" };
+        | { kind: "processStopped" | "heldStepOver" | "tooManyOpenSteps" };
     }>
   | DeepReadonly<{
       state: "indeterminate" | "outcomeUnknown";

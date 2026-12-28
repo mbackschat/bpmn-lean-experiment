@@ -382,6 +382,7 @@ export function isEngineResultOf(result: RejectedEngineResult["kind"], action: I
       return action === "cancelInstance";
     case "semantic":
     case "processClosed":
+    case "processStopped":
       return true;
   }
 }
@@ -418,6 +419,7 @@ function decodeRejectedEngineResult(
           throw new TypeError("incident action engine result.status is not terminal");
       }
     }
+    case "processStopped":
     case "heldStepOver":
     case "tooManyOpenSteps":
       requireExactKeys(value, "incident action engine result", ["kind"]);

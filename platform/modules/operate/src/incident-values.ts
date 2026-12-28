@@ -489,6 +489,7 @@ function snapshotRejectedEngineResult(
         throw new TypeError("closed rejection is malformed");
       }
       return { kind: "processClosed" as const, status: value.status };
+    case "processStopped":
     case "heldStepOver":
     case "tooManyOpenSteps":
       if (!hasOnlyKeys(value, ["kind"])) throw new TypeError("rejected engine result is malformed");

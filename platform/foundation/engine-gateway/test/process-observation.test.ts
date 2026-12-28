@@ -24,7 +24,7 @@ import {
   decodePublicEffectIncident,
   decodePublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
-import { engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { engineInstanceTooLargeCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import type { MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
 
 import {
@@ -137,6 +137,19 @@ test("a running instance is cancelled once, a repeat is answered as the first, a
   const late = await cancel("cancel-2");
   assert.equal(late.kind, "processClosed");
   assert.equal(late.kind === "processClosed" && late.receipt.status, "cancelled");
+});
+
+test("only the engine's own word that too much is open for one publication is told as too many open steps", async () => {
+  const host = testHost();
+  const refusing = (code: string) => ({ ...host, processes: {
+    command: async () => ({ outcome: "rejected", code, revision: null }),
+  } }) as unknown as MemoryEngineHost;
+  const at = { locator: new BpmnProcessWorkGateway(host).canonicalLocator("I"), hostingProcessInstanceId: "I", commandId: "c" };
+  assert.equal(engineInstanceTooLargeCode, "host.capacity.publicationBatch");
+  assert.deepEqual(await new BpmnProcessOperationsGateway(refusing(engineInstanceTooLargeCode)).cancelInstance(at, Infinity),
+    { kind: "tooManyOpenSteps", commandId: "c" });
+  assert.deepEqual(await new BpmnProcessOperationsGateway(refusing("host.capacity.stimulus")).cancelInstance(at, Infinity),
+    { kind: "semantic", commandId: "c", outcome: "rejected", code: "host.capacity.stimulus" });
 });
 
 test("a completion, an incident operation, a release and a cancellation hand the engine the moment from which nothing may be sent any more", async () => {

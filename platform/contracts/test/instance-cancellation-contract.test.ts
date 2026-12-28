@@ -35,6 +35,20 @@ test("only a cancellation can find too many steps open", () => {
   assert.throws(() => decodeIncidentActionResult({ ...refused, engineResult: { kind: "heldStepOver" } }), /the action does not name/u);
 });
 
+test("an instance that stopped without an end refuses every action, and tells no status", () => {
+  for (const interaction of [
+    cancel,
+    { kind: "retryIncident", incidentId },
+    { kind: "cancelIncidentProcess", processInstanceId: "instance", incidentId },
+    { kind: "releaseHeldStep", heldStepId },
+  ]) {
+    const stopped = { state: "rejected", actionId: "action", interaction, engineResult: { kind: "processStopped" } } as const;
+    assert.deepEqual(decodeIncidentActionResult(stopped), stopped);
+    assert.throws(() => decodeIncidentActionResult({ ...stopped, engineResult: { kind: "processStopped", status: "running" } }), /public fields/u);
+    assert.throws(() => decodeIncidentActionResult({ ...stopped, engineResult: { kind: "processClosed", status: "running" } }), /not terminal/u);
+  }
+});
+
 test("a cancellation's audit event has no step, and its filter finds it by its kind", () => {
   const event = {
     eventId: "event", actorId: "operator", recordedAt: "2026-12-28T01:02:03.004Z", hostingProcessInstanceId: "instance",
