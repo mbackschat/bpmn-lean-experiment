@@ -478,7 +478,8 @@ reordering breaks one lemma rather than every proof that reads the check. -/
 /-- An Activity that passed its own check passed its work's (`Admission.Work.activity`). -/
 theorem work_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
     (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
-    Admission.Work.activity program header payload (Admission.Data.loopAt program.options.bounds (site program (some header.id))) = none := by
+    Admission.Work.activity program header payload
+      (fun dates => Admission.Data.loopAt program.options.bounds { site program (some header.id) with dates }) = none := by
   simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
     Option.or_eq_none_iff] at passed
   simp only [passed]

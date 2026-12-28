@@ -88,7 +88,7 @@ export function fractionMillis(fraction: readonly string[]): number {
 // Instants
 
 /** Whether an instant's UTC year has the four digits its text needs, from 1 to 9999. */
-function withinYears(ms: bigint): boolean {
+export function withinYears(ms: bigint): boolean {
   return -62_135_596_800_000n <= ms && ms <= 253_402_300_799_999n;
 }
 

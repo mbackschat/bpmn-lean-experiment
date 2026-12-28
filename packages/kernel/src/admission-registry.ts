@@ -202,7 +202,11 @@ function site(program: Program, id: ElementId | null): Data.Site {
 
 /** How a subscription in the scope of `id` reads an expression of its trigger: the Core JUEL table at that site. */
 function subscriptionReading(program: Program, id: ElementId | null): Subscriptions.Reading {
-  return { juel: (nodes) => Data.juelNodes(nodes, site(program, id)), name: (name) => Data.juelName(site(program, id), name) };
+  return {
+    juel: (nodes) => Data.juelNodes(nodes, site(program, id)),
+    dates: (nodes) => Data.juelNodes(nodes, { ...site(program, id), dates: true }),
+    name: (name) => Data.juelName(site(program, id), name),
+  };
 }
 
 /** How a throw Event in `header`'s place reads its trigger's expressions and its mappings. */
@@ -597,7 +601,8 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
             [site(program, header.id), copiedMappings(call.outputs)]]) ??
             firstOf(call.businessKeys, (key) => Data.valueSource(program.options, site(program, header.id), true, key)) ??
             Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
-        () => Work.activity(program, header, payload, (expression) => Data.loopAt(program.options.bounds, site(program, header.id), expression)),
+        () => Work.activity(program, header, payload,
+          (dates, expression) => Data.loopAt(program.options.bounds, { ...site(program, header.id), dates }, expression)),
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, null),
         () => (loop === null ? null

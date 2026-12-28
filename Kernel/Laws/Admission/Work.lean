@@ -24,7 +24,7 @@ theorem traits_raises {work : Work}
 
 /-- A looping Activity admission admits does work an instance may do (`activity.multiInstanceBody`). -/
 theorem instanceBody_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
-    {reading : Expression → Option String} (passed : activity program header payload reading = none)
+    {reading : Bool → Expression → Option String} (passed : activity program header payload reading = none)
     (looped : payload.envelope.multiInstance.isSome) : (instanceBody payload.work).isSome := by
   simp only [activity, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   obtain ⟨-, -, enveloped⟩ := passed
@@ -37,7 +37,7 @@ theorem instanceBody_of_activity {program : Program} {header : Header} {payload 
 /-- A Call whose work passed admission has a None Start Event in the process its selector binds
 (`work.call.calledWithoutNoneStart`): the start `Feature.Work.Call.invoke` begins (`Program.calledStart?`). -/
 theorem calledStart_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
-    {reading : Expression → Option String} (passed : activity program header payload reading = none) {work : CallWork}
+    {reading : Bool → Expression → Option String} (passed : activity program header payload reading = none) {work : CallWork}
     (isCall : payload.work = .call work) {process : CalledProcess}
     (bound : program.calledProcessFor program.options.calledElementResolution (program.caller header) work = [process]) :
     (program.calledStart? process).isSome := by

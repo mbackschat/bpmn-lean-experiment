@@ -6,17 +6,18 @@
  * Integers are 64-bit `bigint`s carrying their Java class, and a Double is its IEEE 754 bits; a rule that reaches a Java
  * surface the kernel does not represent ends as `unsupported`. Strings are indexed and ordered in UTF-16 code units, as Java does.
  */
-import { IntClass, assertNever, integerLexeme, isAscii, javaTrim, parseJavaInt, untypedNull, ValueTag, type Value } from "../../il/types.js";
+import { IntClass, assertNever, integerLexeme, isAscii, javaTrim, parseJavaInt, untypedNull, ValueTag, withinJavaInt, type Value } from "../../il/types.js";
+import { MomentUnit, stepMoment, withinYears } from "../../il/moment.js";
 import {
-  JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, juelMethodCounts, type JuelCallNode, type JuelNode,
+  JuelBinary, JuelCallTag, JuelDateMethod, JuelMethod, JuelNodeTag, JuelUnary, juelClock, juelDateArguments, juelMethodCounts, type JuelCallNode, type JuelNode,
 } from "../../il/types/juel.js";
 import {
-  EvaluationTag, addDoubles, decimalBound, digitCount, divideDoubles, doubleNumeral, multiplyDoubles, nearestDouble, negateDouble, orderDoubles, remainderDoubles,
+  EvaluationTag, MomentViewTag, addDoubles, asMoment, decimalBound, digitCount, divideDoubles, doubleNumeral, multiplyDoubles, nearestDouble, negateDouble, orderDoubles, remainderDoubles,
   subtractDoubles, type Evaluation,
 } from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
-  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, deciding, dotEe, double, elError, equalClass,
+  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, date, deciding, dotEe, double, elError, equalClass,
   equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, joinText, lastIndex, long, matchCount, nullValue,
   intOfDouble, numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toDouble, toLong, toText,
   unsupported,
@@ -65,6 +66,7 @@ function boundedDecimal(value: JVal): Eval<JVal> {
     }
     case OrderClassTag.Incomparable:
     case OrderClassTag.Boolean:
+    case OrderClassTag.Date:
     case OrderClassTag.Text:
     case OrderClassTag.Long:
     case OrderClassTag.Double:
@@ -116,8 +118,12 @@ function visit(context: EvalContext, sub: (index: number) => Eval<JVal>, current
       const found = context.variables.find(([name]) => name === current.name);
       return found === undefined ? fail("unknown-variable") : fromValue(found[1]);
     }
-    case JuelNodeTag.Function:
-      return unsupported("expression.juel.function");
+    case JuelNodeTag.Function: {
+      const clock = juelClock(current.payload);
+      if (clock === null) return unsupported("expression.juel.function");
+      const now = BigInt(context.nowMs);
+      return dateResult(withinYears(now) ? now : null);
+    }
     case JuelNodeTag.Dot: {
       const base = sub(current.base);
       if (!base.ok) return base;
@@ -296,6 +302,7 @@ function negate(value: JVal): Eval<JVal> {
     case JValTag.Int:
       return negateInt(value.value, value.carrier);
     case JValTag.Bool:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return fail(elError);
@@ -317,6 +324,7 @@ function isEmpty(value: JVal): boolean {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
       return false;
   }
   return assertNever(value);
@@ -367,11 +375,15 @@ function order(left: JVal, right: JVal): Eval<number | null> {
       return b.ok ? ok(a.value < b.value ? -1 : a.value > b.value ? 1 : 0) : stopped(b);
     }
     case OrderClassTag.Boolean:
+    case OrderClassTag.Date:
     case OrderClassTag.Incomparable:
       if (leftClass.tag === OrderClassTag.Boolean && rightClass.tag === OrderClassTag.Boolean) {
         return ok(Number(leftClass.value) - Number(rightClass.value));
       }
-      // A Boolean against a List or Map is a `ClassCastException`; two collections are no `Comparable`.
+      if (leftClass.tag === OrderClassTag.Date && rightClass.tag === OrderClassTag.Date) {
+        return ok(leftClass.epochMs < rightClass.epochMs ? -1 : leftClass.epochMs > rightClass.epochMs ? 1 : 0);
+      }
+      // A Boolean or a Date against another class is a `ClassCastException`; two collections are no `Comparable`.
       return fail(elError);
   }
   return assertNever(decider);
@@ -426,7 +438,7 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
       const b = toText(right);
       return b.ok ? ok(a.value === b.value) : stopped(b);
     }
-    case EqualClassTag.Collection:
+    case EqualClassTag.ByEquals:
       return decided(javaEquals(left, decider.value));
   }
   return assertNever(decider);
@@ -434,7 +446,7 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
 
 /**
  * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on the class of an
- * Integer one side does not record, on a Date, which no admitted run holds until A3, or on an opaque value,
+ * Integer one side does not record, or on an opaque value,
  * which `fromValue` keeps out of every evaluated value (`value-opaque`). Every comparison
  * the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
  * `equals` Java keeps symmetric; so two equal Integers leave the answer to their classes.
@@ -456,6 +468,8 @@ function javaEquals(left: JVal, value: Value): boolean | null {
       return sameKind(left, right) && left.coefficient === right.coefficient && left.scale === right.scale;
     case JValTag.Double:
       return sameKind(left, right) && left.bits === right.bits;
+    case JValTag.Date:
+      return sameKind(left, right) && left.epochMs === right.epochMs;
     case JValTag.List: {
       if (!sameKind(left, right) || left.items.length !== right.items.length) return false;
       return every(left.items.map((item, index) => itemEquals(item, right.items[index] as Value)));
@@ -603,6 +617,8 @@ function property(base: JVal, name: JVal): Eval<JVal> {
     case JValTag.Double:
       // `isNaN` and `isInfinite` are bean properties (`Introspector.decapitalize`).
       return scalarProperty(["class", "naN", "infinite"], name);
+    case JValTag.Date:
+      return scalarProperty(["class", "date", "day", "hours", "minutes", "month", "seconds", "time", "timezoneOffset", "year"], name);
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
@@ -614,32 +630,31 @@ function property(base: JVal, name: JVal): Eval<JVal> {
 
 /** `ListELResolver`'s index: an Integer narrowed as `intValue`, a Double by `intOfDouble`, a String through `Integer.parseInt`. */
 function listIndex(name: JVal): Eval<number> {
-  switch (name.tag) {
-    case JValTag.Int:
-      return ok(Number(BigInt.asIntN(32, name.value)));
-    case JValTag.String: {
-      // dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
-      if (!isAscii(name.value)) return unsupported("juel.nonAsciiText");
-      const parsed = parseJavaInt(name.value);
-      return parsed === null ? fail(elError) : ok(Number(parsed));
-    }
-    case JValTag.Double: {
-      const index = intOfDouble(name.bits);
-      // dynamic-only(interpretation CIB-LIM-0010): CIB reads index 0 for a NaN; no infinity or number beyond `int` was asked
-      return index === null ? unsupported("juel.indexType") : ok(index);
-    }
-    case JValTag.Null:
-    case JValTag.Bool:
-    case JValTag.Decimal:
-    case JValTag.List:
-    case JValTag.Map:
-      // dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver.
-      return unsupported("juel.indexType");
+  const digits = textArgument(name);
+  if (digits !== null) {
+    // dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
+    if (!isAscii(digits)) return unsupported("juel.nonAsciiText");
+    const parsed = parseJavaInt(digits);
+    return parsed === null ? fail(elError) : ok(Number(parsed));
   }
-  return assertNever(name);
+  const index = intArgument(name);
+  // dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver; CIB reads index 0
+  // for a NaN, and no infinity or number beyond `int` was asked.
+  return index === null ? unsupported("juel.indexType") : ok(index);
 }
 
 // Methods (AstMethod.invoke; the closed list)
+
+/** The arguments of a call, in order, up to the first that stops. */
+function argumentValues(indexes: readonly number[], sub: (index: number) => Eval<JVal>): Eval<readonly JVal[]> {
+  const args: JVal[] = [];
+  for (const index of indexes) {
+    const arg = sub(index);
+    if (!arg.ok) return stopped(arg);
+    args.push(arg.value);
+  }
+  return ok(args);
+}
 
 function methodCall(payload: JuelCallNode, sub: (index: number) => Eval<JVal>): Eval<JVal> {
   const { target, receiver: receiverIndex, args: argIndexes } = payload;
@@ -651,13 +666,15 @@ function methodCall(payload: JuelCallNode, sub: (index: number) => Eval<JVal>): 
       const receiver = sub(receiverIndex);
       if (!receiver.ok) return receiver;
       if (isNull(receiver.value)) return fail("juel.propertyNotFound");
-      const args: JVal[] = [];
-      for (const index of argIndexes) {
-        const arg = sub(index);
-        if (!arg.ok) return arg;
-        args.push(arg.value);
-      }
-      return applyMethod(target.method, receiver.value, args);
+      const args = argumentValues(argIndexes, sub);
+      return args.ok ? applyMethod(target.method, receiver.value, args.value) : stopped(args);
+    }
+    case JuelCallTag.Date: {
+      if (juelDateArguments(target.method) !== argIndexes.length) return unsupported("expression.juel.method");
+      const receiver = sub(receiverIndex);
+      if (!receiver.ok) return receiver;
+      const args = argumentValues(argIndexes, sub);
+      return args.ok ? dateMethod(target.method, receiver.value, args.value) : stopped(args);
     }
   }
   return assertNever(target);
@@ -689,9 +706,87 @@ function applyMethod(method: JuelMethod, receiver: JVal, args: readonly JVal[]):
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
       return wrongReceiver();
   }
   return assertNever(receiver);
+}
+
+/** The unit a step of a `dateTime()` chain adds and its direction; `null` for `toDate`, which ends the chain. */
+function dateStep(method: JuelDateMethod): readonly [MomentUnit, bigint] | null {
+  switch (method) {
+    case JuelDateMethod.PlusYears: return [MomentUnit.Years, 1n];
+    case JuelDateMethod.PlusMonths: return [MomentUnit.Months, 1n];
+    case JuelDateMethod.PlusWeeks: return [MomentUnit.Weeks, 1n];
+    case JuelDateMethod.PlusDays: return [MomentUnit.Days, 1n];
+    case JuelDateMethod.PlusHours: return [MomentUnit.Hours, 1n];
+    case JuelDateMethod.PlusMinutes: return [MomentUnit.Minutes, 1n];
+    case JuelDateMethod.PlusSeconds: return [MomentUnit.Seconds, 1n];
+    case JuelDateMethod.PlusMillis: return [MomentUnit.Millis, 1n];
+    case JuelDateMethod.MinusYears: return [MomentUnit.Years, -1n];
+    case JuelDateMethod.MinusMonths: return [MomentUnit.Months, -1n];
+    case JuelDateMethod.MinusWeeks: return [MomentUnit.Weeks, -1n];
+    case JuelDateMethod.MinusDays: return [MomentUnit.Days, -1n];
+    case JuelDateMethod.MinusHours: return [MomentUnit.Hours, -1n];
+    case JuelDateMethod.MinusMinutes: return [MomentUnit.Minutes, -1n];
+    case JuelDateMethod.MinusSeconds: return [MomentUnit.Seconds, -1n];
+    case JuelDateMethod.MinusMillis: return [MomentUnit.Millis, -1n];
+    case JuelDateMethod.ToDate: return null;
+  }
+  return assertNever(method);
+}
+
+/** How many units a step takes: an Integer of any class within `int`, as Joda's methods declare it. */
+function dateCount(value: JVal | undefined): Eval<bigint> {
+  // dynamic-only(interpretation CIB-LIM-0211): a count that is none is the run's data, a literal's `expression.juel.dateCount`.
+  const refused: Eval<bigint> = unsupported("juel.dateCount");
+  if (value === undefined) return refused;
+  switch (value.tag) {
+    case JValTag.Int:
+      return withinJavaInt(value.value) ? ok(value.value) : refused;
+    case JValTag.Null:
+    case JValTag.Bool:
+    case JValTag.Decimal:
+    case JValTag.Double:
+    case JValTag.Date:
+    case JValTag.String:
+    case JValTag.List:
+    case JValTag.Map:
+      return refused;
+  }
+  return assertNever(value);
+}
+
+/** An instant the kernel counts with, within the years 1 to 9999. */
+function dateResult(epochMs: bigint | null): Eval<JVal> {
+  // dynamic-only(capacity CIB-LIM-0211): the instant depends on the clock and the run's data.
+  return epochMs === null ? unsupported("juel.dateRange") : ok(date(epochMs));
+}
+
+/** The instant a chain has reached, as every site that takes a Date reads it (`asMoment`). */
+function instantOf(receiver: JVal): bigint | null {
+  const value = siteValue(receiver);
+  const moment = value === null ? null : asMoment(value);
+  if (moment === null || !moment.ok) return null;
+  switch (moment.value.tag) {
+    case MomentViewTag.Instant:
+      return moment.value.epochMs;
+    case MomentViewTag.Text:
+    case MomentViewTag.Null:
+    case MomentViewTag.Other:
+      return null;
+  }
+  return assertNever(moment.value);
+}
+
+/** A call of a `dateTime()` chain on the instant it has reached. */
+function dateMethod(method: JuelDateMethod, receiver: JVal, args: readonly JVal[]): Eval<JVal> {
+  const epochMs = instantOf(receiver);
+  if (epochMs === null) return unsupported("expression.juel.method");
+  const step = dateStep(method);
+  if (step === null) return ok(receiver);
+  const count = dateCount(args[0]);
+  return count.ok ? dateResult(stepMoment(epochMs, step[0], step[1] * count.value)) : stopped(count);
 }
 
 function textArgument(value: JVal | undefined): string | null {
@@ -704,6 +799,7 @@ function textArgument(value: JVal | undefined): string | null {
     case JValTag.Int:
     case JValTag.Decimal:
     case JValTag.Double:
+    case JValTag.Date:
     case JValTag.List:
     case JValTag.Map:
       return null;
@@ -721,6 +817,7 @@ function intArgument(value: JVal | undefined): number | null {
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.Decimal:
+    case JValTag.Date:
     case JValTag.String:
     case JValTag.List:
     case JValTag.Map:

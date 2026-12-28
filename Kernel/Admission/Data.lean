@@ -40,6 +40,8 @@ structure Site where
   /-- A Multi-Instance cardinality, whose empty text CIB refuses at deployment whatever its language
   (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node. -/
   cardinality : Bool := false
+  /-- A due date, a follow-up date or a Timer's value, where `now()` and `dateTime()` are read (CIB-EXT-0078). -/
+  dates : Bool := false
   hidden : List String := []
   /-- Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
   (`Kernel.Admission.MultiInstance.instanceNames`). -/
@@ -178,41 +180,75 @@ def instanceRead (site : Site) (body : Expression) : Option String :=
     else if site.instances.contains name then some "multiInstance.outflowReadsInstance"
     else none
 
-/-- A method call outside the closed list, by name or by argument count. -/
-def juelCall (target : JuelCall) (count : Nat) : Option String :=
-  match target with
-  | .listed method => if method.admits count then none else some "expression.juel.method"
-  | .other _ => some "expression.juel.method"
-
 /-- A floating literal of more digits than a text converted while the instance runs may have (CIB-LIM-0209). -/
 def floatLexeme (lexeme : String) : Option String :=
   match Double.doubleNumeral? lexeme with
   | none => some "expression.juel.malformed"
   | some numeral => if numeral.digitCount > Double.decimalBound then some "expression.juel.floatLiteral" else none
 
-/-- All a node states of itself: every child, which `juelNodes` checks and measures the depth over, and the refusal that
-holds once the children are earlier nodes. A new node form answers both here. -/
-def juelNode (site : Site) (node : JuelNode) : List Nat × Option String :=
+/-- All a node states of itself: every `child`, which `juelNodes` checks and measures the depth over, the refusal that
+holds once the children are earlier nodes, and its part in a `dateTime()` chain. -/
+structure NodeReading where
+  children : List Nat := []
+  refused : Option String := none
+  /-- A Joda `DateTime`, which only the next call of its chain may read. -/
+  chain : Bool := false
+  /-- The child that has to be such a `chain`: the receiver of a chain's method. -/
+  chained : Option Nat := none
+  /-- A literal that counts no steps of a chain: no whole number, or one beyond `int`. -/
+  countless : Bool := false
+
+/-- A method call, refused outside the closed list, by name or by argument count. -/
+def juelCall (payload : JuelCallNode) : NodeReading :=
+  let children := payload.receiver :: payload.args
+  let listed (admits : Bool) : Option String := if admits then none else some "expression.juel.method"
+  match payload.target with
+  | .listed method => { children, refused := listed (method.admits payload.args.length) }
+  | .date method =>
+    { children, refused := listed (method.arguments == payload.args.length), chain := method != .toDate,
+      chained := some payload.receiver }
+  | .other _ => { children, refused := listed false }
+
+/-- A new node form answers for all of `NodeReading` here. -/
+def juelNode (site : Site) (node : JuelNode) : NodeReading :=
   match node with
-  | .text value => ([], if site.cardinality && value.isEmpty then some "multiInstance.emptyCardinality" else none)
-  | .null => ([], none)
-  | .bool _ => ([], none)
-  | .stringLiteral _ => ([], none)
-  | .identifier name => ([], juelName site name)
-  | .integer digits => ([], if (integerLexeme? digits).isSome then none else some "expression.juel.malformed")
-  | .float lexeme => ([], floatLexeme lexeme)
-  -- A function call is refused whole at every JUEL level, so a date-valued Timer expression (`now()`, `dateTime()`) is
-  -- refused (CIB-INT-0023's boundary).
-  | .function payload => (payload.args, some "expression.juel.function")
-  | .composite parts => (parts, none)
-  | .dot base _ => ([base], none)
-  | .bracket base property => ([base, property], none)
-  | .call payload => (payload.receiver :: payload.args, juelCall payload.target payload.args.length)
+  | .text value =>
+    { refused := if site.cardinality && value.isEmpty then some "multiInstance.emptyCardinality" else none, countless := true }
+  | .null => { countless := true }
+  | .bool _ => { countless := true }
+  | .stringLiteral _ => { countless := true }
+  | .identifier name => { refused := juelName site name }
+  | .integer digits =>
+    match integerLexeme? digits with
+    | some value => { countless := !withinJavaInt value }
+    | none => { refused := some "expression.juel.malformed" }
+  | .float lexeme => { refused := floatLexeme lexeme, countless := true }
+  | .function payload =>
+    let refused := if site.dates && payload.clock?.isSome then none else some "expression.juel.function"
+    { children := payload.args, refused, chain := payload.clock? == some .dateTime }
+  | .composite parts => { children := parts }
+  | .dot base _ => { children := [base] }
+  | .bracket base property => { children := [base, property] }
+  | .call payload =>
+    juelCall payload
   | .computedCall payload =>
-    (payload.receiver :: payload.name :: payload.args, some "expression.juel.computedMethod")
-  | .unary _ operand => ([operand], none)
-  | .binary payload => ([payload.left, payload.right], none)
-  | .choice payload => ([payload.condition, payload.whenTrue, payload.whenFalse], none)
+    { children := payload.receiver :: payload.name :: payload.args, refused := some "expression.juel.computedMethod" }
+  | .unary _ operand => { children := [operand] }
+  | .binary payload => { children := [payload.left, payload.right] }
+  | .choice payload => { children := [payload.condition, payload.whenTrue, payload.whenFalse] }
+
+/-- A `dateTime()` chain is read by its own methods alone, each counting by a whole number, and ends in `toDate()`: CIB
+deploys a chain without it, and every task or Timer that takes its value then throws. -/
+def chainRefusal (stated : Array NodeReading) (node : NodeReading) : Option String :=
+  let at_ (part : NodeReading → Bool) (child : Nat) : Bool := (stated[child]?).any part
+  match node.chained with
+  | none => if node.children.any (at_ (·.chain)) then some "expression.juel.dateTime" else none
+  | some receiver =>
+    let counts := node.children.drop 1
+    if !at_ (·.chain) receiver then some "expression.juel.method"
+    else if counts.any (at_ (·.chain)) then some "expression.juel.dateTime"
+    else if counts.any (at_ (·.countless)) then some "expression.juel.dateCount"
+    else none
 
 /-- The most levels a node table nests, a leaf one (CIB-LIM-0210): what a host's stack holds is no answer a model may
 reach (`packages/kernel/src/admission/data.ts` states the measurement). -/
@@ -230,17 +266,19 @@ def juelMeasure (measured : Array (Nat × Nat)) (children : List Nat) : Nat × N
     below.foldl (init := 1) fun visits child => min (juelVisitLimit + 1) (visits + child.2))
 
 /-- The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's
-own refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
+own refusal (`juelNode`, `chainRefusal`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
 then where an evaluation may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table
 through this one check. -/
 def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
   if nodes.isEmpty then some "expression.juel.malformed"
   else
     let stated := nodes.map (juelNode site)
-    let measured := stated.foldl (init := (#[] : Array (Nat × Nat))) fun measured (children, _) =>
-      measured.push (juelMeasure measured children)
-    (stated.zipIdx.findSome? fun ((children, refused), position) =>
-      if children.all (· < position) then refused else some "expression.juel.malformed") <|>
+    let table := stated.toArray
+    let measured := stated.foldl (init := (#[] : Array (Nat × Nat))) fun measured node =>
+      measured.push (juelMeasure measured node.children)
+    (stated.zipIdx.findSome? fun (node, position) =>
+      if node.children.all (· < position) then node.refused <|> chainRefusal table node else some "expression.juel.malformed") <|>
+    (if (stated.getLast?).any (·.chain) then some "expression.juel.dateTime" else none) <|>
     if measured.any (·.1 > juelDepthLimit) then some "expression.juel.depth"
     else if measured.any (·.2 > juelVisitLimit) then some "expression.juel.visits"
     else none

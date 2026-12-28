@@ -121,8 +121,8 @@ function textField(code: string): (value: Value) => Result<string | null> {
 
 /**
  * A due or follow-up date of a task that opens at `nowMs` (`TaskDecorator.java:82-119`), published as its UTC instant: CIB
- * resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads those of `taskDate`; `null` leaves
- * the date unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the task.
+ * takes a `Date` as it is and resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads those of
+ * `taskDate`; `null` leaves the date unset, and any other value throws, which rolls back the input that opened the task.
  */
 function dateField(nowMs: number, code: string): (value: Value) => Result<string | null> {
   return (value) => {
@@ -136,6 +136,8 @@ function dateField(nowMs: number, code: string): (value: Value) => Result<string
         // (`work.user.dueDate`, `work.user.followUpDate`), or a period that leaves the years 1 to 9999
         return instant === null ? failed(FailureTag.Unsupported, "task-date-text") : committed(instantText(instant));
       }
+      case MomentViewTag.Instant:
+        return committed(instantText(moment.value.epochMs));
       case MomentViewTag.Null:
         return committed(null);
       case MomentViewTag.Other:

@@ -18,7 +18,7 @@ namespace Kernel
 /-- A `typeRef` CIB matches ignoring case (`DefaultDataTypeTransformerRegistry.java:41-61`); the reader keeps every
 spelling but the six lower-case names CIB registers a transformer for as `foreign`, which admission refuses
 (`decision.typeRef`). -/
-inductive TypeRef where
+inductive TypeRef where -- guard-exception(3): DMN's column types, a separate vocabulary from JUEL's values.
   | string | integer | boolean
   | double | long
   /-- DMN `date` (`DateDataTypeTransformer`): carried so a later level converts to `Value.date` without another shape;

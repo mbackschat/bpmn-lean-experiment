@@ -126,7 +126,7 @@ import {
 import { jobPriority,
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxInterruptInside, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
-  ClassifiedTag, TimerKind, armAt as armTimer, classify, ctxRequireFrame, dynamicCode, nameWithinBound,
+  ClassifiedTag, TimerCode, TimerKind, armAt as armTimer, classify, ctxRequireFrame, dynamicCode, nameWithinBound,
   MomentViewTag, TextViewTag, asMoment, asText,
 } from "../hooks.js";
 import {
@@ -264,15 +264,22 @@ function enclosingContext(program: Program, state: State, scope: ScopeOccurrence
   return { variables: parent === null ? [] : visible(state, program, parent), nowMs: state.logicalTimeMs, bounds: program.options.bounds };
 }
 
+enum TimerValueTag { Text = "text", Instant = "instant" }
+
+/** What a Timer value states when it is armed. */
+type TimerValue =
+  | { readonly tag: TimerValueTag.Text; readonly lexeme: string; readonly evaluated: boolean }
+  | { readonly tag: TimerValueTag.Instant; readonly epochMs: bigint };
+
 /**
- * The text a Timer value holds when it is armed: a literal's, or an expression's String value, evaluated once
- * (`TimerDeclarationImpl.java:109-153`, PC-TIMER-03). A failure or a value that is no String is CIB's
- * `ProcessEngineException` at arming, which rolls back the input that reached it; `evaluated` marks an evaluated value.
+ * The value a Timer is armed from: a literal's text, or an expression's String or Date, evaluated once
+ * (`TimerDeclarationImpl.java:109-153`, PC-TIMER-03). A failure or a value of another kind is CIB's
+ * `ProcessEngineException` at arming, which rolls back the input that reached it.
  */
-function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<readonly [string, boolean]> {
+function timerValue(ctx: Ctx, context: EvalContext, value: ValueSource): Result<TimerValue> {
   switch (value.tag) {
     case ValueSourceTag.Literal:
-      return committed([value.value, false]);
+      return committed({ tag: TimerValueTag.Text, lexeme: value.value, evaluated: false });
     case ValueSourceTag.Expression: {
       const evaluation = ctx.evaluate(context, value.body);
       switch (evaluation.tag) {
@@ -281,7 +288,9 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
           if (!moment.ok) return moment;
           switch (moment.value.tag) {
             case MomentViewTag.Text:
-              return committed([moment.value.value, true]);
+              return committed({ tag: TimerValueTag.Text, lexeme: moment.value.value, evaluated: true });
+            case MomentViewTag.Instant:
+              return committed({ tag: TimerValueTag.Instant, epochMs: moment.value.epochMs });
             case MomentViewTag.Null:
             case MomentViewTag.Other:
               return failed(FailureTag.RolledBack, "timer-value-type");
@@ -306,26 +315,48 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
  * cycle read from its text as CIB reads it (`CycleBusinessCalendar.java:55`). A lexeme outside the subset is
  * `unsupported`, statically refused when it is a literal; a malformed one rolls back an evaluated value always and a
  * literal under `MalformedTimer.RollsBackArming`. A site that fires once keeps only the first occurrence.
+ *
+ * A Date is the deadline whatever the Timer's kind (`TimerDeclarationImpl.java:131-136`), and one already past fires at
+ * once. A cycle that repeats reads its repetition from the text a Date does not have, which throws (`:155-160`).
  */
 function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<TimerDetail> {
   const schedule = trigger.schedule;
   const kind = schedule.tag === TimerScheduleTag.Duration ? TimerKind.Duration
     : schedule.tag === TimerScheduleTag.Date ? TimerKind.Date : TimerKind.Cycle;
-  const text = timerText(ctx, arming.values, schedule.value);
-  if (!text.ok) return failedWith(text.failure);
-  const [lexeme, evaluated] = text.value;
+  const armed = timerValue(ctx, arming.values, schedule.value);
+  if (!armed.ok) return failedWith(armed.failure);
+  switch (armed.value.tag) {
+    case TimerValueTag.Instant: {
+      const epochMs = armed.value.epochMs;
+      if (kind === TimerKind.Cycle && arming.repeats) return failed(FailureTag.RolledBack, "timer-value-type");
+      // dynamic-only(via dynamicCode): a deadline is counted from the epoch, and the Date depends on the run's data (CIB-LIM-0211)
+      if (epochMs < 0n) return failed(FailureTag.Unsupported, dynamicCode(TimerCode.Date));
+      return armedDetail(ctx, arming, Number(epochMs), null);
+    }
+    case TimerValueTag.Text:
+      return lexemeDetail(ctx, arming, kind, armed.value.lexeme, armed.value.evaluated);
+  }
+  return assertNever(armed.value);
+}
+
+/** The detail of a Timer armed for `deadlineMs`, its job's priority evaluated as it opens. */
+function armedDetail(ctx: Ctx, arming: Arming, deadlineMs: number, recurrence: TimerDetail["recurrence"]): Result<TimerDetail> {
+  const priority = jobPriority(ctx, arming.values, arming.jobPriority);
+  if (!priority.ok) return failedWith(priority.failure);
+  return committed({
+    deadlineMs, recurrence, retries: null, failures: 0, ...(priority.value === null ? {} : { priority: priority.value }), cancellable: false,
+  });
+}
+
+/** `timerDetail` of a text, a literal's or an evaluated one. */
+function lexemeDetail(ctx: Ctx, arming: Arming, kind: TimerKind, lexeme: string, evaluated: boolean): Result<TimerDetail> {
   const classified = classify(kind, lexeme);
   switch (classified.tag) {
     case ClassifiedTag.Admitted: {
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
-      const priority = jobPriority(ctx, arming.values, arming.jobPriority);
-      if (!priority.ok) return failedWith(priority.failure);
-      return committed({
-        deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null, failures: 0,
-        ...(priority.value === null ? {} : { priority: priority.value }), cancellable: false,
-      });
+      return armedDetail(ctx, arming, armedTimer.deadlineMs, arming.repeats ? armedTimer.recurrence : null);
     }
     case ClassifiedTag.Outside:
       // dynamic-only(via dynamicCode): an evaluated lexeme's code is the run-time twin of its admission refusal

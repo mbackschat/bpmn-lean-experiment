@@ -74,11 +74,13 @@ function timerRefusal(code: TimerCode): string {
  */
 export interface Reading {
   readonly juel: (nodes: readonly JuelNode[]) => string | null;
+  /** The same table at a Timer's value, which may be a Date (`Site.dates` of `admission/data.ts`). */
+  readonly dates: (nodes: readonly JuelNode[]) => string | null;
   readonly name: (name: string) => string | null;
 }
 
 /** The reading of a site that reads no expression, Lean's `{}`, for a trigger admission only compares. */
-export const unread: Reading = { juel: () => null, name: () => null };
+export const unread: Reading = { juel: () => null, dates: () => null, name: () => null };
 
 /**
  * An Events-level expression under `Evaluator.Juel`: a JUEL table or a plain variable read; any other form, and every
@@ -186,7 +188,7 @@ export function timer(admitMalformed: boolean, rootStart: boolean, trigger: Time
 
 /**
  * A Timer at a subscription site: a value given by an expression is read at the Events level and classified when it is
- * armed (PC-TIMER-03); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's.
+ * armed (PC-TIMER-03), a Date among them (`Reading.dates`); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's.
  */
 export function timerAt(options: ProfileOptions, reading: Reading, rootStart: boolean, trigger: TimerTrigger): string | null {
   const schedule = trigger.schedule;
@@ -194,7 +196,7 @@ export function timerAt(options: ProfileOptions, reading: Reading, rootStart: bo
   const admitMalformed = options.malformedTimer === MalformedTimer.RollsBackArming;
   switch (schedule.value.tag) {
     case ValueSourceTag.Expression:
-      return rootStart ? timer(admitMalformed, rootStart, trigger) : eventsExpression(options, reading, code, schedule.value.body);
+      return rootStart ? timer(admitMalformed, rootStart, trigger) : eventsExpression(options, { ...reading, juel: reading.dates }, code, schedule.value.body);
     case ValueSourceTag.Literal:
       return timer(admitMalformed, rootStart, trigger);
   }

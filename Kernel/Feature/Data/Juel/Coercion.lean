@@ -22,6 +22,9 @@ inductive JVal where
   | int (value : Int) (carrier : IntClass)
   | decimal (coefficient scale : Int)
   | double (bits : UInt64)
+  /-- A Java `Date`. A Joda `DateTime` is one here too: admission lets a `dateTime()` chain only reach its next call, and
+  its end only through `toDate()` (`expression.juel.dateTime`), so no rule below ever meets one. -/
+  | date (epochMs : Int)
   | string (value : String)
   | list (items : List Value)
   | map (entries : List (String × Value))
@@ -164,8 +167,7 @@ def fromValue : Value → Eval JVal
   | .int value carrier => .ok (.int value carrier)
   | .decimal coefficient scale => .ok (.decimal coefficient scale)
   | .double value => .ok (.double value.bits)
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
-  | .date _ => limit "value-kind"
+  | .date epochMs => .ok (.date epochMs)
   | .string value => .ok (.string value)
   | .stringList items => .ok (.list (items.map Value.string))
   -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
@@ -186,6 +188,7 @@ def siteValue : JVal → Option Value
   | .decimal coefficient scale =>
     some (if scale < 0 then .decimal (coefficient * 10 ^ scale.natAbs) 0 else .decimal coefficient scale.toNat)
   | .double bits => (Double.decimalOfDouble? bits).map fun (coefficient, scale) => .decimal coefficient scale.toNat
+  | .date epochMs => some (.date epochMs)
   | .string value => some (.string value)
   | .list items => some (.list items)
   | .map entries => some (.map entries)
@@ -203,6 +206,7 @@ def portable (bounds : Bounds) : JVal → Option Value
     if canonicalDecimal coefficient scale then some (.decimal coefficient scale.toNat) else none
   -- `-0.0` alone has no kept form here, as every computed NaN is Java's canonical one (CIB-LIM-0014).
   | .double bits => (KeptDouble.of? bits).map .double
+  | .date epochMs => some (.date epochMs)
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some (.string value) else none
   | .list items => some (.list items)
   | .map entries => some (.map entries)
@@ -216,7 +220,7 @@ def intOfDouble? (bits : UInt64) : Option Int :=
 def isBlank : JVal → Bool
   | .null => true
   | .string value => value.isEmpty
-  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .list _ | .map _ => false
+  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => false
 
 /-! ## Coercions (`TypeConverterImpl`; EL §1.18) -/
 
@@ -225,7 +229,7 @@ def toBool (value : JVal) : Eval Bool :=
   else match value with
     | .bool value => .ok value
     | .string value => .ok (isAscii value && value.toLower == "true")
-    | .null | .int _ _ | .decimal _ _ | .double _ | .list _ | .map _ => fail elError
+    | .null | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => fail elError
 
 /-- `coefficient × 10^-scale` truncated toward zero. -/
 def truncated (coefficient scale : Int) : Int :=
@@ -243,7 +247,7 @@ def toLong (value : JVal) : Eval Int :=
       else match parseJavaLong? text with
         | some parsed => .ok parsed
         | none => fail elError
-    | .null | .bool _ | .list _ | .map _ => fail elError
+    | .null | .bool _ | .date _ | .list _ | .map _ => fail elError
 
 /-- `new BigDecimal(double)`; an infinity or a NaN is a `NumberFormatException`. -/
 def exactDecimal (bits : UInt64) : Eval (Int × Int) :=
@@ -261,7 +265,7 @@ def toDecimal (value : JVal) : Eval (Int × Int) :=
     | .string text =>
       -- dynamic-only(extension CIB-LIM-0010): `new BigDecimal(String)` reads Unicode digits the kernel does not model.
       if !isAscii text then limit "juel.nonAsciiText" else decimalText text
-    | .null | .bool _ | .list _ | .map _ => fail elError
+    | .null | .bool _ | .date _ | .list _ | .map _ => fail elError
 
 /-- The bits of `value` as a Double (`TypeConverterImpl.coerceToDouble`). -/
 def toDouble (value : JVal) : Eval UInt64 :=
@@ -275,7 +279,7 @@ def toDouble (value : JVal) : Eval UInt64 :=
       | none => fail elError
       -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
       | some numeral => if numeral.digitCount > Double.decimalBound then limit "juel.decimalRange" else .ok numeral.nearest
-    | .null | .bool _ | .list _ | .map _ => fail elError
+    | .null | .bool _ | .date _ | .list _ | .map _ => fail elError
 
 /-- `BigDecimal.toString`: plain notation unless the scale is negative or the adjusted exponent is below −6. -/
 def decimalString (coefficient scale : Int) : String :=
@@ -302,13 +306,15 @@ def toText : JVal → Eval String
   | .decimal coefficient scale => .ok (decimalString coefficient scale)
   | .double bits => .ok (Double.textOfDouble bits)
   | .string value => .ok value
+  -- dynamic-only(interpretation CIB-LIM-0211): `Date.toString` reads the JVM's zone and drops the milliseconds.
+  | .date _ => limit "juel.dateText"
   -- dynamic-only(extension CIB-LIM-0010): Java renders a collection by its host class.
   | .list _ | .map _ => limit "juel.collectionText"
 
 /-- A String with `.`, `e` or `E` (`NumberOperations.isDotEe`). -/
 def dotEe : JVal → Bool
   | .string value => value.any fun char => char == '.' || char == 'e' || char == 'E'
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .list _ | .map _ => false
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => false
 
 /-! ## Operand classes
 
@@ -321,15 +327,15 @@ def deciding {α : Type} (rank : α → Nat) (left right : α) : α := if rank l
 
 def isNull : JVal → Bool
   | .null => true
-  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .list _ | .map _ => false
+  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
 
 def isList : JVal → Bool
   | .list _ => true
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .map _ => false
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .map _ => false
 
 def isMap : JVal → Bool
   | .map _ => true
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .list _ => false
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ => false
 
 /-- What decides `NumberOperations.add`, `sub`, `mul`, `div` and `mod`: a BigDecimal, then a Double or a String in
 floating notation (`isDotEe`), then a Long; two nulls make 0. -/
@@ -351,13 +357,14 @@ def numberClass (value : JVal) : NumberClass :=
   | .decimal _ _ => .bigDecimal
   | .double _ => .double
   | .string _ => if dotEe value then .double else .long
-  | .bool _ | .int _ _ | .list _ | .map _ => .long
+  | .bool _ | .int _ _ | .date _ | .list _ | .map _ => .long
 
-/-- What decides `BooleanOperations.lt0`: a BigDecimal, then a Double, then a Long, then a String; two Booleans compare, and anything
-else is no `Comparable`. -/
+/-- What decides `BooleanOperations.lt0`: a BigDecimal, then a Double, then a Long, then a String; two Booleans or
+two Dates compare, and anything else is no `Comparable`. -/
 inductive OrderClass where
   | incomparable
   | boolean (value : Bool)
+  | date (epochMs : Int)
   | text
   | long
   | double
@@ -365,7 +372,7 @@ inductive OrderClass where
 
 def OrderClass.rank : OrderClass → Nat
   | .incomparable => 0
-  | .boolean _ => 1
+  | .boolean _ | .date _ => 1
   | .text => 2
   | .long => 3
   | .double => 4
@@ -377,12 +384,13 @@ def orderClass : JVal → OrderClass
   | .int _ _ => .long
   | .string _ => .text
   | .bool value => .boolean value
+  | .date epochMs => .date epochMs
   | .null | .list _ | .map _ => .incomparable
 
 /-- What decides `BooleanOperations.eq`: a null, then a BigDecimal, a Double, a Long, a Boolean and a String; two
-collections are compared by `equals`, which reads the right one as the context value it is. -/
+collections or Dates are compared by `equals`, which reads the right one as the context value it is. -/
 inductive EqualClass where
-  | collection (value : Value)
+  | byEquals (value : Value)
   | text
   | boolean
   | long
@@ -391,7 +399,7 @@ inductive EqualClass where
   | absent
 
 def EqualClass.rank : EqualClass → Nat
-  | .collection _ => 0
+  | .byEquals _ => 0
   | .text => 1
   | .boolean => 2
   | .long => 3
@@ -406,7 +414,8 @@ def equalClass : JVal → EqualClass
   | .int _ _ => .long
   | .bool _ => .boolean
   | .string _ => .text
-  | .list items => .collection (.list items)
-  | .map entries => .collection (.map entries)
+  | .date epochMs => .byEquals (.date epochMs)
+  | .list items => .byEquals (.list items)
+  | .map entries => .byEquals (.map entries)
 
 end Kernel.Feature.Data.Juel

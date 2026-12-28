@@ -2331,14 +2331,14 @@ theorem waitKind_reads (declared : Declared ctx) {values names : EvalContext} {o
   cases trigger : subscription.trigger with
   | timer payload =>
     rw [trigger] at inside
-    have text : Feature.Subscriptions.timerText ctx { values with variables := own } payload.schedule.value =
-        Feature.Subscriptions.timerText ctx values payload.schedule.value := by
+    have text : Feature.Subscriptions.timerValue ctx { values with variables := own } payload.schedule.value =
+        Feature.Subscriptions.timerValue ctx values payload.schedule.value := by
       have read := Laws.IL.armingReads_timer inside
       cases value : payload.schedule.value with
       | literal => rfl
       | expression body =>
         rw [value] at read
-        simp only [Feature.Subscriptions.timerText, declared.expression read.computed]
+        simp only [Feature.Subscriptions.timerValue, declared.expression read.computed]
     have evaluated := Laws.Hooks.jobPriority_reads declared priced
     cases schedule : payload.schedule <;> rw [schedule] at text <;> simp only [Laws.IL.schedule_value] at text <;>
       simp only [Feature.Subscriptions.timerDetail, schedule, text, evaluated]

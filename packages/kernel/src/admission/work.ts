@@ -793,11 +793,13 @@ function taskListenerRefusal(listeners: readonly TaskListener[]): string | null 
  * has a body to run yet (R-18). A property that writes is refused (`work.user.property`) until the
  * reader reads one (R-51); one without a write only makes the task a scope (`workScopeInLoop`).
  */
-function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
+function userTask(options: ProfileOptions, reading: (dates: boolean, expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
   const readableDate = (value: string): boolean => taskDate(value) !== null;
   const field = (refusal: string, admitted: (value: string) => boolean, source: ValueSource | null): string | null =>
-    taskField(options, reading, refusal, admitted, source);
+    taskField(options, (expression) => reading(false, expression), refusal, admitted, source);
+  const date = (refusal: string, source: ValueSource | null): string | null =>
+    taskField(options, (expression) => reading(true, expression), refusal, readableDate, source);
   const splitsEmpty = (entry: ValueSource): boolean => {
     switch (entry.tag) {
       case ValueSourceTag.Literal:
@@ -809,8 +811,8 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   };
   const assignee = field("work.user.assignee", always, task.assignee);
   const users = task.candidateUsers.reduce<string | null>((found, user) => found ?? field("work.user.candidateUsers", always, user), null);
-  const dueDate = field("work.user.dueDate", readableDate, task.dueDate);
-  const followUpDate = field("work.user.followUpDate", readableDate, task.followUpDate);
+  const dueDate = date("work.user.dueDate", task.dueDate);
+  const followUpDate = date("work.user.followUpDate", task.followUpDate);
   const priority = field("work.user.priority", (value) => taskPriority(value) !== null, task.priority);
   const groups = task.candidateGroups.reduce<string | null>(
     (found, group) => found ?? field("work.user.candidateGroupExpression", always, group), null);
@@ -977,7 +979,7 @@ function loopedCallInputs(envelope: Envelope, work: CallWork): string | null {
     : null;
 }
 
-function work(program: Program, header: Header, payload: ActivityPayload, reading: (expression: Expression) => string | null): string | null {
+function work(program: Program, header: Header, payload: ActivityPayload, reading: (dates: boolean, expression: Expression) => string | null): string | null {
   const assigned = payload.work;
   switch (assigned.tag) {
     case WorkTag.None:
@@ -988,7 +990,7 @@ function work(program: Program, header: Header, payload: ActivityPayload, readin
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:
-      return service(program.options, reading, assigned.payload) ?? externalOutflows(program.options, payload.envelope, assigned.payload);
+      return service(program.options, (expression) => reading(false, expression), assigned.payload) ?? externalOutflows(program.options, payload.envelope, assigned.payload);
     case WorkTag.Send:
       return "work.send";
     case WorkTag.Script:
@@ -1006,7 +1008,7 @@ function work(program: Program, header: Header, payload: ActivityPayload, readin
  * which the admission registry passes, since admission modules do not import each other.
  */
 export function activity(program: Program, header: Header, payload: ActivityPayload,
-  reading: (expression: Expression) => string | null): string | null {
+  reading: (dates: boolean, expression: Expression) => string | null): string | null {
   const read = traits(payload.work);
   return work(program, header, payload, reading) ?? delegateRoot(program, read.delegateRoot) ?? workEnvelope(program.options, read, payload.envelope);
 }

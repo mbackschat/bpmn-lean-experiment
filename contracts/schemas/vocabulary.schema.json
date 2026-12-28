@@ -704,6 +704,8 @@
         "event.withoutOutflow",
         "expression.informal",
         "expression.juel.computedMethod",
+        "expression.juel.dateCount",
+        "expression.juel.dateTime",
         "expression.juel.decisionResult",
         "expression.juel.depth",
         "expression.juel.engineContext",
