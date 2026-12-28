@@ -229,6 +229,14 @@ export {
   type EngineProcessCancellationRequest,
 } from "./process-operations.js";
 export {
+  removeEngineProcessVariables,
+  setEngineProcessVariables,
+  type EngineRemoveVariablesRequest,
+  type EngineSetVariablesRequest,
+  type EngineVariableCommandRequest,
+  type EngineVariableSubject,
+} from "./process-variables.js";
+export {
   EnginePublicationStatus,
   EngineStop,
   observeEngineProcessExecution,
