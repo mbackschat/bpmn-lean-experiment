@@ -82,7 +82,7 @@ test("without a registration of the same version and program, a start stays unde
   const admitted = await prepareBpmnDefinitionVersionStart({ ...start, version: 2 });
   assert.ok(admitted.status === EngineDefinitionStartStatus.Admitted);
   noVerdicts();
-  const ready = await readyBpmnDefinitionVersionStart({ ...start, expectedIntent: admitted.intent });
+  const ready = await readyBpmnDefinitionVersionStart({ ...start, expectedIntent: admitted.intent, deployment: null });
   assert.ok(ready.status === EngineStartReadinessStatus.Undecided, ready.status);
   assert.equal(ready.failure.code, engineAdmissionNoVerdictCode);
 });
