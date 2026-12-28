@@ -113,6 +113,7 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
         }}
       >
         <p>This allows one attempt, not a series. It calls the handler of the step again, and anything the handler writes outside this Process can be written again.</p>
+        <p>A handler that keeps its answers brings the same one until the kept one is repaired too.</p>
         <p>If the engine cannot use that attempt either, the step is held again.</p>
       </ConfirmationDialog>
     </section>
