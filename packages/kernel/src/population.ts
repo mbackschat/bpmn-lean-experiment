@@ -20,8 +20,7 @@
  */
 import { assertNever, compareStrings, distinctCount, mergeSort, type Program } from "./il/types.js";
 import type { Hooks } from "./hooks.js";
-import { FailureTag, recorded, type RecordedFailure } from "./state.js";
-import { calledInstanceId } from "./state/key.js";
+import { FailureTag, calledInstanceId, recorded, type RecordedFailure } from "./state.js";
 import { step } from "./step.js";
 import {
   CommandTag,

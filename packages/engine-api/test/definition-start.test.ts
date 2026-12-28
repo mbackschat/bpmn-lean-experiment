@@ -3,6 +3,7 @@
  * most once, a retry after a lost response is recognized by the retained intent, and recovery compares that intent.
  */
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -22,7 +23,7 @@ import {
   type EngineHost,
 } from "@bpmn-lean/engine-api";
 
-import { startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
+import { populationIdentityForms, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { canonicalBytes, chainCapacity } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, heldStart, limits, scenarioBytes, servesEverything, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
@@ -254,4 +255,11 @@ test("a start at the host's start bound is admitted, one byte more is refused be
   assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
   if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "host.capacity.start");
   assert.equal(await host.processes.describe("anything"), null);
+});
+
+test("the forms a host reserves are those of every function that writes an identity from length-prefixed parts", () => {
+  const sources = new URL("../../kernel/src/", import.meta.url);
+  const written = readdirSync(sources, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"))
+    .flatMap((file) => Array.from(readFileSync(new URL(file, sources), "utf8").matchAll(/`([a-z]+:)\$\{utf8ByteSize\(/gu), ([, form]) => form));
+  assert.deepEqual(written.toSorted(), [...populationIdentityForms].toSorted());
 });
