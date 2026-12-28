@@ -56,6 +56,11 @@ export function resourcesRefusal(files: readonly EngineResourceSelection[], sour
     : { code: sizeCode, evidence: `The BPMN file and its DMN files have ${String(bytes)} bytes together, more than the ${String(maxBytes)} allowed.` };
 }
 
+/** What helps against a refusal of a task whose cause stands in a DMN file, by the refusal's code. */
+export const taskRemedies: ReadonlyMap<string, string> = new Map([
+  ["work.rule.outputName", "the decision's only output has no name, and the variable would hold it under one; give the output a name, or store the result as singleEntry or collectEntries"],
+]);
+
 /** The kernel's refusals of two decisions with one id, which no file shows alone, and of a rule that does not fill its columns. */
 const duplicateDecisionCode = "decision.duplicateId";
 const wrongShapeCode = "decision.schema";

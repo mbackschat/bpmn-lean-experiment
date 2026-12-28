@@ -2,13 +2,14 @@
  * Admission of Business Rule Tasks and the DMN decision tables they name, transcribed from
  * `Kernel/Admission/Work/Decision.lean`: the admitted subset of
  * [decision semantics](../../../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md) items 1 to 4. A Business Rule
- * Task names a carried decision literally with the latest binding, no tenant and a result variable other than CIB's
- * transient `decisionResult`; DMN 1.3 resources in FEEL are admitted whole, as CIB deploys and validates every resource
- * in its deployment; each decision is one table with a selected hit policy, typed bare-name inputs, named outputs and
- * entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
+ * Task names a carried decision literally with the binding latest or deployment, no tenant and a result variable other
+ * than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL are admitted whole, as CIB deploys and validates
+ * every resource in its deployment; each decision is one table with a selected hit policy, typed bare-name inputs,
+ * outputs that are named where there are several or a map shows the name, and entries in the FEEL unary-test subset
+ * whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
-  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
+  BusinessRuleTask, CallBindingTag, DecisionResultMapping, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
   isAscii, keptDouble, parseJavaLong, withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
@@ -23,6 +24,7 @@ import {
   significantDigits,
   type Decision,
   type DecisionInput,
+  type DecisionLogic,
   type DecisionOutput,
   type DecisionResource,
   type DecisionRule,
@@ -247,12 +249,12 @@ function input(entry: DecisionInput): string | null {
 }
 
 /**
- * Two or more outputs each need a unique name (`DefaultDmnTransform.java:300-315`); the kernel names every entry, so a
- * single output needs one too (item 3).
+ * Two or more outputs each need a unique name (`DefaultDmnTransform.java:300-315`); a single one may have none, and the
+ * task that maps it says whether that will do (`resultKeys`).
  */
 function declaredOutputs(declared: readonly DecisionOutput[]): string | null {
   const names = declared.flatMap((output) => (output.name === null ? [] : [output.name]));
-  if (names.length !== declared.length || new Set(names).size !== names.length) return "decision.outputName";
+  if (declared.length > 1 && (names.length !== declared.length || new Set(names).size !== names.length)) return "decision.outputName";
   return firstOf(declared, (output) => (output.typeRef === null ? null : typeRef(output.typeRef)));
 }
 
@@ -318,11 +320,44 @@ export function resources(program: Program): string | null {
 }
 
 /**
+ * `singleResult` and `resultList` give maps from the outputs' names, and CIB gives a nameless output the key `null`
+ * (`DmnDecisionRuleResultImpl.getEntryMap`), which no Map value has. Without a result variable CIB applies no mapper
+ * (`DecisionEvaluationUtil.java:84-87`).
+ */
+function resultKeys(work: RuleWork, entry: Decision): string | null {
+  return makesMaps(work.resultMapping) && hasNamelessOutput(entry.logic) && work.resultVariable !== null ? "work.rule.outputName" : null;
+}
+
+function makesMaps(mapping: DecisionResultMapping): boolean {
+  switch (mapping) {
+    case DecisionResultMapping.SingleResult:
+    case DecisionResultMapping.ResultList:
+      return true;
+    case DecisionResultMapping.SingleEntry:
+    case DecisionResultMapping.CollectEntries:
+      return false;
+  }
+  return assertNever(mapping);
+}
+
+function hasNamelessOutput(logic: DecisionLogic): boolean {
+  switch (logic.tag) {
+    case DecisionLogicTag.Table:
+      return logic.value.outputs.length === 1 && logic.value.outputs.some((output) => output.name === null);
+    case DecisionLogicTag.LiteralExpression:
+    case DecisionLogicTag.Foreign:
+      return false;
+  }
+  return assertNever(logic);
+}
+
+/**
  * Item 1: a profile that selects decision tables (CIB-EXT-0032), since BPMN 2.0.2 §10.3.3 leaves a Business Rule Task's
  * rule engine open; inputs and outputs only as `camunda:inputOutput` parameters, since CIB runs no Data Association
  * on a decision task and the decision semantics give a DataOutput no source; a literal `decisionRef` the program
- * carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
- * `decisionResult` local (`DecisionEvaluationUtil.java:79-87`).
+ * carries, the binding latest or deployment, which both mean the one decision of that key deployed with the process
+ * (CIB-LIM-0015), no tenant, and a result variable CIB does not write onto the task's transient `decisionResult` local
+ * (`DecisionEvaluationUtil.java:79-87`).
  */
 export function task(program: Program, header: Header, work: RuleWork, envelope: Envelope): string | null {
   if (program.options.businessRuleTask === BusinessRuleTask.Refused) return "work.rule";
@@ -332,11 +367,13 @@ export function task(program: Program, header: Header, work: RuleWork, envelope:
   switch (work.decision.tag) {
     case ValueSourceTag.Expression:
       return "work.rule.decisionExpression";
-    case ValueSourceTag.Literal:
-      return binding(work) ?? (work.tenant !== null ? "work.rule.tenant"
-        : work.resultVariable === "decisionResult" ? "work.rule.resultVariable"
-        : programDecisionFor(program, programCaller(program, header), work) === null ? "work.rule.decisionMissing"
-        : null);
+    case ValueSourceTag.Literal: {
+      const refused = binding(work) ?? (work.tenant !== null ? "work.rule.tenant"
+        : work.resultVariable === "decisionResult" ? "work.rule.resultVariable" : null);
+      if (refused !== null) return refused;
+      const selected = programDecisionFor(program, programCaller(program, header), work);
+      return selected === null ? "work.rule.decisionMissing" : resultKeys(work, selected);
+    }
   }
   return assertNever(work.decision);
 }
@@ -344,8 +381,8 @@ export function task(program: Program, header: Header, work: RuleWork, envelope:
 function binding(work: RuleWork): string | null {
   switch (work.binding.tag) {
     case CallBindingTag.Latest:
-      return null;
     case CallBindingTag.Deployment:
+      return null;
     case CallBindingTag.Version:
     case CallBindingTag.VersionTag:
       return "work.rule.binding";

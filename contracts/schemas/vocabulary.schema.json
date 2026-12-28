@@ -998,6 +998,7 @@
         "work.rule.dataAssociation",
         "work.rule.decisionExpression",
         "work.rule.decisionMissing",
+        "work.rule.outputName",
         "work.rule.resultVariable",
         "work.rule.tenant",
         "work.script",

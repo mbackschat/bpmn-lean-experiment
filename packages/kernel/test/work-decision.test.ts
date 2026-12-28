@@ -77,6 +77,21 @@ test("without a result variable nothing is written and no mapper runs", () => {
   assert.equal(rootValue(outcome, "grade"), undefined);
 });
 
+test("a single output without a name gives its value, a list of values, or nothing without a result variable", () => {
+  const nameless = (hitPolicy: string, second: number): Json => table(hitPolicy, [input("score")], [output(null, "integer")], [
+    rule("r1", [tests(cmp("lt", 70))], [lit.num(5)]),
+    rule("r2", [tests(between(50, true, 90, true))], [lit.num(second)]),
+  ]);
+  const grade = (logic: Json, score: string, work: Json = {}) => rootValue(run(logic, { score: s(score) }, work), "grade");
+  assert.deepEqual(grade(nameless("first", 1), "60"), int(5));
+  assert.deepEqual(grade(nameless("first", 1), "95"), none);
+  assert.deepEqual(grade(nameless("collect", 1), "60", { resultMapping: "collectEntries" }), { tag: "list", items: [int(5), int(1)] });
+  assert.deepEqual(grade(nameless("collect", 1), "95", { resultMapping: "collectEntries" }), { tag: "list", items: [] });
+  assert.deepEqual(grade(nameless("any", 5), "60"), int(5));
+  assert.deepEqual(run(nameless("any", 1), { score: s("60") }), decisionFailed);
+  assert.equal(grade(nameless("first", 1), "60", { resultVariable: null, resultMapping: "resultList" }), undefined);
+});
+
 test("a matching rule's output fails its conversion even when FIRST would discard it", () => {
   const logic = oneOutput([input("score")], [
     rule("r1", [tests(cmp("lt", 70))], [lit.num(1)]),

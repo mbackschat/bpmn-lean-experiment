@@ -35,7 +35,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
-import { decisionRefusals, firstPlaces, resourcesRefusal, type RefusedPlaces } from "./definition-resources.js";
+import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedies, type RefusedPlaces } from "./definition-resources.js";
 
 /** `Kernel.Host.Requirements`: what a program needs from its host. */
 export type EngineHostRequirements = ReturnType<typeof hostRequirements>;
@@ -197,7 +197,9 @@ function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
-  return { code: refusal.code, element: refusal.element, evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}.` };
+  const help = taskRemedies.get(refusal.code);
+  return { code: refusal.code, element: refusal.element,
+    evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === undefined ? "" : `; ${help}`}.` };
 }
 
 /** The code of the one deployment fact a DMN file can record, which names no element (`refusedTimesToLive`). */

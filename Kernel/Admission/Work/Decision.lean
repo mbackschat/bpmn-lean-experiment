@@ -7,11 +7,11 @@ public import Kernel.IL.Values
 /-! # Admission of Business Rule Tasks and the DMN decision tables they name
 
 The admitted subset of [decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md) items 1 to 4:
-a Business Rule Task naming a carried decision literally with the latest binding, no tenant and a result variable other
-than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL, admitted whole as CIB deploys and validates every
-resource in its deployment; one decision table per decision, with a selected hit policy, typed bare-name inputs, named
-outputs and entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable
-code.
+a Business Rule Task naming a carried decision literally with the binding latest or deployment, no tenant and a result
+variable other than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL, admitted whole as CIB deploys and
+validates every resource in its deployment; one decision table per decision, with a selected hit policy, typed bare-name
+inputs, outputs that are named where there are several or a map shows the name, and entries in the FEEL unary-test
+subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
 -/
 
 public section
@@ -152,11 +152,12 @@ def input (entry : DecisionInput) : Option String :=
   | .variable _, none => some "decision.inputType"
   | .variable _, some declared => typeRef declared
 
-/-- Two or more outputs each need a unique name (`DefaultDmnTransform.java:300-315`); the kernel names every entry, so
-a single output needs one too (item 3). -/
+/-- Two or more outputs each need a unique name (`DefaultDmnTransform.java:300-315`); a single one may have none, and
+the task that maps it says whether that will do (`resultKeys`). -/
 def declaredOutputs (declared : List DecisionOutput) : Option String :=
   let names := declared.filterMap (·.name)
-  if names.length != declared.length || names.eraseDups.length != names.length then some "decision.outputName"
+  if declared.length > 1 && (names.length != declared.length || names.eraseDups.length != names.length) then
+    some "decision.outputName"
   else declared.findSome? fun output => output.typeRef.bind typeRef
 
 /-- CIB refuses a rule whose entries do not match the table's inputs and outputs one to one at deployment
@@ -204,11 +205,29 @@ def resources (program : Program) : Option String :=
   program.decisionResources.findSome? (resource program.options.bounds) <|>
     (if ids.eraseDups.length != ids.length then some "decision.duplicateId" else none)
 
+/-- `singleResult` and `resultList` give maps from the outputs' names, and CIB gives a nameless output the key `null`
+(`DmnDecisionRuleResultImpl.getEntryMap`), which no Map value has. Without a result variable CIB applies no mapper
+(`DecisionEvaluationUtil.java:84-87`). -/
+def resultKeys (work : RuleWork) (decision : Decision) : Option String :=
+  let maps : Bool :=
+    match work.resultMapping with
+    | .singleResult => true
+    | .resultList => true
+    | .singleEntry => false
+    | .collectEntries => false
+  let nameless : Bool :=
+    match decision.logic with
+    | .table table => table.outputs.length == 1 && table.outputs.any (·.name.isNone)
+    | .literalExpression _ => false
+    | .foreign _ => false
+  if maps && nameless && work.resultVariable.isSome then some "work.rule.outputName" else none
+
 /-- Item 1: a profile that selects decision tables (CIB-EXT-0032), since BPMN 2.0.2 §10.3.3 leaves a Business Rule
 Task's rule engine open; inputs and outputs only as `camunda:inputOutput` parameters, since CIB runs no Data
 Association on a decision task and the decision semantics give a DataOutput no source; a literal `decisionRef` the
-program carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
-`decisionResult` local (`DecisionEvaluationUtil.java:79-87`). -/
+program carries, the binding latest or deployment, which both mean the one decision of that key deployed with the process
+(CIB-LIM-0015), no tenant, and a result variable CIB does not write onto the task's transient `decisionResult` local
+(`DecisionEvaluationUtil.java:79-87`). -/
 def task (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope) : Option String :=
   if program.options.businessRuleTask == .refused then some "work.rule"
   else if (envelope.inputs ++ envelope.outputs).any (·.dialect == .dataAssociation) then some "work.rule.dataAssociation"
@@ -219,13 +238,15 @@ def task (program : Program) (header : Header) (work : RuleWork) (envelope : Env
     let binding : Option String :=
       match work.binding with
       | .latest => none
-      | .deployment => some "work.rule.binding"
+      | .deployment => none
       | .version _ => some "work.rule.binding"
       | .versionTag _ => some "work.rule.binding"
     binding <|>
       (if work.tenant.isSome then some "work.rule.tenant"
        else if work.resultVariable == some "decisionResult" then some "work.rule.resultVariable"
-       else if (program.decisionFor? (program.caller header) work).isNone then some "work.rule.decisionMissing"
-       else none)
+       else
+         match program.decisionFor? (program.caller header) work with
+         | none => some "work.rule.decisionMissing"
+         | some decision => resultKeys work decision)
 
 end Kernel.Admission.Work.Decision
