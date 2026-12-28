@@ -12,7 +12,7 @@
  * else of the engine.
  *
  * One module of the host opens each kind of connection to the server. Three did on their own before, each by the address alone, so none
- * could reach a secured server.
+ * could reach a secured server. Without a connection the SDK's Worker and clients open their own, to this computer and in the clear.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
@@ -153,16 +153,22 @@ async function assessHostQueryReaders(repositoryRoot: string, findings: string[]
   }
 }
 
-/** Test code may connect as it likes; Product 2 and handler code reach no Temporal SDK at all. */
+/** Reads the host's production source alone. Product 2 has a rule of its own (`assessProduct2TemporalReach`); tests, showcases, scripts and handler code have none. */
 async function assessConnections(repositoryRoot: string, findings: string[]): Promise<void> {
   for (const sourcePath of await filesNamed(path.join(repositoryRoot, hostRoot, "src"), isSource)) {
     const label = relative(repositoryRoot, sourcePath);
     const source = (await readFile(sourcePath, "utf8")).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, "");
-    const taken = [...source.matchAll(/\b(?:import|export)\s+(\*|\{[^{}]*\})[^;"]*from\s*"([^"]+)"/gu)];
+    const taken = [...source.matchAll(/\b(?:import|export)\s+((?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^{}]*\})?)\s*from\s*["']([^"']+)["']/gu)]
+      .map(([, names, from]) => ({ names: names!, from: sdkPackage(from!) })).filter(({ names }) => !/^type\s/u.test(names));
+    const later = [...source.matchAll(/\b(?:import|require)\s*\(\s*["']([^"']+)["']/gu)].map(([, from]) => ({ names: "", from: sdkPackage(from!) }));
     for (const { name, sdk, owner } of connections) {
-      const uses = taken.some(([, names, from]) => sdkPackage(from!) === sdk && (names === "*" || new RegExp(`[{,]\\s*${name}\\b`, "u").test(names!)));
-      if (uses && label !== owner) findings.push(`${label}: only ${owner} opens a ${name}`);
+      const imports = [...taken, ...later].filter(({ from }) => from === sdk);
+      if (imports.some(({ names }) => !names.startsWith("{"))) findings.push(`${label}: must import ${sdk} by the names it uses`);
+      else if (label !== owner && imports.some(({ names }) => new RegExp(`[{,]\\s*${name}\\b`, "u").test(names))) findings.push(`${label}: only ${owner} opens a ${name}`);
     }
+    if (/\bWorker\s*\.\s*create\b/u.test(source)) findings.push(`${label}: must open a Worker by openWorker of ${hostRoot}/src/sdk-worker.ts, which asks for a connection`);
+    const clients = taken.filter(({ from }) => from === "@temporalio/client").flatMap(({ names }) => names.match(/\b\w*Client\b/gu) ?? []);
+    if (clients.some((name) => new RegExp(`\\bnew\\s+${name}\\s*\\(\\s*(?!\\s|\\{[^{}]*\\bconnection\\b)`, "u").test(source))) findings.push(`${label}: must give a client its connection first`);
   }
 }
 

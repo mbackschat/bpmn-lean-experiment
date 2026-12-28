@@ -247,12 +247,38 @@ test("lets one module open each kind of connection, so that no process goes past
 
   await writeSource(root, "src/worker-connection.ts", 'import { NativeConnection } from "@temporalio/worker";\nimport { Connection } from "@temporalio/client";\n');
   await writeSource(root, "src/worker.ts", 'import {\n  Worker, // NativeConnection\n  NativeConnection as Native,\n} from "@temporalio/worker";\n');
-  await writeSource(root, "src/all.ts", 'import * as sdk from "@temporalio/worker";\nexport { Connection } from "@temporalio/client";\n');
+  await writeSource(root, "src/all.ts", 'export { Connection } from \'@temporalio/client\';\n');
   assert.deepEqual(await assessTemporalPackageBoundary(root), [
     "packages/temporal-host/src/all.ts: only packages/temporal-host/src/host-runtime.ts opens a Connection",
-    "packages/temporal-host/src/all.ts: only packages/temporal-host/src/worker-connection.ts opens a NativeConnection",
     "packages/temporal-host/src/worker-connection.ts: only packages/temporal-host/src/host-runtime.ts opens a Connection",
     "packages/temporal-host/src/worker.ts: only packages/temporal-host/src/worker-connection.ts opens a NativeConnection",
+  ]);
+});
+
+test("refuses an import of a whole SDK package, which hides whether it opens a connection", async () => {
+  const root = await createValidHostFixture();
+  for (const [name, source] of [
+    ["star", 'import * as sdk from "@temporalio/worker";'], ["default", 'import sdk from "@temporalio/client";'],
+    ["both", "import sdk, { type Client } from '@temporalio/client';"], ["later", 'const { NativeConnection } = await import("@temporalio/worker");'],
+    ["pass", 'export * from "@temporalio/client";'],
+  ] as const) await writeSource(root, `src/${name}.ts`, `${source}\n`);
+  assert.deepEqual(await assessTemporalPackageBoundary(root), ["both", "default", "later", "pass", "star"].map((name) =>
+    `packages/temporal-host/src/${name}.ts: must import @temporalio/${name === "later" || name === "star" ? "worker" : "client"} by the names it uses`));
+});
+
+test("refuses a Worker and a client without a connection, for which the SDK opens one to this computer in the clear", async () => {
+  const root = await createValidHostFixture();
+  await writeSource(root, "src/sdk-worker.ts", 'import { Worker } from "@temporalio/worker";\nclass Own extends Worker {}\nexport const open = (options) => Own.create(options);\n');
+  await writeSource(root, "src/client.ts", 'import { Client } from "@temporalio/client";\nnew Client({ connection, namespace });\nnew Client({\n  ...options, connection: other,\n});\n');
+  await writeSource(root, "src/own.ts", 'import { ScheduleClient } from "./client.js";\nnew ScheduleClient(client);\n');
+  assert.deepEqual(await assessTemporalPackageBoundary(root), []);
+
+  await writeSource(root, "src/other.ts", 'import { Client, WorkflowClient } from "@temporalio/client";\nimport { Worker } from "@temporalio/worker";\nWorker.create({ taskQueue });\nnew Client({ namespace });\n');
+  await writeSource(root, "src/part.ts", 'import { WorkflowClient } from "@temporalio/client";\nnew WorkflowClient();\n');
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/temporal-host/src/other.ts: must give a client its connection first",
+    "packages/temporal-host/src/other.ts: must open a Worker by openWorker of packages/temporal-host/src/sdk-worker.ts, which asks for a connection",
+    "packages/temporal-host/src/part.ts: must give a client its connection first",
   ]);
 });
 
