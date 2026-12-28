@@ -85,12 +85,12 @@ export function processHeldStep({ id: { life, number, occurrence }, atMs, reason
 
 /** The steps no Worker has taken, by the handler they wait for. */
 function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenStepsReading {
-  return { known, untaken: untaken.map(({ handler, reason, steps, sinceMs, elementIds, among }): UntakenSteps => {
-    const [first, ...rest] = elementIds;
+  return { known, untaken: untaken.map(({ handler, reason, steps, sinceMs, elements, among }): UntakenSteps => {
+    const [first, ...rest] = elements.map(({ elementId, calledProcessId }) => ({ elementId, calledProcessId }));
     if (first === undefined) throw new TypeError("untaken steps name no step");
     return {
       handler: handler === null ? null : { protocol: handler.protocol, operation: handler.operation },
-      reason, steps, since: new Date(sinceMs).toISOString(), elementIds: [first, ...rest], among,
+      reason, steps, since: new Date(sinceMs).toISOString(), elements: [first, ...rest], among,
     };
   }) };
 }

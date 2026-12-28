@@ -6,6 +6,7 @@ import {
   requireExactKeys,
   requireNonemptyString,
   requireNonnegativeSafeInteger,
+  requireNullableNonemptyString,
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
@@ -26,6 +27,9 @@ export type UntakenStepReason = typeof UntakenStepReason[keyof typeof UntakenSte
 /** Which Worker a step waits for: the one that serves this protocol and operation, or `null` for Scripts, which the engine's own evaluates. */
 export type UntakenStepHandler = DeepReadonly<{ protocol: string; operation: string }> | null;
 
+/** A step of a model. `calledProcessId` is the called Process it belongs to, `null` for one of the hosting instance's own Process. */
+export type UntakenElement = DeepReadonly<{ elementId: string; calledProcessId: string | null }>;
+
 /** The steps of one instance that wait for one handler for one reason. */
 export type UntakenSteps = DeepReadonly<{
   handler: UntakenStepHandler;
@@ -34,16 +38,16 @@ export type UntakenSteps = DeepReadonly<{
   steps: number;
   /** Since when the one that waits longest does. */
   since: string;
-  elementIds: [string, ...string[]];
-  /** Whether only some of the open steps of `elementIds` wait so; which ones is not known. */
+  elements: [UntakenElement, ...UntakenElement[]];
+  /** Whether only some of the open steps of `elements` wait so; which ones is not known. */
   among: boolean;
 }>;
 
 /** What one instance's reading told. Not `known` means that at least one step could not be judged, so what is told may lack some. */
 export type UntakenStepsReading = DeepReadonly<{ known: boolean; untaken: UntakenSteps[] }>;
 
-/** A step of a definition version; `among` as in `UntakenSteps`. */
-export type PublicUntakenPlace = DeepReadonly<{ processId: string; version: number; elementId: string; among: boolean }>;
+/** Where a step waits: in instances of this definition version, there in its own Process or in one it called; `among` as in `UntakenSteps`. */
+export type PublicUntakenPlace = DeepReadonly<{ processId: string; version: number; calledProcessId: string | null; elementId: string; among: boolean }>;
 
 /** What one handler's steps wait for over all open instances. Every count is a minimum. */
 export type PublicUntakenHandler = DeepReadonly<{
@@ -129,11 +133,11 @@ export function decodePublicUntakenSteps(value: unknown, label: string): PublicU
 
 function publicHandler(line: readonly Readonly<{ hostingInstance: PublicProcessInstanceIdentity; untaken: UntakenSteps }>[]): PublicUntakenHandler {
   const places = new Map<string, PublicUntakenPlace>();
-  for (const { hostingInstance: { definition: { processId, version } }, untaken: { elementIds, among } } of line) {
-    for (const elementId of elementIds) {
-      const key = JSON.stringify([processId, version, elementId]);
+  for (const { hostingInstance: { definition: { processId, version } }, untaken: { elements, among } } of line) {
+    for (const { elementId, calledProcessId } of elements) {
+      const key = JSON.stringify([processId, version, calledProcessId, elementId]);
       // One instance that is sure of the step is enough.
-      places.set(key, { processId, version, elementId, among: among && places.get(key)?.among !== false });
+      places.set(key, { processId, version, calledProcessId, elementId, among: among && places.get(key)?.among !== false });
     }
   }
   const [longest] = line.toSorted((left, right) => compareStrings(left.untaken.since, right.untaken.since) ||
@@ -163,22 +167,25 @@ function compareHandlers(left: PublicUntakenHandler, right: PublicUntakenHandler
 }
 
 function comparePlaces(left: PublicUntakenPlace, right: PublicUntakenPlace): number {
-  return compareStrings(left.processId, right.processId) || left.version - right.version || compareStrings(left.elementId, right.elementId);
+  return compareStrings(left.processId, right.processId) || left.version - right.version ||
+    compareStrings(left.calledProcessId ?? "", right.calledProcessId ?? "") || compareStrings(left.elementId, right.elementId);
 }
 
 function decodeUntakenSteps(value: unknown, label: string): UntakenSteps {
   requireObject(value, label);
-  requireExactKeys(value, label, ["among", "elementIds", "handler", "reason", "since", "steps"]);
-  const items = readOwn(value, "elementIds");
-  if (!Array.isArray(items)) throw new TypeError(`${label}.elementIds must be an array`);
-  const [first, ...rest] = Array.from(items, (item: unknown, index) => requireNonemptyString(item, `${label}.elementIds[${index}]`));
-  if (first === undefined || new Set([first, ...rest]).size !== items.length) throw new TypeError(`${label}.elementIds must name each step once`);
+  requireExactKeys(value, label, ["among", "elements", "handler", "reason", "since", "steps"]);
+  const items = readOwn(value, "elements");
+  if (!Array.isArray(items)) throw new TypeError(`${label}.elements must be an array`);
+  const [first, ...rest] = Array.from(items, (item: unknown, index) => decodeElement(item, `${label}.elements[${index}]`));
+  if (first === undefined || new Set([first, ...rest].map((element) => JSON.stringify(element))).size !== items.length) {
+    throw new TypeError(`${label}.elements must name each step once`);
+  }
   return {
     handler: decodeHandler(readOwn(value, "handler"), `${label}.handler`),
     reason: decodeReason(readOwn(value, "reason"), `${label}.reason`),
     steps: requirePositiveSafeInteger(readOwn(value, "steps"), `${label}.steps`),
     since: decodeCanonicalUtcInstant(readOwn(value, "since"), `${label}.since`),
-    elementIds: [first, ...rest],
+    elements: [first, ...rest],
     among: requireBoolean(readOwn(value, "among"), `${label}.among`),
   };
 }
@@ -209,12 +216,22 @@ function decodePublicHandler(value: unknown, label: string): PublicUntakenHandle
   };
 }
 
+function decodeElement(value: unknown, label: string): UntakenElement {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["calledProcessId", "elementId"]);
+  return {
+    elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
+    calledProcessId: requireNullableNonemptyString(readOwn(value, "calledProcessId"), `${label}.calledProcessId`),
+  };
+}
+
 function decodePlace(value: unknown, label: string): PublicUntakenPlace {
   requireObject(value, label);
-  requireExactKeys(value, label, ["among", "elementId", "processId", "version"]);
+  requireExactKeys(value, label, ["among", "calledProcessId", "elementId", "processId", "version"]);
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
     version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
+    calledProcessId: requireNullableNonemptyString(readOwn(value, "calledProcessId"), `${label}.calledProcessId`),
     elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
     among: requireBoolean(readOwn(value, "among"), `${label}.among`),
   };

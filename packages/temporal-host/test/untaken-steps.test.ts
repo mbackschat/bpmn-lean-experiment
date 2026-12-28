@@ -21,7 +21,8 @@ const [ship, bill] = ["ship", "bill"].map((operation) => ({ protocol: "urn:p", o
 
 const pending = (id: string, over: Partial<PendingStep> = {}): PendingStep =>
   ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, ...over });
-const open = (elementId: string, key = ship, dueMs: number | null = null, activation = 1) => ({ id: { processInstanceId: "I", elementId, activation },
+const open = (elementId: string, key = ship, dueMs: number | null = null, activation = 1, called: string | null = null) => ({
+  id: { processInstanceId: called ?? "I", elementId, activation }, ...(called === null ? {} : { definition: { key: called, version: activation } }),
   ends: { by: "host", input: "effectResult", effect: { ...key, arguments: [], failures: 0, retries: null, dueMs } } });
 const snapshot = (openWaits: readonly object[], holds: readonly HeldStep[] = []): HostSnapshot =>
   ({ firstRunId: "r", revision: 1, view: { openWaits }, halt: null, holds, owed: null, startAnswered: true }) as unknown as HostSnapshot;
@@ -30,7 +31,9 @@ const never = (): Promise<never> => Promise.reject(new Error("nothing to ask aga
 const ended = Symbol("ended");
 const read = (first: readonly PendingStep[] | null, waits: readonly object[], again: readonly PendingStep[] | null | typeof ended = first, holds?: readonly HeldStep[]) =>
   readUntakenSteps(first, snapshot(waits, holds), "engine", now, async () => again === ended ? undefined : again);
-const line = { handler: ship, reason: UntakenReason.NotTaken, steps: 1, sinceMs: old, elementIds: ["Ship"], among: false };
+/** Steps of the hosting instance's own Process. */
+const own = (...elementIds: readonly string[]) => elementIds.map((elementId) => ({ elementId, calledProcessId: null }));
+const line = { handler: ship, reason: UntakenReason.NotTaken, steps: 1, sinceMs: old, elements: own("Ship"), among: false };
 const none = { known: true, untaken: [] };
 
 test("a step counts from exactly five minutes on, and neither in a retry pause nor while the server's clock is ahead", async () => {
@@ -54,13 +57,14 @@ test("each state of the server reads as what it says of the Workers, and one it 
   assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005 }]);
   assert.deepEqual(await read([pending("1", { stand: Taken }), pending("2", { stand: Over })], [open("Ship")]), none);
   assert.deepEqual(await read([pending("1", { stand: Unknown }), pending("2")], [open("Ship")]), { known: false, untaken: [line] }, "a paused step hides no other");
+  assert.deepEqual(await readUntakenSteps([pending("1", { stand: Unknown })], snapshot([open("Ship")]), "engine", now, never), { known: false, untaken: [] }, "and alone it does not pass for none");
 });
 
 test("the population's own Activities are no steps, and an answer without a queue, a time or a known kind is not known", async () => {
   const whole = { activityId: "7", activityType: { name: "evaluateScript" }, state: 1, attempt: 1, scheduledTime: { seconds: { toNumber: () => 1 } }, activityOptions: { taskQueue: { name: "q" } } };
   assert.deepEqual(pendingSteps([{ ...whole, activityType: { name: "registerPopulation" }, scheduledTime: null }] as never), []);
   assert.deepEqual([pendingSteps(null), pendingSteps([])], [[], []], "protobuf leaves an empty list out");
-  for (const lacking of [{ activityOptions: null }, { activityOptions: { taskQueue: { name: "" } } }, { scheduledTime: null }, { activityType: { name: "another" } }, { activityId: "" }]) {
+  for (const lacking of [{ activityOptions: null }, { activityOptions: { taskQueue: { name: "" } } }, { scheduledTime: null }, { activityType: { name: "another" } }, { activityId: "" }, { attempt: 0 }, { attempt: null }]) {
     assert.equal(pendingSteps([{ ...whole, ...lacking }] as never), null, JSON.stringify(lacking));
   }
   assert.deepEqual(await read(null, [open("Ship")]), { known: false, untaken: [] });
@@ -77,7 +81,7 @@ test("a step that ended after the first answer is not told, whether or not anoth
 test("a step that opened after the first answer is not counted, and the line says that it is one among several", async () => {
   assert.deepEqual(await read([], [open("Ship")]), none);
   assert.deepEqual(await read([pending("1")], [open("Ship"), open("Later")], [pending("1"), pending("2", { scheduledAtMs: now })]),
-    { known: true, untaken: [{ ...line, elementIds: ["Later", "Ship"], among: true }] });
+    { known: true, untaken: [{ ...line, elements: own("Later", "Ship"), among: true }] });
 });
 
 test("what cannot be matched, or was not answered again, is not known and names no step", async () => {
@@ -85,7 +89,19 @@ test("what cannot be matched, or was not answered again, is not known and names 
   assert.deepEqual(await read([pending("1"), pending("2")], [open("Ship")]), { known: false, untaken: [] });
   assert.deepEqual(await read([pending("1")], [open("Ship")], null), { known: false, untaken: [] });
   assert.deepEqual(await read([pending("1"), pending("2")], [open("Ship"), open("Other")], [pending("1"), pending("2", { stand: PendingStand.Unknown })]),
-    { known: false, untaken: [{ ...line, elementIds: ["Other", "Ship"], among: true }] });
+    { known: false, untaken: [{ ...line, elements: own("Other", "Ship"), among: true }] });
+});
+
+test("a step of a called Process is told as one of that Process, and is no other Process's step of the same name", async () => {
+  const delivery = { elementId: "Ship", calledProcessId: "Delivery" };
+  assert.deepEqual(await read([pending("1")], [open("Ship", ship, null, 1, "Delivery")]), { known: true, untaken: [{ ...line, elements: [delivery] }] });
+  const beside = [open("Ship"), open("Ship", ship, null, 1, "Delivery")];
+  assert.deepEqual(await read([pending("1"), pending("2", { stand: PendingStand.Taken })], beside), { known: true, untaken: [{ ...line, elements: [...own("Ship"), delivery], among: true }] });
+});
+
+test("steps are told as certain where all that are open wait, and where one step is open more than once", async () => {
+  assert.deepEqual((await read([pending("1"), pending("2")], [open("Ship"), open("Pack")])).untaken, [{ ...line, steps: 2, elements: own("Pack", "Ship") }]);
+  assert.deepEqual((await read([pending("1")], [open("Ship"), open("Ship", ship, null, 2)])).untaken, [line]);
 });
 
 test("one handler is one line with its longest wait, and Scripts are a line of their own", async () => {
@@ -94,9 +110,9 @@ test("one handler is one line with its longest wait, and Scripts are a line of t
     [pending("1"), pending("2", { scheduledAtMs: old - 5 }), pending("3", { taskQueue: handlerQueue("engine", bill), scheduledAtMs: old - 9 }), pending("4", { activity: "evaluateScript", taskQueue: "engine" })],
     [open("Ship"), open("Ship", ship, null, 2), open("Bill", bill), open("Sum", script)],
   ), { known: true, untaken: [
-    { ...line, handler: bill, sinceMs: old - 9, elementIds: ["Bill"] },
+    { ...line, handler: bill, sinceMs: old - 9, elements: own("Bill") },
     { ...line, steps: 2, sinceMs: old - 5 },
-    { ...line, handler: null, elementIds: ["Sum"] },
+    { ...line, handler: null, elements: own("Sum") },
   ] });
 });
 
@@ -104,7 +120,7 @@ test("a Service Task bound to the protocol of Scripts waits for its handler, and
   const script = { protocol: scriptProtocol, operation: "javascript" };
   const waits = [open("Bound", script), open("Sum", script)];
   const bound = pending("1", { taskQueue: handlerQueue("engine", script) });
-  const both = { ...line, elementIds: ["Bound", "Sum"], among: true };
+  const both = { ...line, elements: own("Bound", "Sum"), among: true };
   assert.deepEqual(await read([bound], waits), { known: true, untaken: [{ ...both, handler: script }] });
   assert.deepEqual(await read([pending("2", { activity: "evaluateScript", taskQueue: "engine" })], waits), { known: true, untaken: [{ ...both, handler: null }] });
 });

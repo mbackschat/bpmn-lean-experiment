@@ -23,16 +23,18 @@ function hosting(processInstanceId: string, version = 1) {
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 11, 28, 1, minute)).toISOString();
 const ship = { protocol: "urn:p", operation: "ship" };
+const own = (...elementIds: readonly [string, ...string[]]) =>
+  elementIds.map((elementId) => ({ elementId, calledProcessId: null })) as unknown as UntakenSteps["elements"];
 const steps = (over: Partial<UntakenSteps> = {}): UntakenSteps =>
-  ({ handler: ship, reason: "notTaken", steps: 1, since: at(30), elementIds: ["Ship"], among: false, ...over });
+  ({ handler: ship, reason: "notTaken", steps: 1, since: at(30), elements: own("Ship"), among: false, ...over });
 const reading = (...untaken: readonly UntakenSteps[]): UntakenStepsReading => ({ known: true, untaken });
 const of = (...readings: readonly (readonly [string, UntakenStepsReading | null, number?])[]) =>
   publicUntakenSteps(readings.map(([id, one, version]) => ({ hostingInstance: hosting(id, version), reading: one })));
 
 test("the instances of one handler are one line: its steps, its longest wait and where to look, the longest wait first", () => {
   const told = of(
-    ["a", reading(steps({ steps: 2 }), steps({ handler: null, since: at(20), elementIds: ["Sum"] }))],
-    ["b", reading(steps({ since: at(10), elementIds: ["Pack", "Ship"], among: true })), 2],
+    ["a", reading(steps({ steps: 2 }), steps({ handler: null, since: at(20), elements: own("Sum") }))],
+    ["b", reading(steps({ since: at(10), elements: own("Pack", "Ship"), among: true })), 2],
     ["c", reading(steps({ since: at(10), reason: "nextAttemptNotTaken" }))],
   )!;
   assert.deepEqual(told.handlers.map(({ handler, reason, steps: count, instances, since, example }) => [handler?.operation ?? null, reason, count, instances, since, example.processInstanceId]), [
@@ -40,15 +42,24 @@ test("the instances of one handler are one line: its steps, its longest wait and
     ["ship", "notTaken", 3, 2, at(10), "b"],
     [null, "notTaken", 1, 1, at(20), "a"],
   ]);
-  const place = { processId: "Order", version: 2, among: true };
-  assert.deepEqual(told.handlers[1]?.places, [{ processId: "Order", version: 1, elementId: "Ship", among: false }, { ...place, elementId: "Pack" }, { ...place, elementId: "Ship" }]);
+  const place = { processId: "Order", version: 2, calledProcessId: null, among: true };
+  assert.deepEqual(told.handlers[1]?.places, [{ ...place, version: 1, elementId: "Ship", among: false }, { ...place, elementId: "Pack" }, { ...place, elementId: "Ship" }]);
   assert.deepEqual([told.handlers[1]?.morePlaces, told.moreHandlers, told.unknownInstances], [0, 0, 0]);
   const snapshot = { incidents: [], untakenSteps: told };
   assert.deepEqual(decodePublicIncidentSnapshot(snapshot), snapshot);
 });
 
+test("a step of a called Process is a place of its own beside the hosting Process's step of the same name", () => {
+  const called = { elementId: "Ship", calledProcessId: "Delivery" };
+  const told = of(["a", reading(steps({ elements: [...own("Ship"), called], among: true }))], ["b", reading(steps({ elements: [called] }))])!;
+  const place = { processId: "Order", version: 1, elementId: "Ship" };
+  assert.deepEqual(told.handlers[0]?.places, [{ ...place, calledProcessId: null, among: true }, { ...place, calledProcessId: "Delivery", among: false }]);
+  const snapshot = { incidents: [], untakenSteps: told };
+  assert.deepEqual(decodePublicIncidentSnapshot(snapshot), snapshot);
+});
+
 test("a line names three places and counts the others, and a list a hundred lines", () => {
-  const places = of(["a", reading(steps({ steps: 5, elementIds: ["E", "D", "C", "B", "A"] }))])!.handlers[0]!;
+  const places = of(["a", reading(steps({ steps: 5, elements: own("E", "D", "C", "B", "A") }))])!.handlers[0]!;
   assert.deepEqual([places.places.map(({ elementId }) => elementId), places.morePlaces], [["A", "B", "C"], 2]);
   assert.equal(untakenHandlersShown, 100);
   const many = of(["a", reading(...Array.from({ length: 103 }, (_, index) => steps({ handler: { protocol: "urn:p", operation: String(index) }, since: at(103 - index) })))])!;
@@ -70,7 +81,7 @@ test("a reading has fixed words and exact fields", () => {
   assert.deepEqual(decodeUntakenStepsReading(valid), valid);
   for (const invalid of [
     null, [], { untaken: [] }, { known: 1, untaken: [] },
-    ...[{ reason: "busy" }, { steps: 0 }, { since: "today" }, { elementIds: [] }, { elementIds: ["A", "A"] }, { handler: { protocol: "p" } }, { worker: "w" }]
+    ...[{ reason: "busy" }, { steps: 0 }, { since: "today" }, { elements: [] }, { elements: own("A", "A") }, { elements: ["A"] }, { elements: [{ elementId: "A" }] }, { handler: { protocol: "p" } }, { worker: "w" }]
       .map((over) => ({ known: true, untaken: [{ ...steps(), ...over }] })),
   ]) assert.throws(() => decodeUntakenStepsReading(invalid), TypeError, JSON.stringify(invalid));
 });

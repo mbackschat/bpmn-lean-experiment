@@ -14,6 +14,7 @@ import { handlerQueue, type HandlerKey } from "./handler-queue.js";
 import { sameOccurrence } from "./held-steps.js";
 import type { HostSnapshot } from "./host-contract.js";
 import { WorkKind, hostWork, type EffectRun } from "./host-machine.js";
+import type { WaitView } from "./port.js";
 
 /** How the server says that an Activity stands with the Workers. */
 export enum PendingStand {
@@ -46,6 +47,12 @@ export enum UntakenReason {
   NextAttemptNotTaken = "nextAttemptNotTaken",
 }
 
+/** A step of a model. `calledProcessId` is the called Process it belongs to, `null` for one of the instance's own Process. */
+export interface UntakenElement {
+  readonly elementId: string;
+  readonly calledProcessId: string | null;
+}
+
 /** The untaken steps of one instance that wait for one handler for one reason. */
 export interface UntakenSteps {
   /** `null` for Scripts, which the engine's own Worker evaluates. */
@@ -55,8 +62,8 @@ export interface UntakenSteps {
   readonly steps: number;
   /** Since when the one that waits longest does. */
   readonly sinceMs: number;
-  readonly elementIds: readonly string[];
-  /** Whether only some of the open steps of `elementIds` wait so: the server names an Activity's queue, not its step. */
+  readonly elements: readonly UntakenElement[];
+  /** Whether only some of the open steps of `elements` wait so: the server names an Activity's queue, not its step. */
   readonly among: boolean;
 }
 
@@ -75,10 +82,18 @@ export const untakenAfterMs = 300_000;
 /** The queue on which the work of an effect waits, Scripts apart from the handlers. */
 const place = (activity: EffectRun["activity"], taskQueue: string): string => activity === "evaluateScript" ? activity : taskQueue;
 
+/** The key of the called definition `wait` belongs to, which a wait of the instance's own Process does not name. */
+function calledProcessId({ id, definition }: WaitView): string | null {
+  if (definition === undefined || definition === null) return null;
+  if (typeof definition === "object" && "key" in definition && typeof definition.key === "string") return definition.key;
+  throw new TypeError(`the open wait of ${id.elementId} names a called definition without a key`);
+}
+
 /**
  * The untaken steps of the instance `snapshot` shows, at `nowMs` of the reader's clock. The server and the instance answer
  * one after the other, so a step may end or open between them: what waits by the answer `first` counts only if it waits
- * unchanged in the answer `again` gives after `snapshot`, for then its step was open in it. `again` answers `undefined` once
+ * unchanged in the answer `again` gives after `snapshot`, for then its step was open in it. A later attempt has a time of its
+ * own, so the Activity and its time tell whether it is the same wait. `again` answers `undefined` once
  * the chain runs no more, and is asked only when there is something to tell. An answer is `null` where it was incomplete.
  */
 export async function readUntakenSteps(first: readonly PendingStep[] | null, { view, holds }: HostSnapshot, engineQueue: string, nowMs: number,
@@ -94,21 +109,22 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   const waiting = new Map<string, PendingStep[]>();
   for (const step of candidates) {
     const now = second.find(({ id, scheduledAtMs }) => id === step.id && scheduledAtMs === step.scheduledAtMs);
-    if (now?.stand !== PendingStand.Waiting || now.attempt !== step.attempt) continue;
+    if (now?.stand !== PendingStand.Waiting) continue;
     const at = place(step.activity, step.taskQueue);
     waiting.set(at, [...waiting.get(at) ?? [], step]);
   }
-  const open = new Map<string, { readonly handler: HandlerKey | null; readonly elementIds: string[] }>();
+  const open = new Map<string, { readonly handler: HandlerKey | null; readonly elements: UntakenElement[] }>();
   for (const wait of view?.openWaits ?? []) {
     const work = hostWork(wait);
     if (work?.kind !== WorkKind.Effect || work.dueMs !== null && work.dueMs > nowMs) continue;
     if (holds.some(({ occurrence }) => sameOccurrence(occurrence, wait.id))) continue;
     const { protocol, operation } = work.effect;
     const handler = { protocol, operation };
+    const element: UntakenElement = { elementId: wait.id.elementId, calledProcessId: calledProcessId(wait) };
     const opens = (at: string, waitsFor: HandlerKey | null): void => {
       const others = open.get(at);
-      if (others === undefined) open.set(at, { handler: waitsFor, elementIds: [wait.id.elementId] });
-      else others.elementIds.push(wait.id.elementId);
+      if (others === undefined) open.set(at, { handler: waitsFor, elements: [element] });
+      else others.elements.push(element);
     };
     opens(place("executeEffect", handlerQueue(engineQueue, handler)), handler);
     // Every Script has this protocol, and a Service Task may be bound to it too, so only its Activity tells which it is.
@@ -118,18 +134,19 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   for (const [at, steps] of waiting) {
     const opened = open.get(at);
     // Each of them was open while the instance answered, so an instance that shows fewer contradicts the server.
-    if (opened === undefined || opened.elementIds.length < steps.length) {
+    if (opened === undefined || opened.elements.length < steps.length) {
       known = false;
       continue;
     }
-    const elementIds = [...new Set(opened.elementIds)].sort();
+    const elements = [...new Map(opened.elements.map((element) => [JSON.stringify([element.calledProcessId ?? "", element.elementId]), element]))]
+      .sort(([left], [right]) => left < right ? -1 : 1).map(([, element]) => element);
     for (const [reason, waits] of [
       [UntakenReason.NotTaken, steps.filter(({ attempt }) => attempt === 1)],
       [UntakenReason.NextAttemptNotTaken, steps.filter(({ attempt }) => attempt !== 1)],
     ] as const) {
       if (waits.length === 0) continue;
       untaken.push({ handler: opened.handler, reason, steps: waits.length, sinceMs: Math.min(...waits.map(({ scheduledAtMs }) => scheduledAtMs)),
-        elementIds, among: elementIds.length > 1 && waits.length < opened.elementIds.length });
+        elements, among: elements.length > 1 && waits.length < opened.elements.length });
     }
   }
   return { known, untaken: untaken.sort((left, right) => left.sinceMs - right.sinceMs) };

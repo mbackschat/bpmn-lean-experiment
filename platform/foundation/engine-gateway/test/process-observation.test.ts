@@ -144,7 +144,7 @@ test("a step no Worker has taken is handed over by the handler it waits for, in 
   const observed = await new BpmnProcessOperationsGateway(answering).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
   assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
   assert.deepEqual(observed.untakenSteps, { known: true, untaken: [{ handler: { protocol, operation }, reason: "nextAttemptNotTaken", steps: 1,
-    since: new Date(scheduledAtMs).toISOString(), elementIds: ["ServiceTask_Record"], among: false }] });
+    since: new Date(scheduledAtMs).toISOString(), elements: [{ elementId: "ServiceTask_Record", calledProcessId: null }], among: false }] });
   assert.deepEqual(decodeUntakenStepsReading(observed.untakenSteps), observed.untakenSteps);
 });
 

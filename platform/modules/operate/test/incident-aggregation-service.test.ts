@@ -292,7 +292,7 @@ test("tells the steps no Worker has taken by handler, outside the ceiling of the
   await withRepository(async (repository) => {
     for (const id of ["second", "first"]) await repository.recordConfirmed(publication(id));
     const steps = (operation: string, since: string) =>
-      ({ handler: { protocol: "urn:p", operation }, reason: "notTaken", steps: 1, since, elementIds: ["Task"], among: false });
+      ({ handler: { protocol: "urn:p", operation }, reason: "notTaken", steps: 1, since, elements: [{ elementId: "Task", calledProcessId: null }], among: false });
     const [early, late] = ["2026-12-28T00:00:00.000Z", "2026-12-28T00:01:00.000Z"] as const;
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({

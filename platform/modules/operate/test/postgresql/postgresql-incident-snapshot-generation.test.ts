@@ -215,17 +215,21 @@ if (baseUrl === undefined) {
   test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
     const markClosed = "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET expected_observation = 'closed'";
     const close = "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed'";
+    const forget = "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET untaken_steps_json = NULL";
     const incident = operationsIncident("damaged", "Task");
     for (const [incidents, unsupportedIncidents, damages, unavailable] of [
       [[], [], [markClosed], true],
+      // Even the reading that every step was taken is content; the rows after it forget it, so that each fails by its own.
+      [[], [], [markClosed, close], true],
+      [[], [], [markClosed, close, forget], false],
       [[], [notice("damaged")], [], false],
       [[], [notice("damaged")], [markClosed], true],
-      [[], [notice("damaged")], [markClosed, close], true],
-      [[incident], [], [markClosed, close], true],
+      [[], [notice("damaged")], [markClosed, close, forget], true],
+      [[incident], [], [markClosed, close, forget], true],
       [[incident], [notice("damaged")], [close], false],
     ] as const) {
       await resetOperateDatabase(runtime);
-      await completeOne(async () => ({ status: "observed", incidents, unsupportedIncidents, heldSteps: [] }));
+      await completeOne(async () => ({ status: "observed", incidents, unsupportedIncidents, heldSteps: [], untakenSteps: { known: true, untaken: [] } }));
       for (const text of damages) await runtime.query({ text });
       const read = reader(runtime).read();
       if (unavailable) {
@@ -326,7 +330,7 @@ if (baseUrl === undefined) {
       heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
     };
     const waiting = { handler: { protocol: "demo", operation: "ship\u0000it" }, reason: "notTaken", steps: 2, since: "2026-12-28T00:00:00.000Z" } as const;
-    const untakenSteps = { known: true, untaken: [{ ...waiting, elementIds: ["Ship"], among: false }] };
+    const untakenSteps = { known: true, untaken: [{ ...waiting, elements: [{ elementId: "Ship", calledProcessId: "Delivery" }], among: false }] };
     const [key] = await list(candidates(runtime), 10);
     assert.ok(key);
     const prepared = await recovery(runtime, async () => ({
@@ -352,7 +356,7 @@ if (baseUrl === undefined) {
       [["ceiling", notice("ceiling")]]);
     assert.deepEqual(read.value.heldSteps?.map(({ hostingInstance, heldStep }) => [hostingInstance.processInstanceId, heldStep]), [["ceiling", held]]);
     assert.deepEqual(read.value.untakenSteps, { moreHandlers: 0, unknownInstances: 0, handlers: [{ ...waiting, instances: 1, morePlaces: 0,
-      places: [{ processId: "Process_Operate", version: 1, elementId: "Ship", among: false }], example: processPublication("ceiling").instance }] });
+      places: [{ processId: "Process_Operate", version: 1, calledProcessId: "Delivery", elementId: "Ship", among: false }], example: processPublication("ceiling").instance }] });
     const original = read.value.incidents[0]!.incident.effect.descriptor.operation;
     (read.value.incidents[0]!.incident.effect.descriptor as { operation: string }).operation = "mutated";
     assert.equal(

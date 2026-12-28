@@ -12,7 +12,7 @@ import { build } from "vite";
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const UntakenStepsSection = await loadSection();
 
-const place = { processId: "Order", version: 3, elementId: "Ship", among: false };
+const place = { processId: "Order", version: 3, calledProcessId: null, elementId: "Ship", among: false };
 const line = (over: Partial<PublicUntakenHandler> = {}): PublicUntakenHandler => ({
   handler: { protocol: "urn:p", operation: "ship" }, reason: "notTaken", steps: 1, instances: 1, since: "2026-12-28T00:00:00.000Z",
   places: [place], morePlaces: 0, example: { processInstanceId: "order-1" } as PublicUntakenHandler["example"], ...over,
@@ -30,6 +30,11 @@ test("a line tells the handler, the reason, a minimum of steps, since when and w
   assert.match(html, /and (?:<!-- -->)?5(?:<!-- -->)? more/u);
   assert.match(html, /may be missing, stopped or busy/u);
   assert.doesNotMatch(html, /<button|not known|incident|fail/iu);
+});
+
+test("a step of a called Process is told with that Process, so that nobody looks for it in the hosting one", () => {
+  assert.match(render({ handlers: [line({ places: [{ ...place, calledProcessId: "Delivery" }] })] }).replaceAll("<!-- -->", ""),
+    /<li><code>Ship<\/code> in called Process <code>Delivery<\/code>, in an instance of <code>Order<\/code> version 3<\/li>/u);
 });
 
 test("one step is a minimum too, a later attempt has its own words, and Scripts wait for no handler", () => {

@@ -212,7 +212,7 @@ async function fulfillIncidentCollection(
       const { processId, version } = hostingInstance.definition;
       return json(route, { incidents: [], untakenSteps: { moreHandlers: 0, unknownInstances: 1, handlers: [{
         handler: descriptor, reason: "notTaken", steps: 4, instances: 2, since: "2026-12-28T00:00:00.000Z",
-        places: [{ processId, version, elementId, among: false }], morePlaces: 0, example: hostingInstance,
+        places: [{ processId, version, calledProcessId: "Delivery", elementId, among: false }], morePlaces: 0, example: hostingInstance,
       }] } });
     }
     case FixtureIncidentCollectionState.Incomplete: {

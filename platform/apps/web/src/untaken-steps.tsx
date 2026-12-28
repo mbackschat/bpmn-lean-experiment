@@ -63,9 +63,10 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     id: "places", header: "Where", responsiveLabel: "Where", cardWidth: DataTableCardWidth.Full,
     cell: ({ places, morePlaces }) => (
       <ul>
-        {places.map(({ processId, version, elementId, among }) => (
-          <li key={JSON.stringify([processId, version, elementId])}>
-            {among ? "Perhaps " : null}<code>{elementId}</code> in <code>{processId}</code> version {version}
+        {places.map(({ processId, version, calledProcessId, elementId, among }) => (
+          <li key={JSON.stringify([processId, version, calledProcessId, elementId])}>
+            {among ? "Perhaps " : null}<code>{elementId}</code> in {calledProcessId === null ? null : <>called Process <code>{calledProcessId}</code>, in an instance of </>}
+            <code>{processId}</code> version {version}
           </li>
         ))}
         {morePlaces === 0 ? null : <li>and {morePlaces} more</li>}

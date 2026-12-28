@@ -111,7 +111,7 @@ test("untaken steps: the server tells of a step nobody took, and of the next att
     const first = await waiting(1);
     // The server runs on this computer, by the same clock.
     assert.ok(first.step.scheduledAtMs >= before - 1 && first.step.scheduledAtMs <= Date.now(), "it was scheduled when the effect opened");
-    const line = { handler: probe, steps: 1, elementIds: ["Probe"], among: false };
+    const line = { handler: probe, steps: 1, elements: [{ elementId: "Probe", calledProcessId: null }], among: false };
     assert.deepEqual(first.told, [{ ...line, reason: UntakenReason.NotTaken, sinceMs: first.step.scheduledAtMs }]);
 
     // A Worker that takes the step, polls no more and never answers: to the server it is lost.

@@ -261,10 +261,12 @@ type PublicUntakenHandler = DeepReadonly<{
   example: PublicProcessInstanceIdentity;
 }>;
 
-type PublicUntakenPlace = DeepReadonly<{ processId: string; version: number; elementId: string; among: boolean }>;
+type PublicUntakenPlace = DeepReadonly<{ processId: string; version: number; calledProcessId: string | null; elementId: string; among: boolean }>;
 ```
 
-One missing Worker can stop thousands of steps, so there is one line for each handler and reason and not one for each step. The number of lines is bounded, and they do not count toward the ceilings of the incidents: a missing Worker must not make the list of incidents unavailable. Every number of steps and instances is told as "at least", since a step the engine has not handed out yet is not seen.
+One missing Worker can stop thousands of steps, so there is one line for each handler and reason and not one for each step. The number of lines is bounded, and they do not count toward the ceiling of the incidents, so that untaken steps never crowd incidents out. The [ceiling of the open instances](#registrations-that-count-toward-the-ceiling) stays: an untaken step keeps its instance open, and more than 100 open instances make the list unavailable, these lines included. Every number of steps and instances is told as "at least", since a step the engine has not handed out yet is not seen.
+
+A place names the Process and version of the hosting instance. For a step of a Process that instance called, `calledProcessId` names that Process, since the step stands in its model and not in the hosting one.
 
 What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, or the stored reading is older than this feature. The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
 

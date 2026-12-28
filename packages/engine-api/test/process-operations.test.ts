@@ -174,7 +174,7 @@ test("a step no Worker has taken for five minutes is told beside the incidents, 
     assert.deepEqual([result.incidents, result.holds, left], [[], [], []]);
     return result.untaken;
   };
-  const untaken = [{ handler, reason: EngineUntakenReason.NotTaken, steps: 1, sinceMs: now - untakenAfterMs, elementIds: ["ServiceTask_Record"], among: false }];
+  const untaken = [{ handler, reason: EngineUntakenReason.NotTaken, steps: 1, sinceMs: now - untakenAfterMs, elements: [{ elementId: "ServiceTask_Record", calledProcessId: null }], among: false }];
   assert.deepEqual(await observed({ pending: [step] }, { pending: [step] }), { known: true, untaken });
   assert.deepEqual(await observed({ pending: [{ ...step, scheduledAtMs: now }] }), { known: true, untaken: [] });
   assert.deepEqual(await observed({ pending: [step] }, { chain: ChainState.Ended }), { known: true, untaken: [] });
