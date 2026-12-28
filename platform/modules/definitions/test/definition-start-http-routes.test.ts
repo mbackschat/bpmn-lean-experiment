@@ -343,6 +343,7 @@ function createFixture(
     },
     listLatest: async () => [],
     listVersions: async () => [],
+    hasRegisteredVersion: async () => true,
     listPendingEngineRegistrations: async () => {
       throw new Error("deployment is outside this fixture");
     },

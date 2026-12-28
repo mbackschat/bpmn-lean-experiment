@@ -210,6 +210,8 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
+  /** Whether the engine has registered any stored version, so that the store belongs to that engine. */
+  hasRegisteredVersion(): Promise<boolean>;
   /** Records the engine's answer for a stored version; an answer once recorded is kept. */
   recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
 }

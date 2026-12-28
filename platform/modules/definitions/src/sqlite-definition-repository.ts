@@ -191,6 +191,10 @@ export class SqliteDefinitionRepository implements
     return unplacedFirst(pending.all(processId ?? null, processId ?? null).map(decodePendingReference));
   }
 
+  async hasRegisteredVersion(): Promise<boolean> {
+    return this.#database.prepare("SELECT 1 FROM definition_engine_registrations WHERE state = 'registered' LIMIT 1").get() !== undefined;
+  }
+
   async recordEngineRegistration(
     reference: DefinitionReference,
     registration: DefinitionEngineRegistration,

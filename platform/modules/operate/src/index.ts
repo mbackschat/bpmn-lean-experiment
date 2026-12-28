@@ -152,6 +152,16 @@ export {
 } from "./database-schema-epoch.js";
 export { ProcessInstanceHttpRoutes } from "./process-instance-http-routes.js";
 export { FailingInstancesHttpRoutes, type FailingInstancesReading } from "./failing-instances-http-routes.js";
+export { EnginePopulationHttpRoutes } from "./engine-population-http-routes.js";
+export {
+  EnginePopulationService,
+  type EnginePopulationFinding,
+  type EnginePopulationRepository,
+  type EngineSightingReading,
+  type KnownEnginePopulation,
+} from "./engine-population.js";
+export { PostgresqlEnginePopulationRepository } from "./postgresql-engine-population-repository.js";
+export { SqliteEnginePopulationRepository } from "./sqlite-engine-population-repository.js";
 export { HistoryLossesHttpRoutes, type HistoryInstancesReading, type HistoryLossesReading } from "./history-losses-http-routes.js";
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";

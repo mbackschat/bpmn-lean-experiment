@@ -589,6 +589,7 @@ function createFixture(
         definition.processId === reference.processId &&
         definition.version === reference.version,
     ) ?? null,
+    hasRegisteredVersion: async () => definitions.length > 0,
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&
       !answered.has(`${definition.processId}/${definition.version}`)),

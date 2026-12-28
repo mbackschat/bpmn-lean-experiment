@@ -6,6 +6,7 @@ import {
   incidentOnlyDatabaseSchemaEpoch,
   OperateSchemaResetRequiredError,
   stepOnlyDatabaseSchemaEpoch,
+  unboundDatabaseSchemaEpoch,
   uncountedDatabaseSchemaEpoch,
 } from "./database-schema-epoch.js";
 
@@ -154,6 +155,24 @@ const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
   `],
 ];
 
+const enginePopulationSql = `
+  CREATE TABLE engine_population (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    looked_at_epoch_ms INTEGER NOT NULL CHECK (looked_at_epoch_ms >= 0),
+    first_run_id TEXT CHECK (length(first_run_id) > 0),
+    recorded_at_epoch_ms INTEGER CHECK (recorded_at_epoch_ms >= 0),
+    same_since_epoch_ms INTEGER CHECK (same_since_epoch_ms >= 0),
+    seen_run_started_at_epoch_ms INTEGER CHECK (seen_run_started_at_epoch_ms >= 0),
+    seen_history_length INTEGER CHECK (seen_history_length >= 0),
+    seen_at_epoch_ms INTEGER CHECK (seen_at_epoch_ms >= 0),
+    older_since_epoch_ms INTEGER CHECK (older_since_epoch_ms >= 0),
+    CHECK ((first_run_id IS NULL) = (recorded_at_epoch_ms IS NULL) AND (first_run_id IS NULL) = (seen_run_started_at_epoch_ms IS NULL)
+      AND (first_run_id IS NULL) = (seen_history_length IS NULL) AND (first_run_id IS NULL) = (seen_at_epoch_ms IS NULL)),
+    CHECK (first_run_id IS NOT NULL OR (same_since_epoch_ms IS NULL AND older_since_epoch_ms IS NULL))
+  ) STRICT
+`;
+
 const schemaObjects = new Map<string, string>([
   ["process_instances", processInstanceTableSql],
   ["process_instances_process_id_ordinal", `
@@ -292,6 +311,7 @@ const schemaObjects = new Map<string, string>([
     ) STRICT
   `],
   ...stepStatisticsObjects,
+  ["engine_population", enginePopulationSql],
 ]);
 
 const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
@@ -320,12 +340,20 @@ export function initializeOperateSchema(database: DatabaseSync): void {
     if (version === 0 && objects.size === 0) {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
+    } else if (version === unboundDatabaseSchemaEpoch) {
+      const expected = new Map(schemaObjects);
+      expected.delete("engine_population");
+      requireExactSchema(objects, expected, database);
+      database.exec(enginePopulationSql);
+      requireExactSchema(readSchemaObjects(database), schemaObjects, database);
+      database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else if (earlier !== undefined) {
       const counted = version === gaplessDatabaseSchemaEpoch;
       const expected = new Map(schemaObjects).set("incident_actions", earlier.sql)
         .set("flow_node_occurrence_publications", occurrencePublicationsSql("'healthy','gap','unavailable','endedOutside'"))
         .set("step_population_totals", populationTotalsSql(""));
       expected.delete("execution_history_gaps");
+      expected.delete("engine_population");
       if (!counted) for (const [name] of stepStatisticsObjects) expected.delete(name);
       requireExactSchema(objects, expected, database);
       if (earlier.sql !== actionsSql) widen(database, "incident_actions", earlier.columns);
@@ -334,6 +362,7 @@ export function initializeOperateSchema(database: DatabaseSync): void {
           ended_outside_engine, stopped_unknown, without_steps`);
       } else for (const [, sql] of stepStatisticsObjects) database.exec(sql);
       database.exec(schemaObjects.get("execution_history_gaps")!);
+      database.exec(enginePopulationSql);
       widen(database, "flow_node_occurrence_publications", "process_instance_id, identity_json, status, head_revision, producer_head_revision");
       // What was a contradiction and what was only gone had one status: each is asked for once more, and a contradiction found again.
       database.exec("UPDATE flow_node_occurrence_publications SET status = 'unavailable' WHERE status = 'gap'");

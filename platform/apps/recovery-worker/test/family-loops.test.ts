@@ -17,6 +17,7 @@ import { FlowNodeOccurrenceStoredValueError } from "@bpmn-lean/platform-operate"
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
+  handleEnginePopulation,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
   handleStepStatistics,
@@ -45,6 +46,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateIncidentSnapshot,
     RecoveryWorkerFamily.OperateReplacedSnapshots,
     RecoveryWorkerFamily.OperateStepStatistics,
+    RecoveryWorkerFamily.OperateEnginePopulation,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
@@ -55,14 +57,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 16);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 17);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 16 family bindings/u,
+    /exactly 17 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 16 family bindings/u,
+    /exactly 17 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -116,6 +118,15 @@ test("Definitions intermediate continuation requires both generic and module own
   );
   assert.equal(applied.kind, RecoveryHandlerOutcomeKind.Complete);
   assert.equal(continued, 1);
+});
+
+test("a look at the engine that got no answer is made again with its cause, and any other one rests until it is due", async () => {
+  const error = new Error("unavailable");
+  assert.deepEqual(await handleEnginePopulation({ look: async () => ({ look: "unanswered", known: null, failure: { error } }) }),
+    { kind: RecoveryHandlerOutcomeKind.Retry, cause: { error } });
+  for (const look of ["same", "other", "absent", "ended"] as const) {
+    assert.equal((await handleEnginePopulation({ look: async () => ({ look, known: null, failure: null }) })).kind, RecoveryHandlerOutcomeKind.Complete);
+  }
 });
 
 test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {

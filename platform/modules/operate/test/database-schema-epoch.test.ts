@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import {
   OperateSchemaResetRequiredError,
+  SqliteEnginePopulationRepository,
   SqliteIncidentActionRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -21,7 +22,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 10);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 11);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -29,6 +30,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
           ORDER BY name
         `).all().map((row) => ({ name: row.name })),
         [
+          { name: "engine_population" },
           { name: "execution_history_gaps" },
           { name: "execution_publication_batches" },
           { name: "execution_publication_records" },
@@ -145,7 +147,7 @@ test("opens a store of each epoch with narrower actions, keeps each of them, and
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 10);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 11);
     } finally {
       database.close();
     }
@@ -212,13 +214,35 @@ test("opens a store of the epoch before gaps with every row, and asks once more 
     new SqliteProcessInstanceRepository(databaseFile).close();
     const opened = new DatabaseSync(databaseFile);
     try {
-      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 10);
+      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 11);
       assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 0]);
       assert.deepEqual(opened.prepare("SELECT process_instance_id, status, head_revision FROM flow_node_occurrence_publications ORDER BY 1").all()
         .map((row) => Object.values(row)), [["a", "unavailable", 2], ["b", "healthy", 4]]);
     } finally {
       opened.close();
     }
+  });
+});
+
+test("opens a store of the epoch that kept nothing of its engine with every row, and leaves one of another shape", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const change = (sql: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.exec(sql);
+      database.close();
+    };
+    const before = new SqliteProcessInstanceRepository(databaseFile);
+    await before.recordConfirmed(processPublication("kept"));
+    before.close();
+    change("PRAGMA user_version = 10");
+    assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the table already");
+    change("DROP TABLE engine_population");
+    const population = new SqliteEnginePopulationRepository(databaseFile, () => 1);
+    assert.deepEqual(await population.read(), { revision: 0, known: null, nowEpochMs: 1 });
+    population.close();
+    const opened = new SqliteProcessInstanceRepository(databaseFile);
+    assert.equal((await opened.getRegistration("kept"))?.locator, "locator:kept");
+    opened.close();
   });
 });
 
@@ -287,6 +311,7 @@ function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTa
 
 /** The tables of the epochs without gaps. */
 const withoutGaps = `
+  DROP TABLE engine_population;
   DROP TABLE execution_history_gaps;
   DROP TABLE flow_node_occurrence_publications;
   CREATE TABLE flow_node_occurrence_publications (

@@ -59,6 +59,8 @@ import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
   IncidentAggregationService,
+  EnginePopulationHttpRoutes,
+  EnginePopulationService,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
@@ -72,6 +74,7 @@ import {
   FlowNodeOccurrenceReconciliationService,
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
+  SqliteEnginePopulationRepository,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteStepStatisticsRepository,
@@ -256,6 +259,13 @@ async function createLocalPlatformServer(
     resources.push(flowNodeOccurrenceRepository);
     const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile);
     resources.push(stepStatisticsRepository);
+    const enginePopulationRepository = new SqliteEnginePopulationRepository(processInstanceDatabaseFile, now);
+    resources.push(enginePopulationRepository);
+    const enginePopulation = new EnginePopulationService({
+      repository: enginePopulationRepository,
+      engine: engineRuntime.processOperations,
+      hasRegisteredVersion: async () => await repository.hasRegisteredVersion(),
+    });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
     );
@@ -363,6 +373,9 @@ async function createLocalPlatformServer(
       repository,
       { project: projectHumanTaskCatalog },
     );
+    // Nothing looks for the engine in local mode but this and a request of the page.
+    const { failure: unseen } = await enginePopulation.look();
+    if (unseen !== null) reportServiceFailure(ServiceFailureFamily.Engine, unseen.error);
     // Every start, Schedule and publication reconciled below needs its version registered with the engine; one whose
     // version is still pending when this wait ends stays as it is stored.
     await service.reconcileAll({
@@ -478,6 +491,13 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       aggregation: flowNodeMetrics,
+      reportInternalFailure,
+    });
+    const enginePopulationRoutes = new EnginePopulationHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      population: enginePopulation,
+      address: { namespace: snapshot.temporalNamespace, taskQueue: snapshot.temporalTaskQueue },
       reportInternalFailure,
     });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
@@ -613,6 +633,7 @@ async function createLocalPlatformServer(
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),
         (request) => historyLossRoutes.handle(request),
+        (request) => enginePopulationRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),
