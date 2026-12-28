@@ -39,7 +39,8 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
  * compensation (CIB-LIM-0042); admission refuses a looping handler (`compensation.handlerMultiInstance`). An
  * intermediate or End Event's marks read as an Activity's: its jobs stand for them (`elementJobBefore`,
- * `elementJobAfter`), so only an `asyncBefore` of an Event its scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`).
+ * `elementJobAfter`), so only an `asyncBefore` of an Event its scope begins without a flow would stay, which admission
+ * refuses (`job.asynchronous.implicitStart`).
  */
 export function roleMarks(found: Element, role: ActivationRole): BoundaryMarks {
   const envelope = elementEnvelope(found);
