@@ -47,6 +47,8 @@ export const sourceBytes = new TextEncoder().encode("<exact-definition/>");
 export const sourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
 export const overlayBytes = new TextEncoder().encode('{"selection":"original"}');
 export const laterOverlayBytes = new TextEncoder().encode('{"selection":"later"}');
+/** What the DMN files of the contract's versions hold; PostgreSQL refuses a version whose bytes the artifact store does not have. */
+export const decisionFileContents = ["a", "b", "B", "changed", "x"].map((content) => new TextEncoder().encode(content));
 const decisionFileBytes = new TextEncoder().encode("<definitions/>");
 const laterDecisionFileBytes = new TextEncoder().encode("<definitions />");
 export const overlayIdentity = { id: "overlay-🚀\u0000", sha256: digest(overlayBytes) };

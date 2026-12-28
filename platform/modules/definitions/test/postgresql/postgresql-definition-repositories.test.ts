@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,7 @@ import {
   registerDefinitionsRepositoryContract,
   type DefinitionsRepositoryContractFactory,
   sidecar,
+  decisionFileContents,
   sourceBytes,
   sourceSha256,
   overlayBytes,
@@ -81,6 +83,7 @@ if (baseUrl === undefined) {
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     await artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
     await artifacts.put({ ...laterOverlayIdentity, bytes: laterOverlayBytes });
+    for (const bytes of decisionFileContents) await artifacts.put({ sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
     return {
       definitions: new PostgresqlDefinitionRepository(runtime),
       presentations: new PostgresqlDefinitionPresentationRepository(runtime),

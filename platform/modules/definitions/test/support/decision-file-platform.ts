@@ -1,4 +1,5 @@
 /** The definitions module over SQLite and the real gateway, with the engine in process, and models whose rule task needs a DMN file. */
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -44,7 +45,13 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
   const relations = () => profile.bpmn.relationships;
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations: relations });
   const context = gatewayContext(limits, host, relations);
-  const definitions = new SqliteDefinitionRepository(":memory:");
+  // PostgreSQL's foreign key. SQLite has none, as its artifacts are files outside the database.
+  const definitions = new class extends SqliteDefinitionRepository {
+    override async allocateNext(...version: Parameters<SqliteDefinitionRepository["allocateNext"]>) {
+      for (const { sha256: digest } of version[2] ?? []) assert.ok(content.has(digest), "the bytes of a file are stored before its version");
+      return await super.allocateNext(...version);
+    }
+  }(":memory:");
   const deployment = new DefinitionDeploymentService(engine, artifacts, definitions);
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
