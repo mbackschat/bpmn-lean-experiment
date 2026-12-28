@@ -1261,8 +1261,26 @@ export function programStandsParent(program: Program, id: ElementId): boolean {
   return element !== null && elementStandsParent(element);
 }
 
+/**
+ * Each program's Sequence Flows by identifier, the first flow of each identifier as `find` takes it, built once per program
+ * object as `elementIndexes` is: a path asks for the flow at every step (`admission-cost.test.ts`).
+ */
+const flowIndexes = new WeakMap<Program, ReadonlyMap<FlowId, Flow>>();
+
+function flowIndex(program: Program): ReadonlyMap<FlowId, Flow> {
+  const held = flowIndexes.get(program);
+  if (held !== undefined) return held;
+  const index = new Map<FlowId, Flow>();
+  for (const flow of program.flows) {
+    if (!index.has(flow.id)) index.set(flow.id, flow);
+  }
+  flowIndexes.set(program, index);
+  return index;
+}
+
+/** Lean's `Program.flow?`: the first Sequence Flow whose identifier is `id`. */
 export function programFlow(program: Program, id: FlowId): Flow | null {
-  return program.flows.find((flow) => flow.id === id) ?? null;
+  return flowIndex(program).get(id) ?? null;
 }
 
 export function programTarget(program: Program, flow: FlowId): ElementId | null {

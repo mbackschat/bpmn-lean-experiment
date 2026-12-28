@@ -4,9 +4,11 @@
  * decides. The server admits a program inside the Workflow that registers its deployment, where a slow admission fails the
  * Workflow Task; Lean states no cost, so this test is its only enforcer.
  *
- * Each shape is an ordinary one: exclusive choices in a row, and an office process of choices and Parallel
- * blocks whose Tasks read one Property. The bound allows for work that is quadratic in the model (4 per doubling) and
- * refuses cubic work (8), which a search made anew by every pair of elements costs.
+ * Each shape is an ordinary one: exclusive choices in a row, Parallel blocks in a row, and an office process of choices
+ * and Parallel blocks whose Tasks read one Property. The bound allows for work that is quadratic in the model (4 per
+ * doubling) and refuses cubic work (8), which a search made anew for every pair of elements costs. The office process
+ * needs 20 Tasks for the bound to notice either kept answer missing (`sourceBlock` 19 and `arrivesTwice` 6.8 against 5.4,
+ * 2026-12-28).
  */
 import assert from "node:assert/strict";
 import { Session } from "node:inspector/promises";
@@ -46,6 +48,20 @@ function choicesInRow(choices: number): string {
     }),
     gateway("exclusive", `Choice_${String(choices + 1)}`),
   ]);
+}
+
+/** `tasks` User Tasks, two in each of a row of Parallel blocks. */
+function blocksInRow(tasks: number): string {
+  const blocks = tasks / 2;
+  return framed("Fork_1", `Join_${String(blocks)}`, range(blocks).flatMap((index) => {
+    const [fork, join, left, right] = ["Fork", "Join", "Left", "Right"].map((name) => `${name}_${String(index)}`) as [string, string, string, string];
+    return [
+      gateway("parallel", fork), gateway("parallel", join), userTask(left), userTask(right),
+      flow(`ToLeft_${String(index)}`, fork, left), flow(`ToRight_${String(index)}`, fork, right),
+      flow(`FromLeft_${String(index)}`, left, join), flow(`FromRight_${String(index)}`, right, join),
+      ...(index < blocks ? [flow(`Next_${String(index)}`, join, `Fork_${String(index + 1)}`)] : []),
+    ];
+  }));
 }
 
 /** `tasks` User Tasks, five in each of a row of steps: one, a choice of two and a Parallel block of two; two of the five read a Property. */
@@ -98,7 +114,8 @@ async function admissionCalls(session: Session, program: Program): Promise<numbe
 
 const shapes = [
   { name: "choices in a row", shape: choicesInRow, size: 20, profile: cibCumulativeProfile() },
-  { name: "office steps that read data", shape: officeSteps, size: 10, profile: catalogProfile([], ["CIB-OP-0016"]) },
+  { name: "Parallel blocks in a row", shape: blocksInRow, size: 20, profile: catalogProfile([], ["CIB-OP-0016"]) },
+  { name: "office steps that read data", shape: officeSteps, size: 20, profile: catalogProfile([], ["CIB-OP-0016"]) },
 ];
 
 for (const { name, shape, size, profile } of shapes) {

@@ -31,6 +31,7 @@ import {
   programChildren,
   programElement,
   programSiblings,
+  programSource,
   programTarget,
   scopeKindStart,
   type Element,
@@ -165,7 +166,7 @@ function closingJoin(program: Program, fuel: number, anchor: Element, outs: read
     const id = elementHeader(join).id;
     const regions = firsts.map((first) => spread(program, [origin, id], [first]));
     const inside = (target: ElementId): boolean => regions.some((region) => region.includes(target));
-    const sources = (elementGateway(join)?.[1].incoming ?? []).map((flow) => program.flows.find((entry) => entry.id === flow)?.source ?? null);
+    const sources = (elementGateway(join)?.[1].incoming ?? []).map((flow) => programSource(program, flow));
     const reachesJoin = (flow: FlowId): boolean => {
       const next = programTarget(program, flow);
       return next !== null && (next === id || mayReach(program, [next], id));
