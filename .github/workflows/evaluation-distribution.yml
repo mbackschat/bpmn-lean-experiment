@@ -30,8 +30,6 @@ jobs:
     name: Build and smoke-test evaluation distribution
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      BPMN_EVALUATION_NAMESPACE: bpmn-evaluation
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -49,12 +47,11 @@ jobs:
             exit 1
           fi
 
-      - name: Build and start the evaluation distribution
+      # What a newcomer copies from the README, run as it stands: this job may set nothing that the README does not say.
+      - name: Build and start the evaluation distribution as the README says
         run: |
-          docker compose build
-          docker compose up --no-build --wait temporal
-          docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms 30000
-          docker compose up --no-build --wait
+          commands="$(awk '/^## /{here=($0=="## Evaluate the current kernel")} /^```/{code=(here && $0=="```sh"); next} code' README.md)"
+          bash -euxc "${commands:?the README prints no commands}"
 
       - name: Verify the public application origin
         run: |
