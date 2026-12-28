@@ -112,6 +112,12 @@ def occurrenceOf? (ctx : Ctx) (state : State) (ref : OccurrenceRef) : Option Occ
     (occurrence.begun || (state.ownItems occurrence.id).any (·.id.occurrence == occurrence.id)) && occurrence.role == ref.role && occurrence.activation == .committed ref.activation &&
       ctx.program.publicId occurrence.element == ref.element && (state.instanceOf occurrence.scope).text == ref.processInstanceId
 
+/-- The root scope occurrence of the running process instance `id`, the root instance or a called one; `none` for an
+identity no standing instance has. -/
+def instanceScope? (state : State) (id : String) : Option ScopeOccurrenceId :=
+  if id == state.instanceId then some State.root
+  else (state.scopes.find? fun scope => scope.calledInstance.any fun name => name.text == id).map (·.id)
+
 /-- Run `onActivity` on the Activity an open item belongs to. -/
 def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPayload → Outcome) : Outcome :=
   match (ctx.program.element? item.element).bind (·.activity?) with
@@ -121,9 +127,11 @@ def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPa
 /-- A command's transition. Every action but a variable command, a suspension and a modification names an occurrence
 (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
 Scope data), as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`);
-its other forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
-(`variable-local`), which writes the occurrence's own scope occurrence (`State.localScope?`), refused for good where the
-occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
+one addressed to a process instance, the root or a called one, starts at that instance's root scope occurrence
+(`instanceScope?`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are
+one there. A local one addressed to an occurrence is refused until H3 (`variable-local`), which writes the occurrence's
+own scope occurrence (`State.localScope?`), refused for good where the occurrence owns none
+(`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
 for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification or a migration names a
@@ -156,8 +164,10 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     | some item => act item
   let variables (isLocal : Bool) (act : ScopeOccurrenceId → Signal) : Outcome :=
     match input.subject with
-    -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; an instance's variable command is H3's
-    | .processInstance _ => .error (.unsupported "variable-subject-instance")
+    | .processInstance id =>
+      match instanceScope? state id with
+      | none => .error (.rejected "unknown-process-instance")
+      | some scope => .ok (state.signal (act scope))
     | .occurrence ref =>
       match occurrenceOf? ctx state ref with
       | none => .error (.rejected "unknown-occurrence")
