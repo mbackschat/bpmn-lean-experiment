@@ -129,7 +129,7 @@ for (const automatedParticipants of [false, true]) test.describe(automatedPartic
     const definitions = new DefinitionApiClient(runtime.origin);
     const deployed = await definitions.deploy({ bytes: new TextEncoder().encode(model.xml), sourceId: "claim.bpmn", semanticProfile: model.profile });
     if (deployed.status !== "deployed") throw new Error("Claim fixture must be admitted");
-    const result = await definitions.start(deployed.definition, model.showcase!.start);
+    const result = await definitions.start(deployed.definition, "automated-model-in-user-host", model.showcase!.start);
     if (result.status !== "started") throw new Error("Claim fixture must start");
     const execution = new ProcessExecutionApiClient(runtime.origin);
     const before = await execution.getComplete(result.instance);
