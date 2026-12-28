@@ -62,7 +62,10 @@ services:
       <<: *project-build
       target: bpmn-worker
     environment:
+      # The development server above offers no TLS; it is reached on this project's own network alone.
+      # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       BPMN_TEMPORAL_ADDRESS: temporal:7233
+      BPMN_TEMPORAL_TLS: "off"
       # Not the server's own `default`, which exists from its first start on, so that `initialize-fresh-namespace` would refuse it.
       BPMN_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       BPMN_TEMPORAL_TASK_QUEUE: bpmn-semantic
@@ -106,7 +109,9 @@ services:
       PLATFORM_PROJECTION_MAX_AGE_MS: ${BPMN_EVALUATION_PROJECTION_MAX_AGE_MS:-30000}
       PLATFORM_PUBLIC_ORIGIN: ${BPMN_EVALUATION_ORIGIN:-http://localhost:3000}
       PLATFORM_STORAGE_MODE: shared
+      # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
+      PLATFORM_TEMPORAL_TLS: "off"
       PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
       PLATFORM_WEB_ASSET_DIRECTORY: /app/platform-web
@@ -139,7 +144,9 @@ services:
       # Refresh before the API's 30-second acceptance boundary leaves stale or unavailable reads.
       PLATFORM_PROJECTION_REFRESH_AFTER_MS: ${BPMN_EVALUATION_PROJECTION_REFRESH_AFTER_MS:-5000}
       PLATFORM_RECOVERY_WORKER_ID: evaluation-recovery-worker
+      # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
+      PLATFORM_TEMPORAL_TLS: "off"
       PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
     depends_on:

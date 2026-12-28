@@ -1,5 +1,5 @@
 /** The SDK's `Worker` with the two things it lacks: an end for a Worker that never ran, and word of one that failed. */
-import { Worker, type WorkerOptions } from "@temporalio/worker";
+import { Worker, type NativeConnection, type WorkerOptions } from "@temporalio/worker";
 
 import type { OpenedWorker } from "./worker-group.js";
 
@@ -26,7 +26,10 @@ class DiscardableWorker extends Worker implements OpenedWorker {
   }
 }
 
-/** `create` constructs the class it is called on, though its type names the SDK's. */
-export function openWorker(options: WorkerOptions): Promise<OpenedWorker> {
+/**
+ * `create` constructs the class it is called on, though its type names the SDK's. It asks for a connection, without which the SDK
+ * opens one to this computer in the clear.
+ */
+export function openWorker(options: WorkerOptions & { readonly connection: NativeConnection }): Promise<OpenedWorker> {
   return DiscardableWorker.create(options) as Promise<DiscardableWorker>;
 }

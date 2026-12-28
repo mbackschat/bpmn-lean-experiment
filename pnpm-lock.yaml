@@ -306,6 +306,9 @@ importers:
       '@bpmn-lean/platform-audit':
         specifier: workspace:*
         version: link:../../foundation/audit
+      '@bpmn-lean/platform-contracts':
+        specifier: workspace:*
+        version: link:../../contracts
       '@bpmn-lean/platform-definitions':
         specifier: workspace:*
         version: link:../../modules/definitions

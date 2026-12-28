@@ -880,6 +880,69 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler-after-failing.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0021"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler-before-failing.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0021"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler-loop-marks.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0021"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler-own-after.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0021"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler-own-before.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0021"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0021"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/marked-message-event-subprocess-after-failing.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0019"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/marked-message-event-subprocess-own-after.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0019"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/marked-message-event-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0019"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/compensation-handler-terminate/slow-first.cibseven-evidence.json",
     "firstDifference": "trace[3].outcome",
     "owners": [

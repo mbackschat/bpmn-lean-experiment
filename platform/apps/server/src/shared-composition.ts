@@ -562,6 +562,7 @@ function createEngineGatewayRuntime(
     maxSourceBytes: config.maxSourceBytes,
     parserDeadlineMs: config.parserDeadlineMs,
     temporalAddress: config.temporalAddress,
+    temporalTls: config.temporalTls,
     temporalNamespace: config.temporalNamespace,
     temporalTaskQueue: config.temporalTaskQueue,
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,

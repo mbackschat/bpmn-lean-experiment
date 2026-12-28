@@ -6,6 +6,7 @@ import {
   RecoveryWorkerRuntime,
   reportRecoveryWorkerFailure,
 } from "../dist/runtime.js";
+import { readRecoveryWorkerConfig } from "../dist/config.js";
 import { recoveryWorkerFamilies } from "../dist/family-loops.js";
 
 test("an observed loop error aborts every sibling and fails the run", async () => {
@@ -68,6 +69,18 @@ test("a worker that ends names the family and the class and place of its cause, 
 
   const discovery = await ending(async () => { throw new TypeError(text); });
   assert.deepEqual([discovery.event, discovery.error.name], ["recoveryWorkerFailure", "TypeError"]);
+});
+
+test("a wrong setting of the connection to the engine is told in its own sentence, without a value", () => {
+  const lines: string[] = [];
+  try {
+    readRecoveryWorkerConfig({ PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://localhost/platform", PLATFORM_RECOVERY_WORKER_ID: "w", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "1",
+      PLATFORM_TEMPORAL_ADDRESS: "SECRET-7f3a:7233" });
+    assert.fail("it was taken");
+  } catch (error) {
+    reportRecoveryWorkerFailure(error, (line) => lines.push(line));
+  }
+  assert.deepEqual(lines, ["PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server\n"]);
 });
 
 test("permanent domain failures are reported without aborting siblings", async () => {

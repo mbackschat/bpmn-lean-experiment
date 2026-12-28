@@ -8,7 +8,7 @@ Run the local API used by the web application for definition deployment and star
 
 ## Quick start
 
-With Temporal available at the configured address, run:
+With Temporal available at `127.0.0.1:7233`, or at the address and by the TLS that [the settings](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) name, run:
 
 ```sh
 ./scripts/pnpm.sh run platform:serve

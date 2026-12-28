@@ -203,6 +203,7 @@ export class CorrelatedMessageShowcaseRuntime {
       maxSourceBytes: 1024 * 1024,
       parserDeadlineMs: 5_000,
       temporalAddress: environment.address,
+      temporalTls: null,
       temporalNamespace: environmentNamespace(environment),
       temporalTaskQueue: taskQueue,
       temporalConnectTimeoutMs: 5_000,

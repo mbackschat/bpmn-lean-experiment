@@ -63,6 +63,8 @@ export {
   serializeEngineProcessLocator,
   type EngineProcessLocator,
 } from "./process-locator.js";
+/** How a deployment's engine host reaches its Temporal server by TLS, and the reader of the settings that say so. */
+export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-lean/temporal-host/host";
 /** The refusal of a sending whose settings are not those its population runs with (`EngineHostRuntimeOptions.effectStartToCloseMs`). */
 export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
 /**
