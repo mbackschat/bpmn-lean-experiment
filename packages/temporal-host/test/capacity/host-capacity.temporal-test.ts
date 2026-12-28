@@ -817,7 +817,8 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
 // What a Query of such an instance fails with, and how soon, only the server and its Worker show; the stand-in's fails at
 // once (`population-silent.test.ts`).
 test("instances their Worker cannot replay: the commands that ask them are refused, after a wait only the first, the others go on, and each takes one again once its Worker can", async (context) => {
-  const [queue, population, config] = [`${taskQueue}-silent-${randomUUID()}`, `capacity-silent-${randomUUID()}`, external(null)];
+  // The population is not named `silent`: the fixture's release could not run its ingress either.
+  const [queue, population, config] = [`${taskQueue}-silent-${randomUUID()}`, `capacity-unanswered-${randomUUID()}`, external(null)];
   const parts = workerParts({ taskQueue: queue, effects: [], scriptTimeoutMs: 1_000 });
   /** Without a cache, so that every Query replays its instance. */
   const served = async <T>(workflowBundle: Awaited<ReturnType<typeof loadWorkflowBundle>>, act: () => Promise<T>): Promise<T> => {
