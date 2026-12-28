@@ -88,6 +88,17 @@ export function decodeStartId(rawSegment: string): string {
   return startId;
 }
 
+export function decodeDecisionFileName(rawSegment: string): string {
+  let name: string;
+  try {
+    name = decodeURIComponent(rawSegment);
+  } catch {
+    throw invalidRequest("The DMN file name is malformed.");
+  }
+  requireWellFormedNonempty(name, "The DMN file name");
+  return name;
+}
+
 export function parsePositiveVersion(rawVersion: string): number {
   if (!contentLength.test(rawVersion)) {
     throw invalidRequest("The definition version must be a positive safe integer.");

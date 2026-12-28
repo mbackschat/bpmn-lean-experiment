@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   AdmissionDiagnostic,
+  DefinitionDecisionFilesResponse,
   DefinitionDeployResult,
   DefinitionListResponse,
   DefinitionVersionListResponse,
@@ -42,6 +43,7 @@ import {
 } from "./definition-http-responses.js";
 import type { DefinitionStartService } from "./definition-start-service.js";
 import {
+  decodeDecisionFileName,
   decodeProcessId,
   decodeStartId,
   HttpRequestFailure,
@@ -53,6 +55,7 @@ const definitionsPath = "/api/v1/definitions";
 const versionsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions$/u;
 const sourceRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/source$/u;
 const presentationRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/presentation$/u;
+const decisionFilesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/decision-files(?:\/([^/]*))?$/u;
 const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/starts\/([^/]*)$/u;
 
 const DefinitionRouteKind = {
@@ -60,6 +63,8 @@ const DefinitionRouteKind = {
   Versions: "versions",
   Source: "source",
   Presentation: "presentation",
+  DecisionFiles: "decisionFiles",
+  DecisionFile: "decisionFile",
   Start: "start",
 } as const;
 
@@ -78,6 +83,17 @@ type DefinitionRoute =
       kind: typeof DefinitionRouteKind.Presentation;
       rawProcessId: string;
       rawVersion: string;
+    }>
+  | Readonly<{
+      kind: typeof DefinitionRouteKind.DecisionFiles;
+      rawProcessId: string;
+      rawVersion: string;
+    }>
+  | Readonly<{
+      kind: typeof DefinitionRouteKind.DecisionFile;
+      rawProcessId: string;
+      rawVersion: string;
+      rawName: string;
     }>
   | Readonly<{
       kind: typeof DefinitionRouteKind.Start;
@@ -195,6 +211,16 @@ export class DefinitionHttpRoutes {
           request,
           url,
         );
+      case DefinitionRouteKind.DecisionFiles:
+        if (request.method !== "GET") {
+          return methodNotAllowed("GET");
+        }
+        return await this.#listDecisionFiles(route.rawProcessId, route.rawVersion, request, url);
+      case DefinitionRouteKind.DecisionFile:
+        if (request.method !== "GET") {
+          return methodNotAllowed("GET");
+        }
+        return await this.#getDecisionFile(route.rawProcessId, route.rawVersion, route.rawName, request, url);
       case DefinitionRouteKind.Start:
         if (request.method !== "PUT") {
           return methodNotAllowed("PUT");
@@ -296,6 +322,43 @@ export class DefinitionHttpRoutes {
     });
   }
 
+  async #listDecisionFiles(rawProcessId: string, rawVersion: string, request: Request, url: URL): Promise<Response> {
+    requireNoQuery(request, url);
+    const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
+    const held = await this.#deploymentService.getDecisionFiles(reference);
+    if (held === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
+    const result = {
+      ...reference,
+      files: held.files.map(({ name, sha256, byteLength, decisions }) => ({
+        name, sha256, byteLength,
+        decisions: decisions.map((id) => ({
+          id,
+          elsewhere: held.elsewhere.filter(({ decision }) => decision === id).map(({ processId, version }) => ({ processId, version })),
+        })),
+      })),
+    } as const satisfies DefinitionDecisionFilesResponse;
+    return jsonResponse(200, result);
+  }
+
+  async #getDecisionFile(
+    rawProcessId: string, rawVersion: string, rawName: string, request: Request, url: URL,
+  ): Promise<Response> {
+    requireNoQuery(request, url);
+    const file = await this.#deploymentService.getDecisionFile(
+      { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) }, decodeDecisionFileName(rawName),
+    );
+    if (file === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version has no DMN file of this name.");
+    return new Response(Uint8Array.from(file.bytes), {
+      status: 200,
+      headers: {
+        "content-type": "application/xml",
+        "content-length": String(file.bytes.byteLength),
+        "content-disposition": `attachment; filename*=UTF-8''${encodeExtendedHeaderValue(file.name)}`,
+        etag: `"sha256-${file.sha256}"`,
+      },
+    });
+  }
+
   async #start(
     rawProcessId: string,
     rawVersion: string,
@@ -384,6 +447,13 @@ function matchRoute(pathname: string): DefinitionRoute | null {
       rawVersion: presentationMatch[2] ?? "",
     };
   }
+  const decisionFilesMatch = decisionFilesRoute.exec(pathname);
+  if (decisionFilesMatch !== null) {
+    const [, rawProcessId = "", rawVersion = "", rawName] = decisionFilesMatch;
+    return rawName === undefined
+      ? { kind: DefinitionRouteKind.DecisionFiles, rawProcessId, rawVersion }
+      : { kind: DefinitionRouteKind.DecisionFile, rawProcessId, rawVersion, rawName };
+  }
   const versionsMatch = versionsRoute.exec(pathname);
   if (versionsMatch !== null) {
     return {
@@ -392,6 +462,11 @@ function matchRoute(pathname: string): DefinitionRoute | null {
     };
   }
   return null;
+}
+
+/** The name as RFC 8187 writes it in a header, where `encodeURIComponent` leaves four characters that it does not allow. */
+function encodeExtendedHeaderValue(name: string): string {
+  return encodeURIComponent(name).replace(/['()*]/gu, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 function heldStartMessage(held: HeldStartAddress, version: string): string {

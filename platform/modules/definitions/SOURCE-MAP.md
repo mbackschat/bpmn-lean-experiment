@@ -5,7 +5,8 @@ This contributor map groups source responsibilities inside `@bpmn-lean/platform-
 | Source owners | Responsibility |
 |---|---|
 | [`definition-deployment-service.ts`](src/definition-deployment-service.ts), [`definition-start-service.ts`](src/definition-start-service.ts), and [`definition-presentation-service.ts`](src/definition-presentation-service.ts) | Definition admission, exact-version start, and presentation orchestration |
-| [`definition-artifacts.ts`](src/definition-artifacts.ts) | Reconstruct immutable BPMN and optional overlay bytes from the exact retained version or start reservation |
+| [`definition-artifacts.ts`](src/definition-artifacts.ts) | Reconstruct immutable BPMN, optional overlay and DMN bytes from the exact retained version or start reservation |
+| [`definition-decision-files.ts`](src/definition-decision-files.ts) | The stored rows of a version's DMN files, shared by both stores |
 | [`definition-schedule-service.ts`](src/definition-schedule-service.ts) and `definition-schedule-*.ts` | One-shot Timer Start lifecycle, HTTP boundary, contracts, and values |
 | [`message-start-publication-service.ts`](src/message-start-publication-service.ts) and `message-start-publication-*.ts` | Addressed Message Start lifecycle, HTTP boundary, contracts, and values |
 | [`definition-correlated-message-service.ts`](src/definition-correlated-message-service.ts) and `definition-correlated-message-*.ts` | Exact-byte correlated Message capability reconstruction, target-free publication, public outcome projection, and HTTP boundary |
@@ -13,7 +14,7 @@ This contributor map groups source responsibilities inside `@bpmn-lean/platform-
 | `sqlite-*.ts`, `postgresql-*.ts`, and `in-memory-*.ts` under [`src/`](src/) | Local, shared, and test repository implementations; [`postgresql-definition-values.ts`](src/postgresql-definition-values.ts) owns exact PostgreSQL value decoding without becoming a generic repository layer |
 | [`migrations/`](migrations/) | Checksum-bound Definitions tables applied after the artifact-store schema floor |
 | [`http-routes.ts`](src/http-routes.ts), [`http-request.ts`](src/http-request.ts), [`definition-start-http-request.ts`](src/definition-start-http-request.ts), and [`definition-http-responses.ts`](src/definition-http-responses.ts) | Definition HTTP contribution and transport adaptation |
-| [`http-deployment-request.ts`](src/http-deployment-request.ts) | Bounded raw-XML and closed multipart deployment input with caller-selected overlay identity |
+| [`http-deployment-request.ts`](src/http-deployment-request.ts) | Bounded raw-XML and closed multipart deployment input with caller-selected overlay identity and DMN files |
 | [`contracts.ts`](src/contracts.ts), `*-contracts.ts`, and `*-values.ts` under [`src/`](src/) | Module-private ports and immutable value constructors |
 | [`database-schema-epoch.ts`](src/database-schema-epoch.ts) and [`definition-sqlite-tables.ts`](src/definition-sqlite-tables.ts) | Definitions schema-epoch admission and canonical SQLite table definitions shared by creation and prior-schema validation |
 | [`index.ts`](src/index.ts) | Public package exports |

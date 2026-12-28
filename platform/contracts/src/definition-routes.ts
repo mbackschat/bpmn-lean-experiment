@@ -55,7 +55,7 @@ function definitionProcessPath(processId: string): string {
   return `${definitionsBasePath}/${encodeURIComponent(processId)}`;
 }
 
-function definitionVersionPath(processId: string, version: number): string {
+export function definitionVersionPath(processId: string, version: number): string {
   if (!Number.isSafeInteger(version) || version <= 0) {
     throw new RangeError("version must be a positive safe integer");
   }
