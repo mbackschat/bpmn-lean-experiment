@@ -95,6 +95,7 @@ export class SqliteExecutionPublicationRepository
           next.batches.slice(prior.batches.length),
         );
       }
+      this.#closeFinished(next);
       return structuredClone(next);
     });
   }
@@ -121,6 +122,7 @@ export class SqliteExecutionPublicationRepository
     return this.#transaction(() => {
       this.#requireRegistration(registration);
       this.#replace(candidate);
+      this.#closeFinished(candidate);
       return structuredClone(candidate);
     });
   }
@@ -317,6 +319,13 @@ export class SqliteExecutionPublicationRepository
         "execution publication registration changed",
       );
     }
+  }
+
+  /** Closes the registration with the end of its instance, in one transaction. */
+  #closeFinished(image: ExecutionPublicationProjectionImage): void {
+    if (!isFinal(image)) return;
+    this.#database.prepare("UPDATE process_instances SET observation = 'closed' WHERE process_instance_id = ?")
+      .run(image.identity.processInstanceId);
   }
 
   #writeHeader(image: ExecutionPublicationProjectionImage): void {

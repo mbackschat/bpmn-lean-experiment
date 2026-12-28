@@ -103,8 +103,10 @@ test("database Error and TypeError failures stay outside recovery outcomes", asy
 const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
 
 /** The rows in which one statement reads the registration and `image`. */
-function executionRows(image: ExecutionPublicationProjectionImage | null): readonly Readonly<Record<string, unknown>>[] {
-  const { instance, locator, observation, ordinal } = registration;
+function executionRows(
+  image: ExecutionPublicationProjectionImage | null, observation: string = registration.observation,
+): readonly Readonly<Record<string, unknown>>[] {
+  const { instance, locator, ordinal } = registration;
   const header = {
     registration_ordinal: String(ordinal),
     registration_process_instance_id: Buffer.from(instance.processInstanceId),
@@ -135,6 +137,24 @@ function executionRows(image: ExecutionPublicationProjectionImage | null): reado
     record_json: canonical(record),
   })));
 }
+
+test("a page still counts when the registration was closed between its reading and its writing", async () => {
+  const stored = storedExecution(firstPage(3));
+  for (const observation of ["active", "closed"]) {
+    let atCommit = "active";
+    const written: string[] = [];
+    const query = async ({ text }: Readonly<{ text: string }>) => {
+      if (/^\s*(?:INSERT|UPDATE|DELETE)/u.test(text)) written.push(text);
+      return /^\s*WITH registration/u.test(text) ? { rows: executionRows(stored, atCommit) } : { rows: [] };
+    };
+    const step = new PostgresqlExecutionRecoveryStep({ runtime: { query } as never, gateway: { observe: async () => ({ kind: "available", page: secondPage() }) } });
+    const prepared = await step.prepare(new TextEncoder().encode(registration.instance.processInstanceId));
+    if (prepared.kind !== "complete") return assert.fail(prepared.kind);
+    atCommit = observation;
+    await prepared.apply({ query } as never);
+    assert.equal(written.filter((text) => text.includes("INSERT INTO")).length, 3, observation);
+  }
+});
 
 test("a late answer of a worker writes nothing over what another one has stored meanwhile", async () => {
   const goesOn = [firstPage(3), secondPage()];

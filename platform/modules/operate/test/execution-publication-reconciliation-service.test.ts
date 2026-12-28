@@ -5,6 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  applyExecutionPublicationPage,
+  createEmptyExecutionPublicationProjection,
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationReconciliationKind,
   ExecutionPublicationReconciliationService,
@@ -25,6 +27,7 @@ import {
   firstPage,
   headOnlyPage,
   headPageWithoutCurrent,
+  identity,
   registration,
   secondPage,
 } from "./execution-publication-fixture.ts";
@@ -519,6 +522,25 @@ test("a late page that contradicts what is stored is refused, and marks a histor
         assert.deepEqual([retained?.status, retained?.batches], [status, wholePage.batches]);
       },
     );
+  }
+});
+
+test("a finished history stored before its registration was closed closes it without asking", async () => {
+  const { EndedOutside, Healthy } = ExecutionPublicationProjectionStatus;
+  for (const [status, observations] of [[Healthy, ["closed"]], [EndedOutside, []]] as const) {
+    const recorded: string[] = [];
+    let asked = 0;
+    const image = { ...[firstPage(3), endedPage].reduce(applyExecutionPublicationPage, createEmptyExecutionPublicationProjection(identity)), status };
+    const service = new ExecutionPublicationReconciliationService({
+      registrations: {
+        getRegistration: async () => registration,
+        recordObservation: async (_id: string, observation: string) => { recorded.push(observation); },
+      } as never,
+      publications: { get: async () => image, mark: async () => true } as never,
+      gateway: { observe: async () => { asked += 1; return { kind: "notFound" }; } },
+    });
+    await service.reconcile("Instance_1");
+    assert.deepEqual([recorded, asked], [observations, observations.length === 0 ? 1 : 0], status);
   }
 });
 

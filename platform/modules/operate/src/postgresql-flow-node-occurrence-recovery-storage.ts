@@ -28,7 +28,7 @@ import {
 } from "./flow-node-occurrence-storage.js";
 import type { ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import { lockProjectedInstance, sameCanonicalValue } from "./execution-publication-storage.js";
+import { lockProjectedInstance, sameCanonicalValue, sameRegistration } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
 /** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. */
@@ -63,7 +63,7 @@ async function requirePreparedOccurrences(
   const snapshot = await readPostgresqlOccurrenceSnapshot(session, processInstanceId);
   if (
     snapshot === null ||
-    !sameCanonicalValue(snapshot.registration, expectedRegistration) ||
+    !sameRegistration(snapshot.registration, expectedRegistration) ||
     !sameCanonicalValue(snapshot.occurrence, expectedImage) ||
     !hasReadyExecutionAuthority(snapshot)
   ) {

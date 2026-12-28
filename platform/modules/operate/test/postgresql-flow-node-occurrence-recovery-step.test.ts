@@ -71,12 +71,12 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
   const caughtUp = storedExecution(firstPage(), secondPage());
   const { result } = await prepare({ execution: caughtUp, occurrence: retained });
   assert.equal(result.kind, "complete");
-  const apply = async (execution: ExecutionPublicationProjectionImage) => {
+  const apply = async (execution: ExecutionPublicationProjectionImage, registered: object = {}) => {
     const written: string[] = [];
     await (result as Extract<typeof result, { kind: "complete" }>).apply({
       query: async ({ text }: PostgresqlQuery) => {
         if (!text.trimStart().startsWith("SELECT")) written.push(text);
-        return { rows: [storedPairRow(execution, retained)], rowCount: 1 };
+        return { rows: [{ ...storedPairRow(execution, retained), ...registered }], rowCount: 1 };
       },
     } as never).catch((error: unknown) => {
       assert.deepEqual(written, []);
@@ -85,7 +85,9 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
     return written.length;
   };
   await assert.rejects(apply({ ...caughtUp, current: null }), PostgresqlOperateRecoveryFenceError);
+  await assert.rejects(apply(caughtUp, { registration_ordinal: "7" }), PostgresqlOperateRecoveryFenceError);
   assert.ok(await apply(caughtUp) > 0);
+  assert.ok(await apply(caughtUp, { observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
   assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
 });
 

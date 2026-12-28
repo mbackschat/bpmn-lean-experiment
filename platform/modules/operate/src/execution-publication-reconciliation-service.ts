@@ -53,7 +53,7 @@ type IncompleteReconciliation = Readonly<{
 }>;
 
 export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
-  registrations: Pick<ProcessInstanceRepository, "getRegistration">;
+  registrations: Pick<ProcessInstanceRepository, "getRegistration" | "recordObservation">;
   publications: ExecutionPublicationRepository;
   gateway: ExecutionPublicationGateway;
   /** How many head pages without a committed state are read before the projection is classified unavailable. */
@@ -112,6 +112,8 @@ export class ExecutionPublicationReconciliationService {
       const prior = await this.#options.publications.get(processInstanceId);
       // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
       if (prior !== null && isFinal(prior)) {
+        // An end stored before it closed the registration, or read by another call since this one began.
+        if (registration.observation !== "closed") await this.#options.registrations.recordObservation(processInstanceId, "closed");
         return { kind: ExecutionPublicationReconciliationKind.Available, projection: prior };
       }
       const afterRevision = prior?.headRevision ?? 0;

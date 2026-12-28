@@ -212,6 +212,9 @@ test("stays quiet about a projection that is only not current", async () => {
     { now_epoch_ms: "9000" },
     { now_epoch_ms: "9000", occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
     { observation: "closed", current_process_status: "completed", current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) },
+    // The end of the execution closes the registration, and recovery reads the occurrences after it.
+    ...[{ ...absent("occurrence_"), occurrence_open_count: "0" }, { occurrence_head_revision: "2", occurrence_producer_head_revision: "2" }].map((occurrences) => ({
+      observation: "closed", current_json: canonical({ ...secondPage().current, stopped: "stoppedByEngine" }), current_stopped: "stoppedByEngine", ...occurrences })),
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], ordinary), `${path}/export`), [503, 0], JSON.stringify(ordinary));
   }
