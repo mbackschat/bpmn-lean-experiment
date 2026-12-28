@@ -10,6 +10,9 @@
  * Whoever writes an effect's handler sees one package, `@bpmn-lean/effect-handlers`, whose two entries only pass on two of the
  * host's. It stays private while the form of a handler's request is open, and a package that depends on it reaches nothing
  * else of the engine.
+ *
+ * One module of the host opens each kind of connection to the server. Three did on their own before, each by the address alone, so none
+ * could reach a secured server. Without a connection the SDK's Worker and clients open their own, to this computer and in the clear.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
@@ -102,6 +105,12 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
   },
 };
 
+/** The one module that may use each of the SDK's connection classes as a value. */
+const connections = [
+  { name: "Connection", sdk: "@temporalio/client", owner: `${hostRoot}/src/host-runtime.ts` },
+  { name: "NativeConnection", sdk: "@temporalio/worker", owner: `${hostRoot}/src/worker-connection.ts` },
+] as const;
+
 export async function assessTemporalPackageBoundary(
   repositoryRoot: string,
 ): Promise<ReadonlyArray<string>> {
@@ -114,6 +123,7 @@ export async function assessTemporalPackageBoundary(
   await assessHandlerCode(repositoryRoot, findings);
   await assessProduct2TemporalReach(repositoryRoot, findings);
   await assessHostQueryReaders(repositoryRoot, findings);
+  await assessConnections(repositoryRoot, findings);
   return findings.sort(compareCodeUnits);
 }
 
@@ -140,6 +150,25 @@ async function assessHostQueryReaders(repositoryRoot: string, findings: string[]
         findings.push(`${relative(repositoryRoot, sourcePath)}: queries the paged host Query ${[...new Set(named)].sort(compareCodeUnits).join(", ")} by name; read through ${hostPackageName}/client`);
       }
     }
+  }
+}
+
+/** Reads the host's production source alone. Product 2 has a rule of its own (`assessProduct2TemporalReach`); tests, showcases, scripts and handler code have none. */
+async function assessConnections(repositoryRoot: string, findings: string[]): Promise<void> {
+  for (const sourcePath of await filesNamed(path.join(repositoryRoot, hostRoot, "src"), isSource)) {
+    const label = relative(repositoryRoot, sourcePath);
+    const source = (await readFile(sourcePath, "utf8")).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, "");
+    const taken = [...source.matchAll(/\b(?:import|export)\s+((?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^{}]*\})?)\s*from\s*["']([^"']+)["']/gu)]
+      .map(([, names, from]) => ({ names: names!, from: sdkPackage(from!) })).filter(({ names }) => !/^type\s/u.test(names));
+    const later = [...source.matchAll(/\b(?:import|require)\s*\(\s*["']([^"']+)["']/gu)].map(([, from]) => ({ names: "", from: sdkPackage(from!) }));
+    for (const { name, sdk, owner } of connections) {
+      const imports = [...taken, ...later].filter(({ from }) => from === sdk);
+      if (imports.some(({ names }) => !names.startsWith("{"))) findings.push(`${label}: must import ${sdk} by the names it uses`);
+      else if (label !== owner && imports.some(({ names }) => new RegExp(`[{,]\\s*${name}\\b`, "u").test(names))) findings.push(`${label}: only ${owner} opens a ${name}`);
+    }
+    if (/\bWorker\s*\.\s*create\b/u.test(source)) findings.push(`${label}: must open a Worker by openWorker of ${hostRoot}/src/sdk-worker.ts, which asks for a connection`);
+    const clients = taken.filter(({ from }) => from === "@temporalio/client").flatMap(({ names }) => names.match(/\b\w*Client\b/gu) ?? []);
+    if (clients.some((name) => new RegExp(`\\bnew\\s+${name}\\s*\\(\\s*(?!\\s|\\{[^{}]*\\bconnection\\b)`, "u").test(source))) findings.push(`${label}: must give a client its connection first`);
   }
 }
 

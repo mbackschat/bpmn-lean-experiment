@@ -64,6 +64,7 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
   assert.equal(config.maxSourceBytes, 1_048_576);
   assert.equal(config.parserDeadlineMs, 1_000);
   assert.equal(config.temporalAddress, "127.0.0.1:7233");
+  assert.equal(config.temporalTls, null);
   assert.equal(config.postgresqlMaxConnections, 16);
   assert.equal(config.candidateLimit, 1_000);
   assert.equal(config.batchSize, 100);
@@ -76,6 +77,13 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
   assert.equal(config.maxWorkTasksPerProcess, 1_000);
   assert.equal(config.maxIncidentsPerProcess, 1_000);
   assert.equal(config.projectionRefreshAfterMs, 3_000);
+});
+
+test("an engine address needs a word on TLS, and the files of a secured connection are only named", () => {
+  const address = { ...required, PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" };
+  assert.throws(() => readRecoveryWorkerConfig(address), /^TemporalSettingsError: PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server$/u);
+  assert.equal(readRecoveryWorkerConfig({ ...address, PLATFORM_TEMPORAL_TLS: "off" }).temporalTls, null);
+  assert.deepEqual(snapshotRecoveryWorkerConfig(readRecoveryWorkerConfig({ ...address, PLATFORM_TEMPORAL_TLS: "on", PLATFORM_TEMPORAL_TLS_SERVER_NAME: "t" })).temporalTls, { serverName: "t" });
 });
 
 test("rejects unsafe bounds and inconsistent batch and lease relationships", () => {

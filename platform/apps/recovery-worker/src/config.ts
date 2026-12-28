@@ -1,7 +1,9 @@
 import {
   decodeEngineDeployment,
   readEngineDeploymentEnvironment,
+  readTemporalTls,
   type EngineDeployment,
+  type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
 
 const defaults = Object.freeze({
@@ -50,6 +52,8 @@ export type RecoveryWorkerConfig = Readonly<{
   maxSourceBytes: number;
   parserDeadlineMs: number;
   temporalAddress: string;
+  /** `null` for a connection in the clear. */
+  temporalTls: TemporalTls | null;
   temporalNamespace: string;
   temporalTaskQueue: string;
   temporalConnectTimeoutMs: number;
@@ -108,6 +112,7 @@ export function readRecoveryWorkerConfig(
       "PLATFORM_TEMPORAL_ADDRESS",
       defaults.temporalAddress,
     ),
+    temporalTls: readTemporalTls(environment, "PLATFORM_TEMPORAL_"),
     temporalNamespace: readOptional(
       environment,
       "PLATFORM_TEMPORAL_NAMESPACE",
@@ -275,7 +280,7 @@ export function snapshotRecoveryWorkerConfig(
   if (value.itemDeadlineMs >= value.leaseDurationMs) {
     throw new RangeError("itemDeadlineMs must be less than leaseDurationMs");
   }
-  return Object.freeze({ ...value, engineDeployment: decodeEngineDeployment(structuredClone(value.engineDeployment)) });
+  return Object.freeze({ ...value, temporalTls: structuredClone(value.temporalTls), engineDeployment: decodeEngineDeployment(structuredClone(value.engineDeployment)) });
 }
 
 function readRequired(environment: NodeJS.ProcessEnv, name: string): string {

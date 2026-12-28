@@ -159,6 +159,10 @@ Keep that project name for every lifecycle command. PostgreSQL and Temporal stat
 
 A new version of the project begins with fresh volumes: reset and initialize a stack that an earlier version prepared as shown below, since no version reads another's stored state yet. The population of such a stack does not go on under the new version. Stop every Worker of the earlier version first, never let Workers of two versions poll one Task Queue, and never start the new version on a Task Queue that holds an earlier population: its Workflow Tasks fail there, visibly in Temporal, and an Activity that the new Worker took over from it may leave it an answer the earlier version cannot read.
 
+An installation of your own that names a Temporal address stops at its next update until it also says whether the connection is secured. The engine Worker always needs `BPMN_TEMPORAL_TLS`; the platform server and the recovery Worker need `PLATFORM_TEMPORAL_TLS` where `PLATFORM_TEMPORAL_ADDRESS` is set. A program with handlers of your own gives `createHandlerWorker` its `tls`.
+
+Set `off` to go on as before, or `on` with [the settings of a secured server](ARCHITECTURE.md#the-connection-to-temporal). The `compose.yaml` of the project says `off` already.
+
 To deliberately clear this selected evaluation project for the exact version numbers and empty collections described below, reset and initialize it again:
 
 ```sh

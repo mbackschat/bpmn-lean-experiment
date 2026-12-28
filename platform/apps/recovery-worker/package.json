@@ -27,6 +27,7 @@
   "dependencies": {
     "@bpmn-lean/platform-artifact-store": "workspace:*",
     "@bpmn-lean/platform-audit": "workspace:*",
+    "@bpmn-lean/platform-contracts": "workspace:*",
     "@bpmn-lean/platform-definitions": "workspace:*",
     "@bpmn-lean/platform-engine-gateway": "workspace:*",
     "@bpmn-lean/platform-failure-log": "workspace:*",

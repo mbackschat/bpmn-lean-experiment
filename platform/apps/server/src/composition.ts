@@ -173,6 +173,7 @@ async function createLocalPlatformServer(
     maxSourceBytes: snapshot.maxSourceBytes,
     parserDeadlineMs: snapshot.parserDeadlineMs,
     temporalAddress: snapshot.temporalAddress,
+    temporalTls: snapshot.temporalTls,
     temporalNamespace: snapshot.temporalNamespace,
     temporalTaskQueue: snapshot.temporalTaskQueue,
     temporalConnectTimeoutMs: snapshot.temporalConnectTimeoutMs,

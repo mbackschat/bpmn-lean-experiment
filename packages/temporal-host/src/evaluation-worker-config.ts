@@ -4,9 +4,9 @@
  */
 import { parseConfiguredEffects, type ConfiguredEffect } from "./configured-effects.js";
 import { engineQueueRefusal } from "./handler-queue.js";
+import { readTemporalTls, temporalTlsSettings, type TemporalServer } from "./temporal-server.js";
 
-export interface EvaluationWorkerConfig {
-  readonly address: string;
+export interface EvaluationWorkerConfig extends TemporalServer {
   readonly namespace: string;
   readonly taskQueue: string;
   readonly identity: string;
@@ -29,21 +29,24 @@ const variables = {
 /** The largest timeout `vm` and the timers accept, a signed 32-bit millisecond count. */
 const maximumTimeoutMs = 2 ** 31 - 1;
 
-const knownVariables: ReadonlySet<string> = new Set(Object.values(variables));
+const knownVariables: ReadonlySet<string> = new Set([...Object.values(variables), ...temporalTlsSettings("BPMN_TEMPORAL_")]);
 
 /** The namespaces of this Worker's variables: a name inside one that is not declared above is a misspelling. */
 const ownedPrefix = /^BPMN_(?:TEMPORAL|WORKER)_/u;
 
 /**
- * Reads the container contract. Every variable is required, and a variable of the Worker's own namespaces that this
- * contract does not declare is refused, so a misspelled name fails here instead of silently leaving a bound unset.
+ * Reads the container contract. Every variable is required but those of a secured connection (`readTemporalTls`), and a variable of
+ * the Worker's own namespaces that this contract does not declare is refused, so a misspelled name fails here instead of silently
+ * leaving a bound unset.
  */
 export function loadEvaluationWorkerConfig(environment: NodeJS.ProcessEnv): EvaluationWorkerConfig {
+  const tls = readTemporalTls(environment, "BPMN_TEMPORAL_");
   for (const name of Object.keys(environment).sort()) {
     if (ownedPrefix.test(name) && !knownVariables.has(name)) throw new TypeError(`${name} is not a configuration variable of the evaluation Worker`);
   }
   return Object.freeze({
     address: readText(environment, variables.address),
+    tls,
     namespace: readText(environment, variables.namespace),
     taskQueue: readEngineQueue(environment, variables.taskQueue),
     identity: readText(environment, variables.identity),

@@ -363,7 +363,7 @@ test("a runtime whose engine host cannot be reached answers unavailable and tell
   const runtime = createBpmnEngineGatewayRuntime({
     ...limits, profileRelations, effectStartToCloseMs: 1_000,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-    temporalAddress: "127.0.0.1:1", temporalNamespace: "default", temporalTaskQueue: "unreachable", temporalConnectTimeoutMs: 100,
+    temporalAddress: "127.0.0.1:1", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "unreachable", temporalConnectTimeoutMs: 100,
     reportFailure: (error) => { told.push(error); },
   });
   try {

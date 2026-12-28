@@ -12,17 +12,17 @@ import { PopulationClient } from "./population-client.js";
 import type { PopulationHost, ProcessHost } from "./process-port.js";
 import { ScheduleClient } from "./schedule-client.js";
 import type { ScheduleHost } from "./schedules.js";
+import { connectionSecurity, type TemporalServer } from "./temporal-server.js";
 import { recordingRetries } from "./transmissions.js";
 
-export interface HostClientOptions {
-  readonly address: string;
+export interface HostClientOptions extends TemporalServer {
   readonly namespace: string;
   /** The engine's Task Queue, which a Worker must be able to serve (`engineQueueRefusal`). */
   readonly taskQueue: string;
   readonly connectTimeoutMs: number;
 }
 
-/** Nothing connects until the first call or `ensureConnected`; `close` is idempotent. */
+/** Reads the files of `options.tls` at once, so a `TemporalSettingsError` comes before anything connects. Nothing does until the first call or `ensureConnected`; `close` is idempotent. */
 export interface HostClientRuntime {
   readonly processes: ProcessHost;
   readonly schedules: ScheduleHost;
@@ -35,7 +35,7 @@ export interface HostClientRuntime {
 export function createHostClientRuntime(options: HostClientOptions): HostClientRuntime {
   const refusal = engineQueueRefusal(options.taskQueue);
   if (refusal !== null) throw new TypeError(refusal);
-  const connection = Connection.lazy({ address: options.address, connectTimeout: options.connectTimeoutMs, interceptors: [recordingRetries] });
+  const connection = Connection.lazy({ address: options.address, connectTimeout: options.connectTimeoutMs, interceptors: [recordingRetries], ...connectionSecurity(options.tls) });
   const client = new Client({ connection, namespace: options.namespace });
   let closing: Promise<void> | undefined;
   return {
