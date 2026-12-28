@@ -165,11 +165,43 @@ export async function anyWorkload(corpus: readonly Workload[], random: () => num
   }
 }
 
+const signalEvent = (kind: string, id: string, name: string): string =>
+  `<bpmn:${kind} id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="${name}"/></bpmn:${kind}>`;
+const caught = (id: string, name: string): string => signalEvent("intermediateCatchEvent", id, name);
+const thrown = (id: string, name: string): string => signalEvent("intermediateThrowEvent", id, name);
+const task = (id: string): string => `<bpmn:userTask id="${id}"/>`;
+/** A Process of `nodes`, one after the other, each its identifier and its element, over the Signals `names`. */
+const inLine = (names: readonly string[], ...nodes: readonly (readonly [string, string])[]): Promise<JsonValue> => {
+  const ids = ["Start", ...nodes.map(([id]) => id), "End"];
+  return wireProgram("signal", names, `${nodes.map(([, element]) => element).join("")}${ids.slice(1).map((to, index) =>
+    `<bpmn:sequenceFlow id="F${String(index)}" sourceRef="${ids[index]!}" targetRef="${to}"/>`).join("")}`);
+};
+
 /** A Process that waits for the Signal `M` and then throws `Z`, and one whose task `W` waits for `Z`. */
 export async function relaying(): Promise<Readonly<Record<string, JsonValue>>> {
-  const event = (kind: string, id: string, name: string): string => `<bpmn:${kind} id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="${name}"/></bpmn:${kind}>`;
-  const relay = await wireProgram("signal", ["M", "Z"], `${event("intermediateCatchEvent", "Catch", "M")}${event("intermediateThrowEvent", "Throw", "Z")}${
-    [["Start", "Catch"], ["Catch", "Throw"], ["Throw", "End"]].map(([from, to], index) =>
-      `<bpmn:sequenceFlow id="F${String(index)}" sourceRef="${from!}" targetRef="${to!}"/>`).join("")}`);
+  const relay = await inLine(["M", "Z"], ["Catch", caught("Catch", "M")], ["Throw", thrown("Throw", "Z")]);
   return { relay, waits: await boundarySequence("signal", true, ["W", ["Z"]]) };
+}
+
+/**
+ * Two Processes that each throw after their task, wait for what the other brings about and throw again, and one that waits
+ * for the Signals of each in their order: a delivery to `one` waits for its `A1`, whose delivery to `other` waits for `B1`.
+ */
+export async function answeringEachOther(): Promise<Readonly<Record<string, JsonValue>>> {
+  const names = ["A1", "A2", "B1", "B2", "M"];
+  const hears = (first: string, second: string) => inLine(names, ["C1", caught("C1", first)], ["C2", caught("C2", second)], ["Done", task("Done")]);
+  return {
+    one: await inLine(names, ["T", task("T")], ["E1", thrown("E1", "A1")], ["C", caught("C", "M")], ["E2", thrown("E2", "A2")], ["W", caught("W", "B2")], ["Done", task("Done")]),
+    other: await inLine(names, ["T", task("T")], ["E1", thrown("E1", "B1")], ["C", caught("C", "A1")], ["E2", thrown("E2", "B2")], ["W", caught("W", "A2")], ["Done", task("Done")]),
+    hearsOne: await hears("A1", "A2"),
+    hearsOther: await hears("B1", "B2"),
+  };
+}
+
+/** A Process that throws `First` after its task and `Second` after `M`, and one that waits for the two in that order. */
+export async function throwingInOrder(): Promise<Readonly<Record<string, JsonValue>>> {
+  return {
+    throws: await inLine(["First", "M", "Second"], ["T", task("T")], ["E1", thrown("E1", "First")], ["C", caught("C", "M")], ["E2", thrown("E2", "Second")]),
+    waits: await inLine(["First", "Second"], ["C1", caught("C1", "First")], ["C2", caught("C2", "Second")], ["Done", task("Done")]),
+  };
 }

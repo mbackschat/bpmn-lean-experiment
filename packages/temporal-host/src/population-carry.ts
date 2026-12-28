@@ -10,7 +10,7 @@ import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
 import {
-  identityFailure, isFanningOut, occurrenceKey, populationCapacity, type FanningOut, type InFlight, type IngressState,
+  identityFailure, isFanningOut, itemsInFlight, occurrenceKey, populationCapacity, type FanningOut, type InFlight, type IngressState,
   type Phase, type Settled,
 } from "./population.js";
 import type { ShardCount } from "./population-registration.js";
@@ -33,7 +33,8 @@ export function carriedItem<P, S, M>(port: PopulationPort<P, S, M>, current: InF
   const phase = current.phase;
   const ahead = phase.kind === "fanOut" && current.summaries.length > 0 ? new Set(startsAhead(port, phase.machine).values()) : null;
   return { ...current, phase: machinePhase(phase, (machine) => port.machineWire(machine)),
-    summaries: ahead === null ? current.summaries : current.summaries.filter(([deploymentId]) => ahead.has(deploymentId)) };
+    summaries: ahead === null ? current.summaries : current.summaries.filter(([deploymentId]) => ahead.has(deploymentId)),
+    resumes: current.resumes === null ? null : carriedItem(port, current.resumes) };
 }
 
 /** The deployment of each start the fan-out has still to reach, by the start's position among what is ahead. */
@@ -54,7 +55,11 @@ export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: Ingr
   // fails its Workflow Task here and begins nothing.
   if (state.shards as unknown === undefined) throw new TypeError("the carried state does not tell which shards are open");
   const answers = state.ledger.flatMap((entry) => entry.kind === "command" ? [[0, entry] as const] : []);
-  return { ...state, answers, current: state.current === null ? null : { ...state.current, phase: machinePhase(state.current.phase, port.machineOf) } };
+  return { ...state, answers, current: state.current === null ? null : resumedItem(port, state.current) };
+}
+
+function resumedItem<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<Wire>): InFlight<M> {
+  return { ...current, phase: machinePhase(current.phase, port.machineOf), resumes: current.resumes === null ? null : resumedItem(port, current.resumes) };
 }
 
 function machinePhase<A, B>(phase: Phase<A>, convert: (machine: A) => B): Phase<B> {
@@ -129,6 +134,16 @@ export function answerReserve(frame: IngressFrame): number {
 }
 
 /**
+ * The most the answer of `current` may grow the ingress: the reserve less the hand-offs that go before their turn, which
+ * an ingress too full to admit them performs all the same (`interrupted` in `population.ts`).
+ */
+export function answerRoom<M>(frame: IngressFrame, current: InFlight<M>): number {
+  let room = answerReserve(frame);
+  for (let each = current; each.resumes !== null; each = each.resumes) room -= canonicalBytes(each.item) + 1;
+  return room;
+}
+
+/**
  * The ingress could not carry its state across Continue-As-New even with an empty ledger once an item settled: nothing
  * left could shrink it, so the ingress fails closed rather than run on over the bound (`ingressContinuationCode`).
  * Admission makes it unreachable from admitted inputs (`settledFit` in `population.ts`); it guards that invariant.
@@ -161,8 +176,8 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
 
 /**
  * The bytes of that argument for `state` at rest: what every admission and every settled item must keep within the
- * bound. The item in flight counts as the queue entry it was admitted as, never its fan-out machine: its settled entry
- * replaces that queue entry and grows the ingress by at most the answer reserve, which leaves out the identifiers the
+ * bound. The item in flight and what it interrupts count as the queue entries they were admitted as, never their fan-out
+ * machines: a settled entry replaces that queue entry and grows the ingress by at most the answer reserve, which leaves out the identifiers the
  * entry carried (`answerReserve`), so an admission made while it is in flight must still see them. Its machine is
  * measured only when the ingress would continue as new during it, and holds that rollover until it settles when it
  * does not fit. Two growths happen while the item is in flight and are absorbed by that entry's bytes beyond its
@@ -172,7 +187,7 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  * and likewise the digit growth of a deployment ordinal a refused started deployment consumes (`startedDeployment`).
  */
 export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<M>): number {
-  const queue = state.current === null ? state.queue : [state.current.item, ...state.queue];
+  const queue = [...itemsInFlight(state), ...state.queue];
   return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), queue, current: null, registered: registeredAtMost }));
 }
 
@@ -234,7 +249,7 @@ export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: Ingres
     const entry = committedEntry(port, current, receiver, emission);
     const rendered = entryBytes(port, entry);
     // So does one without room for the receiver's entry.
-    if (!roomFor(phase, rendered, answerReserve(frame))) break;
+    if (!roomFor(phase, rendered, answerRoom(frame, current))) break;
     phase = { ...phase, answer: withEntry(phase.answer, rendered) };
     const view = port.receiverView(receiver);
     const key = view.kind === "occurrence" ? occurrenceKey(view.occurrence) : null;

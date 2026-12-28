@@ -56,12 +56,12 @@ function accepted(offer: import("../src/population.ts").EmitOffer<Wire>): Ingres
 }
 
 /** The settled entries of `head` whose ledger entry grows the resting ingress by exactly the answer reserve, the most its fan-out may. */
-function largestEntries(head: EmitReference): JsonValue {
+function largestEntries(head: EmitReference, room = reserve): JsonValue {
   const shell = canonicalBytes({ kind: "emit", workflowId: head.workflowId, revision: head.revision, entries: "" }) -
     canonicalBytes(head.workflowId) - canonicalBytes(head.revision);
-  const entries = "e".repeat(reserve - shell);
+  const entries = "e".repeat(room - shell);
   assert.equal(canonicalBytes({ kind: "emit", workflowId: head.workflowId, revision: head.revision, entries }) -
-    canonicalBytes(head.workflowId) - canonicalBytes(head.revision), reserve);
+    canonicalBytes(head.workflowId) - canonicalBytes(head.revision), room);
   return entries;
 }
 
@@ -70,7 +70,7 @@ function inFlight(state: IngressState, entries: JsonValue): IngressState {
   const [item, ...queue] = state.queue;
   assert.ok(item !== undefined && item.kind === "emit");
   return { ...state, queue,
-    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0, summaries: [], named: null } };
+    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0, summaries: [], named: null, resumes: null } };
 }
 
 const settled = (state: IngressState) => population.answer(silent, frame, state, { kind: "settled" }, 1_000);
@@ -115,6 +115,24 @@ test("waiting hand-offs are admitted in arrival order as room frees, the first t
   assert.deepEqual(taken.waiting, []);
   assert.deepEqual(taken.state.queue.map((item) => item.kind === "emit" ? item.reference.workflowId : ""), ["A", "B"]);
   assert.ok(ingressBytes(taken.state) <= admissible);
+});
+
+test("a hand-off that goes before its turn is performed by an ingress too full to take it, and once, and what it interrupts goes on", () => {
+  const base = restingAt(admissible - 5_000);
+  const state = inFlight(accepted(population.enqueueEmit(frame, accepted(population.enqueueEmit(frame, base, reference("head"), [])), reference("behind", "V"), [])), []);
+  const early = reference("x".repeat(6_000), "A");
+  assert.deepEqual(population.enqueueEmit(frame, state, early, []), { deferred: true });
+  const owes = (workflowId: string, { revision, commandId, count }: EmitReference) =>
+    population.answer(silent, frame, state, { kind: "owes", workflowId, emit: { revision, commandId, count } }, 1_000);
+  const [queued, begun] = [owes("V", reference("behind")), owes("A", early)];
+  assert.deepEqual(queued.queue, [], "one that is queued leaves the queue");
+  assert.deepEqual([begun.current?.item, begun.current?.resumes, begun.queue], [{ kind: "emit", ticket: null, reference: early }, state.current, state.queue]);
+  assert.equal(accepted(population.enqueueEmit(frame, begun, early, [])), begun, "its chain's offer is no second hand-off");
+  assert.equal(population.admitWaiting(frame, begun, [early]).state, begun, "nor is one that waited");
+  const room = carry.answerRoom(frame, begun.current!);
+  const after = settled({ ...begun, current: { ...begun.current!, phase: { kind: "settleEmit", entries: largestEntries(early, room) } } });
+  assert.deepEqual([after.current, after.queue], [state.current, state.queue]);
+  assert.ok(ingressBytes(after) <= frame.continuationBytes);
 });
 
 // Construction A of the analysis: 2,112 queued hand-offs with digest Workflow IDs and UUID command identifiers carried an

@@ -135,6 +135,7 @@ import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, o
 import type {
   EmitVerdict,
   EmitWake,
+  OwedEmit,
   PopulationActivities,
   RefusedRegistration,
   RegistrationRequest,
@@ -164,6 +165,7 @@ import {
   Scheduling,
   commandUpdate,
   deliverUpdate,
+  earlierEmitOwed,
   effectResultUpdate,
   emitSettledUpdate,
   emitWakeUpdate,
@@ -209,8 +211,8 @@ const running = "running";
 
 const hasEnded = (view: HostView): boolean => view.status !== running;
 
-function rejection(code: string): ApplicationFailure {
-  return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true });
+function rejection(code: string, ...details: unknown[]): ApplicationFailure {
+  return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true, details });
 }
 
 /**
@@ -520,7 +522,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     })();
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
-  }));
+  }), {
+    // The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands in its queue
+    // or is still on its way there. So a step that throws waits for those: the ingress performs them and delivers again.
+    validator: ({ deliveryId, delivery, performing }: PopulationDelivery) => {
+      const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
+      if (owed === undefined || instance === null || over() || delivered(deliveryId) !== undefined) return;
+      if (derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) !== null) return;
+      const step = populationPort.populationReach(program, instance.state, delivery, instant());
+      if (step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
+      throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
+    },
+  });
   // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
   // revision or a later one stands. The main loop's own registration then decides.
   setHandler(registrationRefusedUpdate, counted(({ revision, code }: RefusedRegistration) => {

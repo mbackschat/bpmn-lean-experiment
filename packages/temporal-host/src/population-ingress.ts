@@ -116,6 +116,7 @@ import {
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
+  itemsInFlight,
   nextRunCode,
   populationCapacity,
   refuseUnreached,
@@ -334,8 +335,10 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
       return { kind: "deployment", summary: await calls.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
     case "readRegistry":
       return { kind: "registry", records: await readAsked(calls, shards, population.population, action.ask) };
-    case "deliver":
-      return { kind: "reached", outcome: await collected(await calls.deliverPopulation({ ...action, reach })) };
+    case "deliver": {
+      const outcome = await collected(await calls.deliverPopulation({ ...action, reach }));
+      return outcome.kind === "owes" ? { kind: "owes", workflowId: action.workflowId, emit: outcome.emit } : { kind: "reached", outcome };
+    }
     case "start":
       return {
         kind: "reached",
@@ -525,7 +528,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     ? populationResult(state, commandId, digest, { standing: standsWith(), stepSinceMs: steppedMs }) : { kind: "absent" });
   setHandler(populationShardQuery, (name) => opened ? shards.opened(name) : null);
   setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
-  setHandler(populationBacklogQuery, () => opened ? state.queue.length + (state.current === null ? 0 : 1) + waiting.length : null);
+  setHandler(populationBacklogQuery, () => opened ? state.queue.length + itemsInFlight(state).length + waiting.length : null);
 
   setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, (request) => {
     return inTurn(async (): Promise<DeploymentAnswer> => {

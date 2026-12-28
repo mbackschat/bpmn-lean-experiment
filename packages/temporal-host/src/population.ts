@@ -20,11 +20,12 @@ import { leastRefusal } from "@bpmn-lean/kernel";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
-import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
+import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
 import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import type { ClosingAnswer, ThrownSignal } from "./population-closing.js";
 import type { RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { OwedEmit } from "./population-contract.js";
 import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { ShardCount } from "./population-registration.js";
 import { noShards, shardLostCode, type OpenShards } from "./population-shards.js";
@@ -217,6 +218,18 @@ export interface InFlight<M> {
   readonly summaries: readonly (readonly [number, Wire])[];
   /** The current deployment the command's process key selector named when its record was read, `null` for none. */
   readonly named: number | null;
+  /**
+   * The item this one interrupts, `null` for none: a hand-off that a chain owes goes before the delivery whose step would
+   * throw a later one (`interrupted`), which is made again once this settled.
+   */
+  readonly resumes: InFlight<M> | null;
+}
+
+/** The items in flight: the one under way, then what it interrupts, and last the one taken from the queue. */
+export function itemsInFlight<M>({ current }: Pick<IngressState<M>, "current">): readonly Queued[] {
+  const items: Queued[] = [];
+  for (let each = current; each !== null; each = each.resumes) items.push(each.item);
+  return items;
 }
 
 export interface FanningOut<M> extends InFlight<M> {
@@ -307,7 +320,9 @@ export type Action =
   | { readonly kind: "readRegistry"; readonly ask: RegistryAsk }
   | { readonly kind: "scanMessageStarts"; readonly deployments: readonly number[]; readonly message: Wire }
   | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[] }
-  | { readonly kind: "deliver"; readonly workflowId: string; readonly deliveryId: string; readonly delivery: Wire }
+  | { readonly kind: "deliver"; readonly workflowId: string; readonly deliveryId: string; readonly delivery: Wire;
+      /** The newest hand-off of that chain in flight, by its revision (`PopulationDelivery.performing`). */
+      readonly performing: number | null }
   | { readonly kind: "start"; readonly deploymentId: number; readonly instanceId: string; readonly request: Wire };
 
 /** One chain's answer to a Signal scan; `instanceId` null when the chain no longer exists. */
@@ -350,6 +365,8 @@ export type Answer =
   | { readonly kind: "deployment"; readonly summary: Wire | null }
   | { readonly kind: "registry"; readonly records: RegistryRecords }
   | { readonly kind: "reached"; readonly outcome: ReachAnswer }
+  /** The chain of the delivery owes an earlier hand-off, which goes first (`interrupted`). */
+  | { readonly kind: "owes"; readonly workflowId: string; readonly emit: OwedEmit }
   /** A command's scan the Run's Event History budget cut short, before any receiver. */
   | { readonly kind: "historyBudget" }
   /** A command's scan that ended at an instance which did not answer, before any receiver. */
@@ -435,15 +452,16 @@ export type EmitOffer<M> = { readonly state: IngressState<M> } | { readonly defe
  */
 export function enqueueEmit<M>(frame: IngressFrame, state: IngressState<M>, reference: EmitReference,
   waiting: readonly EmitReference[]): EmitOffer<M> {
-  const current = state.current?.item;
-  if (state.queue.some((item) => item.kind === "emit" && sameEmit(item.reference, reference)) ||
-      (current !== undefined && current.kind === "emit" && sameEmit(current.reference, reference)) ||
-      state.ledger.some((entry) => entry.kind === "emit" && sameEmit(entry, reference))) {
-    return { state };
-  }
+  if (holdsEmit(state, reference)) return { state };
   if (waiting.length > 0) return { deferred: true };
   const fitted = queuedEmit(frame, state, reference);
   return fitted === null ? { deferred: true } : { state: fitted };
+}
+
+/** Whether the ingress has `reference` queued, in flight or settled. */
+function holdsEmit<M>(state: IngressState<M>, reference: EmitReference): boolean {
+  return [...state.queue, ...itemsInFlight(state)].some((item) => item.kind === "emit" && sameEmit(item.reference, reference)) ||
+    state.ledger.some((entry) => entry.kind === "emit" && sameEmit(entry, reference));
 }
 
 /** Whether two emits are the hand-off of one committed input. */
@@ -466,7 +484,8 @@ export function admitWaiting<M>(frame: IngressFrame, state: IngressState<M>, wai
   let admitted = state;
   let count = 0;
   for (const reference of waiting) {
-    const fitted = queuedEmit(frame, admitted, reference);
+    // One a chain owed when a delivery reached it went before its turn (`interrupted`).
+    const fitted = holdsEmit(admitted, reference) ? admitted : queuedEmit(frame, admitted, reference);
     if (fitted === null || !holds(fitted)) break;
     admitted = fitted;
     count += 1;
@@ -482,11 +501,11 @@ export function configurationConflict(held: HostConfig, requested: HostConfig): 
   return canonicalJson(held) === canonicalJson(requested) ? null : configurationConflictCode;
 }
 
-/** Settle the item in flight as `entry`; a command's is also kept under its ticket until its Update returns it. */
+/** Settle the item in flight as `entry`, and go on with what it interrupted; a command's is also kept under its ticket until its Update returns it. */
 function settle<M>(state: IngressState<M>, entry: Settled): IngressState<M> {
-  const item = inFlight(state).item;
+  const { item, resumes } = inFlight(state);
   const answers = item.kind === "command" && entry.kind === "command" ? [...state.answers, [item.ticket, entry] as const] : state.answers;
-  return { ...state, current: null, ledger: [...state.ledger, entry].slice(-populationCapacity.ledger), answers };
+  return { ...state, current: resumes, ledger: [...state.ledger, entry].slice(-populationCapacity.ledger), answers };
 }
 
 // The driver.
@@ -566,6 +585,30 @@ function scoped<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>):
   return withPhase(state, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
 }
 
+/** The emit `item` as its performance begins. */
+function emitInFlight<M>(item: Extract<Queued, { kind: "emit" }>, atMs: number): Omit<InFlight<M>, "resumes"> {
+  return { item, ordinal: 0, atMs, command: null, view: null, phase: { kind: "intents" }, routes: [], reached: 0, summaries: [], named: null };
+}
+
+/**
+ * `state` with the hand-off `emit` that the chain `workflowId` owes performed before the item in flight goes on, whether
+ * the ingress has accepted it, deferred it or not heard of it yet. Its chain never names one that is in flight already
+ * (`performingOf`), so each interrupts at most once.
+ */
+function interrupted<M>(state: IngressState<M>, workflowId: string, { revision, commandId, count }: OwedEmit): IngressState<M> {
+  const current = inFlight(state);
+  const reference: EmitReference = { workflowId, revision, commandId, count, digest: "" };
+  const queued = state.queue.find((item) => item.kind === "emit" && sameEmit(item.reference, reference));
+  const item = queued?.kind === "emit" ? queued : { kind: "emit", ticket: null, reference } as const;
+  return { ...state, queue: state.queue.filter((held) => held !== queued), current: { ...emitInFlight<M>(item, current.atMs), resumes: current } };
+}
+
+/** The newest hand-off of the chain `workflowId` among the items in flight, by its revision, `null` for none. */
+function performingOf<M>(state: IngressState<M>, workflowId: string): number | null {
+  const revisions = itemsInFlight(state).flatMap((item) => item.kind === "emit" && item.reference.workflowId === workflowId ? [item.reference.revision] : []);
+  return revisions.length === 0 ? null : Math.max(...revisions);
+}
+
 /**
  * Take the next queued item at `atMs`: a command takes the next ordinal. One whose identifier the ledger still holds is
  * answered from it, and any other looks for its record first.
@@ -575,11 +618,11 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, at
   if (item === undefined) return state;
   const base = { ...state, queue };
   if (item.kind === "emit") {
-    return { ...base, current: { item, ordinal: 0, atMs, command: null, view: null, phase: { kind: "intents" }, routes: [], reached: 0, summaries: [], named: null } };
+    return { ...base, current: { ...emitInFlight<M>(item, atMs), resumes: null } };
   }
   const { view, command } = port.decodeCommand(item.commandKind, item.command);
   const ordinal = state.ordinal + 1;
-  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "recall" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
+  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "recall" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null, resumes: null } };
   const held = firstHeld(state, view.commandId, item.digest);
   return held === null ? started : settle(started, repeated(port, held, item, ordinal, atMs));
 }
@@ -728,7 +771,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
         const delivered = committedEntry(port, current, next.receiver, next.emission);
         if (!roomFor(phase, entryBytes(port, delivered), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
         return [state, { kind: "deliver", workflowId, deliveryId: deliveryId(current),
-          delivery: port.signalDelivery(next.emission, port.receiverTarget(next.receiver)) }];
+          delivery: port.signalDelivery(next.emission, port.receiverTarget(next.receiver)), performing: performingOf(state, workflowId) }];
       }
       const instanceId = startIdentity(port, current, next.emission, view);
       const refusedIdentity = identityFailure(port, phase.identityBytes, instanceId);
@@ -784,7 +827,7 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
       case "messageDeliver":
         if (current.command === null) throw new TypeError("not a publication");
         return [state, { kind: "deliver", workflowId: phase.workflowId, deliveryId: deliveryId(current),
-          delivery: port.messageDelivery(current.command, phase.target, phase.channel) }];
+          delivery: port.messageDelivery(current.command, phase.target, phase.channel), performing: performingOf(state, phase.workflowId) }];
       case "broadcastScan": {
         if (view?.kind !== "broadcast" || current.command === null) throw new TypeError("not a broadcast");
         return [state, { kind: "scanSignal", lookup: { kind: "signal", address: view.address }, deployments: state.currentIds,
@@ -803,7 +846,7 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
       case "rootStart":
         return [state, { kind: "start", deploymentId: phase.deploymentId, instanceId: phase.instanceId, request: phase.request }];
       case "fanOut": {
-        const [next, action] = fanOutAction(port, state, answerReserve(frame));
+        const [next, action] = fanOutAction(port, state, answerRoom(frame, inFlight(state)));
         if (action !== null) return [next, action];
         state = settledFit(frame, state, next);
         continue;
@@ -889,7 +932,7 @@ export function stopFanOut<P, S, M>(port: PopulationPort<P, S, M>, state: Ingres
  */
 export function answer<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, given: Answer,
   receivers: number): IngressState<M> {
-  return settledFit(frame, state, answered(port, frame, state, given, receivers, answerReserve(frame)));
+  return settledFit(frame, state, answered(port, frame, state, given, receivers, answerRoom(frame, inFlight(state))));
 }
 
 function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, given: Answer, receivers: number,
@@ -898,6 +941,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
   const phase = current.phase;
   const view = current.view;
   const capacity = receivers;
+  if (given.kind === "owes") return interrupted(state, given.workflowId, given.emit);
   if (given.kind === "closed") return closedCascade(port, state, given);
   if (given.kind === "historyBudget" || given.kind === "unanswered") {
     if (!unreachedScans.has(phase.kind)) throw new TypeError(`no ${phase.kind} step scans that far`);

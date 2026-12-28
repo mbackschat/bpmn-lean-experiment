@@ -5,7 +5,7 @@
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import { nothing } from "./host-interleavings.ts";
 import type { Failing } from "./interleaving-shrink.ts";
-import { complete, ownWorkload, publish, start } from "./interleaving-workloads.ts";
+import { answeringEachOther, broadcast, complete, ownWorkload, publish, start, throwingInOrder } from "./interleaving-workloads.ts";
 
 const moving = async (event: "message" | "signal", interrupting: boolean) =>
   ({ moving: await boundarySequence(event, interrupting, ["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []]) });
@@ -48,6 +48,25 @@ export const cured: readonly { readonly what: string; readonly failing: () => Pr
       workload: ownWorkload("forgotten", await moving("message", true), [start("moving", "One"), publish("again"), start("moving", "Two"),
         ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: 215_000 }),
       plan: { ...nothing, suggested: ["task Ingress #50"] },
+    }),
+  },
+  {
+    // The refusal of a delivery by a chain that owes an earlier hand-off (`earlierEmitOwed` in `protocol.ts`).
+    what: "the Signals of one instance are performed in the order it threw them though a command under way brings the later one about",
+    failing: async () => ({
+      workload: ownWorkload("in order", await throwingInOrder(),
+        [start("throws", "A"), start("waits", "C"), broadcast("send"), complete("throws", "A", "T")], 2, 4, { registry }),
+      plan: nothing,
+    }),
+  },
+  {
+    // The same, of what the hand-off that goes first reaches, with the ingress continued as new inside the inner one.
+    what: "a hand-off that goes before a delivery waits in its turn for one its receiver owes, across a Run of the ingress",
+    failing: async () => ({
+      workload: ownWorkload("each other", await answeringEachOther(),
+        [start("one", "A"), start("other", "B"), start("hearsOne", "C"), start("hearsOther", "D"),
+          complete("one", "A", "T"), complete("other", "B", "T"), broadcast("send")], 4, 7, { registry }),
+      plan: { ...nothing, suggested: ["task Ingress #53"] },
     }),
   },
 ];

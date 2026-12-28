@@ -399,7 +399,7 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     assert.equal(started.outcome, "committed");
     const deliveryId = `${id}#1`;
     const deliver = () => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
-      reach: "a reach", workflowId: id, deliveryId,
+      reach: "a reach", workflowId: id, deliveryId, performing: null,
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
@@ -741,7 +741,7 @@ for (const [how, close, serving, refusal] of unreadable) {
     const chain = environment.client.workflow.getHandle(id);
     const processes = new ProcessClient(environment.client, queue);
     const deliver = (deliveryId: string) => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
-      reach: "a reach", workflowId: id, deliveryId,
+      reach: "a reach", workflowId: id, deliveryId, performing: null,
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });

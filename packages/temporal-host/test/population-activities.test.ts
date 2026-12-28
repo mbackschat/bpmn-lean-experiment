@@ -115,16 +115,27 @@ test("a registration handed over is asked for by its name, and sent whole in the
   await assert.rejects(asked(refusing("another refusal")));
 });
 
+/** A client each of whose Updates its Workflow refuses with `message` and `details`. */
+const refusingClient = (message: string, ...details: unknown[]) => ({ withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+  workflow: { getHandle: () => ({
+    executeUpdate: async (): Promise<never> => {
+      throw new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message, type: "rejected", nonRetryable: true, details }));
+    },
+    describe: async () => ({ status: { name: "RUNNING", code: 1 } }),
+  }) } }) as unknown as Client;
+
 test("an offer refused since others of its chain wait at another Run is answered so, and any other refusal stays a failure", async () => {
-  const refused = (message: string) => {
-    const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow: { getHandle: () => ({
-      executeUpdate: async (): Promise<never> => {
-        throw new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message, type: "rejected", nonRetryable: true }));
-      },
-    }) } } as unknown as Client;
-    return new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().offerEmit, requests.offerEmit);
-  };
+  const refused = (message: string) => new MockActivityEnvironment(undefined, { client: refusingClient(message) })
+    .run(createPopulationActivities().offerEmit, requests.offerEmit);
   assert.deepEqual(await refused("earlier-emits-wait"), { kind: "earlierFirst" });
+  await assert.rejects(refused("another refusal"));
+});
+
+test("a delivery refused since its chain owes an earlier hand-off names that one, and any other refusal stays a failure", async () => {
+  const emit = { revision: 3, commandId: "threw", count: 1 };
+  const refused = (message: string) => new MockActivityEnvironment(undefined, { client: refusingClient(message, emit) })
+    .run(createPopulationActivities().deliverPopulation, requests.deliverPopulation);
+  assert.deepEqual(await refused("earlier-emit-owed"), alone({ kind: "owes", emit }));
   await assert.rejects(refused("another refusal"));
 });
 
@@ -289,9 +300,10 @@ const recorded: readonly (readonly ["deliverPopulation" | "startPopulation" | "r
   ["startPopulation", byPopulation, never, unknown, [registers(null), ended({ kind: "ended", status: "completed", revision: 1 })]],
   ["startPopulation", byPopulation, never, unknown, [registers(null), nextTask, completed, registers(committed)]],
   ["readPopulationIntents", handed, null, held], ["readPopulationIntents", handed, never, held], ["readPopulationIntents", handed, "settled", null],
-  ["readPopulationIntents", bare, never, null], ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, never, unknown],
+  ["readPopulationIntents", bare, never, null], ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, never, null],
   ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, null, null], ["readPopulationIntents", byCaller, null, null],
-  ["readPopulationIntents", byCaller, never, unknown], ["readPopulationIntents", byPopulation, never, unknown],
+  // Ended before it offered them: a delivery it refused told the ingress of them (`earlierEmitOwed`).
+  ["readPopulationIntents", byCaller, never, null], ["readPopulationIntents", byPopulation, never, null],
 ];
 
 /** The failures of a Query: refused by the server, failed by the replay (`_queryWorkflowHandler`), and that of the reader itself. */

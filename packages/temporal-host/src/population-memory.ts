@@ -16,6 +16,7 @@ import {
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
+  itemsInFlight,
   sameEmit,
   type Action,
   type Answer,
@@ -184,7 +185,7 @@ export class MemoryPopulation<P, S, M> {
 
   /** The commands and hand-offs queued, in flight or waiting, as the ingress's `populationBacklog` Query counts them. */
   backlog(): number {
-    return this.ingress.queue.length + (this.ingress.current === null ? 0 : 1) + this.waiting.length;
+    return this.ingress.queue.length + itemsInFlight(this.ingress).length + this.waiting.length;
   }
 
   /** What a deployment request's key shard records of it; `null` for a request never registered. */
