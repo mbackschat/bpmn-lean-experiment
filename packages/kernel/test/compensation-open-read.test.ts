@@ -192,6 +192,32 @@ for (const way of ways) {
   }
 }
 
+// The open task in a variable command is an address and no author (CIB-EXT-0079): `B` reads what the command set at `A`, and no handler
+// waits for the other, also where the value is a draft of `A`'s own, which §13.5.5 would order and the command cannot tell. The same value
+// reported as `A`'s result, before `B` runs, does order them.
+const handed = (options: Json, schedule: string, ...steps: Json[]): ReturnType<typeof driveFrom> => {
+  const model = program({ name: "", subject: [activity("A", userWork(), compensable("A"))], flows: "", steps: [], refused: false, options }, schedule);
+  const decoded = decodeProgram(model);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admitLocated(decoded.value), null);
+  return driveFrom(model, initial, complete("U"), ...steps);
+};
+const commanded: Json = { kind: "command", occurrence: { processInstanceId: "I", elementId: "A", activation: 1 }, action: { kind: "setVariables", values: [{ name: "x", value: text("made") }] } };
+for (const [submission, options, schedule] of [["outputSet", {}, "declarationDepthFirst"], ["outputSet", {}, "orderInvariant"], ["installsVariables", submitting.options, "declarationDepthFirst"]] as const) {
+  test(`admitted, no order between the handlers: a variable command addressed to the open task sets what the reader reads, ${submission}, ${schedule}`, () => {
+    const outcome = handed(options, schedule, commanded, complete("W"), complete("A"), complete("V"));
+    assert.deepEqual(rootValue(outcome, "saved"), { tag: "string", value: "made" });
+    assert.deepEqual(waiting(outcome), ["Ah", "Bh"]);
+  });
+}
+test("admitted, the reader's handler first: the task's result, reported before the reader runs, sets what it reads", () => {
+  const steps = [submits("A"), complete("W"), complete("V")];
+  const outcome = handed(submitting.options, "declarationDepthFirst", ...steps);
+  assert.deepEqual(rootValue(outcome, "saved"), { tag: "string", value: "made" });
+  assert.deepEqual(waiting(outcome), ["Bh"]);
+  assert.deepEqual(waiting(handed(submitting.options, "declarationDepthFirst", ...steps, complete("Bh"))), ["Ah"]);
+});
+
 // Under `implicitCompensation = everySubProcess` a Sub-Process without a handler keeps its inner records as one group, which the
 // trigger orders as one record: by what the whole Sub-Process reads and writes, and by when it completed.
 type Grouped = Readonly<{ name: string; writer: "group" | "handler"; reader: "group" | "handler"; last?: string; steps: Json[]; refused: boolean; handlers: string[] }>;
