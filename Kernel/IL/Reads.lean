@@ -16,12 +16,16 @@ public section
 
 namespace Kernel
 
-/-- A set of variable names, or every name. -/
+/-- A set of variable names, or every name. `texts` carries the node tables of the JUEL texts among the reads: a text counts
+as every name, and what its identifiers name only its admission reads (`Admission.Data.juelNames`), so nothing that compares
+name sets looks at them. -/
 structure NameSet where
   names : List String := []
   all : Bool := false
+  texts : List (List JuelNode) := []
 
-def NameSet.union (left right : NameSet) : NameSet := { names := left.names ++ right.names, all := left.all || right.all }
+def NameSet.union (left right : NameSet) : NameSet :=
+  { names := left.names ++ right.names, all := left.all || right.all, texts := left.texts ++ right.texts }
 
 def NameSet.meets (left right : NameSet) : Bool :=
   (left.all && (right.all || !right.names.isEmpty)) || (right.all && !left.names.isEmpty) ||
@@ -48,7 +52,7 @@ def expressionReads : Expression → NameSet
   | .simpleBoolean (.isPresent name) => { names := [name] }
   | .simpleBoolean (.isNull name) => { names := [name] }
   | .simpleBoolean (.stringEquals name _) => { names := [name] }
-  | .juel _ => { all := true }
+  | .juel nodes => { all := true, texts := [nodes] }
   | .foreign _ _ => { all := true }
   | .unread _ => { all := true }
   | .script _ _ => { all := true }

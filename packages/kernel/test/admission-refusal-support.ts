@@ -54,7 +54,7 @@ export const copies = (entries: Json[]): Json[] => entries.map((entry) => "allVa
 
 // Subscriptions.
 
-const timer = (schedule: Json): Json => ({ timer: { payload: { schedule, exclusive: null } } });
+export const timer = (schedule: Json): Json => ({ timer: { payload: { schedule, exclusive: null } } });
 export const duration = (lexeme: string): Json => timer({ duration: { value: text(lexeme) } });
 export const date = (lexeme: string): Json => timer({ date: { value: text(lexeme) } });
 export const cycle = (lexeme: string, dialect = "iso8601"): Json => timer({ cycle: { value: text(lexeme), dialect } });

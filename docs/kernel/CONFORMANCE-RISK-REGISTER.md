@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,341 | 392 | 994 | 478 |
 
-Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 409 admission codes, 168 resolve to Verdicts rows, 72 to Out rows and 169 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 410 admission codes, 168 resolve to Verdicts rows, 72 to Out rows and 170 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to V
 | Out R-O4 | 0 | 15 | 82 | 55 | 0 |
 | Out R-O5 | 0 | 0 | 0 | 3 | 0 |
 | Out R-O6 | 0 | 105 | 0 | 0 | 0 |
-| Permanent R-P1 | 0 | 0 | 2 | 109 | 0 |
+| Permanent R-P1 | 0 | 0 | 2 | 110 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 42 | 0 |
 | Permanent R-P4 | 0 | 0 | 0 | 9 | 0 |
@@ -219,6 +219,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `compensation.handlerBoundary`, `compensation.handlerCount`, `compensation.handlerEventSubProcessStart`, `compensation.handlerFlow`, `compensation.handlerNotForCompensation`, `compensation.processEventSubProcess` | R-P1: `compensation.handlerBoundary` `BpmnParse.java:3283-3286,729-743`, CIB-LIM-0096; `compensation.handlerCount` `BpmnParse.java:913-920,1199-1201,1754`, CIB-LIM-0044; `compensation.handlerEventSubProcessStart` `BpmnParse.java:905-910,1182-1195`, BPMN 2.0.2 §10.7.1, §13.5.5, and Table 10.3 for a marked one no Association names, CIB-DEV-0019; `compensation.handlerFlow` `BpmnParse.java:4327-4337`; `compensation.handlerNotForCompensation` `BpmnParse.java:906-910`; `compensation.processEventSubProcess` `BpmnParse.java:1187-1190`, CIB-LIM-0044 |
 | `compensation.repeatsInClosure`, `compensation.sequentialInstancesInClosure`, `compensation.unorderedDependency` | R-20 |
 | `data.associationItem`, `data.associationSources`, `data.itemCollection`, `data.itemInaccessible`, `data.objectReferenceUnbound` | R-P1: BPMN 2.0.2 makes each invalid (`data.associationItem` §10.4.1 same ItemDefinition; `data.associationSources` §10.4.2 several sources need a transformation; `data.itemCollection` Tables 10.52, 10.59, 10.60; `data.itemInaccessible` §10.4.1; `data.objectReferenceUnbound` Tables 10.53, 12.21); CIB parses no Data Association or Data Object (CIB-LIM-0013, CIB-LIM-0066) |
+| `data.itemNamedOutside` | R-P1: BPMN 2.0.2 §10.4.1 lets only the declaring Sub-Process and its contents access the item; CIB parses a Property of a User Task only and knows one variable of the name (`BpmnParse.java:2801`, CIB-LIM-0213) |
 | `data.ioUnassociated`, `data.scopedItem`, `data.store` | R-O4: CIB parses no Data Association, Data Object or Data Store (CIB-LIM-0013, CIB-LIM-0102) |
 | `decision.*` | R-47 |
 | `decision.schema` | R-P1: rule entries that do not match the inputs and outputs one to one; `decision.schema` `DefaultDmnTransform.java:380,393` |

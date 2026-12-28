@@ -44,11 +44,14 @@ def carriesVariables (program : Program) (subscription : Subscription) : Bool :=
 def deliveredWrites (program : Program) (element : Element) : Bool :=
   ((element.scope?).bind fun (_, payload) => payload.kind.start?).any (carriesVariables program)
 
+/-- What the conditions of `element`'s outgoing flows read. -/
+def outflowReads (program : Program) (element : Element) : NameSet :=
+  (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
+    (fun found condition => found.union (expressionReads condition)) {}
+
 /-- What `element` reads as it leaves: its outputs' sources, its outgoing conditions and a failed job's retry cycle (`retryReads`). -/
 def leavingReads (program : Program) (element : Element) : NameSet :=
-  let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
-    (fun found condition => found.union (expressionReads condition)) {}
-  ((mappingReads ((element.envelope?.map (·.outputs)).getD [])).union conditions).union (retryReads element)
+  ((mappingReads ((element.envelope?.map (·.outputs)).getD [])).union (outflowReads program element)).union (retryReads element)
 
 /-- What `element` reads and writes when it runs through in the closure: it begins (`beginReads`), its outputs read their sources
 and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
@@ -190,6 +193,52 @@ def laterReads (program : Program) (subject : ElementId) : NameSet :=
         ((runData program element).reads.all && !(beginReads program element).all) then all
     else (program.interior element).foldl (fun found inner => found.union (runData program inner).reads)
       ((leavingReads program element).union (servedReads element))
+
+/-- The variables the filters of `subscriptions`' Conditional Events name (`camunda:variableName`). -/
+def filterNames (subscriptions : List Subscription) : NameSet :=
+  { names := subscriptions.filterMap fun subscription => (triggerView subscription.trigger).condition.bind (·.variableName) }
+
+/-- The names a Receive Task's outputs read its Data Outputs by, which name no variable. -/
+def receivedNames (element : Element) : List String :=
+  ((element.activity?.bind (·.2.work.receive?)).map fun work =>
+    work.dataOutputs.map fun output => output.name.getD output.id).getD []
+
+/-- Every variable the model names at `element`, in the scope around it or inside it: what the account of its run holds
+(`runData`), and what that account only counts as every name or leaves out, since no order turns on it: what a loop reads
+and the local it holds an item in, the locals its inputs bind, the variable a Conditional Event's filter names, and what a
+Start Event's form and initiator write. -/
+def namedHere (program : Program) (element : Element) : Footprint :=
+  let binding := program.options.multiInstanceBinding
+  let looped : Footprint := (((element.envelope?).bind (·.multiInstance)).map fun loop =>
+    ({ reads := (loopEntryReads binding loop).union ((loop.completionCondition.map expressionReads).getD {}),
+       writes := { names := (loop.itemUnder binding).toList } } : Footprint)).getD {}
+  let begun := (element.start?.map fun (_, payload) => payload.form.fields.map (·.1) ++ payload.initiator.toList).getD []
+  ((runData program element).union looped).union
+    { reads := filterNames (carriedSubscriptions element),
+      writes := { names := ((element.envelope?.map (·.inputs)).getD []).map (·.target) ++ begun } }
+
+/-- Of `namedHere`, what the Scope `element` names in the scope around it: what its inputs, its outgoing conditions and its
+loop's count or collection read, what its outputs, its loop's collection and its boundaries write, the names its boundaries'
+Messages and Signals are awaited under, and all an Event Sub-Process's start waits for. Its outputs' sources, its loop's
+completion condition and its boundaries' Timers and conditions read inside it. -/
+def namedAround (program : Program) (element : Element) : NameSet :=
+  let envelope := element.envelope?
+  let loop := envelope.bind (·.multiInstance)
+  let attached := ((envelope.map (·.boundaries)).getD []).map (·.subscription)
+  let addressed := attached.filter fun subscription => (triggerView subscription.trigger).timer.isNone
+  let own := ownSubscriptions element
+  let entered := (mappingReads ((envelope.map (·.inputs)).getD [])).union
+    ((loop.map (loopEntryReads program.options.multiInstanceBinding)).getD {})
+  let left := (outflowReads program element).union ((footprint program element).writes.union
+    { names := (loop.bind (·.outputCollection)).toList ++ attached.flatMap catchWrites })
+  let awaited : NameSet := addressed.foldl (fun found subscription => found.union (armingReads subscription.trigger)) {}
+  (entered.union left).union (awaited.union (if own.isEmpty then {} else (heldReads element).union (filterNames own)))
+
+/-- The variables of the called instance a Call names, which no Scope around the Call encloses: those its inputs set and
+its outputs read. -/
+def namedCalled (element : Element) : NameSet :=
+  ((element.activity?.bind (·.2.work.call?)).map fun work =>
+    ({ names := (copiedMappings work.inputs).map (·.target) } : NameSet).union (mappingReads (copiedMappings work.outputs))).getD {}
 
 /-- A mechanism of the kernel that queues more than one unit of work in one closure, in an order no input states (P1's
 census of the queuing sites). Admission's order checks under `BranchSchedule.orderInvariant` and

@@ -401,6 +401,8 @@ export function loopCardinality(bounds: Bounds, count: Expression): string | nul
 type NodeReading = Readonly<{
   children: readonly number[];
   refused: string | null;
+  /** The variable an identifier names. */
+  named: string | null;
   /** A Joda `DateTime`, which only the next call of its chain may read. */
   chain: boolean;
   /** The child that has to be such a `chain`: the receiver of a chain's method. */
@@ -420,7 +422,7 @@ type NodeReading = Readonly<{
 }>;
 
 const nodeReading = (children: readonly number[], refused: string | null = null, over: Partial<NodeReading> = {}): NodeReading =>
-  ({ children, refused, chain: false, chained: null, countless: false, date: false, literalText: false, undated: [], undatedByText: [], skipped: 0, ...over });
+  ({ children, refused, named: null, chain: false, chained: null, countless: false, date: false, literalText: false, undated: [], undatedByText: [], skipped: 0, ...over });
 
 /** A new node form answers for all of `NodeReading` here. */
 function juelNode(site: Site, node: JuelNode): NodeReading {
@@ -433,7 +435,7 @@ function juelNode(site: Site, node: JuelNode): NodeReading {
     case JuelNodeTag.StringLiteral:
       return nodeReading([], null, { countless: true, literalText: true });
     case JuelNodeTag.Identifier:
-      return nodeReading([], juelName(site, node.name));
+      return nodeReading([], juelName(site, node.name), { named: node.name });
     case JuelNodeTag.Integer: {
       const value = integerLexeme(node.digits);
       return value === null ? nodeReading([], "expression.juel.malformed") : nodeReading([], null, { countless: !withinJavaInt(value) });
@@ -465,6 +467,12 @@ function juelNode(site: Site, node: JuelNode): NodeReading {
   }
   return assertNever(node);
 }
+
+/** The variables the identifiers of a JUEL text name; a property after a dot and a text literal name none. */
+export const juelNames = (nodes: readonly JuelNode[]): string[] => nodes.flatMap((node) => {
+  const { named } = juelNode(outsideInstances, node);
+  return named === null ? [] : [named];
+});
 
 /**
  * A `dateTime()` chain is read by its own methods alone, each counting by a whole number, and ends in `toDate()`: CIB

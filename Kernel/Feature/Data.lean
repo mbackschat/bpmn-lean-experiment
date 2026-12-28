@@ -178,8 +178,8 @@ def construct (evaluate : EvalContext → Expression → Evaluation) (context : 
 /-- Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest
 occurrence of that Scope (`State.declaring?`), set or unset, never another frame's binding of the identifier
 ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); `none` for any other name, or for a site no
-occurrence of the declaring Scope encloses, which admission refuses for a Data Association (`data.itemInaccessible`,
-`data.scopedItem`) and which then acts by name. -/
+occurrence of the declaring Scope encloses, which admission refuses where the model names the item there
+(`data.itemInaccessible`, `data.scopedItem`, `data.itemNamedOutside`) and which acts by name for a caller or a script. -/
 def itemOwner? (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (name : String) : Option ScopeOccurrenceId :=
   (ctx.program.itemScope? name).bind (state.declaring? scope)
 

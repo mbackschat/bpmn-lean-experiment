@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 66 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 151 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 152 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -3065,6 +3065,24 @@ BPMN 2.0.2 names no moment for the receipt. A published trigger "MAY be received
 **Evidence:** Pinned `bpmn/behavior/ThrowSignalEventActivityBehavior.java:53-61`, `persistence/entity/EventSubscriptionManager.java:111-126` and `cfg/ProcessEngineConfigurationImpl.java:1725-1733`, read and not run. `packages/differential/test/interleaving-known.ts`, "CIB-LIM-0212", runs the compiled host over a stand-in for Temporal: both instances reach the task behind their wait (2026-12-28). `packages/differential/test/host-interleavings.test.ts`, "two instances that wait for each other's Signal …", holds the rest on the same stand-in: one after the other the second is left waiting, and with the wait beside the task both go on, together and in either order. By one run each (2026-12-28), not retained: the Message that overtakes the answer, and the memory host, which left the second waiting also when both completions were sent at once.
 
 **Boundary:** Signals thrown by an input of an instance of a Temporal-hosted population, while another instance or the thrower takes an input before the Signal is performed. What a scan misses while it runs is [CIB-LIM-0205](#cib-lim-0205--the-temporal-host-reads-a-populations-receivers-at-different-instants). The memory host performs a Signal within the input that threw it and has no gap. The order search reports such a run as `unexplained`: the kernel's runner cannot perform a Signal later than its throw, and an excuse for every late receipt would also hide a Signal delivered twice. A cure needs the step and the search for its receivers to hold at one instant, which CIB-LIM-0205 lacks too.
+
+### CIB-LIM-0213 — a model that names a Sub-Process's Property or Data Object from outside the Sub-Process is refused
+
+**Status:** Limitation under every profile; not a deviation
+
+BPMN 2.0.2 lets a Data Object be "accessed" only "by its immediate parent (Process or Sub-Process), or by its sibling Flow Elements and their children", and a Property "by its parent" and that parent's children (§10.4.1). It says so of references to an element, which carry its `id`. It has no rule for a variable that is merely called like one: that a name is looked up from the inner scope outward is a rule of the expression languages the kernel runs, not of BPMN. In the kernel the `id` of a Sub-Process's Property or Data Object is the name its contents read it by, and a frame shows that name only inside the declaring Sub-Process (`State.shows`). The item's `name` plays no part.
+
+An element outside that names it therefore reaches nothing. A gateway after the Sub-Process with `${x == 5}` rolls back as `unknown-variable` though a caller started the instance with `x`, and a value a task inside submits as `x` ends with the Sub-Process. CIB Seven `2.2.0` runs such a model: it parses a `bpmn:property` of a User Task only (`BpmnParse.java:2801`, `:4195-4247`), so there is one variable `x` for all. To let the outside element read an outer variable `x` instead would replace a loud failure by a silent difference: what the task inside submitted would still end with the Sub-Process, and the gateway would take the other branch.
+
+Admission refuses the model as `data.itemNamedOutside` and names the element and the Sub-Process that declares the item. It covers every place that names a variable and that the kernel's own account of an element's reads and writes knows: the conditions of flows, Events and loops, a condition's `camunda:variableName`, mappings and structured parameters, form fields, a User Task's fields, decision inputs, result variables, a loop's count, collection and item, Timer values, Message and Signal names, correlation values, a Signal's payload, and what a Call sets and reads in the called instance. A Data Association's end is refused as `data.itemInaccessible` first. The remedy is to rename the variable or the Property.
+
+**Not seen by admission:** a name that is no part of the model's text the kernel reads: one a script uses, a copy of every variable (`variables="all"`), and one a caller, a start or a submission brings. A value under that name outside the Sub-Process is stored and published, and a script or such a copy outside the Sub-Process does not get it, without an error.
+
+**Refused although valid:** the kernel tells an item by its identifier in the whole program. Within one file an `id` is unique, so only a variable no element declares can collide. A program that carries a called process of another file can hold two unrelated elements of one `id`, and that model is refused too, since at run time the one would hide the other. No host assembles such a program yet.
+
+**Evidence:** The cited source and clauses. `packages/kernel/test/item-named-outside.test.ts` names an item in each place from outside, from the declaring Sub-Process itself and from inside, in both kernels. Of the repository's models it refuses only the two of the answer-free [item-named-outside](../scenarios/open-rows/item-named-outside/README.md) scenarios, which ask CIB Seven.
+
+**Boundary:** Names that a Sub-Process, Transaction or Event Sub-Process declares by a Property or a Data Object. A process's own item is visible in the whole process. What a caller's variable command does under such a name is decided by the scopes around the step it names ([CIB-EXT-0079](#cib-ext-0079--a-callers-variable-command-counts-as-data-from-outside-the-process)).
 
 ## Extension register
 

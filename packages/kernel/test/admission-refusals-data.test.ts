@@ -146,11 +146,17 @@ export const rows: readonly Row[] = [
     control: declaring(["P"], review, { outputs: [association("z", "P")] }),
   },
   {
-    // A CIB mapping names a variable, not the item: the control keeps the name and changes the dialect.
     code: "data.itemInaccessible",
     description: "a Sub-Process's Data Input Association source naming its own Data Object, which its inputs read outside it",
     mutate: declaring(["P"], review, { inputs: [association("x", "P")] }),
-    control: declaring(["P"], review, { inputs: [association("x", "P", "ioParameter")] }),
+    control: declaring(["P"], review, { inputs: [association("x", "Q")] }),
+  },
+  {
+    // A CIB mapping names a variable and not the item, which would hide it; `item-named-outside.test.ts` has every other place.
+    code: "data.itemNamedOutside",
+    description: "a Sub-Process's input parameter reading a variable named like its own Data Object",
+    mutate: declaring(["P"], review, { inputs: [association("x", "P", "ioParameter")] }),
+    control: declaring(["P"], review, { inputs: [association("x", "Q", "ioParameter")] }),
   },
   {
     code: "data.itemInaccessible",

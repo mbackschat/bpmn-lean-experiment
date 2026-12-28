@@ -3,8 +3,8 @@
  * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
  * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
-// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (751 nonblank lines on 2026-12-28, under
-// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,212 nonblank lines.
+// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (769 nonblank lines on 2026-12-28, under
+// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,237 nonblank lines.
 import {
   DeploymentErrors,
   DeploymentFactKind,
@@ -30,6 +30,7 @@ import {
   programArmedBy,
   programBoundary,
   programInCalledProcess,
+  programItemScope,
   programKeepsScope,
   programProcessOf,
   programRootStart,
@@ -87,7 +88,7 @@ import * as Propagation from "./admission/propagation.js";
 import * as Scopes from "./admission/scopes.js";
 import * as Subscriptions from "./admission/subscriptions.js";
 import * as Starts from "./admission/subscriptions/starts.js";
-import { catchWrites, writes } from "./il/footprint.js";
+import { catchWrites, namedAround, namedCalled, namedHere, receivedNames, writes, type NameSet } from "./il/footprint.js";
 
 // The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
 // imports `Admission.Work` publicly.
@@ -194,6 +195,24 @@ function enclosingItems(program: Program, id: ElementId | null): readonly [strin
     current = elementHeader(element).parent;
   }
   return [accessible, framed];
+}
+
+/**
+ * The first name of a Scope's item the model names at `element` from outside that Scope, in whatever place names a variable.
+ * BPMN 2.0.2 §10.4.1 lets only a Scope's contents access its items, and a frame shows an item only in its Scope (`state.ts`
+ * `shows`), so a value such an element wrote or meant to read under this name would be hidden from it. The whole program
+ * counts, since `programItemScope` tells an item by its identifier alone.
+ */
+function itemNamedOutside(program: Program, element: Element): string | null {
+  if (Data.scopedItems(program).length === 0) return null;
+  const names = ({ names: listed, texts }: NameSet): string[] => [...listed, ...(texts ?? []).flatMap(Data.juelNames)];
+  const outside = (scope: ElementId | null, named: readonly string[]): string | null =>
+    named.find((name) => programItemScope(program, name) !== null && !enclosingItems(program, scope)[0].includes(name)) ?? null;
+  const { id, parent } = elementHeader(element);
+  const { reads, writes: written } = namedHere(program, element);
+  const received = receivedNames(element);
+  return outside(id, [...names(reads).filter((name) => !received.includes(name)), ...names(written)]) ??
+    (elementScope(element) === null ? null : outside(parent, names(namedAround(program, element)))) ?? outside(null, names(namedCalled(element)));
 }
 
 /** The site of an expression in `id`'s scope: its Data Associations name the items of the Scopes enclosing it. */
@@ -1093,9 +1112,9 @@ function levelRefusals(program: Program, check: (elements: readonly Element[], m
  * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the
  * instances of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`),
  * the order of one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts
- * of each process level, then the Message and the Signal names of the whole program, and last the deployment facts, so a
- * form another rule refuses reports that rule's code first. `checkSequence` is the one enumeration of the checks;
- * `prerequisites` and `checkFindings` are their only dispatch.
+ * of each process level, then the Message and the Signal names of the whole program, the items an element names from outside
+ * their Scope (`itemNamedOutside`), and last the deployment facts, so a form another rule refuses reports that rule's
+ * code first. `checkSequence` is the one enumeration of the checks; `prerequisites` and `checkFindings` are their only dispatch.
  */
 export enum Check {
   References = "references",
@@ -1117,6 +1136,7 @@ export enum Check {
   StartConditions = "startConditions",
   MessageNames = "messageNames",
   SignalDeclarations = "signalDeclarations",
+  ItemsNamedOutside = "itemsNamedOutside",
   DeploymentFacts = "deploymentFacts",
 }
 
@@ -1125,7 +1145,7 @@ export const checkSequence: readonly Check[] = [
   Check.References, Check.Membership, Check.Options, Check.Executable, Check.Declarations, Check.RetainedExtensions,
   Check.Listeners, Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
   Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
-  Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts,
+  Check.MessageNames, Check.SignalDeclarations, Check.ItemsNamedOutside, Check.DeploymentFacts,
 ];
 
 /** The checks before `check` in `checkSequence` that later checks read: every one but the four nothing reads. */
@@ -1142,8 +1162,8 @@ const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkS
  * listener or a resource's admitted shape (an element reads only whether
  * its decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
  * ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
- * names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks
- * before `flows`, and report beside an element's refusal.
+ * names and facts the reader recorded, never an element's admitted shape, and the items named from outside only the names an
+ * element's text gives, so they need only the model-wide checks before `flows`, and report beside an element's refusal.
  */
 function prerequisites(check: Check): readonly Check[] {
   switch (check) {
@@ -1168,6 +1188,7 @@ function prerequisites(check: Check): readonly Check[] {
       return before(check);
     case Check.MessageNames:
     case Check.SignalDeclarations:
+    case Check.ItemsNamedOutside:
     case Check.DeploymentFacts:
       return before(Check.Flows);
   }
@@ -1240,6 +1261,11 @@ function checkFindings(program: Program, read: () => FlowClosure.Reading, check:
     case Check.MessageNames:
       return unlocated(Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry))));
     case Check.SignalDeclarations: return unlocated(signalDeclarations(program));
+    case Check.ItemsNamedOutside: return program.elements.flatMap((entry) => {
+      const name = itemNamedOutside(program, entry);
+      const declaring = name === null ? null : programItemScope(program, name);
+      return name === null ? [] : [{ code: "data.itemNamedOutside", element: elementId(entry), related: declaring === null ? [] : [declaring], property: null }];
+    });
     case Check.DeploymentFacts: return program.deploymentFacts.flatMap((fact) => {
       const code = deploymentFact(program.options.deploymentErrors, fact.kind);
       return code === null ? [] : [{ code, element: fact.element, related: [], property: null }];

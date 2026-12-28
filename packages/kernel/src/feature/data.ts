@@ -329,7 +329,8 @@ export function construct(evaluate: Ctx["evaluate"], context: EvalContext, nodes
  * Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest
  * occurrence of that Scope (`declaring`), set or unset, never another frame's binding of the identifier (BPMN 2.0.2
  * §10.4.1); `null` for any other name, or for a site no occurrence of the declaring Scope encloses, which admission
- * refuses for a Data Association (`data.itemInaccessible`, `data.scopedItem`) and which then acts by name.
+ * refuses where the model names the item there (`data.itemInaccessible`, `data.scopedItem`, `data.itemNamedOutside`) and
+ * which acts by name for a caller or a script.
  */
 function itemOwner(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: string): ScopeOccurrenceId | null {
   const element = programItemScope(ctx.program, name);

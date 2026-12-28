@@ -45,7 +45,8 @@ import {
   type Subscription,
 } from "./types.js";
 import {
-  armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, retryReads, union, type NameSet,
+  armingReads, beginReads, expressionReads, loopEntryReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, retryReads, union,
+  type NameSet,
 } from "./reads.js";
 import { workReader, workService, type ExternalErrorDefinition } from "./types/work.js";
 
@@ -102,14 +103,15 @@ export function deliveredWrites(program: Program, element: Element): boolean {
   return start !== null && carriesVariables(program, start);
 }
 
+/** What the conditions of `element`'s outgoing flows read. */
+const outflowReads = (program: Program, element: Element): NameSet => elementOutgoing(element).flatMap((id) => {
+  const condition = programFlow(program, id)?.condition ?? null;
+  return condition === null ? [] : [condition];
+}).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
+
 /** What `element` reads as it leaves: its outputs' sources, its outgoing conditions and a failed job's retry cycle (`retryReads`). */
-function leavingReads(program: Program, element: Element): NameSet {
-  const conditions = elementOutgoing(element).flatMap((id) => {
-    const condition = programFlow(program, id)?.condition ?? null;
-    return condition === null ? [] : [condition];
-  }).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
-  return union(union(mappingReads(elementEnvelope(element)?.outputs ?? []), conditions), retryReads(element));
-}
+const leavingReads = (program: Program, element: Element): NameSet =>
+  union(union(mappingReads(elementEnvelope(element)?.outputs ?? []), outflowReads(program, element)), retryReads(element));
 
 /**
  * What `element` reads and writes when it runs through in the closure: it begins, its outputs read their sources and
@@ -295,6 +297,74 @@ export function laterReads(program: Program, subject: ElementId): NameSet {
     (runData(program, element).reads.all && !beginReads(program, element).all)) return subjectData(program, subject).reads;
   return programInterior(program, element).reduce((found, inner) => union(found, runData(program, inner).reads),
     union(leavingReads(program, element), servedReads(element)));
+}
+
+/** The variables the filters of `subscriptions`' Conditional Events name (`camunda:variableName`). */
+const filterNames = (subscriptions: readonly Subscription[]): NameSet => ({
+  names: subscriptions.flatMap((subscription) => {
+    const name = triggerView(subscription.trigger).condition?.variableName ?? null;
+    return name === null ? [] : [name];
+  }),
+  all: false,
+});
+
+/** The names a Receive Task's outputs read its Data Outputs by, which name no variable. */
+export function receivedNames(element: Element): string[] {
+  const activity = elementActivity(element);
+  return ((activity === null ? null : workReceive(activity[1].work))?.dataOutputs ?? []).map((output) => output.name ?? output.id);
+}
+
+/**
+ * Every variable the model names at `element`, in the scope around it or inside it: what the account of its run holds
+ * (`runData`), and what that account only counts as every name or leaves out, since no order turns on it: what a loop reads
+ * and the local it holds an item in, the locals its inputs bind, the variable a Conditional Event's filter names, and what
+ * a Start Event's form and initiator write.
+ */
+export function namedHere(program: Program, element: Element): Footprint {
+  const binding = program.options.multiInstanceBinding;
+  const envelope = elementEnvelope(element);
+  const loop = envelope?.multiInstance ?? null;
+  const item = loop === null ? null : multiInstanceItemUnder(loop, binding);
+  const looped = loop === null ? noNames
+    : union(loopEntryReads(binding, loop), loop.completionCondition === null ? noNames : expressionReads(loop.completionCondition));
+  const start = elementStart(element)?.[1] ?? null;
+  const begun = start === null ? [] : [...start.form.fields.map(([id]) => id), ...(start.initiator === null ? [] : [start.initiator])];
+  return joined(runData(program, element), {
+    reads: union(looped, filterNames(carriedSubscriptions(element))),
+    writes: { names: [...(item === null ? [] : [item]), ...(envelope?.inputs ?? []).map((mapping) => mapping.target), ...begun], all: false },
+  });
+}
+
+/**
+ * Of `namedHere`, what the Scope `element` names in the scope around it: what its inputs, its outgoing conditions and its
+ * loop's count or collection read, what its outputs, its loop's collection and its boundaries write, the names its
+ * boundaries' Messages and Signals are awaited under, and all an Event Sub-Process's start waits for. Its outputs' sources,
+ * its loop's completion condition and its boundaries' Timers and conditions read inside it.
+ */
+export function namedAround(program: Program, element: Element): NameSet {
+  const envelope = elementEnvelope(element);
+  const loop = envelope?.multiInstance ?? null;
+  const attached = (envelope?.boundaries ?? []).map((boundary) => boundary.subscription);
+  const addressed = attached.filter((subscription) => triggerView(subscription.trigger).timer === null);
+  const own = ownSubscriptions(element);
+  const collected = loop === null || loop.outputCollection === null ? [] : [loop.outputCollection];
+  return [
+    mappingReads(envelope?.inputs ?? []), loop === null ? noNames : loopEntryReads(program.options.multiInstanceBinding, loop),
+    outflowReads(program, element), footprint(program, element).writes, { names: [...collected, ...attached.flatMap(catchWrites)], all: false },
+    ...addressed.map((subscription) => armingReads(subscription.trigger)),
+    ...(own.length === 0 ? [] : [heldReads(element), filterNames(own)]),
+  ].reduce(union, noNames);
+}
+
+/**
+ * The variables of the called instance a Call names, which no Scope around the Call encloses: those its inputs set and its
+ * outputs read.
+ */
+export function namedCalled(element: Element): NameSet {
+  const activity = elementActivity(element);
+  const call = activity === null ? null : workCall(activity[1].work);
+  return call === null ? noNames
+    : union({ names: copiedMappings(call.inputs).map((mapping) => mapping.target), all: false }, mappingReads(copiedMappings(call.outputs)));
 }
 
 /**

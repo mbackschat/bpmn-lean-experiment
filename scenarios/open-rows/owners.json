@@ -400,6 +400,9 @@
   "interchange-reference-forms": [
     "PC-BASIC-04"
   ],
+  "item-named-outside": [
+    "PC-DATA-04"
+  ],
   "journey-booking-recovery": [
     "PC-JOURNEY-07"
   ],

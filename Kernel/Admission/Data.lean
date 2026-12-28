@@ -192,6 +192,8 @@ holds once the children are earlier nodes, its part in a `dateTime()` chain and 
 structure NodeReading where
   children : List Nat := []
   refused : Option String := none
+  /-- The variable an identifier names. -/
+  named : Option String := none
   /-- A Joda `DateTime`, which only the next call of its chain may read. -/
   chain : Bool := false
   /-- The child that has to be such a `chain`: the receiver of a chain's method. -/
@@ -236,7 +238,7 @@ def juelNode (site : Site) (node : JuelNode) : NodeReading :=
   | .null => { countless := true }
   | .bool _ => { countless := true }
   | .stringLiteral _ => { countless := true, literalText := true }
-  | .identifier name => { refused := juelName site name }
+  | .identifier name => { refused := juelName site name, named := some name }
   | .integer digits =>
     match integerLexeme? digits with
     | some value => { countless := !withinJavaInt value }
@@ -256,6 +258,9 @@ def juelNode (site : Site) (node : JuelNode) : NodeReading :=
   | .unary _ operand => { children := [operand] }
   | .binary payload => juelBinary payload
   | .choice payload => { children := [payload.condition, payload.whenTrue, payload.whenFalse], skipped := 2 }
+
+/-- The variables the identifiers of a JUEL text name; a property after a dot and a text literal name none. -/
+def juelNames (nodes : List JuelNode) : List String := nodes.filterMap fun node => (juelNode {} node).named
 
 /-- Whether node `child` states `part` of itself. -/
 def childStates (stated : Array NodeReading) (part : NodeReading → Bool) (child : Nat) : Bool := (stated[child]?).any part

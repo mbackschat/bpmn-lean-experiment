@@ -54,12 +54,21 @@ import {
 import { type Decision, DecisionLogicTag, InputExpressionTag, type InputExpression } from "./types/decision.js";
 import { workReader } from "./types/work.js";
 
-/** A set of variable names, or every name. */
-export type NameSet = Readonly<{ names: readonly string[]; all: boolean }>;
+/** The node table of a JUEL text. */
+type JuelText = Extract<Expression, { readonly tag: ExpressionTag.Juel }>["nodes"];
+
+/**
+ * A set of variable names, or every name. `texts` carries the node tables of the JUEL texts among the reads: a text counts
+ * as every name, and what its identifiers name only its admission reads (`admission/data.ts` `juelNames`), so nothing that
+ * compares name sets looks at them.
+ */
+export type NameSet = Readonly<{ names: readonly string[]; all: boolean; texts?: readonly JuelText[] }>;
 
 export const noNames: NameSet = { names: [], all: false };
 
-export const union = (left: NameSet, right: NameSet): NameSet => ({ names: [...left.names, ...right.names], all: left.all || right.all });
+export const union = (left: NameSet, right: NameSet): NameSet => ({
+  names: [...left.names, ...right.names], all: left.all || right.all, texts: [...(left.texts ?? []), ...(right.texts ?? [])],
+});
 
 export const meets = (left: NameSet, right: NameSet): boolean =>
   (left.all && (right.all || right.names.length > 0)) || (right.all && left.names.length > 0) ||
@@ -78,6 +87,7 @@ export function expressionReads(expression: Expression): NameSet {
     case ExpressionTag.SimpleBoolean:
       return expression.body.tag === SimpleBooleanTag.Literal ? noNames : { names: [expression.body.name], all: false };
     case ExpressionTag.Juel:
+      return { names: [], all: true, texts: [expression.nodes] };
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
       return { names: [], all: true };

@@ -371,7 +371,7 @@ test("registry: a dangling reference skips every check that looks anything up", 
   assert.equal(report.refusals.length, 1);
   assert.deepEqual(report.skipped, [Check.Membership, Check.Options, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows,
     Check.Elements, Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
-    Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts]);
+    Check.MessageNames, Check.SignalDeclarations, Check.ItemsNamedOutside, Check.DeploymentFacts]);
 });
 
 test("registry: a deployment fact is reported beside an element's refusal, after it", () => {

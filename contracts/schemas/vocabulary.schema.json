@@ -628,6 +628,7 @@
         "data.ioUnassociated",
         "data.itemCollection",
         "data.itemInaccessible",
+        "data.itemNamedOutside",
         "data.objectReferenceUnbound",
         "data.scopedItem",
         "data.store",

@@ -101,6 +101,20 @@ def enclosingItems (program : Program) (id : Option ElementId) : List String × 
       (own ++ outer, (if handled then [] else own) ++ framed)
   go (program.elements.length + 1) id false
 
+/-- The first name of a Scope's item the model names at `element` from outside that Scope, in whatever place names a
+variable. BPMN 2.0.2 §10.4.1 lets only a Scope's contents access its items, and a frame shows an item only in its Scope
+(`State.shows`), so a value such an element wrote or meant to read under this name would be hidden from it. The whole
+program counts, since `Program.itemScope?` tells an item by its identifier alone. -/
+def itemNamedOutside (program : Program) (element : Element) : Option String :=
+  let names (found : NameSet) : List String := found.names ++ found.texts.flatMap Admission.Data.juelNames
+  let outside (scope : Option ElementId) (named : List String) : Option String :=
+    named.find? fun name => (program.itemScope? name).isSome && !(enclosingItems program scope).1.contains name
+  let here := namedHere program element
+  if (Admission.Data.scopedItems program).isEmpty then none
+  else outside (some element.header.id) ((names here.reads).filter (!(receivedNames element).contains ·) ++ names here.writes) <|>
+    (if element.scope?.isSome then outside element.header.parent (names (namedAround program element)) else none) <|>
+    outside none (names (namedCalled element))
+
 /-- The site of an expression in `id`'s scope: its Data Associations name the items of the Scopes enclosing it. -/
 def site (program : Program) (id : Option ElementId) : Admission.Data.Site :=
   let (accessible, framed) := enclosingItems program id
@@ -713,12 +727,13 @@ the process levels' start Events (after the elements, so an instantiating gatewa
 refusal), the instances of each loop, the units each element's run fans out to
 (`Admission.Flow.Concurrency.fanOutConflict`), the order of one closure's compensation records
 (`Admission.Flow.Order.unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal
-names of the whole program, and last the deployment facts, so a form another rule refuses reports that rule's code
+names of the whole program, the items an element names from outside their Scope (`itemNamedOutside`), and
+last the deployment facts, so a form another rule refuses reports that rule's code
 first. `sequence` is the one enumeration of the checks; `prerequisites` and `findings` are their only dispatch. -/
 inductive Check where
   | references | membership | options | executable | declarations | retainedExtensions | listeners | decisionResources
   | calledProcesses | eventSubProcesses | flows | elements | processStarts | loopInstances | fanOut
-  | compensationOrder | startConditions | messageNames | signalDeclarations | deploymentFacts
+  | compensationOrder | startConditions | messageNames | signalDeclarations | itemsNamedOutside | deploymentFacts
   deriving DecidableEq, Repr
 
 namespace Check
@@ -727,7 +742,7 @@ namespace Check
 def sequence : List Check :=
   [.references, .membership, .options, .executable, .declarations, .retainedExtensions, .listeners, .decisionResources,
     .calledProcesses, .eventSubProcesses, .flows, .elements, .processStarts, .loopInstances, .fanOut,
-    .compensationOrder, .startConditions, .messageNames, .signalDeclarations, .deploymentFacts]
+    .compensationOrder, .startConditions, .messageNames, .signalDeclarations, .itemsNamedOutside, .deploymentFacts]
 
 /-- The checks before `check` in `sequence` that later checks read: every one but the four nothing reads. -/
 def before (check : Check) : List Check :=
@@ -742,14 +757,14 @@ lists their holders carry, so they need no earlier check. No later check reads t
 listener or a resource's admitted shape (an element reads only whether its
 decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
 ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
-names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks before
-`flows`, and report beside an element's refusal. -/
+names and facts the reader recorded, never an element's admitted shape, and the items named from outside only the names an
+element's text gives, so they need only the model-wide checks before `flows`, and report beside an element's refusal. -/
 def prerequisites (check : Check) : List Check :=
   match check with
   | .references | .executable | .declarations | .retainedExtensions | .listeners | .decisionResources => []
   | .membership | .options | .calledProcesses | .eventSubProcesses | .flows | .elements | .processStarts
   | .loopInstances | .fanOut | .compensationOrder | .startConditions => before check
-  | .messageNames | .signalDeclarations | .deploymentFacts => before .flows
+  | .messageNames | .signalDeclarations | .itemsNamedOutside | .deploymentFacts => before .flows
 
 end Check
 
@@ -792,6 +807,10 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .messageNames =>
     unlocated (Admission.Subscriptions.messageNames program.options (program.elements.flatMap (sites program messages)))
   | .signalDeclarations => unlocated (AdmissionRegistry.signalDeclarations program)
+  | .itemsNamedOutside => program.elements.filterMap fun element =>
+      (itemNamedOutside program element).map fun name =>
+        { code := "data.itemNamedOutside", element := some (elementId element),
+          related := (program.itemScope? name).toList.map (·.value) }
   | .deploymentFacts => program.deploymentFacts.filterMap fun fact =>
       (deploymentFact program.options.deploymentErrors fact.kind).map ({ code := ·, element := fact.element })
 
