@@ -58,6 +58,19 @@ export async function deployed<R extends EngineDeploymentRequest>(request: R): P
   return request;
 }
 
+/** `host` whose instances continue as new after each input they took: a Run has more than one Event from its beginning. */
+export const rolling = (host: EngineHost): EngineHost => {
+  const { processes } = host;
+  const bound: ProcessHost = {
+    start: (request) => processes.start({ ...request, config: { ...request.config, historyEventBudget: 1 } }),
+    command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+    release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
+    hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
+    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), retentionMs: () => processes.retentionMs(),
+  };
+  return { ...host, processes: bound };
+};
+
 /** What the held start answers once released: the kernel's commit, or its refusal, the chain then ending `NotStarted`. */
 export type HeldStartVerdict = "commits" | "refuses";
 

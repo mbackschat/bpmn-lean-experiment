@@ -12,9 +12,11 @@ import {
   sameJson,
   snapshotOverlay,
   snapshotProfile,
+  snapshotResources,
   type EngineFailure,
   type EngineLimits,
   type EngineProfile,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "./common.js";
 import type { EngineStartCapability, EngineTimerSchedule } from "./definition-capabilities.js";
@@ -51,6 +53,8 @@ export type EngineTimerStartDefinitionRequest = Readonly<{
   host: EngineHost;
   bytes: Uint8Array;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The DMN files the version was deployed with. */
+  resources?: readonly EngineResourceSelection[];
   sourceId: string;
   expectedSha256: string;
   expectedByteLength: number;
@@ -150,6 +154,7 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const read = await compileStoredProgram({
     host,
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
+    resources: snapshotResources(request.resources),
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });
   if (!("program" in read)) return integrityFailure(EngineDefinitionScheduleIntegrityCode.CompilationRejected, read.diagnostics[0].evidence);

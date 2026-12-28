@@ -56,8 +56,8 @@ async function refused(dmnText: string | readonly string[], relations: readonly 
 async function accepted(dmnText: string | readonly string[], tasks = ruleTask) {
   const result = await read(dmnText, tasks, undefined, cibRelations);
   assert.equal(result.kind, "read", JSON.stringify(result).slice(0, 600));
-  const { program, notices } = result as Extract<KernelRead, { kind: "read" }>;
-  return { resources: (program as Json).decisionResources as Json[], notices, facts: (program as Json).deploymentFacts as Json[] };
+  const { program, notices, refusedTimesToLive } = result as Extract<KernelRead, { kind: "read" }>;
+  return { resources: (program as Json).decisionResources as Json[], notices, facts: (program as Json).deploymentFacts as Json[], refusedTimesToLive };
 }
 
 async function resource(dmnText: string): Promise<Json> {
@@ -303,10 +303,15 @@ test("a history time to live is checked on every decision of the file, one no ta
   const table = dmn(scoreTable(["-"])).replace("</definitions>", `<decision id="unused" name="U" xmlns:c="http://camunda.org/schema/1.0/dmn" c:historyTimeToLive="VALUE">
     <decisionTable id="T2"><output id="O2" name="o" typeRef="string"/><rule id="R9"><outputEntry id="OE9"><text>"x"</text></outputEntry></rule></decisionTable></decision></definitions>`);
   for (const value of ["P5D", "5", "+5", "0"]) assert.deepEqual((await accepted(table.replace("VALUE", value))).facts, [], value);
-  // The fact a Process's value records, which admission refuses (`deployment.historyTimeToLive`).
+  // The fact a Process's value records, which admission refuses (`deployment.historyTimeToLive`), without the decision's id.
   for (const value of ["-1", "P5d", "P-1D"]) {
-    assert.deepEqual((await accepted(table.replace("VALUE", value))).facts, [{ kind: "historyTimeToLiveInvalid", element: "unused" }], value);
+    const { facts, refusedTimesToLive } = await accepted(table.replace("VALUE", value));
+    assert.deepEqual(facts, [{ kind: "historyTimeToLiveInvalid", element: null }], value);
+    assert.deepEqual(refusedTimesToLive, [`rules-1.dmn: decision "unused": historyTimeToLive "${value}"`]);
   }
+  const both = await accepted([table.replace("VALUE", "P5d"), table.replaceAll(`"unused"`, `"P"`).replaceAll(`"d"`, `"e"`).replace(`"Defs"`, `"Defs2"`).replace("VALUE", "-1")]);
+  assert.deepEqual(both.facts, [{ kind: "historyTimeToLiveInvalid", element: null }], "one fact for all, also beside a decision with the Process's id");
+  assert.deepEqual(both.refusedTimesToLive, [`rules-1.dmn: decision "unused": historyTimeToLive "P5d"`, `rules-2.dmn: decision "P": historyTimeToLive "-1"`]);
 });
 
 const listed = (list: string, column = "input") => column === "input"
@@ -334,7 +339,7 @@ test("a list of allowed values is skipped with one notice for each task and deci
 
 test("a default output is refused with its own code, which says that CIB ignores it", async () => {
   const { code, element, evidence } = await refused(listed(`<defaultOutputEntry id="DO"><text>"z"</text></defaultOutputEntry>`, "output"));
-  assert.deepEqual([code, element], ["source.defaultOutputEntry", "O1"]);
+  assert.deepEqual([code, element], ["source.defaultOutputEntry", null], "an element is one of the BPMN source");
   assert.match(evidence, /^rules-1\.dmn: decision "d": .*CIB ignores it/u);
 });
 

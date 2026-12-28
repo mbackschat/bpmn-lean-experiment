@@ -23,16 +23,20 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
+  member,
   overlayIdentity,
   requireBytes,
   requireWireString,
+  sameJson,
   sha256Hex,
   snapshotOverlay,
   snapshotProfile,
+  snapshotResources,
   type EngineDefinitionIdentity,
   type EngineFailure,
   type EngineLimits,
   type EngineProfile,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
@@ -95,7 +99,7 @@ export enum EngineDeploymentStatus {
   Unproducible = "unproducible",
   /** The population had no room for the registration at that moment; the same registration may be made again. */
   NotTaken = "notTaken",
-  /** The bytes of the source or of its overlay are not those the version was stored with. */
+  /** The bytes of the source, of its overlay or of a DMN file are not those the version was stored or registered with. */
   IntegrityFailure = "integrityFailure",
 }
 
@@ -108,6 +112,8 @@ export type EngineDeploymentRequest = Readonly<{
   host: EngineHost;
   bytes: Uint8Array;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The DMN files the version was deployed with. */
+  resources?: readonly EngineResourceSelection[];
   sourceId: string;
   expectedSha256: string;
   profile: EngineProfile;
@@ -168,11 +174,27 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   const conflicting = "refused" in answer && answer.refused === deploymentRequestConflictCode;
   const registered = !("refused" in answer) ? answer
     : conflicting ? (await host.population.deployment(deploymentRequestId))?.answer ?? null : answer.earlier ?? null;
-  if (registered !== null) return decided(registered);
+  if (registered !== null) {
+    return conflicting && "deploymentId" in registered && await otherDecisionFiles(host, registered.deploymentId, compiled.program)
+      ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.IdentityDrift,
+          evidence: "The version is registered with other DMN files than the ones sent, and it keeps those. Changed files need a new version." } }
+      : decided(registered);
+  }
   const code = (answer as { readonly refused: string }).refused;
   return !conflicting && registrationRefusedForGood(code) ? decided({ refused: code })
     : { status: EngineDeploymentStatus.Undecided, failure: { code,
         evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
+}
+
+/**
+ * Whether `deploymentId` registered other DMN files than `program` was compiled with, which the version's identity does not
+ * tell. A deployment that Temporal no longer holds tells nothing; a start of the version compares the program all the same.
+ */
+async function otherDecisionFiles(host: EngineHost, deploymentId: number, program: JsonValue): Promise<boolean> {
+  const digests = (of: JsonValue): JsonValue => (member(of, "decisionResources") as readonly JsonValue[])
+    .map((resource) => member(resource, "sourceSha256") as string).sort();
+  const registered = await host.population.registered(deploymentId);
+  return registered !== null && !sameJson(digests(registered.program as JsonValue), digests(program));
 }
 
 /** The result of a registration the population decided. */
@@ -192,7 +214,10 @@ function decided(answer: DeploymentAnswer): EngineDeploymentResult {
 export function programCapacityRefusal(program: JsonValue): EngineFailure | null {
   if (canonicalBytes(program) <= chainCapacity.programBytes) return null;
   const code = capacityCode(CapacityBound.Program);
-  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).` };
+  const files = member(program, "decisionResources");
+  const tables = Array.isArray(files) && files.length > 0
+    ? ` Its decision tables take ${String(Math.ceil(canonicalBytes(files as JsonValue) / 1_024))} KiB of ${String(Math.ceil(canonicalBytes(program) / 1_024))}.` : "";
+  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).${tables}` };
 }
 
 /**
@@ -342,13 +367,15 @@ export async function engineDeploymentScope(host: EngineHost, definition: Engine
 
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;
 
-type StoredVersion = Omit<EngineDeploymentRequest, "host" | "sourceOverlay"> & Readonly<{ sourceOverlay: EngineSourceOverlaySelection | null }>;
+type StoredVersion = Omit<EngineDeploymentRequest, "host" | "sourceOverlay" | "resources"> &
+  Readonly<{ sourceOverlay: EngineSourceOverlaySelection | null; resources: readonly EngineResourceSelection[] }>;
 
 /** The request's own copy, taken before anything is awaited, since the caller may use its objects and buffers again. */
 function snapshot(request: EngineDeploymentRequest): StoredVersion {
   return {
     bytes: requireBytes(request.bytes, "bytes"),
     sourceOverlay: snapshotOverlay(request.sourceOverlay),
+    resources: snapshotResources(request.resources),
     sourceId: requireWireString(request.sourceId, "sourceId"),
     expectedSha256: requireWireString(request.expectedSha256, "expectedSha256"),
     profile: snapshotProfile(request.profile),
@@ -358,10 +385,11 @@ function snapshot(request: EngineDeploymentRequest): StoredVersion {
   };
 }
 
-/** The failure of a source or an overlay whose bytes do not have the digest it was stored with, or `null`. */
-function damagedArtifact({ bytes, expectedSha256, sourceOverlay }: StoredVersion): Failed | null {
+/** The failure of a source, an overlay or a DMN file whose bytes do not have the digest it was stored with, or `null`. */
+function damagedArtifact({ bytes, expectedSha256, sourceOverlay, resources }: StoredVersion): Failed | null {
   const artifacts = [["source", bytes, expectedSha256] as const,
-    ...sourceOverlay === null ? [] : [["source overlay", sourceOverlay.bytes, sourceOverlay.sha256] as const]];
+    ...sourceOverlay === null ? [] : [["source overlay", sourceOverlay.bytes, sourceOverlay.sha256] as const],
+    ...resources.map((resource) => [`DMN file ${resource.name}`, resource.bytes, resource.sha256] as const)];
   for (const [name, content, expected] of artifacts) {
     const actual = sha256Hex(content);
     if (actual !== expected) {

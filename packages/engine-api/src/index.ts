@@ -15,6 +15,8 @@ export {
   type EngineOccurrenceId,
   type EngineOccurrenceRole,
   type EngineProfile,
+  type EngineResourceIdentity,
+  type EngineResourceSelection,
   type EngineSourceIdentity,
   type EngineSourceOverlayIdentity,
   type EngineSourceOverlaySelection,
