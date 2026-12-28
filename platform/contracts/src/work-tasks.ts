@@ -92,13 +92,19 @@ export type WorkTaskSnapshot = DeepReadonly<{
   unread?: PublicUnreadInstances;
 }>;
 
+/**
+ * The current state of a form field's variable. An Integer or a null stands without the Java class or type the engine
+ * knows of it. `unsupported` is any value outside the other arms, a Decimal, a Date or a too long list among them: no
+ * field is compatible with it, and its content is not told.
+ */
 export type PublicFormValue =
   | DeepReadonly<{ kind: "absent" }>
   | DeepReadonly<{ kind: "null" }>
   | DeepReadonly<{ kind: "string"; value: string }>
   | DeepReadonly<{ kind: "boolean"; value: boolean }>
   | DeepReadonly<{ kind: "integer"; value: number }>
-  | DeepReadonly<{ kind: "stringList"; value: string[] }>;
+  | DeepReadonly<{ kind: "stringList"; value: string[] }>
+  | DeepReadonly<{ kind: "unsupported" }>;
 
 export type PublicFormField =
   | DeepReadonly<{
@@ -116,13 +122,13 @@ export type PublicFormField =
   | DeepReadonly<{
       key: string;
       type: "string";
-      currentValue: Extract<PublicFormValue, { kind: "boolean" | "integer" | "stringList" }>;
+      currentValue: Extract<PublicFormValue, { kind: "boolean" | "integer" | "stringList" | "unsupported" }>;
       compatibility: "incompatible";
     }>
   | DeepReadonly<{
       key: string;
       type: "boolean";
-      currentValue: Extract<PublicFormValue, { kind: "string" | "integer" | "stringList" }>;
+      currentValue: Extract<PublicFormValue, { kind: "string" | "integer" | "stringList" | "unsupported" }>;
       compatibility: "incompatible";
     }>;
 

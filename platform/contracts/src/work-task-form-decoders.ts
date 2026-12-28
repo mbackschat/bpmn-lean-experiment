@@ -87,6 +87,7 @@ export function decodePublicFormValue(
   switch (kind) {
     case "absent":
     case "null":
+    case "unsupported":
       requireExactKeys(value, label, ["kind"]);
       return { kind };
     case "string":
@@ -106,25 +107,23 @@ export function decodePublicFormValue(
     case "stringList": {
       requireExactKeys(value, label, ["kind", "value"]);
       const items = readOwn(value, "value");
-      if (!Array.isArray(items) || items.length > maximumStringListMembers) {
-        throw new TypeError(`${label}.value must contain at most 32 strings`);
+      if (!Array.isArray(items)) throw new TypeError(`${label}.value must be a list of strings`);
+      const decoded = items.map((item, index) => requireWireString(item, `${label}.value[${index}]`, true));
+      if (!isPublicStringList(decoded)) {
+        throw new TypeError(`${label} must have at most 32 strings of at most 1024 UTF-8 bytes and 16384 canonical bytes`);
       }
-      const decoded = items.map((item, index) => {
-        const member = requireWireString(item, `${label}.value[${index}]`, true);
-        if (utf8Bytes(member) > maximumStringListMemberBytes) {
-          throw new TypeError(`${label}.value[${index}] exceeds 1024 UTF-8 bytes`);
-        }
-        return member;
-      });
-      const exact = { kind, value: decoded } as const;
-      if (serializeCanonicalJsonValue(exact).length > maximumTaggedValueBytes) {
-        throw new TypeError(`${label} exceeds 16384 canonical UTF-8 bytes`);
-      }
-      return exact;
+      return { kind, value: decoded };
     }
     default:
       throw new TypeError(`${label}.kind is not a public form value kind`);
   }
+}
+
+/** Whether the form contract carries `items` as a `stringList`; the engine bounds its members but not the whole list. */
+export function isPublicStringList(items: readonly string[]): boolean {
+  return items.length <= maximumStringListMembers &&
+    items.every((item) => utf8Bytes(item) <= maximumStringListMemberBytes) &&
+    serializeCanonicalJsonValue({ kind: "stringList", value: items }).length <= maximumTaggedValueBytes;
 }
 
 function decodeStructuredTaskDetail(
@@ -249,6 +248,7 @@ function decodePublicFormField(value: unknown, label: string): PublicFormField {
         case "boolean":
         case "integer":
         case "stringList":
+        case "unsupported":
           return { key, type, currentValue, compatibility: "incompatible" };
       }
     case "boolean":
@@ -260,6 +260,7 @@ function decodePublicFormField(value: unknown, label: string): PublicFormField {
         case "string":
         case "integer":
         case "stringList":
+        case "unsupported":
           return { key, type, currentValue, compatibility: "incompatible" };
       }
   }

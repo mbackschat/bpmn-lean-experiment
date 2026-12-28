@@ -13,9 +13,11 @@ import type {
   StructuredWorkCompletionRequestV1,
 } from "@bpmn-lean/platform-contracts";
 
+import { publicFormValueOf } from "./engine-form-value.js";
+
 export type ComputedWorkSubmittedValue = Exclude<
   PublicFormValue,
-  Readonly<{ kind: "absent" }>
+  Readonly<{ kind: "absent" | "unsupported" }>
 >;
 
 export type ComputedWorkSubmittedBinding = Readonly<{
@@ -83,6 +85,7 @@ export function computeStructuredFormCompletion(
     if (
       current === undefined ||
       current.compatibility !== "compatible" ||
+      current.currentValue.kind === "unsupported" ||
       !isCurrentValueCompatible(field, current.currentValue)
     ) {
       issues.push(issue(
@@ -173,7 +176,7 @@ export function readStructuredCurrentFieldValues(
         values.has(variable.name)) {
       throw new TypeError("an input variable is no single field of the form");
     }
-    values.set(variable.name, decodeEngineValue(variable.value));
+    values.set(variable.name, publicFormValueOf(variable.value));
   }
   return taskDefinition.form.fields.map((field) => {
     const currentValue = values.get(field.key) ?? { kind: "absent" as const };
@@ -196,6 +199,7 @@ export function isCurrentValueCompatible(
   value: PublicFormValue,
 ): boolean {
   if (value.kind === "absent" || value.kind === "null") return true;
+  if (value.kind === "unsupported") return false;
   if (field.kind === "integer") return value.kind === "integer";
   const raw = untagValue(value);
   const parsed = schemaFor(field).safeParse(raw);
@@ -243,7 +247,7 @@ function schemaFor(field: StructuredFieldV1): z.ZodType {
 
 function effectiveExistingValue(
   field: StructuredFieldV1,
-  currentValue: PublicFormValue,
+  currentValue: Exclude<PublicFormValue, { kind: "unsupported" }>,
 ): unknown {
   return currentValue.kind === "absent"
     ? field.defaultValue
@@ -338,46 +342,7 @@ function exceedsCanonicalCeiling(
   }
 }
 
-function decodeEngineValue(value: unknown): PublicFormValue {
-  if (!isRecord(value) || typeof value.kind !== "string") {
-    throw new TypeError("engine value is not tagged");
-  }
-  switch (value.kind) {
-    case "null":
-      if (!hasExactKeys(value, ["kind"])) throw new TypeError("invalid null value");
-      return { kind: "null" };
-    case "string":
-      if (!hasExactKeys(value, ["kind", "value"]) ||
-          typeof value.value !== "string" || !value.value.isWellFormed()) {
-        throw new TypeError("invalid string value");
-      }
-      return { kind: "string", value: value.value };
-    case "boolean":
-      if (!hasExactKeys(value, ["kind", "value"]) || typeof value.value !== "boolean") {
-        throw new TypeError("invalid Boolean value");
-      }
-      return { kind: "boolean", value: value.value };
-    case "integer":
-      if (!hasExactKeys(value, ["kind", "value"]) ||
-          typeof value.value !== "number" || !Number.isSafeInteger(value.value) ||
-          Object.is(value.value, -0)) {
-        throw new TypeError("invalid integer value");
-      }
-      return { kind: "integer", value: value.value };
-    case "stringList":
-      if (!hasExactKeys(value, ["kind", "value"]) || !Array.isArray(value.value) ||
-          value.value.length > 32 || value.value.some((item) =>
-            typeof item !== "string" || !item.isWellFormed() || utf8Bytes(item) > 1_024
-          )) {
-        throw new TypeError("invalid string-list value");
-      }
-      return { kind: "stringList", value: [...value.value] };
-    default:
-      throw new TypeError("unsupported engine value");
-  }
-}
-
-function untagValue(value: Exclude<PublicFormValue, { kind: "absent" }>): unknown {
+function untagValue(value: ComputedWorkSubmittedValue): unknown {
   return value.kind === "null" ? null : value.value;
 }
 

@@ -54,8 +54,6 @@ export const boundCopies: readonly Copy[] = [
   { file: "platform/modules/work/src/work-repository-values.ts", bound: "canonicalBytes",
     pattern: /workCompletionCanonicalJsonByteLength\(value\) > ([\d_]+)/u },
   constant("platform/modules/work/src/structured-form-computation.ts", "canonicalBytes", "publicValueByteLimit"),
-  { file: "platform/modules/work/src/structured-form-computation.ts", bound: "textBytes",
-    pattern: /!item\.isWellFormed\(\) \|\| utf8Bytes\(item\) > ([\d_]+)/u },
   constant("runners/cibseven/src/main/java/org/bpmnlean/cibseven/ScenarioVariableValueProjection.java", "canonicalBytes",
     "MAX_VALUE_BYTES"),
 ];

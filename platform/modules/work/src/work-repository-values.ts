@@ -141,8 +141,8 @@ function snapshotStructuredCompletion(
   const submittedValues = completion.submittedValues.map((binding, index) => {
     requireExactKeys(binding, `structured completion binding ${index}`, ["key", "value"]);
     const value = decodePublicFormValue(binding.value, `structured completion binding ${index}.value`);
-    if (value.kind === "absent") {
-      throw new TypeError("structured completion patch cannot contain absent");
+    if (value.kind === "absent" || value.kind === "unsupported") {
+      throw new TypeError("structured completion patch must contain submitted values");
     }
     const exact = { key: requireString(binding.key, "structured completion key"), value };
     if (workCompletionCanonicalJsonByteLength(value) > 16_384 ||

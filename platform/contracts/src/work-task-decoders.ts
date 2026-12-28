@@ -25,6 +25,7 @@ export {
 export {
   decodePublicFormValue,
   decodePublicTaskDetail,
+  isPublicStringList,
   publicTaskDetailSignedPositions,
 } from "./work-task-form-decoders.js";
 export {

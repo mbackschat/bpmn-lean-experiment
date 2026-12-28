@@ -148,13 +148,14 @@ type PublicFormValue =
   | DeepReadonly<{ kind: "string"; value: string }>
   | DeepReadonly<{ kind: "boolean"; value: boolean }>
   | DeepReadonly<{ kind: "integer"; value: number }>
-  | DeepReadonly<{ kind: "stringList"; value: readonly string[] }>;
+  | DeepReadonly<{ kind: "stringList"; value: readonly string[] }>
+  | DeepReadonly<{ kind: "unsupported" }>;
 
 type PublicFormField =
   | DeepReadonly<{ key: string; type: "string"; currentValue: Extract<PublicFormValue, { kind: "absent" | "null" | "string" }>; compatibility: "compatible" }>
   | DeepReadonly<{ key: string; type: "boolean"; currentValue: Extract<PublicFormValue, { kind: "absent" | "null" | "boolean" }>; compatibility: "compatible" }>
-  | DeepReadonly<{ key: string; type: "string"; currentValue: Extract<PublicFormValue, { kind: "boolean" }>; compatibility: "incompatible" }>
-  | DeepReadonly<{ key: string; type: "boolean"; currentValue: Extract<PublicFormValue, { kind: "string" }>; compatibility: "incompatible" }>;
+  | DeepReadonly<{ key: string; type: "string"; currentValue: Extract<PublicFormValue, { kind: "boolean" | "integer" | "stringList" | "unsupported" }>; compatibility: "incompatible" }>
+  | DeepReadonly<{ key: string; type: "boolean"; currentValue: Extract<PublicFormValue, { kind: "string" | "integer" | "stringList" | "unsupported" }>; compatibility: "incompatible" }>;
 
 type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
@@ -164,7 +165,9 @@ type PublicTaskDetail = DeepReadonly<{
 
 Absence, semantic null, Boolean false, and string `"false"` remain distinct. A string field renders as a text field. A Boolean field renders as an unselected `true` or `false` choice when the current value is absent or null, rather than as an unchecked checkbox that would silently convert absence to false.
 
-E2 metadata is passive, so the observed value may disagree with the declared field type. The legacy detail preserves that raw value as `incompatible`, renders it read-only, and disables completion with `formValueIncompatible`; it never stringifies, parses, defaults, or hides the mismatch. Legacy completion requires a compatible detail, exactly the published field key, and exactly one string or Boolean value matching the published field type. This is Product 2 request validation for its generated form, not an engine form-validation claim.
+A variable's value never makes its task unreadable. The engine publishes more than a form carries, so the detail translates each value once, for both kinds of form. An Integer loses its Java class and a null its type, because neither changes what the field shows. A Decimal, a Double, a Date, a List, a Map, an opaque value, and a string list of more than 16,384 canonical bytes become `unsupported`: the field is `incompatible`, the detail tells nothing of the content, and the form explains itself as it does for any other mismatch. Nothing is converted, so a List of strings is no string list and a Decimal 5 no Integer. Only a value that is not of the form its kind names is a failure: the engine never publishes one, so the detail answers 503 and the platform reports it.
+
+E2 metadata is passive, so the observed value may disagree with the declared field type. The legacy detail preserves the raw value of a kind it carries as `incompatible`, renders it read-only, and disables completion with `formValueIncompatible`; it never stringifies, parses, defaults, or hides the mismatch. Legacy completion requires a compatible detail, exactly the published field key, and exactly one string or Boolean value matching the published field type. This is Product 2 request validation for its generated form, not an engine form-validation claim.
 
 ### Structured Human Work extension
 
