@@ -473,18 +473,18 @@ test("a restarted server decides a completion whose answer was lost before anyon
   }
 });
 
-// The engine refused what this deployment names, not the version: once the setting is right the same version registers.
-test("a server whose engine settings are wrong starts, tells its operator so and keeps the deployed version pending", { timeout: 20_000 }, async () => {
+// The population refuses the sending, not the version: a fresh population registers the same one.
+test("a server whose population another version made starts, tells its operator so and keeps the deployed version pending", { timeout: 20_000 }, async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-registration-recovery-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: Date.now });
-  let conflicting = true;
+  let otherVersion = true;
   const { population } = memory.host;
   const engineHostRuntime = { ...memory, host: { ...memory.host, population: {
     ...population,
     registerDeployment: async (request: Parameters<typeof population.registerDeployment>[0]) =>
-      conflicting ? { refused: "host.population.configurationConflict" } : await population.registerDeployment(request),
+      otherVersion ? { refused: "host.population.configurationConflict" } : await population.registerDeployment(request),
   } } };
   const reports: InternalFailureReport[] = [];
   const overrides = { engineHostRuntime, reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); } };
@@ -508,10 +508,10 @@ test("a server whose engine settings are wrong starts, tells its operator so and
     await runtime.listen();
     assert.equal(await versions(), 1);
     assert.deepEqual(reports.map(({ route, error }) => [route, error instanceof DiagnosedFailure && error.diagnosis]),
-      [["DefinitionHttpRoutes", FailureDiagnosis.EngineRegistrationUndecided], ["definitionRegistrationRecovery", FailureDiagnosis.EngineRegistrationUndecided]]);
+      [["DefinitionHttpRoutes", FailureDiagnosis.EnginePopulationOtherVersion], ["definitionRegistrationRecovery", FailureDiagnosis.EnginePopulationOtherVersion]]);
     await runtime.close();
     assert.equal((await population.deployments()).length, 0);
-    conflicting = false;
+    otherVersion = false;
     runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
     assert.equal((await population.deployments()).length, 1);
     assert.equal(reports.length, 2);

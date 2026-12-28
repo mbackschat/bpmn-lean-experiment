@@ -147,7 +147,8 @@ export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRe
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
-export { sendingBefore } from "@bpmn-lean/engine-api";
+/** The code of an undecided registration whose population another version of the project made. */
+export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
 /** The codes of the starts that end with a registration's arrival, and with another deployment of the document. */
 export {
   engineDefinitionNotDeployedCode as definitionUnregisteredCode, engineProgramChangedCode as definitionProgramChangedCode,

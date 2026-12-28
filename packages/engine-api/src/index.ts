@@ -47,6 +47,8 @@ export type {
   EngineStartTrigger,
   EngineTimerSchedule,
 } from "./definition-capabilities.js";
+/** The refusal of every sending to a population that another version of the project made: within one version all name the same settings. */
+export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
 export {
   createEngineHostRuntime,
   engineDefinitionScheduleId,
