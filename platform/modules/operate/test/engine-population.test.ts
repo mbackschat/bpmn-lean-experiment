@@ -110,6 +110,30 @@ test("the log names the engine that is recorded and, once until the known one is
   ]);
 });
 
+test("no line names another engine where the store went over to the one that is met before the look was written", async () => {
+  const { at, look, store, service } = platform();
+  at.bound = false;
+  await look(running("wrong"));
+  const lines: string[] = [];
+  let overtaken = false;
+  const slow = new EnginePopulationService({
+    repository: store,
+    // The first version is registered and recorded between this look's reading of the store and of the versions.
+    hasRegisteredVersion: async () => {
+      if (!overtaken) {
+        overtaken = true;
+        at.sighting = running("right");
+        await service().follow();
+        at.bound = true;
+      }
+      return at.bound;
+    },
+    engine: { sighting: async () => running("right") },
+    other: (_known, met) => { lines.push(met); },
+  });
+  assert.deepEqual([(await slow.look()).look, lines], ["same", []]);
+});
+
 test("an engine that is absent or has ended breaks the time it was the same, and an answer that did not come breaks nothing", async () => {
   for (const kind of ["absent", "ended"] as const) {
     const { look } = platform();

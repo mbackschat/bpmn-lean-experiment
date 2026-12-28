@@ -113,13 +113,13 @@ export class EnginePopulationService {
         return { look: EnginePopulationLook.Unanswered, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
       }
       const found = judged(known, sighting, bound, nowEpochMs);
-      this.#tellOther(found, sighting);
-      if (await repository.replace(revision, found.known, nowEpochMs)) {
-        if (found.known !== null && found.known.firstRunId !== known?.firstRunId) recorded?.(found.known);
+      const written = await repository.replace(revision, found.known, nowEpochMs);
+      if (written && found.known !== null && found.known.firstRunId !== known?.firstRunId) recorded?.(found.known);
+      // After the last look the others wrote what they saw, and this answer is as true as theirs.
+      if (written || looks === looksAtMost) {
+        this.#tellOther(found, sighting);
         return { ...found, failure: null };
       }
-      // The others wrote what they saw, and this answer is as true as theirs.
-      if (looks === looksAtMost) return { ...found, failure: null };
     }
   }
 
