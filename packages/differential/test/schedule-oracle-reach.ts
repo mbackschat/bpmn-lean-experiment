@@ -10,13 +10,15 @@
  * rows, a run that committed nothing and the other schedule tell none of this: what they reach is unavailable, which is not
  * the same as nothing.
  *
- * A choice counts where it bears on the place: among how many units the search picked the arrival a firing took, or the unit
- * that cancelled. The order in which one round fires its joins is drawn too, but the closure relation fixes it (`drawnRound`), so it is
+ * A choice counts where it bears on the place: among how many units the search picked the arrival a firing took, the unit
+ * that cancelled, the one that opened a wait still open, or the last on the way to a join that fired without a new arrival. An
+ * instance fails with the last unit of its closure, beside which no other can stand in an admitted model, since it would run in some orders
+ * alone; so any choice before it bears on a failure. The order in which one round fires its joins is drawn too, but the closure relation fixes it (`drawnRound`), so it is
  * no choice here. Where no row names the unit, the choice is `null`.
  */
-import type { Outcome, Program, State } from "@bpmn-lean/kernel";
+import type { Element, Outcome, Program, State } from "@bpmn-lean/kernel";
 // guard-exception(16): lean-law Kernel.Step.Schedule: the record reads the runs the schedule oracle makes under every schedule choice, which Lean states over its K3 schedule but its runner never runs beyond the default, so no batch entry can replay these
-import { ElementTag, GatewayKindTag, itemList, orderedEntries, parkedList, programElement } from "@bpmn-lean/kernel";
+import { ElementTag, elementHeader, EventRoleTag, GatewayKindTag, itemList, occurrenceList, orderedEntries, parkedList, programBoundary, programElement } from "@bpmn-lean/kernel";
 
 type Journal = State["journal"];
 
@@ -28,7 +30,7 @@ export const Reached = Object.freeze({
   Round: "round",
   /** A join that stood through an earlier rest of the closure fired after a later arrival. */
   Fed: "fed",
-  /** A join that stood through an earlier rest or the end of an earlier input fired though nothing had arrived since: something took the last way there, which no row says of itself. */
+  /** A join that stood through an earlier rest or the end of an earlier input fired though nothing had arrived since: something took the last way there (`freeingRow`). */
   Freed: "freed",
   /** An Inclusive join fired on arrivals of which none stood through a rest, so no row tells whether it had to wait for a way to be taken. */
   Unproven: "unproven",
@@ -76,6 +78,29 @@ const textOf = ({ processInstanceId, element, activation, role }: Key): string =
 /** The public keys of `state`'s begun occurrences, by their identities. */
 const keysIn = (state: State): ReadonlyMap<unknown, Key> => new Map(orderedEntries(state.refs).map(([key, id]) => [id, key]));
 
+/**
+ * The elements from which a token may still come along one of `flows`, a boundary Event's host among them; `null` where a Link lies on
+ * the way, whose pair no Sequence Flow shows.
+ */
+function upstream(program: Program, flows: readonly string[]): ReadonlySet<string> | null {
+  const found = new Set<string>();
+  const into = new Map<string, string[]>();
+  for (const { source, target } of program.flows) into.set(target, [...into.get(target) ?? [], source]);
+  const next = program.flows.filter(({ id }) => flows.includes(id)).map(({ source }) => source);
+  for (let id = next.pop(); id !== undefined; id = next.pop()) {
+    if (found.has(id)) continue;
+    found.add(id);
+    const host = programBoundary(program, id)?.[0];
+    if (host !== undefined) next.push(elementHeader(host).id);
+    if (linkCatches(programElement(program, id))) return null;
+    next.push(...into.get(id) ?? []);
+  }
+  return found;
+}
+
+/** Whether `element` is the catching Event of a Link pair. */
+const linkCatches = (element: Element | null): boolean => element?.tag === ElementTag.Event && element.payload.role.tag === EventRoleTag.LinkCatch;
+
 /** The begun occurrences of `state` that hold an open item; a subscription that has not fired has begun none. */
 function atWork(state: State, keys = keysIn(state)): string[] {
   return itemList(state.openItems).flatMap(({ id }) => { const key = keys.get(id.occurrence); return key === undefined ? [] : [textOf(key)]; });
@@ -88,21 +113,21 @@ function inclusive(program: Program, join: string): boolean {
 }
 
 /** An arrival at a join: the row it came in, `null` where an earlier input left it. */
-type Arrival = Readonly<{ row: number | null; join: string; holder: Firing["holder"] }>;
+type Arrival = Readonly<{ row: number | null; flow: string; join: string; holder: Firing["holder"] }>;
 
 /** Each arrival at a join of the closure, by its occurrence. */
 function arrivalsOf(program: Program, from: State | null, journal: Journal): Map<string, Arrival> {
   const arrivals = new Map<string, Arrival>();
   if (from !== null) {
     const keys = keysIn(from);
-    for (const { occurrence, scope } of parkedList(from.slots.parked)) {
+    for (const { occurrence, scope, flow } of parkedList(from.slots.parked)) {
       const key = keys.get(occurrence);
-      if (key !== undefined) arrivals.set(textOf(key), { row: null, join: key.element, holder: scope });
+      if (key !== undefined) arrivals.set(textOf(key), { row: null, flow, join: key.element, holder: scope });
     }
   }
   for (const [row, { cause, element, owner, started }] of journal.entries()) {
     if (cause.tag !== "arrive" || element === null || programElement(program, element)?.tag !== ElementTag.Gateway) continue;
-    for (const { occurrence } of started) arrivals.set(textOf(occurrence), { row, join: element, holder: owner });
+    for (const { occurrence } of started) arrivals.set(textOf(occurrence), { row, flow: cause.flow, join: element, holder: owner });
   }
   return arrivals;
 }
@@ -114,6 +139,40 @@ function takenBy(journal: Journal, rounds: readonly Round[], index: number, firi
     const arrival = terminal === "completed" ? arrivals.get(textOf(occurrence)) : undefined;
     return arrival !== undefined && arrival.join === firing.join && arrival.holder === firing.holder ? [arrival] : [];
   }));
+}
+
+/** The holder of each occurrence of the closure: of `from`'s by their records, of those a token began by its row. One a signal began is left out, whose row names none. */
+function holdersOf(from: State | null, journal: Journal): ReadonlyMap<string, Firing["holder"]> {
+  const holders = new Map<string, Firing["holder"]>();
+  if (from !== null) {
+    const keys = keysIn(from);
+    for (const { id, scope } of occurrenceList(from.occurrences)) { const key = keys.get(id); if (key !== undefined) holders.set(textOf(key), scope); }
+  }
+  for (const { cause, owner, started } of journal) if (cause.tag === "arrive") for (const { occurrence } of started) holders.set(textOf(occurrence), owner);
+  return holders;
+}
+
+/**
+ * The row that took the last way to the join of `firing`, which took `taken` and nothing that came in the rows from `since` up to the firing: the last of them
+ * that begins or ends an occurrence from which a token could still come along a flow no arrival fills. None can stand or move there after
+ * it, or the join would wait on. `null` where the rows leave it open: that occurrence could also come along a filled flow, on which no join waits,
+ * its holder is not known, or a Link lies on the way.
+ */
+function freeingRow(program: Program, journal: Journal, holders: ReadonlyMap<string, Firing["holder"]>, firing: Firing, taken: readonly Arrival[], since: number): number | null {
+  const element = programElement(program, firing.join);
+  if (element?.tag !== ElementTag.Gateway) return null;
+  const filled = taken.map(({ flow }) => flow);
+  const [open, held] = [upstream(program, element.payload.incoming.filter((flow) => !filled.includes(flow))), upstream(program, filled)];
+  if (open === null || held === null) return null;
+  for (let row = firing.row - 1; row >= since; row -= 1) {
+    const { started, ended } = journal[row]!;
+    const near = [...started.map(({ occurrence }) => occurrence), ...ended.map(([occurrence]) => occurrence)].filter((occurrence) => open.has(occurrence.element));
+    const holding = near.map((occurrence) => holders.get(textOf(occurrence)));
+    if (holding.includes(undefined)) return null;
+    const here = near.filter((_, index) => holding[index] === firing.holder);
+    if (here.length > 0) return here.some((occurrence) => held.has(occurrence.element)) ? null : row;
+  }
+  return null;
 }
 
 /** The places the run reaches, or why its journal does not tell. */
@@ -143,13 +202,18 @@ export const runReach: Observer = ({ program, from, outcome, choices }) => {
     }
   };
   together(Reached.Holders, fired.flat());
+  const holders = holdersOf(from, journal);
   for (const [index, firings] of fired.entries()) {
     together(Reached.Round, firings);
     const rest = rounds[index - 1]?.start;
-    for (const { join, taken } of firings) {
+    for (const firing of firings) {
+      const { join, taken } = firing;
       const stood = taken.filter(({ row }) => row === null || (rest !== undefined && row < rest));
       const since = taken.filter((arrival) => !stood.includes(arrival));
-      if (stood.length > 0 && since.length === 0) reached.push({ event: Reached.Freed, element: join, choice: null });
+      if (stood.length > 0 && since.length === 0) {
+        const freeing = freeingRow(program, journal, holders, firing, taken, rest ?? 0);
+        reached.push({ event: Reached.Freed, element: join, choice: freeing === null ? null : most([freeing]) });
+      }
       else if (stood.length > 0 && rest !== undefined) reached.push({ event: Reached.Fed, element: join, choice: most(rowsOf(since)) });
       else if (stood.length === 0 && since.length > 0 && inclusive(program, join)) reached.push({ event: Reached.Unproven, element: join, choice: most(rowsOf(since)) });
     }
@@ -157,15 +221,18 @@ export const runReach: Observer = ({ program, from, outcome, choices }) => {
 
   const working = new Set(from === null ? [] : atWork(from));
   const begun = new Set<string>();
+  const openedAt = new Map<string, number>();
   for (const [row, { started, ended, opened }] of journal.entries()) {
     for (const { occurrence } of started) begun.add(textOf(occurrence));
-    for (const { occurrence } of opened ?? []) if (begun.has(textOf(occurrence))) working.add(textOf(occurrence));
+    for (const { occurrence } of opened ?? []) if (begun.has(textOf(occurrence))) { working.add(textOf(occurrence)); openedAt.set(textOf(occurrence), row); }
     for (const [occurrence, terminal] of ended) {
       if (working.delete(textOf(occurrence)) && terminal === "cancelled") reached.push({ event: Reached.Cancelled, element: occurrence.element, choice: most([row]) });
     }
   }
-  if (atWork(state).length > 0) reached.push({ event: Reached.Outstanding, element: null, choice: null });
-  if (state.failure !== null) reached.push({ event: Reached.Failed, element: null, choice: null });
+  const outstanding = atWork(state);
+  // One an earlier input opened has no row here.
+  if (outstanding.length > 0) reached.push({ event: Reached.Outstanding, element: null, choice: most(outstanding.flatMap((key) => { const row = openedAt.get(key); return row === undefined ? [] : [row]; })) });
+  if (state.failure !== null) reached.push({ event: Reached.Failed, element: null, choice: most([...journal.keys()]) });
   return { available: true, reached };
 };
 

@@ -138,8 +138,8 @@ test("schedule oracle reach: the join one Signal frees in both holders races, an
   assert.equal(verdict.tier, RaceTier.Data);
   assert.match(verdict.racing ?? "", /^start\(items\) ; completeUserTask\(U\), picks \[[\d,]*\] against \[[\d,]*\]$/u);
   assert.ok(met(verdict, Reached.Round) !== undefined);
-  // The arrival at `J` is of the first input, so the starting state tells that it waited; no row names what took the last way there, so its choice is not known.
-  assert.equal(met(verdict, Reached.Freed), null);
+  // The arrival at `J` is of the first input, so the starting state tells that it waited. The Signal cancels each instance's `R`, the last way there, in a row of its own, and either may be first.
+  assert.equal(met(verdict, Reached.Freed), 2);
   // Each instance's `N` was open when the Signal took its boundary.
   assert.ok(met(verdict, Reached.Cancelled) !== undefined);
   assert.ok(met(verdict, Reached.Outstanding) !== undefined);
