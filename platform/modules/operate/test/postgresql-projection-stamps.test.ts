@@ -97,6 +97,9 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "unavailable" }), ["retry", []]);
   assert.deepEqual(await attempt(rows("healthy"), { kind: "notFound" }), ["fail", []]);
+  for (const over of [{ ...current, stopped: "stoppedByEngine" }, { ...current, state: { ...current!.state, status: "completed", openWaits: [] } }]) {
+    assert.deepEqual(await attempt(rows("healthy", over), { kind: "notFound" }), ["undecided", []], "all of it is retained");
+  }
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "available", page: headOnlyPage(2, true) }),
     ["complete", [["healthy", 2, true, null]]], "a page answers it again");
 });

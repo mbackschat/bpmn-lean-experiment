@@ -20,6 +20,7 @@ import {
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
+  isFinal,
   markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
@@ -149,8 +150,8 @@ export class PostgresqlExecutionRecoveryStep {
           null,
         );
       case ExecutionPublicationResultKind.NotFound:
-        // Temporal deletes an instance some time after its end, which an ended one is known to have had.
-        if (image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
+        // Temporal deletes an instance some time after its end, which is known of an ended one and of one retained to its end.
+        if (image !== null && (image.status === ExecutionPublicationProjectionStatus.EndedOutside || isFinal(image))) return undecided(null);
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
