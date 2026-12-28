@@ -75,7 +75,8 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
    * Claims a batch in one committed `READ COMMITTED` transaction: the items eligible longest come first, items eligible
    * alike in the supplied order. A completed item that is supplied again is eligible anew from then, so it waits behind
    * every item the batch size left out; in the supplied order alone the first items would take every batch. Items that were
-   * never read are the exception: `neverRead` says whether this claim takes them before all others or after them.
+   * never read are the exception until their first attempt: `neverRead` says whether this claim takes them before all others
+   * or after them. One whose first attempt failed may take the whole deadline each time, so it waits like the others.
    *
    * A claim is what adds rows, so it also deletes the family's abandoned ones. It does so last: another claim's insert may
    * wait for a row deleted here, and this transaction must then wait for nothing itself.
@@ -116,7 +117,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
             (lease.state = 'ready' AND lease.next_attempt_at <= clock_timestamp())
             OR (lease.state = 'leased' AND lease.lease_expires_at <= clock_timestamp())
           ORDER BY
-            (candidates.item_key = ANY($4::bytea[])) = $5::boolean DESC,
+            (candidates.item_key = ANY($4::bytea[]) AND lease.attempt_count = 0) = $5::boolean DESC,
             coalesce(lease.next_attempt_at, lease.lease_expires_at), candidates.supplied_order
           LIMIT $3
           FOR UPDATE OF lease SKIP LOCKED

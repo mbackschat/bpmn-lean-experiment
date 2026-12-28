@@ -86,7 +86,9 @@ if (baseUrl === undefined) {
       const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: engine(reads[FlowNodeOccurrence], occurrenceFirstPage()) });
       const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
       const failures: unknown[] = [];
+      let readsPerSecondOfAFamily = 0;
       const stopping = new AbortController();
+      const begun = performance.now();
       const loops = ([[CommittedExecution, execution], [FlowNodeOccurrence, occurrences]] as const).map(async ([family, step]) => {
         await new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
           family, workerId: Uint8Array.of(1), batchSize, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000, concurrency: 1,
@@ -122,13 +124,16 @@ if (baseUrl === undefined) {
           countedAfterMs.push(Math.round(performance.now() - from));
           others.push(reads[CommittedExecution].indexOf(id) - before, reads[FlowNodeOccurrence].indexOf(id) - stepsBefore.get(id)!);
         }
+        readsPerSecondOfAFamily = Math.round((reads[CommittedExecution].length + reads[FlowNodeOccurrence].length) / 2 / (performance.now() - begun) * 1_000);
       } finally {
         stopping.abort();
         await Promise.all(loops);
       }
       assert.deepEqual(failures, []);
       const most = Math.max(...others);
-      context.diagnostic(JSON.stringify({ evidence: "new-instances-first", withTurn, running, batchSize, engineAnswerMs: answerMs, countedAfterMs, mostReadBefore: most }));
+      context.diagnostic(JSON.stringify({
+        evidence: "new-instances-first", withTurn, running, batchSize, pollingDelayMs, engineAnswerMs: answerMs, countedAfterMs, mostReadBefore: most, readsPerSecondOfAFamily,
+      }));
       return most;
     };
     // The rest of the batch under way and up to three claims until the next turn, and what is read while the start or the first reading is stored.

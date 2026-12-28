@@ -42,7 +42,7 @@ type SettledField = "completed" | "retried" | "permanentlyFailed";
 
 type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
 
-/** While both are due, one of this many claims takes an item that was never read. */
+/** While both are due, one of this many claims takes an item for its first attempt that was never read. */
 const claimsPerNeverRead = 4;
 
 /** What one batch chooses from: the items never read, by their keys as text, stand first among the keys. */
@@ -62,7 +62,7 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
   readonly #options: RecoveryLoopOptions;
-  /** How many claims in a row took an item that was read before. It goes on from batch to batch, or a batch of one would always be for a new item. */
+  /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for a new item. */
   #claimsOfOthers = claimsPerNeverRead - 1;
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
@@ -142,7 +142,7 @@ export class RecoveryLoop {
       if (lease === undefined) return null;
       over = false;
       batch.run.claimed += 1;
-      this.#claimsOfOthers = neverRead.has(keyText(lease.itemKey)) ? 0 : this.#claimsOfOthers + 1;
+      this.#claimsOfOthers = lease.attempt === 1 && neverRead.has(keyText(lease.itemKey)) ? 0 : this.#claimsOfOthers + 1;
       const taken = Buffer.from(lease.itemKey);
       waiting = waiting.filter((key) => !taken.equals(key));
       return { lease, endsEpochMs };
