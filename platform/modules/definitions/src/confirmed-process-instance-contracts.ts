@@ -35,10 +35,15 @@ export type DirectProcessInstanceReservation =
     startCommandBytes: Uint8Array;
   }>;
 
-export type ConfirmedProcessInstanceRecord =
+/** A start that the engine holds; both members are `null` where it is no direct one, and the command where the platform found it there. */
+export type ConfirmedProcessInstanceStart =
   ConfirmedProcessInstancePublication & Readonly<{
     intent: DirectProcessInstanceIntent | null;
     startCommandBytes: Uint8Array | null;
+  }>;
+
+export type ConfirmedProcessInstanceRecord =
+  ConfirmedProcessInstanceStart & Readonly<{
     state: ConfirmedProcessInstanceState;
     operatePending: boolean;
     workPending: boolean;
@@ -53,8 +58,10 @@ export type ConfirmedProcessInstanceSubscriber = "operate" | "work";
 
 /** Atomic persistence operations. No method spans a subscriber or host await. */
 export interface ConfirmedProcessInstanceRepository {
+  /** `intent` is that of a direct start whose command the platform does not know. */
   confirm(
     publication: ConfirmedProcessInstancePublication,
+    intent?: DirectProcessInstanceIntent | null,
   ): Promise<ConfirmedProcessInstanceReservationResult>;
   reserveDirect(
     reservation: DirectProcessInstanceReservation,
@@ -73,12 +80,13 @@ export interface ConfirmedProcessInstanceRepository {
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null>;
   /**
-   * Puts `held`, a start the engine confirmed under its address, in the place of `judged`, which is not `confirmed`, while the row is
-   * exactly that; `null` when it is another. The row is `confirmed` with it, and pending for both subscribers.
+   * Puts `held`, a start the engine confirmed under its address, in the place of `judged`, which is not `confirmed` or is this start
+   * without its command, while the row is exactly that; `null` when it is another. The row is `confirmed` with it, and pending for
+   * both subscribers.
    */
   takeOver(
     judged: ConfirmedProcessInstanceRecord,
-    held: DirectProcessInstanceReservation,
+    held: ConfirmedProcessInstanceStart,
   ): Promise<ConfirmedProcessInstanceRecord | null>;
   /**
    * Ends the delivery of `delivered` to one subscriber; `null` when the row holds another start by now. Its pending markers

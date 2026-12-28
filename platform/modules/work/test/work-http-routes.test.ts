@@ -191,6 +191,23 @@ test("answers a list above its ceiling with a code and words of its own", async 
   }
 });
 
+test("an unavailable list says how many instances are still taken up, where that is what it waits for", async () => {
+  const message = "The task list cannot be shown at the moment. The platform is taking up ";
+  const failure = new Error("private store failure");
+  for (const [left, told, reported] of [
+    [async () => 40, `${message}40 instances that it found in the engine, as after its database was restored from a backup, and the list is back when it has them all.`, []],
+    [async () => 1, `${message}one instance that it found in the engine, as after its database was restored from a backup, and the list is back when it has it.`, []],
+    [async () => 0, "The current Work snapshot is unavailable.", []],
+    [async () => { throw failure; }, "The current Work snapshot is unavailable.", [failure]],
+  ] as const) {
+    const recorded = recordingInternalFailures();
+    const routes = createRoutes({ listTasks: async () => { throw new WorkSnapshotUnavailableError(); } }, undefined, recorded.reporter, left);
+    const response = await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
+    assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "workSnapshotUnavailable", message: told } }]);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), reported);
+  }
+});
+
 test("reports an unavailable snapshot only when a caught failure caused it", async () => {
   const caused = new WorkSnapshotUnavailableError(new TypeError("stored snapshot is not canonical"));
   for (const [failure, reported] of [[new WorkSnapshotUnavailableError(), []], [caused, [caused]]] as const) {
@@ -461,6 +478,7 @@ function createRoutes(
   overrides: Record<string, unknown>,
   reconcileAll: () => Promise<void> = async () => undefined,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
+  instancesLeftToTakeUp: () => Promise<number> = async () => 0,
 ): WorkHttpRoutes {
   return new WorkHttpRoutes({
     tasks: {
@@ -470,6 +488,7 @@ function createRoutes(
     audit: { search: async () => ({ events: [], nextCursor: null }) },
     outbox: { reconcileAll },
     reportInternalFailure,
+    instancesLeftToTakeUp,
   });
 }
 

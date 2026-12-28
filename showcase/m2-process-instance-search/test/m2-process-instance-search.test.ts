@@ -289,7 +289,7 @@ test("searches three confirmed Product 2 starts without discovering private Temp
       processInstanceId: externalInstanceId,
     });
     searchCaptures.push(outside);
-    assert.deepEqual(outside.value, { instances: [], nextCursor: null });
+    assert.deepEqual(outside.value, { instances: [], takenUp: [], nextCursor: null });
 
     assertSearchCapturesArePublic(searchCaptures, [
       privateScheduleId,

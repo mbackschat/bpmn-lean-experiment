@@ -76,7 +76,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 7);
+      assert.equal(row?.user_version, 8);
     } finally {
       database.close();
     }
@@ -162,7 +162,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 7);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 8);
     } finally {
       migrated.close();
     }
@@ -171,7 +171,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
   }
 });
 
-test("keeps every start of an epoch-6 store, and lets one end as one whose address another start holds", async () => {
+for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)} store, lets one end as one whose address another holds, and takes one up`, async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-six-"));
   const databaseFile = join(root, "definitions.sqlite");
   const tables = ["confirmed_process_instances", "message_start_publications"] as const;
@@ -182,7 +182,9 @@ test("keeps every start of an epoch-6 store, and lets one end as one whose addre
     for (const table of tables) {
       const { sql } = prior.prepare("SELECT sql FROM sqlite_schema WHERE name = ?").get(table) as { sql: string };
       assert.ok(sql.includes(", 'addressTaken'"));
-      prior.exec(`DROP TABLE ${table}; ${sql.replace(", 'addressTaken'", "")}`);
+      const commandBound = sql.replace("(direct_start_command IS NULL AND", "(direct_intent_json IS NULL AND direct_start_command IS NULL AND");
+      assert.equal(commandBound === sql, table !== "confirmed_process_instances");
+      prior.exec(`DROP TABLE ${table}; ${epoch === 6 ? commandBound.replace(", 'addressTaken'", "") : commandBound}`);
     }
     const definition = { processId: "Process", version: 1, source: { kind: "bpmnSource", id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
       semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null };
@@ -193,20 +195,22 @@ test("keeps every start of an epoch-6 store, and lets one end as one whose addre
       VALUES ('publication', 'Process', 1, 'bpmnSource', 'process.bpmn', ?, 1, 'profile', '{"messageStarts":[],"timerStarts":[]}', 'start', 'interface', 'operation', 'message', 'instance', 'command', 'workflow', 'message-start', ?, 'indeterminate')`)
       .run("a".repeat(64), "b".repeat(64));
     const before = tables.map((table) => prior.prepare(`SELECT * FROM ${table}`).all());
-    prior.exec("PRAGMA user_version = 6");
+    prior.exec(`PRAGMA user_version = ${String(epoch)}`);
     prior.close();
 
     const starts = new SqliteConfirmedProcessInstanceRepository(databaseFile);
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 7);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 8);
       assert.deepEqual(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all()), before);
       const direct = await starts.get("direct");
       const publication = await publications.get("publication");
       assert.ok(direct !== null && publication !== null);
       assert.equal((await starts.compareAndSetState(direct, "addressTaken"))?.state, "addressTaken");
       assert.equal((await publications.compareAndSet(publication, "addressTaken"))?.state, "addressTaken");
+      const { instance, locator } = direct;
+      assert.equal((await starts.confirm({ instance: { ...instance, processInstanceId: "found" }, locator }, direct.intent)).record.startCommandBytes, null);
     } finally {
       migrated.close();
       publications.close();

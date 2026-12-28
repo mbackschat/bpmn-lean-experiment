@@ -25,7 +25,7 @@ if (baseUrl === undefined) {
   test("PostgreSQL keeps whole changes of one writer at a time, and tells the instances that Operate does not hold", async () => {
     await resetOperateDatabase(runtime);
     const instances = new PostgresqlProcessInstanceRepository(runtime);
-    await exerciseInstanceSearchRepository(repository, async (id) => { await instances.recordConfirmed(processPublication(id)); });
+    await exerciseInstanceSearchRepository(repository, async (id) => { await instances.takeUp(processPublication(id), false); });
   });
 
   test("of steps that read the same row at once one writes, and what the others found is not kept", async () => {

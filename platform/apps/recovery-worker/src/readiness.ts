@@ -11,7 +11,7 @@ import type {
   RecoveryLeaseStore,
 } from "@bpmn-lean/platform-recovery-runtime";
 
-export const RECOVERY_WORKER_SCHEMA_EPOCH = 37;
+export const RECOVERY_WORKER_SCHEMA_EPOCH = 38;
 const readinessFamily = "recovery-worker.readiness";
 
 type ReadinessRow = PostgresqlRow & Readonly<{

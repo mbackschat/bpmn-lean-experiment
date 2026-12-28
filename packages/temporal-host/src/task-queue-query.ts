@@ -7,12 +7,15 @@
  */
 const exactlyAsked = /^[^"'\\?\p{Cc}]*/u;
 
+/** Whether every row of an answer to `onTaskQueue` is on `taskQueue`, so that one of them tells that there is one. */
+export const isAskedExactly = (taskQueue: string): boolean => exactlyAsked.exec(taskQueue)?.[0] === taskQueue;
+
 /**
  * The conditions that hold for every Workflow on `taskQueue` and, where its name cannot be asked for, for others too: each row tells its own
  * Task Queue, which every caller compares.
  */
 export function onTaskQueue(taskQueue: string, ...conditions: readonly string[]): string {
   const [asked = ""] = exactlyAsked.exec(taskQueue) ?? [];
-  const named = asked === taskQueue ? [`TaskQueue = "${taskQueue}"`] : asked === "" ? [] : [`TaskQueue STARTS_WITH "${asked}"`];
+  const named = isAskedExactly(taskQueue) ? [`TaskQueue = "${taskQueue}"`] : asked === "" ? [] : [`TaskQueue STARTS_WITH "${asked}"`];
   return [...named, ...conditions].reduce((all, one) => all === "" ? one : `${all} AND ${one}`, "");
 }

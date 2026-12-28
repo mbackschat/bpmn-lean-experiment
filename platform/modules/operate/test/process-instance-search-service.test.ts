@@ -7,7 +7,7 @@ import {
 import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
-  StoredProcessInstance,
+  FoundProcessInstance,
 } from "@bpmn-lean/platform-operate";
 import type {
   PublicProcessInstanceIdentity,
@@ -35,6 +35,7 @@ test("pages newest-first with an opaque stable insertion boundary", async () => 
     first.instances.map(({ processInstanceId }) => processInstanceId),
     ["newest", "middle"],
   );
+  assert.deepEqual(first.takenUp, ["middle"]);
   assert.match(first.nextCursor ?? "", /^v1\.[A-Za-z0-9_-]+$/u);
   assert.notEqual(first.nextCursor, "2");
   if (first.nextCursor === null) {
@@ -50,7 +51,7 @@ test("pages newest-first with an opaque stable insertion boundary", async () => 
     second.instances.map(({ processInstanceId }) => processInstanceId),
     ["oldest"],
   );
-  assert.equal(second.nextCursor, null);
+  assert.deepEqual([second.takenUp, second.nextCursor], [[], null]);
 });
 
 test("applies exact filters and validates direct service input", async () => {
@@ -90,7 +91,7 @@ test("applies exact filters and validates direct service input", async () => {
 });
 
 class MemoryRepository implements ProcessInstanceRepository {
-  readonly rows: Array<StoredProcessInstance & {
+  readonly rows: Array<FoundProcessInstance & {
     locator: string;
     observation: "active" | "closed" | "indeterminate";
   }> = [];
@@ -102,11 +103,16 @@ class MemoryRepository implements ProcessInstanceRepository {
     const ordinal = this.rows.length + 1;
     this.rows.push({
       ordinal,
+      takenUp: candidate.instance.processInstanceId === "middle",
       instance: structuredClone(candidate.instance),
       locator: candidate.locator,
       observation: "active",
     });
     return ordinal;
+  }
+
+  async takeUp(): Promise<void> {
+    throw new Error("no test takes an instance up through the search");
   }
 
   async getRegistration(processInstanceId: string) {
@@ -134,7 +140,7 @@ class MemoryRepository implements ProcessInstanceRepository {
 
   async search(
     query: ProcessInstanceRepositoryQuery,
-  ): Promise<ReadonlyArray<StoredProcessInstance>> {
+  ): Promise<ReadonlyArray<FoundProcessInstance>> {
     return this.rows.toReversed().filter(({ ordinal, instance: candidate }) =>
       (query.beforeOrdinal === undefined || ordinal < query.beforeOrdinal) &&
       (query.processInstanceId === undefined ||

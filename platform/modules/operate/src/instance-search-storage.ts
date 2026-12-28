@@ -44,10 +44,11 @@ export function definitionText(definition: PublicationDefinitionIdentity | null)
 }
 
 export function readVersionRow(row: Readonly<Record<string, unknown>>): Readonly<{ definition: PublicationDefinitionIdentity; instances: number }> {
-  return {
-    definition: requirePublicationDefinitionIdentity(JSON.parse(String(row.definition_json)), "the stored definition of an instance"),
-    instances: whole(row.instances),
-  };
+  return { definition: readDefinition(row.definition_json), instances: whole(row.instances) };
+}
+
+export function readDefinition(text: unknown): PublicationDefinitionIdentity {
+  return requirePublicationDefinitionIdentity(JSON.parse(String(text)), "the stored definition of an instance");
 }
 
 export function whole(value: unknown): number {

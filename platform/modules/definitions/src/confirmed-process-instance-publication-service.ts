@@ -14,6 +14,7 @@ import type {
   ConfirmedProcessInstanceRepository,
   ConfirmedProcessInstanceWorkSubscriber,
   DirectProcessInstanceHost,
+  DirectProcessInstanceIntent,
   DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
@@ -152,6 +153,38 @@ export class ConfirmedProcessInstancePublicationService {
       default:
         return assertNever(record.state);
     }
+  }
+
+  /**
+   * Makes the instance of `publication`, which the engine holds and this platform has no record of, a confirmed one and delivers it.
+   * `intent` is what its chain retained of a direct start, `null` for another. A failed start at its address gives way to it, and an
+   * open one is left alone, since its own way decides whose the address is. Says whether the instance has its record now.
+   */
+  async takeUp(publication: ConfirmedProcessInstancePublication, intent: DirectProcessInstanceIntent | null): Promise<boolean> {
+    const exact = snapshotPublication(publication);
+    const { processInstanceId } = exact.instance;
+    const held = await this.#repository.get(processInstanceId);
+    if (held === null) {
+      let record: ConfirmedProcessInstanceRecord;
+      try {
+        ({ record } = await this.#repository.confirm(exact, intent));
+      } catch (error: unknown) {
+        // Another request stored its start there meanwhile.
+        const stored = await this.#repository.get(processInstanceId);
+        if (error instanceof ConfirmedProcessInstanceIntegrityError && stored !== null) return stored.state === ConfirmedProcessInstanceState.Confirmed;
+        throw error;
+      }
+      await this.#deliver(record);
+    } else if (held.state === ConfirmedProcessInstanceState.IntegrityFailure || held.state === ConfirmedProcessInstanceState.AddressTaken) {
+      const taken = await this.#repository.takeOver(held, { ...exact, intent, startCommandBytes: null });
+      if (taken === null) return false;
+      await this.#deliver(taken);
+    } else if (held.state === ConfirmedProcessInstanceState.Confirmed) {
+      await this.#deliverPending(held);
+    } else {
+      return false;
+    }
+    return true;
   }
 
   /**

@@ -68,7 +68,7 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   } as const satisfies PublicProcessInstanceIdentity;
   const input = {
     instances: [instance, instance, changedOperation],
-    nextCursor: "v1.NDE",
+    takenUp: [changedOperation.processInstanceId], nextCursor: "v1.NDE",
   } as const satisfies ProcessInstanceSearchPage;
 
   const decoded = decodeProcessInstanceSearchPage(input);
@@ -87,13 +87,13 @@ test("decodes a closed page while preserving identity multiplicity and order", (
 
 test("rejects private fields recursively instead of stripping them", () => {
   const privatePages = [
-    { instances: [{ ...instance, workflowId: "private-workflow" }], nextCursor: null },
+    { instances: [{ ...instance, workflowId: "private-workflow" }], takenUp: [], nextCursor: null },
     {
       instances: [{
         ...instance,
         definition: { ...definition, firstExecutionRunId: "private-run" },
       }],
-      nextCursor: null,
+      takenUp: [], nextCursor: null,
     },
     {
       instances: [{
@@ -109,9 +109,9 @@ test("rejects private fields recursively instead of stripping them", () => {
           },
         },
       }],
-      nextCursor: null,
+      takenUp: [], nextCursor: null,
     },
-    { instances: [instance], nextCursor: null, ordinal: 42 },
+    { instances: [instance], takenUp: [], nextCursor: null, ordinal: 42 },
   ];
 
   for (const privatePage of privatePages) {
@@ -124,18 +124,20 @@ test("rejects private fields recursively instead of stripping them", () => {
 
 test("rejects missing, malformed, unsafe, and unknown page fields", () => {
   const malformedPages = [
-    { value: { nextCursor: null }, message: /search page must contain exactly/u },
-    { value: { instances: {}, nextCursor: null }, message: /instances must be an array/u },
+    { value: { takenUp: [], nextCursor: null }, message: /search page must contain exactly/u },
+    { value: { instances: {}, takenUp: [], nextCursor: null }, message: /instances must be an array/u },
+    ...[["another"], [instance.processInstanceId, instance.processInstanceId], [1], {}, null].map((takenUp) =>
+      ({ value: { instances: [instance], takenUp, nextCursor: null }, message: /takenUp must name instances of the page, each once/u })),
     {
-      value: { instances: [instance], nextCursor: "ordinal:42" },
+      value: { instances: [instance], takenUp: [], nextCursor: "ordinal:42" },
       message: /nextCursor must be an opaque versioned cursor/u,
     },
     {
-      value: { instances: [instance], nextCursor: "v1.padding=" },
+      value: { instances: [instance], takenUp: [], nextCursor: "v1.padding=" },
       message: /nextCursor must be an opaque versioned cursor/u,
     },
     {
-      value: { instances: new Array<unknown>(1), nextCursor: null },
+      value: { instances: new Array<unknown>(1), takenUp: [], nextCursor: null },
       message: /instances\[0\] must be an object/u,
     },
   ];

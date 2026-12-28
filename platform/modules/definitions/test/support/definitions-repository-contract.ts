@@ -299,6 +299,31 @@ export function registerDefinitionsRepositoryContract(
     });
   });
 
+  test(`${label}: a start found in the engine is stored by its intent, and only the same start brings its command`, async () => {
+    await usingFixture(createFixture, async ({ confirmed }) => {
+      const publication = confirmedPublication();
+      const id = publication.instance.processInstanceId;
+      const intent = { protocol: "direct-v1", intentSha256: "5".repeat(64) };
+      const other = { ...intent, intentSha256: "6".repeat(64) };
+      const startCommandBytes = new TextEncoder().encode('{"initialVariables":[]}');
+      const { inserted, record } = await confirmed.confirm(publication, intent);
+      assert.deepEqual([inserted, record], [true, { ...publication, intent, startCommandBytes: null, state: "confirmed", operatePending: true, workPending: true }]);
+      assert.deepEqual(await confirmed.confirm(publication, intent), { inserted: false, record });
+      for (const wrong of [other, null]) await assert.rejects(confirmed.confirm(publication, wrong), ConfirmedProcessInstanceIntegrityError);
+      await assert.rejects(confirmed.takeOver(record, { ...publication, intent: other, startCommandBytes }), ConfirmedProcessInstanceIntegrityError);
+      const completed = await confirmed.takeOver(record, { ...publication, intent, startCommandBytes });
+      assert.deepEqual(completed, { ...record, startCommandBytes });
+      assert.equal(await confirmed.takeOver(record, { ...publication, intent, startCommandBytes }), null);
+      await assert.rejects(confirmed.takeOver(completed!, { ...publication, intent, startCommandBytes }), ConfirmedProcessInstanceIntegrityError);
+
+      const failed = confirmedPublication("failed");
+      await confirmed.reserveDirect({ ...failed, intent: other, startCommandBytes });
+      const refused = await confirmed.compareAndSetState(await judgedIn("reserved", confirmed.get("failed")), "integrityFailure");
+      assert.deepEqual(await confirmed.takeOver(refused!, { ...failed, intent, startCommandBytes: null }), { ...record, ...failed });
+      assert.equal((await confirmed.get(id))?.startCommandBytes?.byteLength, startCommandBytes.byteLength);
+    });
+  });
+
   test(`${label}: an instance is recorded by its confirmed start, its schedule or its accepted Message start, and an open one is told apart`, async () => {
     await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
       await confirmed.confirm(confirmedPublication("confirmed 😀"));
