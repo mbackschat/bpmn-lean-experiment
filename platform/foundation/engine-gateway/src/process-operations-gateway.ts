@@ -4,6 +4,7 @@ import {
   EngineIncidentOperationKind,
   cancelEngineProcess,
   engineHistoryRetentionMs,
+  engineSighting,
   engineInstanceTooLargeCode,
   failingEngineInstances,
   observeEngineProcessIncidents,
@@ -16,6 +17,7 @@ import {
   type EngineHost,
   type EngineIncidentWait,
   type EngineObservationIntegrityError,
+  type EngineSighting,
   type EngineOccurrenceId,
   type EngineUntakenReading,
 } from "@bpmn-lean/engine-api";
@@ -185,6 +187,11 @@ export class BpmnProcessOperationsGateway {
   /** The instances and the engine's own Workflows whose step the engine fails to carry out again and again; none of them is asked. */
   failingInstances(): Promise<EngineFailing> {
     return failingEngineInstances(this.#host);
+  }
+
+  /** Which engine Temporal shows at the configured address, told without an engine Worker. What gives no answer is thrown. */
+  sighting(): Promise<EngineSighting> {
+    return engineSighting(this.#host);
   }
 
   /** For how long the engine can still tell the steps of a section of an instance that ended, `null` where it does not say. */

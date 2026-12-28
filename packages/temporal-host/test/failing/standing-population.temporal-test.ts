@@ -1,19 +1,20 @@
 /**
  * A population whose ingress no Worker can replay, on the pinned server: the engine's report tells it apart from the
  * instances, it goes on with the earlier release, and what a Reset does to an Update that it never accepted. Beside it one that
- * waits for a deployment nobody can replay, which only the ingress itself can tell.
+ * waits for a deployment nobody can replay, which only the ingress itself can tell. And which population a server shows: the
+ * same over a Continue-as-New, and none in another Namespace.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
-import { WorkflowUpdateRPCTimeoutOrCancelledError } from "@temporalio/client";
+import { Client, WorkflowUpdateRPCTimeoutOrCancelledError } from "@temporalio/client";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
 
-import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
-import { FailingReason, PopulationPart, PopulationStandCause } from "@bpmn-lean/temporal-host/host";
+import { PopulationClient, ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
+import { FailingReason, PopulationPart, PopulationSightingKind, PopulationStandCause } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { createdPopulation } from "../fixtures/created-population.ts";
@@ -176,4 +177,33 @@ test("an Update a standing ingress never accepted is taken once it goes on, and 
     assert.equal(await reset.population.deployment("abandoned"), null);
     assert.ok(await reset.population.deployment("first") !== null, "what it had taken stands");
   });
+});
+
+test("a population is known by its ingress's first Run over a Continue-as-New, and is told absent only by the server", { timeout: 60_000 }, async () => {
+  const queue = `sighting-${randomUUID()}`;
+  const population = new PopulationClient(environment.client, queue, config);
+  assert.deepEqual(await population.sighting(), { kind: PopulationSightingKind.Absent });
+  await createdPopulation(environment.client, queue, queue, config, { rolloverEvents: 1 });
+  const ingress = environment.client.workflow.getHandle(populationIngressWorkflowId(queue));
+  const firstRunId = (await ingress.describe()).runId;
+  const seen = async () => {
+    const sighting = await population.sighting();
+    assert.ok(sighting.kind === PopulationSightingKind.Running);
+    return sighting;
+  };
+  const first = await seen();
+  assert.equal(first.firstRunId, firstRunId);
+  await servedBy(environment.nativeConnection, queue, [], async () => {
+    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "first", digest: "first", program }));
+    await until("the next Run", async () => (await ingress.describe()).runId, (runId) => runId !== firstRunId);
+  });
+  const later = await seen();
+  assert.equal(later.firstRunId, firstRunId);
+  assert.ok(later.runStartedMs > first.runStartedMs, `${later.runStartedMs} is after ${first.runStartedMs}`);
+
+  const elsewhere = new Client({ connection: environment.connection, namespace: `not-there-${randomUUID()}` });
+  assert.deepEqual(await new PopulationClient(elsewhere, queue, config).sighting(), { kind: PopulationSightingKind.Absent });
+
+  await ingress.terminate("ended by hand");
+  assert.deepEqual(await population.sighting(), { kind: PopulationSightingKind.Ended });
 });

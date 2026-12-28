@@ -3,6 +3,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import { columnKey, RecoveryCandidatePager, replacedSnapshotsPending } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
+import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
 import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import { incidentSnapshotTables, PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
 import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
@@ -10,6 +11,7 @@ import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresq
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
 const replacedSnapshotsKey = new TextEncoder().encode("replaced");
+const enginePopulationKey = new TextEncoder().encode("population");
 
 export enum OperatePostgresqlRecoveryFamily {
   IncidentAction = "operate.incident-action",
@@ -19,6 +21,7 @@ export enum OperatePostgresqlRecoveryFamily {
   IncidentSnapshot = "operate.incident-snapshot",
   ReplacedSnapshots = "operate.replaced-snapshots",
   StepStatistics = "operate.step-statistics",
+  EnginePopulation = "operate.engine-population",
 }
 
 /**
@@ -26,7 +29,7 @@ export enum OperatePostgresqlRecoveryFamily {
  *
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
- * exact `stream` singleton at cardinality zero or one, the clean-up of replaced snapshots likewise `replaced`, and incident snapshots additionally require an
+ * exact `stream` singleton at cardinality zero or one, the clean-up of replaced snapshots likewise `replaced`, the look at the engine `population` where none was answered for ten minutes, and incident snapshots additionally require an
  * explicit positive freshness threshold. The step statistics list the instances that could be counted and are not, which only
  * those stored before the statistics are. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
@@ -90,6 +93,8 @@ export class PostgresqlOperateRecoveryCandidateSource {
           `,
           key: columnKey("candidate_key"),
         }, limit);
+      case OperatePostgresqlRecoveryFamily.EnginePopulation:
+        return await this.#pager.singleton(this.runtime, enginePopulationKey, enginePopulationDueSql);
       default:
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }

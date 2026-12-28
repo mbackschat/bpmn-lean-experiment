@@ -146,13 +146,17 @@ export function registerDefinitionsRepositoryContract(
       const pending = async (processId?: string) =>
         (await definitions.listPendingEngineRegistrations(processId)).map(({ processId: id, version }) => `${id}/${version}`);
       assert.deepEqual(await pending(), ["A/1", "A/2", "A/3", "B/1"]);
+      assert.equal(await definitions.hasRegisteredVersion(), false);
+      await definitions.recordEngineRegistration({ processId: "B", version: 1 }, { state: "refused", code: "deployment.messageStartName" });
+      assert.equal(await definitions.hasRegisteredVersion(), false, "a refused version binds the store to no engine");
       await definitions.recordEngineRegistration({ processId: "A", version: 1 }, { state: "registered" });
+      assert.equal(await definitions.hasRegisteredVersion(), true);
       await definitions.recordEngineRegistration({ processId: "A", version: 3 }, { state: "refused", code: "deployment.messageStartName" });
       await definitions.recordEngineRegistration({ processId: "A", version: 3 }, { state: "registered" });
-      assert.deepEqual(await pending(), ["A/2", "B/1"]);
+      assert.deepEqual(await pending(), ["A/2"]);
       assert.deepEqual(await pending("A"), ["A/2"]);
       assert.deepEqual((await definitions.listVersions("A")).map(({ version }) => version), [1, 2]);
-      assert.deepEqual((await definitions.listLatest()).map(({ processId, version }) => `${processId}/${version}`), ["A/2", "B/1"]);
+      assert.deepEqual((await definitions.listLatest()).map(({ processId, version }) => `${processId}/${version}`), ["A/2"]);
       // A refused version stays stored and readable; only the listings omit it.
       assert.equal((await definitions.get({ processId: "A", version: 3 }))?.version, 3);
       assert.equal((await definitions.allocateNext(metadata("A"))).version, 4);

@@ -8,7 +8,7 @@ import {
   createSharedPlatformServer,
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
-import { decodePublicFailingInstances, decodePublicHistoryLosses, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, enginePopulationPath, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -119,6 +119,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
   const engine = { ...fakeEngine([]), processOperations: {
     failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } }),
     historyRetentionMs: async () => 604_800_000,
+    sighting: async () => ({ kind: "ended" }),
   } } as unknown as BpmnEngineGatewayRuntime;
   const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin }, {
     createSharedServer: (config) => createSharedPlatformServer(config, {
@@ -127,6 +128,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
         query: async (asked) => {
           const answer = await readiness.query(asked);
           if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], not_known: "0", first_not_known: [], not_known_since: null, refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
+          if (asked.text.includes("operate_engine_population")) return { rows: [], rowCount: 1 };
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
         },
       }),
@@ -149,6 +151,8 @@ test("shared composition tells the instances the engine keeps failing at, and as
       recovery: { atRisk: { instances: 2, oldestReadAt: null }, unknown: { count: 0, first: [], since: null }, givenUp: { count: 0, first: [] } },
     });
     assert.equal(statements.length, 2);
+    const engineOf = await fetch(`${origin}${enginePopulationPath()}`, { signal: AbortSignal.timeout(2_000) });
+    assert.deepEqual([engineOf.status, decodePublicEnginePopulation(await engineOf.json()).look], [200, "ended"]);
   } finally {
     await runtime.close();
   }
@@ -195,7 +199,7 @@ function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime
         rows: [{
           server_major: 18,
           epoch_rows: 1,
-          schema_epoch: 34,
+          schema_epoch: 35,
         } as unknown as Row],
         rowCount: 1,
       };

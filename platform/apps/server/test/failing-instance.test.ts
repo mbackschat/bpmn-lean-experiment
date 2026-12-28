@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { decodePublicFailingInstances, definitionVersionStartPath, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionVersionStartPath, enginePopulationPath, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
 import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
@@ -79,6 +79,11 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     assert.equal(first.status, 201, JSON.stringify(first.body));
     assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
     assert.deepEqual(await send("GET", historyLossesPath()), { status: 200, body: { withGap: { count: 0, first: [] }, recovery: null, retentionMs: 604_800_000 } });
+    const engineOf = await send("GET", enginePopulationPath());
+    assert.equal(engineOf.status, 200, JSON.stringify(engineOf.body));
+    const { look, known } = decodePublicEnginePopulation(engineOf.body);
+    assert.deepEqual([look, known?.olderSince], ["same", null]);
+    assert.match(known?.firstRunId ?? "", /^memory:/u);
 
     failing = true;
     const open = await start("second");

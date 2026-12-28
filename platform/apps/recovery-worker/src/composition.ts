@@ -38,6 +38,8 @@ import {
   IncidentMutationService,
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
+  EnginePopulationService,
+  PostgresqlEnginePopulationRepository,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlIncidentActionRepository,
@@ -80,6 +82,7 @@ import type {
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
+  handleEnginePopulation,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
   handleStepStatistics,
@@ -101,6 +104,7 @@ import { createRecoveryFailureReporter } from "./recovery-failure-reporter.js";
 import type { RecoveryFailureFamily } from "./recovery-failure-reporter.js";
 import {
   RecoveryWorkerRuntime,
+  reportRecordedEngine,
 } from "./runtime.js";
 import type {
   RecoveryRunReporter,
@@ -323,6 +327,12 @@ function createDomainRecoveryBindings(
     source: incidentActions,
     sink: incidentAudit,
   });
+  const enginePopulation = new EnginePopulationService({
+    repository: new PostgresqlEnginePopulationRepository(database),
+    engine: engine.processOperations,
+    hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
+    recorded: (known) => { reportRecordedEngine(known, config); },
+  });
   const execution = new PostgresqlExecutionRecoveryStep({
     runtime: database,
     gateway: engine.processExecution,
@@ -453,6 +463,14 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
       ),
       handle: async (_lease, context) => await handleReplacedSnapshots(incidentSnapshotTables, context),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateEnginePopulation,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.EnginePopulation,
+        config.candidateLimit,
+      ),
+      handle: async () => await handleEnginePopulation(enginePopulation),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,

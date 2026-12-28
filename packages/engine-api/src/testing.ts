@@ -19,7 +19,7 @@ import { createMemoryProcessHost, type MemoryProcessHost } from "@bpmn-lean/temp
 import type { EngineServedRequirements } from "./definition.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
 
-export { ChainState, EndedUnreadableError, FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationStandCause as EngineStandCause } from "@bpmn-lean/temporal-host/host";
+export { ChainState, EndedUnreadableError, FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause } from "@bpmn-lean/temporal-host/host";
 
 /**
  * A Schedule host that keeps what it was asked to do and fires an action only when its test says so (`fire`), through

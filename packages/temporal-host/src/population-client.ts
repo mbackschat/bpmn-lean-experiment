@@ -78,7 +78,8 @@ import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
-import type { PopulationHost } from "./process-port.js";
+import type { PopulationHost, PopulationSighting } from "./process-port.js";
+import { populationSighting } from "./population-sighting.js";
 import {
   deploymentProgramQuery,
   keyShardRequestQuery,
@@ -167,8 +168,8 @@ const refusedReads = 4;
  */
 const standsAfterMs = (): number => 1.5 * silenceLimit.ms;
 
-/** How long `standing` waits for the ingress, which a Worker answers for: no longer than an operator's page may take. */
-const standingMs = 5_000;
+/** How long `standing` and `sighting` wait for an answer: no longer than an operator's page may take. */
+const operatorMs = 5_000;
 
 /** The pause between two looks of a caller whose command's Update is not answered. */
 const unansweredLookMs = 60_000;
@@ -563,7 +564,7 @@ export class PopulationClient implements PopulationHost {
 
   async standing(): Promise<readonly PopulationStand[]> {
     try {
-      const { standing, stepSinceMs, deploymentSinceMs } = await sendingBefore(Date.now() + standingMs, () =>
+      const { standing, stepSinceMs, deploymentSinceMs } = await sendingBefore(Date.now() + operatorMs, () =>
         this.asked(() => this.ingress().query(populationStandingQuery)));
       const waits = (cause: PopulationStandCause, sinceMs: number | null): readonly PopulationStand[] =>
         sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
@@ -575,6 +576,10 @@ export class PopulationClient implements PopulationHost {
       if (error instanceof PopulationGoneError) return [{ cause: PopulationStandCause.Gone, sinceMs: null }];
       throw error;
     }
+  }
+
+  sighting(): Promise<PopulationSighting> {
+    return sendingBefore(Date.now() + operatorMs, () => populationSighting(this.client, this.population));
   }
 
   backlog(): Promise<number> {

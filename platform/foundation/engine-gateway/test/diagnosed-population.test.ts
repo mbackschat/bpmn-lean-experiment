@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { NotTakenError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { createBpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
-import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { EngineSightingKind, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
 import { limits, profileRelations, scenarioBytes, sha256, standardProfile } from "./support.ts";
 
@@ -25,6 +25,16 @@ test("every call of a population that nobody created says so", async () => {
   await assert.rejects(population.result("c"), gone);
   await assert.rejects(population.registerDeployment({ deploymentRequestId: "request", digest: "digest", program: {} }), gone);
   assert.deepEqual(reported, [], "who made the call reports its failure");
+});
+
+test("which population the address leads to is told as it is, a missing one too, and a failure to ask is no diagnosis", async () => {
+  const sighted = (options: Parameters<typeof createMemoryEngineHostRuntime>[0]) =>
+    diagnosedPopulation(createMemoryEngineHostRuntime(options).host.population, () => undefined).sighting();
+  assert.deepEqual(await sighted({ created: false }), { kind: EngineSightingKind.Absent });
+  assert.equal((await sighted({})).kind, EngineSightingKind.Running);
+  const error = new Error("unavailable");
+  const { host } = createMemoryEngineHostRuntime();
+  await assert.rejects(diagnosedPopulation({ ...host.population, sighting: () => Promise.reject(error) }, () => undefined).sighting(), (thrown) => thrown === error);
 });
 
 test("the platform's own registration of a version with a population that nobody created says so", async () => {

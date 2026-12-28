@@ -26,6 +26,8 @@ The ordinal-0033 migration stores when an instance is registered, by the databas
 
 The ordinal-0034 migration stores the [gaps](../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached) of a history, the occurrence status `lost` and how many counted instances have a gap, and has the histories read once more that an earlier Worker had given up for one or because the engine did not know the instance. It also notes on each registration until when its history was read whole (`history_read_at_epoch_ms`), at most ten minutes behind, and nothing once no step can follow, and since when the engine does not know the instance (`unknown_to_engine_since_epoch_ms`), and nothing while it does. Local databases take the same with their epoch 10; those of epochs 6 to 9 are opened in place and keep every row.
 
+The ordinal-0035 migration adds the one row that names [the engine this store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment). The row's revision lets a look write only over what it read, so of two looks at the same time the slower one never takes a sound Temporal for an older one.
+
 ## Quick start
 
 ```sh

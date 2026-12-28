@@ -331,6 +331,47 @@ The engine also runs [Workflows of its own](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#t
 
 The engine can stand without failing at a step, as where it waits for a part that no Worker can replay. So the same request [asks it for that](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself), and `ingress` tells its answer: what takes Messages ended or never was, a part was lost, a call fails for good, or a step or a new deployment has taken more than 15 minutes. The page says each in words, with what an operator can do and, for a lost part, the one Reset that is right. Where the engine gives no answer within five seconds, the page says that it is not known whether Messages and new starts go on, and tells the rest. An absent section is still no proof that they do: the first 15 minutes, a broken part that nothing has asked yet, and a direct start that waits for one stay [silent](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
 
+### The engine of this environment
+
+Product 2 cannot tell a deleted instance from a wrong Temporal address by asking for the instance: both answers are "not found". So its store keeps which engine it belongs to: the first Run of the Workflow `runPopulationIngress`, which [stays the same](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#which-population-a-server-holds) for as long as the engine exists and which no other server, Namespace or emptied server can show. `GET /api/v1/engine-population` looks now and tells the operations group what it found; the section on the Incidents page shows it.
+
+```ts
+type PublicEnginePopulation = DeepReadonly<{
+  /** `same` is also told of an engine met for the first time. `unanswered`: Temporal gave no answer or refused it. */
+  look: "same" | "other" | "absent" | "ended" | "unanswered";
+  /** Where this server looks, as configured. */
+  namespace: string;
+  taskQueue: string;
+  /** The engine the store belongs to, null while none was ever met. */
+  known: {
+    firstRunId: string;
+    recordedAt: string;
+    /** Since when every answered look found it; null when the last one did not. */
+    sameSince: string | null;
+    /** The start of the present Run when the engine was seen furthest, and when that was. */
+    runStartedAt: string;
+    seenAt: string;
+    /** Since when Temporal shows less of the engine than that; null while it does not. */
+    olderSince: string | null;
+  } | null;
+}>;
+```
+
+The store takes the first engine it meets. While the engine has registered no version of a definition, the store follows whatever engine it meets, so an address corrected right after the installation needs nothing else. From the first registered version on it keeps the one it has, and another engine is `other`. A recovery Worker writes one line `engineRecorded` with the Namespace, the Task Queue and the first Run to its log when it records an engine. **Read that line, or the section on the page, before the first deployment**: a wrong address that has an engine of its own looks right, and only a person knows better.
+
+In shared mode the recovery Workers look every ten minutes; in local mode the server looks at its start. In both modes each request of the page looks by itself, so a corrected address shows at once. A look that got no answer changes nothing that is stored.
+
+| What the page says | What to do |
+|---|---|
+| another engine | Check the address, the Namespace and the Task Queue, and deploy or start nothing before they are right. |
+| no engine, one was known | Check the address first. If it is right, the server was emptied or replaced: stop, make no new engine with `create-population`, and restore Temporal from its backup. Product 2 does not go on with a new engine, since the instances, their waits and the registered versions exist only in the lost one. |
+| no engine, none was known | The installation has no engine yet: check the address, then run `create-population` of the engine Worker, as the [walkthrough](BPM-PLATFORM-BROWSER-WALKTHROUGH.md) shows. |
+| the engine has ended | Nothing begins it again. Check the address if it was changed; otherwise restore Temporal from its backup. |
+| an older state | Temporal was probably restored from a backup that is older than what Product 2 saw. The history of an instance that went on after that backup can be wrong. Find out which backup it was before anything is deployed or started. |
+| no answer | Temporal cannot be reached, or the connection lacks a right; the server's log has the cause. |
+
+What this does not tell: a copy of the Temporal database at another address has the same first Run and passes for the engine. An older state is noticed only while Temporal shows less than Product 2 saw at its last look, so a restored engine that passed that point before the next look is not noticed.
+
 ### Incomplete histories
 
 Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are not read on, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
@@ -543,6 +584,7 @@ The public routes are:
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
 - `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
+- `GET /api/v1/engine-population` for [the engine of this environment](#the-engine-of-this-environment), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
 List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.

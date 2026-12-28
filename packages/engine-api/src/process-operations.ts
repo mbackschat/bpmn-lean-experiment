@@ -9,7 +9,7 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationStand, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
@@ -136,6 +136,14 @@ async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
     reportUnanswered(host, error);
     return { known: false, stands: [] };
   }
+}
+
+/**
+ * Which population the engine's address leads to, told by the server alone, so that a wrong address, another Namespace and an
+ * emptied server show (`PopulationHost.sighting`). What gives no answer is thrown.
+ */
+export function engineSighting(host: EngineHost): Promise<PopulationSighting> {
+  return host.population.sighting();
 }
 
 /** For how long the engine can still tell the steps of a section of an instance that ended, `null` where it does not say. */

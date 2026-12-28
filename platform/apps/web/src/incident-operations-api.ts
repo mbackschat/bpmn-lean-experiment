@@ -5,9 +5,11 @@ import {
   decodeIncidentAuditRequest,
   decodeIncidentDetailApiResponse,
   decodeFailingInstancesApiResponse,
+  decodeEnginePopulationApiResponse,
   decodeHistoryLossesApiResponse,
   decodeIncidentListApiResponse,
   failingInstancesPath,
+  enginePopulationPath,
   historyLossesPath,
   incidentActionPath,
   incidentAuditPath,
@@ -26,6 +28,7 @@ import type {
   IncidentListApiErrorCode,
   PublicEffectIncidentId,
   PublicFailingInstances,
+  PublicEnginePopulation,
   PublicHistoryLosses,
   PublicIncident,
   PublicIncidentSnapshot,
@@ -37,6 +40,7 @@ export type IncidentOperationsApi = Readonly<{
   listFailingInstances(): Promise<PublicFailingInstances>;
   /** How many histories lack steps and how many may come to. */
   readHistoryLosses(): Promise<PublicHistoryLosses>;
+  readEnginePopulation(): Promise<PublicEnginePopulation>;
   getIncident(incidentId: PublicEffectIncidentId): Promise<PublicIncident>;
   submitAction(
     actionId: string,
@@ -109,6 +113,14 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     const decoded = await decodeJson(response, decodeHistoryLossesApiResponse, "History losses response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "History losses");
+    return decoded;
+  }
+
+  async readEnginePopulation(): Promise<PublicEnginePopulation> {
+    const response = await this.#get(enginePopulationPath());
+    const decoded = await decodeJson(response, decodeEnginePopulationApiResponse, "Engine population response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    requireStatus(response.status, 200, "Engine population");
     return decoded;
   }
 

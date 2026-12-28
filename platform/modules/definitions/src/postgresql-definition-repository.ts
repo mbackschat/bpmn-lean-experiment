@@ -133,6 +133,11 @@ export class PostgresqlDefinitionRepository implements
     })));
   }
 
+  async hasRegisteredVersion(): Promise<boolean> {
+    const { rows } = await this.#runtime.query({ text: "SELECT 1 FROM bpmn_platform.definition_engine_registrations WHERE state = 'registered' LIMIT 1" });
+    return rows.length > 0;
+  }
+
   async recordEngineRegistration(
     reference: DefinitionReference,
     registration: DefinitionEngineRegistration,

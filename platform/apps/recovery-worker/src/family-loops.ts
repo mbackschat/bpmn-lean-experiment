@@ -3,6 +3,7 @@ import {
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
 import type {
+  EnginePopulationService,
   IncidentActionReconciliationService,
   PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
@@ -53,6 +54,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateIncidentSnapshot: "operate.incident-snapshot",
   OperateReplacedSnapshots: "operate.replaced-snapshots",
   OperateStepStatistics: "operate.step-statistics",
+  OperateEnginePopulation: "operate.engine-population",
   WorkAudit: "work.audit",
   WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
@@ -76,6 +78,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateIncidentSnapshot,
   RecoveryWorkerFamily.OperateReplacedSnapshots,
   RecoveryWorkerFamily.OperateStepStatistics,
+  RecoveryWorkerFamily.OperateEnginePopulation,
   RecoveryWorkerFamily.WorkAudit,
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
@@ -229,6 +232,12 @@ export async function handleStepStatistics(itemKey: Uint8Array, context: Recover
     });
   }
   return completeWithoutChange();
+}
+
+/** Looks whether Temporal shows the engine the store belongs to. A look that got no answer is made again, and any other rests. */
+export async function handleEnginePopulation(population: Pick<EnginePopulationService, "look">): Promise<RecoveryHandlerOutcome> {
+  const { failure: unanswered } = await population.look();
+  return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Retry, cause: unanswered };
 }
 
 export function mapOperateRecoveryStep(
