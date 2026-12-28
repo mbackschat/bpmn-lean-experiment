@@ -775,6 +775,7 @@ export const mvpBpmnRestrictions: ReadonlyArray<MvpBpmnRestriction> = Object.fre
   refusal("throw.compensation.asynchronous", "A Compensation throw with waitForCompletion = false, which CIB runs synchronously.", "COMPENSATION-SEMANTICS-SPEC; CIB-LIM-0041"),
   refusal("throw.compensation.notActivity", "A Compensation throw whose activityRef names no Activity (Table 10.94).", "COMPENSATION-SEMANTICS-SPEC; CIB-EXT-0046"),
   refusal("throw.message.asynchronous", "A Message throw or End Event marked camunda:asyncBefore or asyncAfter: CIB would run a bound one as a Service Task (BpmnParse.java:1644-1653, 3175-3184), which the kernel does not model.", "PROPAGATION-SEMANTICS-SPEC; CIB-EXT-0027"),
+  refusal("throw.signal.asynchronous", "A Signal throw or Signal End marked camunda:async: CIB hands the Signal to a waiting catch in a separate job without its payload, which the kernel carries only within the thrower's instance.", "PROPAGATION-SEMANTICS-SPEC; CIB-EXT-0073"),
   refusal("timer.cron", "A Cron timer outside the Quartz subset, or a malformed one where malformed timers are refused.", "SUBSCRIPTIONS-SEMANTICS-SPEC"),
   refusal("timer.cycle", "A dated, zero-count, signed-count or nominal-period cycle, or a malformed one where malformed timers are refused.", "SUBSCRIPTIONS-SEMANTICS-SPEC"),
   refusal("timer.date", "A date outside the supported subset (zone-less, before 1970, sub-millisecond, other ISO formats), or a malformed one where malformed timers are refused.", "SUBSCRIPTIONS-SEMANTICS-SPEC"),

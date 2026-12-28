@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_BatchReceiver" targetNamespace="urn:bpmn-lean:scenarios:instance-cancellation:batch-receiver">
+  <signal id="Signal_BatchReady" name="batch-ready" />
+  <process id="Process_BatchReceiver" name="Take a batch once it is announced" isExecutable="true">
+    <startEvent id="StartReceiver" name="Dock open" />
+    <intermediateCatchEvent id="AwaitBatch" name="Batch announced">
+      <signalEventDefinition id="AwaitBatch_Signal" signalRef="Signal_BatchReady" />
+    </intermediateCatchEvent>
+    <userTask id="TakeBatch" name="Take the batch" />
+    <endEvent id="BatchTaken" name="Batch taken" />
+    <sequenceFlow id="Flow_DockOpen" sourceRef="StartReceiver" targetRef="AwaitBatch" />
+    <sequenceFlow id="Flow_BatchAnnounced" sourceRef="AwaitBatch" targetRef="TakeBatch" />
+    <sequenceFlow id="Flow_Taken" sourceRef="TakeBatch" targetRef="BatchTaken" />
+  </process>
+</definitions>

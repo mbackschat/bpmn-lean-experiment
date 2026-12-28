@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_MappedTasks" targetNamespace="urn:bpmn-lean:scenarios:instance-cancellation:mapped-tasks">
+  <process id="Process_Claim" name="Assess a claim with two drafts" isExecutable="true">
+    <startEvent id="StartClaim" name="Claim received" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <userTask id="AssessClaim" name="Assess the claim">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="draft">drafted-amount</camunda:inputParameter>
+          <camunda:outputParameter name="amount">${draft}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <endEvent id="ClaimAssessed" name="Claim assessed" />
+    <subProcess id="Inspection" name="Inspect the damage">
+      <startEvent id="StartInspection" name="Inspection due" />
+      <userTask id="InspectDamage" name="Inspect the damage">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="finding">drafted-report</camunda:inputParameter>
+            <camunda:outputParameter name="report">${finding}</camunda:outputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <endEvent id="DamageInspected" name="Damage inspected" />
+      <sequenceFlow id="Flow_InspectionDue" sourceRef="StartInspection" targetRef="InspectDamage" />
+      <sequenceFlow id="Flow_Inspected" sourceRef="InspectDamage" targetRef="DamageInspected" />
+    </subProcess>
+    <endEvent id="InspectionClosed" name="Inspection closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="StartClaim" targetRef="Fork" />
+    <sequenceFlow id="Flow_Assess" sourceRef="Fork" targetRef="AssessClaim" />
+    <sequenceFlow id="Flow_Inspect" sourceRef="Fork" targetRef="Inspection" />
+    <sequenceFlow id="Flow_Assessed" sourceRef="AssessClaim" targetRef="ClaimAssessed" />
+    <sequenceFlow id="Flow_InspectionDone" sourceRef="Inspection" targetRef="InspectionClosed" />
+  </process>
+</definitions>
