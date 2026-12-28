@@ -44,7 +44,7 @@ open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Closure Reading Taken Withdrawal ancestors around beneath calledEntry calledLevel callerClosure
   callers callersOf catching caughtWithin chainOf closureWalk conditional conditionalCatches continuing contribution
   callInteriors declaredIn earlyEnd endedBy entering escaped escaping escapingCodes flowTargets handler handlersEnded heldSubscriptions
-  holdsId interruption leavingOn mayRemove offered onwardVisits opened originsOf outward raisersOf recurs regionHolds removal
+  holdsId interruption leavingOn mayRemove onwardVisits opened originsOf outward raiseOffers raisersOf recurs regionHolds removal
   removesChecked routing running runsThrough signalled startingSubProcesses stopsAt subscriptionNames visitKey visiting
   withins wokenReads)
 
@@ -2687,12 +2687,13 @@ theorem removes_of_surely {program : Program} (canonical : Canonical program) (e
 
 /-! ## A catcher admission trusts, the law has -/
 
-private theorem offered_step {reading : Reading} {program : Program} (faithful : Faithful reading program)
+private theorem raiseOffers_step {reading : Reading} {program : Program} (faithful : Faithful reading program)
     {subscription : Subscription} {element : Element} {around : List Element}
-    (further : subscription ∈ offered reading program around → ∃ scope, (∃ id, element.header.parent = some id ∧
-      program.element? id = some scope) ∧ Laws.Flow.Offered program scope subscription)
-    (inside : subscription ∈ offered reading program (element :: around)) : Laws.Flow.Offered program element subscription := by
-  rw [Kernel.Admission.Flow.offered] at inside
+    (further : subscription ∈ raiseOffers reading program around → ∃ scope, (∃ id, element.header.parent = some id ∧
+      program.element? id = some scope) ∧ Laws.Flow.RaiseOffered program scope subscription)
+    (inside : subscription ∈ raiseOffers reading program (element :: around)) :
+    Laws.Flow.RaiseOffered program element subscription := by
+  rw [Kernel.Admission.Flow.raiseOffers] at inside
   rcases List.mem_append.mp inside with own | past
   · obtain ⟨boundary, attached, rfl⟩ := List.mem_map.mp own
     cases has : element.envelope? with
@@ -2719,23 +2720,23 @@ private theorem offered_step {reading : Reading} {program : Program} (faithful :
         exact .outward leaves parent located offers
 
 /-- What admission counts as offered along an element and those around it, the law offers a raise from that element. -/
-theorem offered_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
+theorem raiseOffers_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
     {subscription : Subscription} : ∀ {fuel : Nat} {element : Element},
-      subscription ∈ offered reading program (element :: ancestors program fuel element.header.parent) →
-        Laws.Flow.Offered program element subscription := by
+      subscription ∈ raiseOffers reading program (element :: ancestors program fuel element.header.parent) →
+        Laws.Flow.RaiseOffered program element subscription := by
   intro fuel
   induction fuel with
   | zero =>
     intro element inside
-    exact offered_step faithful (fun further => by simp only [ancestors, offered, List.not_mem_nil] at further) inside
+    exact raiseOffers_step faithful (fun further => by simp only [ancestors, raiseOffers, List.not_mem_nil] at further) inside
   | succ fuel ih =>
     intro element inside
-    refine offered_step faithful (fun further => ?_) inside
+    refine raiseOffers_step faithful (fun further => ?_) inside
     cases parent : element.header.parent with
-    | none => simp only [parent, ancestors, offered, List.not_mem_nil] at further
+    | none => simp only [parent, ancestors, raiseOffers, List.not_mem_nil] at further
     | some id =>
       cases located : program.element? id with
-      | none => simp only [parent, ancestors, located, offered, List.not_mem_nil] at further
+      | none => simp only [parent, ancestors, located, raiseOffers, List.not_mem_nil] at further
       | some scope =>
         simp only [parent, ancestors, located] at further
         exact ⟨scope, ⟨id, rfl, located⟩, ih further⟩
@@ -2747,7 +2748,7 @@ theorem caughtWithin_sound {reading : Reading} {program : Program} (faithful : F
     Laws.Flow.CaughtWithin program element code := by
   unfold Kernel.Admission.Flow.caughtWithin at caught
   obtain ⟨subscription, inside, takes⟩ := List.any_eq_true.mp caught
-  exact ⟨subscription, offered_sound faithful inside, catchesError subscription code takes⟩
+  exact ⟨subscription, raiseOffers_sound faithful inside, catchesError subscription code takes⟩
 
 /-! ## An Error the law says a run may raise, the search lists -/
 

@@ -676,7 +676,7 @@ export function writeWakes(program: Program, written: NameSet): Visit[] {
  * Past a compensation handler nothing is offered: its context stands for a subject that has completed. The walk's own
  * catchers (`levelCatchers`) count every one instead, since a visit too many only adds conflicts.
  */
-function offered(reading: Reading, program: Program, chain: readonly Element[]): Subscription[] {
+function raiseOffers(reading: Reading, program: Program, chain: readonly Element[]): Subscription[] {
   const found: Subscription[] = [];
   for (const inner of chain) {
     found.push(...(elementEnvelope(inner)?.boundaries ?? []).map(({ subscription }) => subscription));
@@ -691,11 +691,11 @@ function offered(reading: Reading, program: Program, chain: readonly Element[]):
 }
 
 /**
- * Whether a catcher the run offers a raise from `element` within its own process level (`offered`) surely takes an Error of
+ * Whether a catcher the run offers a raise from `element` within its own process level (`raiseOffers`) surely takes an Error of
  * `code` (`null`: any code; `Reading.catchesError`). A catcher in a caller is not counted, since another caller may lack it.
  */
 function caughtWithin(reading: Reading, program: Program, element: Element, code: string | null): boolean {
-  return offered(reading, program, [element, ...ancestors(program, elementHeader(element).parent)])
+  return raiseOffers(reading, program, [element, ...ancestors(program, elementHeader(element).parent)])
     .some((subscription) => reading.catchesError(subscription, code));
 }
 
