@@ -54,7 +54,7 @@ const retained = {
     addressKeys: [65_536, "in a population above it no instance can register a further wait"],
     deployments: [4_096, "a population above it takes no deployment ever again, since their number only grows"],
     timerOccurrences: [4_096, "a population above it starts no instance by a Timer until it holds fewer starts and gaps"],
-    timerGapsPerStart: [8, "a Timer start with more gaps closes its oldest ones as it next fires, so the dates in them never start"],
+    timerGapsPerStart: [64, "a Timer start with more gaps closes its oldest ones as it next fires, so the dates in them never start"],
   },
   registryShards: {
     shards: [256, spreads],

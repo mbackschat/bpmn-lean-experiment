@@ -40,8 +40,15 @@ export type TimerLedger = readonly TimerWatermark[];
 
 export const emptyTimerLedger: TimerLedger = [];
 
-/** The gaps of one start that stay open, so that a date in them may still start; a further one closes the oldest. */
-export const timerGapsPerStart = 8;
+/**
+ * The gaps of one start that stay open, so that a date in them may still start; a further one closes the oldest. The
+ * newest dates of a start, up to this many, may arrive in any order and all start, since each opens at most one gap and
+ * older gaps close first. Of more dates that arrive out of order some can be lost: they are refused as `Closed` though
+ * they never started. After an outage of all Workers the dates due meanwhile can arrive so, each fired by a Workflow of
+ * its own: of 720 dates in one random order 366 were lost, and none when each came at most 60 places away (measured
+ * 2026-12-28).
+ */
+export const timerGapsPerStart = 64;
 
 /**
  * The start's next due instant strictly after `afterMs`, or its first when `afterMs` is `null`; `null` when it has no

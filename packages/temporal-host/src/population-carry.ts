@@ -54,6 +54,11 @@ export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: Ingr
   // An ingress of a version before shards were opened may have any of them, or have lost one: neither can be told, so it
   // fails its Workflow Task here and begins nothing.
   if (state.shards as unknown === undefined) throw new TypeError("the carried state does not tell which shards are open");
+  // An entry of a version that listed single dates has no ranges. Read as one it would fail only at the start's next firing,
+  // in the middle of a command, so it fails here as well.
+  if (state.timers.some(([, , , , ranges]) => ranges as unknown === undefined)) {
+    throw new TypeError("the carried state holds Timer start entries of an earlier build");
+  }
   const answers = state.ledger.flatMap((entry) => entry.kind === "command" ? [[0, entry] as const] : []);
   return { ...state, answers, current: state.current === null ? null : resumedItem(port, state.current) };
 }

@@ -153,15 +153,32 @@ test("a firing that would add a 4,097th ledger entry is refused with the ledger'
   assert.deepEqual(memory.ingress.timers.at(-1), [1, 0, 4_098 * hourMs, 0, []]);
 });
 
+// The firings of the dates due while no Worker ran are Workflows of their own and reach the ingress in any order.
+test("sixty overdue dates of one start that arrive out of order all start", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("d", "digest", await program(hourlyXml), 0);
+  // Every date once, since 61 is prime, and neighbours far apart, so that many gaps are open at a time.
+  const order = Array.from({ length: 60 }, (_, index) => ((index + 1) * 37) % 61);
+  assert.equal(new Set(order).size, 60);
+  let gaps = 0;
+  for (const index of order) {
+    assert.ok(started(fire(memory, index, 60 * hourMs)), `date ${String(index)}`);
+    gaps = Math.max(gaps, timerLedger.timerLedgerEntries(memory.ingress.timers) - 1);
+  }
+  assert.ok(gaps > 16, `${String(gaps)} gaps at a time`);
+  assert.deepEqual(memory.ingress.timers, [[1, 0, 60 * hourMs, 0, []]]);
+});
+
 test("a date of a closed gap is refused as closed, never as consumed, and after the kernel's own refusals", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   memory.deploy("d", "digest", await program(hourlyXml), 0);
   const late = 5_000 * hourMs;
   const closed = { kind: "rejected", code: population.timerOccurrenceClosedCode };
-  // Every second date starts, the first one skipped: the ninth of them opens the ninth gap.
-  for (let index = 2; index <= 16; index += 2) assert.ok(started(fire(memory, index, late)), `date ${String(index)}`);
+  // Every second date starts, the first one skipped, so each of them opens a gap.
+  const last = 2 * populationCapacity.timerGapsPerStart;
+  for (let index = 2; index <= last; index += 2) assert.ok(started(fire(memory, index, late)), `date ${String(index)}`);
   assert.deepEqual(fire(memory, 2, late + 1), { kind: "rejected", code: "timer-start-occurrence-consumed" });
-  assert.ok(started(fire(memory, 18, late)));
+  assert.ok(started(fire(memory, last + 2, late)));
   assert.deepEqual(fire(memory, 1, late), closed, "the date the closed gap holds");
   assert.deepEqual(fire(memory, 2, late + 2), closed, "a date that started, which the ledger no longer tells apart");
   assert.deepEqual(fire(memory, 4, late + 1), { kind: "rejected", code: "timer-start-occurrence-consumed" });
@@ -459,7 +476,7 @@ test("the ingress's widest state at rest between commands leaves room for an adm
   } as import("../src/population.ts").IngressState<Wire>;
   const resting = carry.restingIngressBytes(frame, state);
   const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
-  // The widest state, measured 2026-12-28: 183,831 bytes at rest with 256 registry shards' counts, leaving 78,290 for queued items.
+  // The widest state, measured 2026-12-28: 186,631 bytes at rest with 256 registry shards' counts, leaving 75,490 for queued items.
   assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
   const shell = { kind: "broadcast", commandId: "00000000-0000-4000-8000-000000000000", variables: "" };
   const largest = { ...shell, variables: "v".repeat(chainCapacity.stimulusBytes - JSON.stringify(shell).length) };
