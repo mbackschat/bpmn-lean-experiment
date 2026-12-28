@@ -150,7 +150,7 @@ test("an instance that ended or halted is closed though its chain still runs, an
   assert.equal(await observed(ended, (id) => ended.processes.hostView(id)), EngineIncidentObservationStatus.Closed);
 });
 
-test("a step no Worker has taken for five minutes is told beside the incidents, and not having learned it takes nothing from them", async () => {
+test("a step no Worker has taken for five minutes is told beside the incidents, and not having learned it takes nothing from them", async (t) => {
   const host = await begun();
   const { processes } = host;
   const now = Date.now();
@@ -180,6 +180,24 @@ test("a step no Worker has taken for five minutes is told beside the incidents, 
   assert.deepEqual(await observed({ pending: [step] }, { chain: ChainState.Ended }), { known: true, untaken: [] });
   assert.deepEqual(await observed({ pending: [step] }, null), { known: false, untaken: [] });
   assert.deepEqual(await observed({ pending: null }), { known: false, untaken: [] });
+
+  // The engine client has no deadline of its own, so a second answer that never comes would cost the whole reading.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let asked = 0;
+  let silent = (): void => undefined;
+  const secondAsked = new Promise<void>((resolve) => { silent = resolve; });
+  const hanging = { describe: () => {
+    asked += 1;
+    if (asked === 1) return Promise.resolve({ ...described, pending: [step] });
+    silent();
+    return new Promise(() => undefined);
+  }, observation: (id: string) => processes.observation(id), hostView: (id: string) => processes.hostView(id) } as unknown as EngineHost["processes"];
+  const reading = observeEngineProcessIncidents({ host: { ...host, processes: hanging }, locator, hostingProcessInstanceId: "incident-instance" }, now);
+  await secondAsked;
+  await new Promise(setImmediate);
+  t.mock.timers.tick(2_000);
+  const result = await Promise.race([reading, new Promise((resolve) => { setImmediate(() => { setImmediate(() => { resolve("still waiting"); }); }); })]);
+  assert.deepEqual(result, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: false, untaken: [] } });
 });
 
 test("Cancel ends the process when the profile lets an incident cancel it, and sent again is told so", async () => {

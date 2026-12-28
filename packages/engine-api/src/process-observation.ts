@@ -110,6 +110,12 @@ function heldSteps({ firstRunId, holds }: HostSnapshot): readonly EngineHeldStep
 }
 
 /**
+ * How long the question that confirms untaken steps may take. The engine client sets no deadline, and the readers of a list
+ * give the whole instance up after 5 and 7.5 seconds, its incidents included, so this one ends well before. A judgement.
+ */
+const confirmationLimitMs = 2_000;
+
+/**
  * The steps of the instance `observed` that no Worker has taken for `untakenAfterMs`, at `nowEpochMs` of this process. Not
  * having learned it takes nothing else from the reading: it is `known: false`, never an empty answer that would pass for none.
  */
@@ -117,12 +123,25 @@ export async function untakenSteps(host: EngineHost, observed: Extract<Observed,
   const { workflowId, description, snapshot } = observed;
   try {
     return await readUntakenSteps(description.pending, snapshot, description.taskQueue, nowEpochMs, async () => {
-      const again = await host.processes.describe(workflowId);
+      const again = await within(confirmationLimitMs, host.processes.describe(workflowId));
       return again?.chain === ChainState.Running ? again.pending : undefined;
     });
   } catch (error) {
     reportUnanswered(host, error);
     return { known: false, untaken: [] };
+  }
+}
+
+/** The answer, or a failure once it has taken longer than `limitMs`; an answer after that is dropped. */
+async function within<Answer>(limitMs: number, answer: Promise<Answer>): Promise<Answer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => { reject(new Error(`no answer within ${String(limitMs)} ms`)); }, limitMs);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
