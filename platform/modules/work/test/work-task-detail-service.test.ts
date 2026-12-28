@@ -186,7 +186,7 @@ test("projects exact catalog-ordered structured current values without applying 
     }],
   };
   const requestedNames: string[][] = [];
-  let flags: unknown = { kind: "stringList", value: ["low", "high"] };
+  let flags: EngineInputVariable["value"] = { kind: "stringList", value: ["low", "high"] };
   const registration = {
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
