@@ -126,7 +126,7 @@ export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
   committedOrdinal, type FreshIssue, freshIssue, occurrenceAnchor, tokenUnit,
   type Issue, issueNumber, freshIssueOf, issuerLead, issuerText, occurrenceId, pushUnit, rootScope, type UnitRoot, type UnitStep, UnitStepTag, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
-  type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
+  type UnitKey, unitRoot, UnitRootTag, calledBy, calledInstanceId, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, roleRank, sameInstanceName, type NamedRole, roleMember, spelledRole,
   activationRoleIsBody, activationRoleIsElement, activationRoleIsFlowNode, activationRoleIsJob, activationRolePublished,
   activationRoleSharesCounter,

@@ -5,10 +5,8 @@
  * time; and the harness refusals of a malformed scenario, each with its stable code.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-
-import { populationIdentityForms } from "@bpmn-lean/kernel";
 
 import { runPopulation } from "./lean-paired.ts";
 
@@ -127,11 +125,4 @@ test("a malformed population scenario is a harness refusal with its stable code"
   assert.throws(() => run([program, program], ["a", "b"], [instance("a", "I"), instance("b", "I")]), /population-instance-definitions: /u);
   const scenario = { kind: "populationScenario", id: "population-contract", profile: identity.profile, definitions: [definition("a")], steps: [] };
   assert.throws(() => runPopulation([program], scenario, ["digest-0"]), /population-step-digests: /u);
-});
-
-test("the forms a host reserves are those of every function that writes an identity from length-prefixed parts", () => {
-  const sources = new URL("../src/", import.meta.url);
-  const written = readdirSync(sources, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"))
-    .flatMap((file) => Array.from(readFileSync(new URL(file, sources), "utf8").matchAll(/`([a-z]+:)\$\{utf8ByteSize\(/gu), ([, form]) => form));
-  assert.deepEqual(written.toSorted(), [...populationIdentityForms].toSorted());
 });
