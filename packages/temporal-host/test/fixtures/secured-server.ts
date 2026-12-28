@@ -43,6 +43,10 @@ export async function securedServer(address: string, { authority, server: own }:
         call.respond({ ":status": 200, "content-type": "application/grpc", "grpc-status": unauthenticated, "grpc-message": "Request unauthorized." }, { endStream: true });
         return;
       }
+      if (behind.destroyed) {
+        call.close();
+        return;
+      }
       const method = String(headers[":path"]);
       passed.set(method, (passed.get(method) ?? 0) + 1);
       passOn(call, headers, behind);
@@ -71,6 +75,8 @@ function passOn(call: ServerHttp2Stream, { ":authority": _authority, ":scheme": 
   call.on("close", () => { if (!asked.closed) asked.close(call.rstCode); });
   asked.on("trailers", (given) => { trailers = { ...given }; });
   asked.on("response", ({ ":status": status, ...given }) => {
+    // An answer may already be on its way to a caller that has given up.
+    if (call.closed || call.destroyed) return;
     call.on("wantTrailers", () => { call.sendTrailers(trailers); });
     call.respond({ ...given, ":status": status! }, { waitForTrailers: true });
     asked.pipe(call);

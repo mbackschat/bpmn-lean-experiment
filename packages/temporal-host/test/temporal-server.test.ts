@@ -4,6 +4,7 @@
  * work with it shows `secured-connection.temporal-test.ts`.
  */
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { X509Certificate } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -102,7 +103,8 @@ test("a file that cannot do its work is refused by its setting's name", async ()
   const [empty, text, missing] = [await fileWith("empty", ""), await fileWith("text", secret), path.join(certificates.directory, secret, "missing")];
   const torn = await fileWith("torn", (await readFile(authority.certFile, "utf8")).replace(/\n[^\n]{20}/u, `\n${secret}`));
   const pair = (certFile: string, keyFile: string) => ({ TLS_CERT_FILE: certFile, TLS_KEY_FILE: keyFile });
-  const locked = await fileWith("locked", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIB\n-----END ENCRYPTED PRIVATE KEY-----\n");
+  const locked = await fileWith("locked", generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey
+    .export({ type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: "locked" }).toString());
   for (const [settings, sentence] of [
     [{ TLS_CA_FILE: missing }, "TLS_CA_FILE names a file that cannot be read (ENOENT)"],
     [{ TLS_CA_FILE: certificates.directory }, "TLS_CA_FILE names a file that cannot be read (EISDIR)"],
