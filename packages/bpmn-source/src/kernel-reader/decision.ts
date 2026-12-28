@@ -58,10 +58,11 @@ const textOf = (element: ElementRecord, key: string): string | null => {
   const value = single(element, key);
   return typeof value === "string" ? value : null;
 };
+/** An attribute's value; CIB's model reads an empty one as absent (`DomElementImpl.java:210-227`), an element's text not. */
+const attributeOf = (element: ElementRecord, key: string): string | null => textOf(element, key) || null;
 const childOf = (element: ElementRecord, key: string): ElementRecord | undefined => asElement(single(element, key));
 const children = (element: ElementRecord, key: string): readonly ElementRecord[] => asElementArray(element[key]) ?? [];
-/** An empty id is none, as the XSD's `xs:ID` has it. */
-const requiredId = (element: ElementRecord, what: string): string => textOf(element, "id") || schema(element, `${what} without an id`);
+const requiredId = (element: ElementRecord, what: string): string => attributeOf(element, "id") ?? schema(element, `${what} without an id`);
 
 /** Puts `place` before the evidence of every refusal `read` throws, so that it names the file, the decision and the rule. */
 function inside<T>(place: string | null, read: () => T): T {
@@ -74,7 +75,7 @@ function inside<T>(place: string | null, read: () => T): T {
 
 /** What a user finds an element by, `null` for one its decision or rule already places. */
 function placeOf(element: ElementRecord, index: number): string | null {
-  const id = textOf(element, "id") || null;
+  const id = attributeOf(element, "id");
   switch (element.$type) {
     case "dmn:Decision":
       return `decision ${id === null ? index + 1 : `"${id}"`}`;
@@ -101,12 +102,12 @@ const readsCamundaAttribute = (options: KernelProfileOptions, localName: string)
   (localName === "historyTimeToLive" && options.relations.includes("CIB-AGR-0034")) ||
   (localName === "versionTag" && options.businessRuleTask === "decisionTable");
 
-/** The attribute `localName` of a decision in CIB's DMN namespace, `null` when it is absent or the profile selects no reading. */
+/** The attribute `localName` of a decision in CIB's DMN namespace, `null` when it is absent or empty or the profile selects no reading. */
 function camundaAttribute(ctx: ReadContext, element: ElementRecord, localName: string): string | null {
   if (!readsCamundaAttribute(ctx.options, localName)) return null;
   const name = Object.keys(asElement(element.$attrs) ?? {}).find((candidate) =>
     localNameOf(candidate) === localName && attributeNamespaceOf(ctx, element, candidate) === camundaDmnNamespace);
-  return name === undefined ? null : textOf(asElement(element.$attrs)!, name);
+  return name === undefined ? null : attributeOf(asElement(element.$attrs)!, name);
 }
 
 const attributeNamespaceOf = (ctx: ReadContext, element: ElementRecord, name: string): unknown =>
@@ -145,12 +146,13 @@ function requireSingle(element: ElementRecord): void {
 /** Every DMN element of the tree: nothing outside the descriptor but namespace declarations, the diagram and the editor's own. */
 function requireDeclared(ctx: ReadContext, element: ElementRecord): void {
   requireSingle(element);
-  for (const name of Object.keys(asElement(element.$attrs) ?? {})) {
+  for (const [name, value] of Object.entries(asElement(element.$attrs) ?? {})) {
     if (name === "xmlns" || name.startsWith("xmlns:")) continue;
     const namespace = attributeNamespaceOf(ctx, element, name);
     if (layoutNamespaces.has(namespace) || namespace === modelerNamespace) continue;
     if (element === ctx.definitions && isSchemaLocation(ctx, name)) continue;
-    if (element.$type === "dmn:Decision" && namespace === camundaDmnNamespace && readsCamundaAttribute(ctx.options, localNameOf(name))) continue;
+    if (namespace === camundaDmnNamespace && (value === "" ? ctx.options.businessRuleTask === "decisionTable"
+      : element.$type === "dmn:Decision" && readsCamundaAttribute(ctx.options, localNameOf(name)))) continue;
     throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, textOf(element, "id"), `${name} of ${String(namespace)}`);
   }
   for (const [key, value] of Object.entries(element)) {
@@ -180,6 +182,7 @@ function requireReadColumn(ctx: ReadContext, column: ElementRecord): void {
 }
 
 function table(ctx: ReadContext, element: ElementRecord): KernelJson {
+  // Neither enumeration has an empty value, so the schema refuses one before CIB's model reads it.
   const declaredPolicy = textOf(element, "hitPolicy") ?? "UNIQUE";
   const hitPolicy = hitPolicies.get(declaredPolicy) ?? schema(element, `hitPolicy ${declaredPolicy}`);
   const declaredAggregation = textOf(element, "aggregation");
@@ -199,11 +202,11 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
     inputs: children(element, "input").map((input) => {
       const expression = childOf(input, "inputExpression") ?? schema(input, "an input without an inputExpression");
       return {
-        expression: inputExpression(textOf(expression, "text") ?? "", textOf(expression, "expressionLanguage")),
-        typeRef: typeRef(textOf(expression, "typeRef")),
+        expression: inputExpression(textOf(expression, "text") ?? "", attributeOf(expression, "expressionLanguage")),
+        typeRef: typeRef(attributeOf(expression, "typeRef")),
       };
     }),
-    outputs: outputs.map((output) => ({ name: textOf(output, "name"), typeRef: typeRef(textOf(output, "typeRef")) })),
+    outputs: outputs.map((output) => ({ name: attributeOf(output, "name"), typeRef: typeRef(attributeOf(output, "typeRef")) })),
     rules: children(element, "rule").map((rule, index) => inside(placeOf(rule, index), () => {
       const id = requiredId(rule, "a rule");
       const results = children(rule, "outputEntry");
@@ -211,8 +214,8 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
       return {
         id,
         inputs: children(rule, "inputEntry").map((entry) =>
-          inputEntry(textOf(entry, "text") ?? schema(entry, "an inputEntry without text"), textOf(entry, "expressionLanguage"))),
-        outputs: results.map((entry) => outputEntry(textOf(entry, "text") ?? "", textOf(entry, "expressionLanguage"))),
+          inputEntry(textOf(entry, "text") ?? schema(entry, "an inputEntry without text"), attributeOf(entry, "expressionLanguage"))),
+        outputs: results.map((entry) => outputEntry(textOf(entry, "text") ?? "", attributeOf(entry, "expressionLanguage"))),
       };
     })),
   };
@@ -226,8 +229,8 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
 function literalDecision(decision: ElementRecord, expression: ElementRecord): KernelJson {
   const variable = childOf(decision, "variable");
   return ctor("literalExpression", { value: {
-    variable: variable === undefined ? null : { name: textOf(variable, "name"), typeRef: typeRef(textOf(variable, "typeRef")) },
-    language: textOf(expression, "expressionLanguage"),
+    variable: variable === undefined ? null : { name: attributeOf(variable, "name"), typeRef: typeRef(attributeOf(variable, "typeRef")) },
+    language: attributeOf(expression, "expressionLanguage"),
     text: textOf(expression, "text") ?? "",
   } });
 }
@@ -259,7 +262,7 @@ function requiredDecision(requirement: ElementRecord): string[] {
 }
 
 function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
-  // CIB keys a decision definition by its id (`DmnDecisionImpl#getKey`); the XSD requires a name.
+  // CIB keys a decision definition by its id (`DmnDecisionImpl#getKey`); the XSD requires a name, which may be empty.
   const id = requiredId(element, "a decision");
   if (textOf(element, "name") === null) schema(element, "a decision without a name");
   const historyTimeToLive = camundaAttribute(ctx, element, "historyTimeToLive");
@@ -326,7 +329,7 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   const elements = children(definitions, "drgElement").filter((element) => element.$type === "dmn:Decision");
   const decisions = elements.map((element, index) => inside(placeOf(element, index), () => decision(ctx, element)));
   return {
-    resource: { sourceSha256: sha256, namespace, expressionLanguage: textOf(definitions, "expressionLanguage"), decisions, deployment: null, tenant: null },
+    resource: { sourceSha256: sha256, namespace, expressionLanguage: attributeOf(definitions, "expressionLanguage"), decisions, deployment: null, tenant: null },
     definitionsId,
     decisions: elements.map((element) => ({ id: textOf(element, "id")!, listed: listedColumn(element) })),
   };
