@@ -57,9 +57,8 @@ export function missingStepsText({ population: { processInstances, withoutSteps,
     return `No steps have been read yet: ${processInstances === 1 ? "the only Process instance is" : `all ${processInstances} Process instances are`} new.`;
   }
   const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
-  const leftOut = [
-    ...(withoutSteps === 0 ? [] : [`${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`]),
-    ...(notYetCounted === 0 ? [] : [`${instances(notYetCounted, "new")}, whose steps have not been read yet`]),
-  ];
-  return leftOut.length === 0 ? null : `Every number below is incomplete: it leaves out ${leftOut.join(", and ")}.`;
+  const stopped = withoutSteps === 0 ? null : `${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`;
+  const unread = notYetCounted === 0 ? null : `${instances(notYetCounted, "new")}, whose steps have not been read yet`;
+  if (stopped === null && unread === null) return null;
+  return `Every number below is incomplete: it leaves out ${stopped !== null && unread !== null ? `${stopped}, and ${unread}` : stopped ?? unread}.`;
 }
