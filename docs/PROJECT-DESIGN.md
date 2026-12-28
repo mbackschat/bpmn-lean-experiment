@@ -89,7 +89,7 @@ showcase/                         product 2 milestone acceptance gates
 
 [ARCHITECTURE.md](ARCHITECTURE.md) owns the concrete layout. Because the repository wall is gone, the boundary is executable: an owned guard fails when a product-1 tree references `platform/`, when a platform package deep-imports an engine internal path instead of its public entry point, or when a platform package imports Temporal Event History APIs. The only neutral cross-product package is `@bpmn-lean/contract-types`, which owns type-level immutability and no runtime, BPMN, engine, platform or transport behavior. The engine's complete gate keeps passing without building any platform package.
 
-Sharing the tree also makes one check possible that separate repositories would not: for every registered scenario, the platform's projected task set must equal the engine's published open User Tasks, and its projected history must be complete with respect to the engine's committed publication. The engine tells that publication from its beginning for as long as Temporal retains the instance's Runs, so in operation the history is complete only where the platform reads each Run before its retention period is over ([earlier Runs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#publication-of-earlier-runs)). That turns "the platform reconstructs no semantic fact" from a rule into a test.
+Sharing the tree also makes one check possible that separate repositories would not: for every registered scenario, the platform's projected task set must equal the engine's published open User Tasks, and its projected history must be complete with respect to the engine's committed publication. That turns "the platform reconstructs no semantic fact" from a rule into a test.
 
 ### Dependency posture
 
