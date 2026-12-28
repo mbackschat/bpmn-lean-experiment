@@ -11,6 +11,7 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
+  readPostgresqlHistoryLosses,
 } from "@bpmn-lean/platform-operate";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
@@ -122,6 +123,7 @@ if (baseUrl === undefined) {
     assert.equal(await readExecution(runtime, id), null);
     await runtime.transaction(await complete(gap(6), available(afterGap)));
     assert.equal((await readOccurrences(runtime, id))?.status, "lost");
+    assert.equal((await readPostgresqlHistoryLosses(runtime, 3_600_000)).withGap, 1);
     assert.deepEqual(await metrics(), [1, 0, 1, 0, 0]);
   });
 
@@ -136,9 +138,13 @@ if (baseUrl === undefined) {
     await setBack();
     await observeExecution(runtime, exact, firstPage(3));
     assert.equal(await readAt(), 1);
+    assert.deepEqual(await readPostgresqlHistoryLosses(runtime, 3_600_000), { withGap: 0, atRisk: { instances: 1, oldestReadAtEpochMs: 1 } });
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 0" });
+    assert.deepEqual(await readPostgresqlHistoryLosses(runtime, 3_600_000), { withGap: 0, atRisk: { instances: 1, oldestReadAtEpochMs: null } }, "a time nobody knows");
     await observeExecution(runtime, exact, secondPage());
     const read = await readAt();
     assert.ok(await databaseNow() - read! < 60_000);
+    assert.deepEqual(await readPostgresqlHistoryLosses(runtime, 3_600_000), { withGap: 0, atRisk: { instances: 0, oldestReadAtEpochMs: null } });
     await observeExecution(runtime, exact, headOnlyPage(3, false));
     assert.equal(await readAt(), read, "a time of the last minutes is not written again");
     await observeExecution(runtime, await start(), firstPage());

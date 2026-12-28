@@ -129,8 +129,9 @@ test("a page that arrives after its gap was entered changes nothing, and one tha
 });
 
 test("a Run that was removed is one gap in the page and the export, with the steps after it, and the statistics leave the instance out", async () => {
-  await withLocalStore(async ({ executions, occurrenceReader, read, metrics, gaps }, { state }) => {
+  await withLocalStore(async ({ executions, occurrences, occurrenceReader, read, metrics, gaps }, { state }) => {
     state.head = 2;
+    assert.equal(await occurrences.countLost(), 0);
     assert.equal((await read()).kind, ExecutionPublicationReconciliationKind.Available);
     assert.deepEqual(await metrics(), [1, 0, 0, ["StartEvent_1", "Task_1"]]);
     Object.assign(state, { head: 6, goneThrough: 4, early: true });
@@ -150,6 +151,7 @@ test("a Run that was removed is one gap in the page and the export, with the ste
     await assert.rejects(page(3, 1), ExecutionPublicationCursorError);
     assert.deepEqual(await metrics(), [1, 0, 1, []]);
     assert.equal((await occurrenceReader.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Lost);
+    assert.equal(await occurrences.countLost(), 1);
     Object.assign(state, { head: 7, completed: true });
     assert.deepEqual(await metrics(), [1, 0, 1, []]);
     state.silent = true;

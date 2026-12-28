@@ -360,6 +360,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return { chains: [], more: false };
   }
 
+  /** Nothing is ever removed here. */
+  async retentionMs(): Promise<null> {
+    return null;
+  }
+
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */
   #taken(workflowId: string): boolean {
     return this.#chains.has(workflowId) || this.#unstarted.has(workflowId);

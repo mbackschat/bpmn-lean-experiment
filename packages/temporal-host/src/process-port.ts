@@ -155,6 +155,8 @@ export interface ProcessHost {
   describe(workflowId: string): Promise<ProcessDescription | null>;
   /** The running chains of the engine on `taskQueue` whose step fails again and again (`failing-chains.ts`); it takes no Worker. */
   failing(taskQueue: string): Promise<FailingChains>;
+  /** For how long Temporal keeps a Run that ended, `null` where it does not say; it takes no Worker. */
+  retentionMs(): Promise<number | null>;
 }
 
 /**

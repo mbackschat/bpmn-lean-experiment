@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import {
   flowNodeOccurrenceKeyText,
+  maximumCountedHistories,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FlowNodeOccurrenceBatch,
@@ -79,6 +80,12 @@ export class SqliteFlowNodeOccurrenceRepository
       if (error instanceof FlowNodeOccurrenceStoredValueError) throw error;
       throw new FlowNodeOccurrenceStoredValueError(error);
     }
+  }
+
+  /** How many instances have steps that can no longer be reached, up to `maximumCountedHistories`. */
+  async countLost(): Promise<number> {
+    const { lost } = this.#database.prepare("SELECT count(*) AS lost FROM flow_node_occurrence_publications WHERE status = 'lost'").get() as { lost: number };
+    return Math.min(lost, maximumCountedHistories);
   }
 
   async applyPage(

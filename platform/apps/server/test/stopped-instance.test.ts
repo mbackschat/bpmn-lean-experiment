@@ -54,6 +54,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     observation: (id: string) => processes.observation(id),
     hostView: (id: string) => processes.hostView(id),
     failing: (taskQueue: string) => processes.failing(taskQueue),
+    retentionMs: () => processes.retentionMs(),
     publication: async (...given: Parameters<typeof processes.publication>) => {
       if (retained === "endedUnreadable") throw new EndedUnreadableError(given[0], new Error("its Workflow Task kept failing"));
       if (retained === "silent") throw new Error("no Worker answers");

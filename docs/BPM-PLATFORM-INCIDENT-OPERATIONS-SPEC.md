@@ -312,6 +312,28 @@ No operation of the platform reaches such an instance, Cancel Process included. 
 
 The person who started it learns it too: the [open answer of a direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) says so when the same start is sent again after the fifth failure. A Message start keeps the answer that its delivery is indeterminate.
 
+### Incomplete histories
+
+Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, and before that how many may come to. It gives numbers and no list, since a long outage puts every running instance there. The section on the Incidents page shows nothing while both are 0.
+
+```ts
+type PublicHistoryLosses = DeepReadonly<{
+  /** Instances of which the platform can no longer reach some steps; ended ones count too. */
+  withGap: number;
+  atRisk: {
+    /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
+    instances: number;
+    oldestReadAt: string | null;
+  } | null;
+  /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
+  retentionMs: number | null;
+}>;
+```
+
+Both numbers end at 10,000, which stands for itself and every higher one, and each comes from an index that holds nothing but such instances. So a request never reads all instances. Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. A history that a Worker gave up for good stays in the number until the instance is read whole. Where only the occurrences lag behind the committed execution there is no warning in advance; a gap in them is counted.
+
+An engine that cannot tell the period hides nothing: the shortest one is taken, and the page says so. A failure to read the store is 500 `internalFailure`, never 0. Local mode stores no time of a reading, so `atRisk` is `null` and the page says beside a gap that there is no warning.
+
 ### Cancelling an instance
 
 The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped. While the instance cannot be read there is no button, but a dialog already open stays, and the engine decides what a confirmation then does.
@@ -485,6 +507,7 @@ The public routes are:
 - `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
+- `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
 List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.

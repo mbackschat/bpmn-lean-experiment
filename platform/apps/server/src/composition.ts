@@ -60,6 +60,7 @@ import {
   IncidentActionReconciliationService,
   IncidentAggregationService,
   FailingInstancesHttpRoutes,
+  HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationService,
   OperatorAuditExportHttpRoutes,
@@ -479,6 +480,14 @@ async function createLocalPlatformServer(
       aggregation: flowNodeMetrics,
       reportInternalFailure,
     });
+    const historyLossRoutes = new HistoryLossesHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      engine: engineRuntime.processOperations,
+      // SQLite holds no time of a reading.
+      read: async () => ({ withGap: await flowNodeOccurrenceRepository.countLost(), atRisk: null }),
+      reportInternalFailure,
+    });
     const failingInstanceRoutes = new FailingInstancesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -603,6 +612,7 @@ async function createLocalPlatformServer(
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),
+        (request) => historyLossRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),

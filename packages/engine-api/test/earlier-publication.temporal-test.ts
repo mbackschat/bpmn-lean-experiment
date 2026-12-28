@@ -58,7 +58,7 @@ const rolling = (host: EngineHost): EngineHost => {
     command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
     hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
-    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue),
+    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), retentionMs: () => processes.retentionMs(),
   };
   return { ...host, processes: bound };
 };

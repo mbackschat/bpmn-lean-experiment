@@ -398,10 +398,13 @@ export function runReads(client: Client): RunReads {
       const query = () => client.workflow.getHandle(workflowId, runId).query(publicationQuery, afterRevision, limit);
       return withinMs === undefined ? query() : client.withDeadline(Date.now() + withinMs, query);
     },
-    retentionMs: async () => {
-      const { config } = await client.workflowService.describeNamespace({ namespace: client.options.namespace });
-      const seconds = config?.workflowExecutionRetentionTtl?.seconds;
-      return seconds == null ? null : seconds.toNumber() * 1_000;
-    },
+    retentionMs: () => namespaceRetentionMs(client),
   };
+}
+
+/** For how long the Namespace of `client` keeps a Run that ended, `null` where the server does not say. */
+export async function namespaceRetentionMs(client: Client): Promise<number | null> {
+  const { config } = await client.workflowService.describeNamespace({ namespace: client.options.namespace });
+  const seconds = config?.workflowExecutionRetentionTtl?.seconds;
+  return seconds == null ? null : seconds.toNumber() * 1_000;
 }

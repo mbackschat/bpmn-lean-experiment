@@ -217,6 +217,7 @@ export {
   EngineIncidentOperationKind,
   cancelEngineProcess,
   engineInstanceTooLargeCode,
+  engineHistoryRetentionMs,
   failingEngineInstances,
   observeEngineProcessIncidents,
   releaseEngineHold,

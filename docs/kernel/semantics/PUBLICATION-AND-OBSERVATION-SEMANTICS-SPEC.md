@@ -90,7 +90,9 @@ Temporal keeps a Run that ended for a limited time. What Product 2 has not read 
 
 The committed execution goes on after a gap, in the page, the export and the history of the instance, where the gap stands in its place. The occurrences do not: a step may have begun or ended in the gap, so they stop at what was read before the first gap, for good, and no reader waits for them. The flow-node metrics leave such an instance out, also when it has stopped, and `withGap` in the population counts it. While it is not 0 the page marks every step number as incomplete. Work, incidents, the current state and the diagram do not depend on the history and stay as they are. A called instance shares the Run and so the gap of its caller.
 
-Local mode holds the same histories and marks them in the same way, where a Run goes while the server is not running. A page read by one reader before another entered the gap changes nothing in it.
+Operations [warns](../../BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) before that, from half the time on, in shared mode.
+
+Local mode promises a complete history only within one Run (owner, 2026-12-28): it reads when somebody opens an instance or its metrics, and nothing sees to it that an earlier Run is read before Temporal deletes it. It marks a gap in the same way once it has looked twice, for which the server has to run on in between, and does not warn before. A page read by one reader before another entered the gap changes nothing in it.
 
 ## CIB relations
 

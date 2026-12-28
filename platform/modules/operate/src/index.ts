@@ -152,6 +152,8 @@ export {
 } from "./database-schema-epoch.js";
 export { ProcessInstanceHttpRoutes } from "./process-instance-http-routes.js";
 export { FailingInstancesHttpRoutes, type FailingInstancesReading } from "./failing-instances-http-routes.js";
+export { HistoryLossesHttpRoutes, type HistoryLossesReading } from "./history-losses-http-routes.js";
+export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";
 export { ProcessInstanceSearchService } from "./process-instance-search-service.js";
 export { SqliteProcessInstanceRepository } from "./sqlite-process-instance-repository.js";
