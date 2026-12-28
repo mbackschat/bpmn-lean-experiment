@@ -49,6 +49,7 @@ public import Kernel.IL.Codec.Stimulus
 public import Kernel.IL.Codec.Value
 public import Kernel.IL.Double
 public import Kernel.IL.Footprint
+public import Kernel.IL.Moment
 public import Kernel.IL.Paths
 public import Kernel.IL.Reads
 public import Kernel.IL.Timer

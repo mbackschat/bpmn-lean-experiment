@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Moment
 public import Kernel.IL.Types
 public import Kernel.Admission.Work.Decision
 
@@ -547,7 +548,7 @@ def taskListenerRefusal (listeners : List TaskListener) : Option String :=
   else some "listener.task.profile"
 
 /-- The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a
-literal date outside `utcInstant` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
+literal date outside `Moment.taskDate?` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
 pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
 (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
 empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011).
@@ -557,14 +558,15 @@ A property that writes is refused (`work.user.property`) until the reader reads 
 the task a scope (`Work.scopeInLoop`). -/
 def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
+  let readableDate (value : String) : Bool := (Moment.taskDate? value).isSome
   let field := taskField options reading
   let splitsEmpty : ValueSource → Bool := fun
     | .literal value => (candidateSplit value).any String.isEmpty
     | .expression _ => false
   let assignee := field "work.user.assignee" always task.assignee
   let users := task.candidateUsers.findSome? (field "work.user.candidateUsers" always ∘ some)
-  let dueDate := field "work.user.dueDate" utcInstant task.dueDate
-  let followUpDate := field "work.user.followUpDate" utcInstant task.followUpDate
+  let dueDate := field "work.user.dueDate" readableDate task.dueDate
+  let followUpDate := field "work.user.followUpDate" readableDate task.followUpDate
   let priority := field "work.user.priority" (fun value => (taskPriority? value).isSome) task.priority
   let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" always ∘ some)
   let description := if options.taskDescription == .published then

@@ -81,15 +81,18 @@ def textField (code : String) (value : Value) : Except Failure (Option String) :
   | .null => .ok none
   | .other => .error (.rolledBack code)
 
-/-- A due or follow-up date (`TaskDecorator.java:82-119`): CIB resolves a String through `DueDateBusinessCalendar`, of
-which the kernel publishes only the `utcInstant` form, which CIB reads as that same instant; `null` leaves the date
-unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the task. -/
-def dateField (code : String) (value : Value) : Except Failure (Option String) := do
+/-- A due or follow-up date of a task that opens at `nowMs` (`TaskDecorator.java:82-119`), published as its UTC instant:
+CIB resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads those of `Moment.taskDate?`;
+`null` leaves the date unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the
+task. -/
+def dateField (nowMs : Nat) (code : String) (value : Value) : Except Failure (Option String) := do
   match ← value.asMoment with
   | .text text =>
-    -- dynamic-only(extension CIB-LIM-0092): a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
-    -- states statically (`work.user.dueDate`, `work.user.followUpDate`)
-    if utcInstant text then .ok (some text) else .error (.unsupported "task-date-text")
+    match (Moment.taskDate? text).bind (Moment.resolveTaskDate nowMs) with
+    | some instant => .ok (some (Moment.instantText instant))
+    -- dynamic-only(extension CIB-LIM-0092): a text CIB may read and the kernel does not, which a literal date states statically
+    -- (`work.user.dueDate`, `work.user.followUpDate`), or a period that leaves the years 1 to 9999
+    | none => .error (.unsupported "task-date-text")
   | .null => .ok none
   | .other => .error (.rolledBack code)
 
@@ -159,8 +162,8 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
   let description ← match ctx.program.options.taskDescription with
     | .published => declaredField ctx context (textField "task-description-type") task.description
     | .informational => .ok none
-  let dueDate ← declaredField ctx context (dateField "task-date-type") task.dueDate
-  let followUpDate ← declaredField ctx context (dateField "task-date-type") task.followUpDate
+  let dueDate ← declaredField ctx context (dateField context.nowMs "task-date-type") task.dueDate
+  let followUpDate ← declaredField ctx context (dateField context.nowMs "task-date-type") task.followUpDate
   let priority ← declaredField ctx context priorityField task.priority
   let assignee ← declaredField ctx context (textField "task-assignee-type") task.assignee
   let candidateUsers ← candidates ctx context task.candidateUsers
