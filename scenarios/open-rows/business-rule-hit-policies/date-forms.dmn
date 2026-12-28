@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DateForms" name="DateForms" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="dateForms" name="dateForms">
+    <decisionTable id="DecisionTable_dateForms" hitPolicy="COLLECT">
+      <input id="Input_dateForms" label="moment">
+        <inputExpression id="InputExpression_dateForms" typeRef="date"><text>moment</text></inputExpression>
+      </input>
+      <output id="Output_dateForms" name="result" typeRef="string" />
+      <rule id="Rule_dateForms_1">
+        <inputEntry id="InputEntry_dateForms_1"><text>[date and time("1970-01-02T00:00:00.500")..date and time("1970-01-03T00:00:00")]</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_1"><text>"fromHere"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_2">
+        <inputEntry id="InputEntry_dateForms_2"><text>(date and time("1970-01-02T00:00:00.500")..date and time("1970-01-03T00:00:00")]</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_2"><text>"afterHere"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_3">
+        <inputEntry id="InputEntry_dateForms_3"><text>[date and time("1970-01-01T00:00:00")..date and time("1970-01-02T00:00:00.500")]</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_3"><text>"toHere"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_4">
+        <inputEntry id="InputEntry_dateForms_4"><text>[date and time("1970-01-01T00:00:00")..date and time("1970-01-02T00:00:00.500"))</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_4"><text>"beforeHere"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_5">
+        <inputEntry id="InputEntry_dateForms_5"><text>not(date and time("1970-01-02T00:00:00.500"))</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_5"><text>"notHere"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_6">
+        <inputEntry id="InputEntry_dateForms_6"><text>not(date and time("1970-01-02T00:00:00"))</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_6"><text>"notMidnight"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_7">
+        <inputEntry id="InputEntry_dateForms_7"><text>not(&lt; date and time("1970-01-02T00:00:00"))</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_7"><text>"notBeforeMidnight"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_8">
+        <inputEntry id="InputEntry_dateForms_8"><text>date and time("1970-01-01T00:00:00"), date and time("1970-01-02T00:00:00.500")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_8"><text>"listed"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_9">
+        <inputEntry id="InputEntry_dateForms_9"><text>date and time("1970-01-02T00:00:00.5")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_9"><text>"shortFraction"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_10">
+        <inputEntry id="InputEntry_dateForms_10"><text>&lt; date and time("1970-01-02T00:00:00.501")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_10"><text>"beforeNextMillisecond"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateForms_11">
+        <inputEntry id="InputEntry_dateForms_11"><text>null</text></inputEntry>
+        <outputEntry id="OutputEntry_dateForms_11"><text>"none"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

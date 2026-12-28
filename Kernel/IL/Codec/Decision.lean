@@ -24,6 +24,7 @@ def feelLiteralToJson : FeelLiteral → Json
   | .number coefficient scale =>
     Json.mkObj [("number", Json.mkObj [("coefficient", toString coefficient), ("scale", toJson scale)])]
   | .string value => Json.mkObj [("string", Json.mkObj [("value", Json.str value)])]
+  | .dateTime text => Json.mkObj [("dateTime", Json.mkObj [("text", Json.str text)])]
 
 def feelLiteralFromJson (json : Json) : Except String FeelLiteral := do
   match json with
@@ -31,6 +32,7 @@ def feelLiteralFromJson (json : Json) : Except String FeelLiteral := do
   | _ =>
     if let .ok payload := json.getObjVal? "bool" then .bool <$> payload.getObjValAs? Bool "value"
     else if let .ok payload := json.getObjVal? "string" then .string <$> payload.getObjValAs? String "value"
+    else if let .ok payload := json.getObjVal? "dateTime" then .dateTime <$> payload.getObjValAs? String "text"
     else
       let payload ← json.getObjVal? "number"
       let coefficient ← payload.getObjValAs? String "coefficient"

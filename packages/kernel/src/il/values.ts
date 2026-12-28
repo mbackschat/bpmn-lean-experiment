@@ -5,6 +5,9 @@
  * measure submissions by it, through `hooks.ts`, which re-exports both.
  */
 import { withinYears } from "./moment.js";
+// Decision tables reach the date texts through this module, as Lean's `Kernel.IL.Values` imports `Kernel.IL.Moment` publicly,
+// so `il/moment.ts` keeps five direct importers (guard 15).
+export { columnDateTime, localDateTime, zonedDateTime } from "./moment.js";
 import {
   NullTypeTag, ValueTag, assertNever, carrierOf, compareStrings, intClassWireName, utf8ByteSize, valueNullType, type Bounds, type Value,
 } from "./types.js";

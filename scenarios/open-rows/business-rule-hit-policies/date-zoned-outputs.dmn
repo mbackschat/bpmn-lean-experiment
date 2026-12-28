@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DateZonedOutputs" name="DateZonedOutputs" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="dateZonedAny" name="dateZonedAny">
+    <decisionTable id="DecisionTable_dateZonedAny" hitPolicy="ANY">
+      <input id="Input_dateZonedAny" label="region">
+        <inputExpression id="InputExpression_dateZonedAny" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_dateZonedAny" name="result" typeRef="date" />
+      <rule id="Rule_dateZonedAny_1">
+        <inputEntry id="InputEntry_dateZonedAny_1"><text>"north"</text></inputEntry>
+        <outputEntry id="OutputEntry_dateZonedAny_1"><text>date and time("1970-01-03T00:00:00Z")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateZonedAny_2">
+        <inputEntry id="InputEntry_dateZonedAny_2"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateZonedAny_2"><text>date and time("1970-01-03T02:00:00+02:00")</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <decision id="dateZonedForms" name="dateZonedForms">
+    <decisionTable id="DecisionTable_dateZonedForms" hitPolicy="RULE ORDER">
+      <input id="Input_dateZonedForms" label="region">
+        <inputExpression id="InputExpression_dateZonedForms" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_dateZonedForms" name="result" typeRef="date" />
+      <rule id="Rule_dateZonedForms_1">
+        <inputEntry id="InputEntry_dateZonedForms_1"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateZonedForms_1"><text>date and time("1970-01-03T00:00:00.250Z")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateZonedForms_2">
+        <inputEntry id="InputEntry_dateZonedForms_2"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateZonedForms_2"><text>date and time("1970-01-03T00:00:00-18:00")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateZonedForms_3">
+        <inputEntry id="InputEntry_dateZonedForms_3"><text>"north"</text></inputEntry>
+        <outputEntry id="OutputEntry_dateZonedForms_3"><text>null</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

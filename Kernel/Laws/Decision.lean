@@ -1,22 +1,24 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.Feature.Decision
 import all Kernel.Feature.Decision
 
 /-! # Laws of Decision
 
 The rules of the [decision semantics](../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md#selected-contract),
-independent of `Kernel.Feature.Decision`'s code: tests are three-valued, a test against a null input reads by its kind,
-a test list is their disjunction and `not` holds only when every test is false, a rule matches only when every entry is
-true; every matching rule's outputs are converted before the hit policy applies, so one failed conversion fails the
-decision whatever the policy would keep; UNIQUE, FIRST, ANY, RULE ORDER and COLLECT select as item 5 says; `singleEntry`
-and `collectEntries` map the result as CIB's mappers do; and a task without a result variable writes nothing.
+independent of `Kernel.Feature.Decision`'s code but for `unread_date_stops`, which is stated of its evaluator: tests are
+three-valued, a test against a null input reads by its kind, a test list is their disjunction and `not` holds only when
+every test is false, a rule matches only when every entry is true; every matching rule's outputs are converted before
+the hit policy applies, so one failed conversion fails the decision whatever the policy would keep; UNIQUE, FIRST, ANY,
+RULE ORDER and COLLECT select as item 5 says; `singleEntry` and `collectEntries` map the result as CIB's mappers do; and
+a task without a result variable writes nothing.
 
 A test's three values are `Option Bool`, `none` being null; an entry map is a list of output names and values in output
-order. The laws name no hit policy, test or mapper constructor: each states one policy's or one reading's rule, and the
-caller supplies the case. Nothing executable imports this module.
+order. The other laws name no hit policy, test or mapper constructor: each states one policy's or one reading's rule,
+and the caller supplies the case. Nothing executable imports this module.
 
-Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
+Each of them is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
 everything, values that violate it.
 -/
 
@@ -53,6 +55,14 @@ def Matches (entries : List Bool) (matched : Bool) : Prop :=
 (`converted` false) fails the decision, even where the policy would discard that rule. -/
 def EveryMatchConverted {α : Type} (converted : List Bool) (outcome : Except Failure α) : Prop :=
   (∃ ok ∈ converted, ok = false) → outcome = .error decisionFailed
+
+/-- A date limit the kernel does not read stops the decision, negated or not and whatever the input, so no other rule is
+chosen in its place. -/
+theorem unread_date_stops (value : Value) (list : TestList)
+    (unread : ∃ test ∈ list.first :: list.rest, Feature.Decision.unreadTest test = true) :
+    Feature.Decision.entryHolds value (.tests list) = .error (.unsupported "decision-date") := by
+  unfold Feature.Decision.entryHolds
+  exact ite_eq_left (List.any_eq_true.mpr unread)
 
 /-! ## Hit policies
 

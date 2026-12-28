@@ -34,7 +34,7 @@ import {
   type UnaryTest,
 } from "../../il/types/decision.js";
 import { decimalBound, digitCount, doubleNumeral, nearestDouble } from "../../il/double.js";
-import { portableInteger } from "../../il/values.js";
+import { localDateTime, portableInteger, zonedDateTime } from "../../il/values.js";
 
 /**
  * The DMN 1.3 model namespace (`DmnModelConstants.java:22-37`) and its FEEL namespace, the `expressionLanguage` CIB
@@ -55,8 +55,8 @@ function typeRef(ref: TypeRef): string | null {
     case TypeRefTag.Boolean:
     case TypeRefTag.Double:
     case TypeRefTag.Long:
-      return null;
     case TypeRefTag.Date:
+      return null;
     case TypeRefTag.Foreign:
       return "decision.typeRef";
   }
@@ -65,12 +65,12 @@ function typeRef(ref: TypeRef): string | null {
 
 /**
  * A literal a test of an input with `ref` may name (item 3): numbers under `integer`, `long` and `double`, Strings under
- * `string`, `true` and `false` under `boolean`, `null` under every one.
+ * `string`, `true` and `false` under `boolean`, a date without a zone under `date`, `null` under every one. A date with a zone
+ * never meets an input in CIB, whose FEEL compares the two kinds to null (`ValComparator.scala`).
  */
 function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
   const kindOf = (...admitted: readonly TypeRefTag[]): string | null => {
     switch (ref.tag) {
-      case TypeRefTag.Date:
       case TypeRefTag.Foreign:
         return "decision.typeRef";
       case TypeRefTag.String:
@@ -78,6 +78,7 @@ function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
       case TypeRefTag.Boolean:
       case TypeRefTag.Double:
       case TypeRefTag.Long:
+      case TypeRefTag.Date:
         return admitted.includes(ref.tag) ? null : "decision.testKind";
     }
     return assertNever(ref);
@@ -90,16 +91,19 @@ function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
         (portableNumber(literal.coefficient, literal.scale) ? null : "decision.number");
     case FeelLiteralTag.String:
       return kindOf(TypeRefTag.String);
+    case FeelLiteralTag.DateTime:
+      return kindOf(TypeRefTag.Date) ?? (localDateTime(literal.text) === null ? "decision.date" : null);
     case FeelLiteralTag.Bool:
       return kindOf(TypeRefTag.Boolean);
   }
   return assertNever(literal);
 }
 
-/** A number bound, the only one a comparison or an interval has in the grammar; under a number type only. */
+/** A bound of a comparison or an interval, a number or a date in the grammar, each under its own type only. */
 function bound(ref: TypeRef, literal: FeelLiteral): string | null {
   switch (literal.tag) {
     case FeelLiteralTag.Number:
+    case FeelLiteralTag.DateTime:
       return testLiteral(ref, literal);
     case FeelLiteralTag.Null:
     case FeelLiteralTag.String:
@@ -135,7 +139,7 @@ function inputEntry(ref: TypeRef, entry: InputEntry): string | null {
 
 /**
  * A number output (item 3): an `int` under `integer` or `string`, a whole number a value may hold under `long`, any in the
- * portable domain under `double`.
+ * portable domain under `double`, none under `date`.
  */
 function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): string | null {
   if (ref === null) return "decision.number";
@@ -150,6 +154,7 @@ function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): 
     case TypeRefTag.Boolean:
       return "decision.number";
     case TypeRefTag.Date:
+      return "decision.date";
     case TypeRefTag.Foreign:
       return "decision.typeRef";
   }
@@ -172,14 +177,25 @@ function outputEntry(bounds: Bounds, ref: TypeRef | null, entry: OutputEntry): s
   return assertNever(entry);
 }
 
+/**
+ * A date output names its zone, as a literal due date does (CIB-LIM-0092), so that it is the same instant on every server;
+ * only a `date` column gives a Date, and nothing but one and `null` fits it.
+ */
+function dateOutput(ref: TypeRef | null, text: string): string | null {
+  return ref?.tag === TypeRefTag.Date && zonedDateTime(text) !== null ? null : "decision.date";
+}
+
 function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral): string | null {
   switch (literal.tag) {
     case FeelLiteralTag.Number:
       return numberOutput(ref, literal.coefficient, literal.scale);
     case FeelLiteralTag.String:
       return textOutput(bounds, ref, literal.value);
-    case FeelLiteralTag.Null:
+    case FeelLiteralTag.DateTime:
+      return dateOutput(ref, literal.text);
     case FeelLiteralTag.Bool:
+      return ref?.tag === TypeRefTag.Date ? "decision.date" : null;
+    case FeelLiteralTag.Null:
       return null;
   }
   return assertNever(literal);
@@ -189,7 +205,8 @@ function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral
  * A literal written as text is at most `textBytes` long, so the written String lies in the value domain (CIB-LIM-0140); one
  * read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits (CIB-LIM-0209). Java
  * reads Unicode digits under `integer` and `long` and folds letters beyond ASCII under `boolean`, which the kernel does not
- * decide, so such a text is refused. Any other text the type does not read fails when its rule matches, as in CIB.
+ * decide, so such a text is refused. So is every text under `date`, whose zone CIB does not read
+ * (`DateDataTypeTransformer.java`). Any other text the type does not read fails when its rule matches, as in CIB.
  */
 function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string | null {
   if (ref === null) return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
@@ -212,6 +229,7 @@ function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string |
       return keptDouble(nearestDouble(numeral)) === null ? "decision.number" : null;
     }
     case TypeRefTag.Date:
+      return "decision.date";
     case TypeRefTag.Foreign:
       return null;
   }

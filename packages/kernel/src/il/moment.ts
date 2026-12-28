@@ -232,6 +232,58 @@ export function readDate(chars: readonly string[]): DateReading {
   };
 }
 
+// The dates of a decision table
+
+/** A small `t` or `z`, which `readDate` takes for Joda and neither FEEL nor `SimpleDateFormat` reads. */
+const smallDesignator = (chars: readonly string[]): boolean => chars.some((char) => char === "t" || char === "z");
+
+/** The instant `readDate` reads in `chars`, within the years a value may name. */
+function capitalDate(chars: readonly string[]): bigint | null {
+  if (smallDesignator(chars)) return null;
+  const reading = readDate(chars);
+  switch (reading.tag) {
+    case DateReadingTag.Instant:
+      return withinYears(reading.ms) ? reading.ms : null;
+    case DateReadingTag.Unread:
+    case DateReadingTag.Malformed:
+      return null;
+  }
+  return assertNever(reading);
+}
+
+/**
+ * A FEEL `date and time` without a zone, read as UTC: `YYYY-MM-DDTHH:MM:SS` and a fraction of at most three digits.
+ * feel-scala takes one without seconds and a date alone too (`FeelParser.scala`, `parseDateTime`); no table editor writes
+ * them, and they are refused.
+ */
+export const localDateTime = (text: string): bigint | null => capitalDate([...text, "Z"]);
+
+/** Whether the zone a text ends in is `Z` or an offset of at most 18 hours, Java's bound (`java.time.ZoneOffset`). */
+const javaOffset = (chars: readonly string[]): boolean =>
+  chars.at(-1) === "Z" || fieldDigits(chars, chars.length - 5, 2) * 60 + fieldDigits(chars, chars.length - 2, 2) <= 1080;
+
+/** A FEEL `date and time` with `Z` or an offset. */
+export function zonedDateTime(text: string): bigint | null {
+  const chars = Array.from(text);
+  const instant = capitalDate(chars);
+  return instant !== null && javaOffset(chars) ? instant : null;
+}
+
+/** The first instant `SimpleDateFormat` counts in the Gregorian calendar, 1582-10-15T00:00:00Z. */
+const gregorianStart = -12_219_292_800_000n;
+
+const withoutZ = (text: string): string => text.endsWith("Z") ? text.slice(0, -1) : text;
+
+/**
+ * A text a `date` column reads: the date and time of `SimpleDateFormat`'s pattern `yyyy-MM-dd'T'HH:mm:ss`
+ * (`DateDataTypeTransformer.java:42`) in UTC. That parser ignores what follows the seconds, so only a `Z` and a fraction of
+ * zeros may, which name the same instant.
+ */
+export function columnDateTime(text: string): bigint | null {
+  const instant = localDateTime(withoutZ(text));
+  return instant !== null && instant % 1000n === 0n && instant >= gregorianStart ? instant : null;
+}
+
 // The dates of a User Task
 
 /** One field of a period: so many of a unit, added in one step. */

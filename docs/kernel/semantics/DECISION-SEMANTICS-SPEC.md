@@ -82,14 +82,16 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
 
 - The decision's logic is one decision table, with no information requirements.
 - The hit policy is UNIQUE (also when absent), FIRST, ANY, RULE ORDER, or COLLECT without an aggregator.
-- Each input expression is a bare name. Each input has a `typeRef` of exactly `string`, `integer`, `long`, `double` or `boolean` (lower case).
-- Each output has a name, unique within the table, and a `typeRef` that is absent or one of those five.
+- Each input expression is a bare name. Each input has a `typeRef` of exactly `string`, `integer`, `long`, `double`, `boolean` or `date` (lower case).
+- Each output has a name, unique within the table, and a `typeRef` that is absent or one of those six.
 - Each input entry follows the grammar below, and each test's kind agrees with its input's `typeRef`:
   - `integer`, `long` and `double`: number tests;
   - `string`: string literals;
   - `boolean`: `true` and `false`;
+  - `date`: dates without a zone (item 4);
   - `null` is allowed under every `typeRef`.
-- Each output entry is a non-blank literal:
+- Under `date` an output entry is a date that names its zone (item 4), or `null`. Everything else is refused (`decision.date`), a text too: CIB drops what follows a text's seconds, its zone included. A date without a zone would be another instant on each server, which is why a literal due date without one is refused as well ([CIB-LIM-0092](../../CIB-BPMN-RELATION-REGISTER.md)).
+- Under any other `typeRef`, or none, each output entry is a non-blank literal:
   - a string, `true`, `false` or `null`;
   - a number literal: under `integer` or `string` a whole one within Java `int`; under `long` a whole one within ±(2^53 − 1), the range a value may hold ([CIB-LIM-0014](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0014-the-portable-value-domain-rejects-at-ingress-a-value-cib-stores)); under `double` any in the portable domain (item 4);
   - a text that reads as a number no value may hold is refused too: under `long` one beyond ±(2^53 − 1), under `double` a negative zero;
@@ -103,10 +105,12 @@ Untyped inputs, untyped number outputs, blank outputs and nameless outputs are r
 ```
 entry    := ws* ( "-" | tests | "not" ws* "(" ws* tests ws* ")" )? ws*     -- empty text is "-"
 tests    := test ( ws* "," ws* test )*
-test     := literal | cmp ws* number | interval
+test     := literal | cmp ws* bound | interval
 cmp      := "<=" | ">=" | "<" | ">"
-interval := ( "[" | "(" | "]" ) ws* number ws* ".." ws* number ws* ( "]" | ")" | "[" )
-literal  := number | string | "true" | "false" | "null"
+bound    := number | dateTime
+dateTime := "date and time" ws* "(" ws* string ws* ")"
+interval := ( "[" | "(" | "]" ) ws* bound ws* ".." ws* bound ws* ( "]" | ")" | "[" )
+literal  := number | dateTime | string | "true" | "false" | "null"
 number   := "-"? ( digit+ ( "." digit+ )? | "." digit+ )                 -- digit: ASCII 0-9
 string   := '"' ( any char except '"', '\', CR, LF | '\"' | '\\' )* '"'
 ws       := space | tab | CR | LF
@@ -119,7 +123,10 @@ ws       := space | tab | CR | LF
 
   Such a value is exact both as a Decimal128 and as a binary64, so the witnessed result does not depend on which one `feel-scala` uses.
 - A number compares by value: `5` equals `5.0`. An interval whose low end exceeds its high end matches nothing.
-- `true`, `false`, `null` and `not` are keywords. A bare name, another escape, another whitespace character, `+`, an exponent, a function, a date or a string comparison is `foreign` and is refused.
+- The text of a `dateTime` is `YYYY-MM-DDThh:mm:ss` with a capital `T` and at most three fraction digits, a day the calendar has and a year from 1 to 9999. Any other is refused (`decision.date`), a small `t` or `z` included, which FEEL reads as null.
+  - In a test it names no zone and means UTC ([CIB-CFG-0013](../../CIB-BPMN-RELATION-REGISTER.md#cib-cfg-0013--cibs-timer-calendars-read-the-jvm-default-time-zone)). FEEL reads a Date as a date and time without a zone, in the server's, and compares it with no other kind: a test against a date with `Z` or an offset, a `date("…")` or a text is null, so it never holds for a Date, negated or not. Those are refused.
+  - In an output it names `Z` or an offset of at most 18 hours, Java's bound.
+- `true`, `false`, `null` and `not` are keywords. A bare name, another escape, another whitespace character, `+`, an exponent, any function but `date and time` of one text, `date("…")` included, or a string comparison is `foreign` and is refused.
 - An input expression is a bare name `[A-Za-z_][A-Za-z0-9_]*` that is not a keyword.
 
 ### 5. Evaluation
@@ -133,7 +140,7 @@ Evaluation happens in one step, with no open item:
 5. The hit policy selects the result list:
    - UNIQUE: the one matching rule, or none.
    - FIRST: the first matching rule.
-   - ANY: the first matching rule, when every matching rule's entries are equal by output name, kind and value. A typed equality is used: an Integer equals an Integer of the same value, a Double one of the same bits, and two nulls are equal.
+   - ANY: the first matching rule, when every matching rule's entries are equal by output name, kind and value. A typed equality is used: an Integer equals an Integer of the same value, a Double one of the same bits, a Date one of the same millisecond, and two nulls are equal.
    - RULE ORDER and COLLECT: every matching rule, in rule order.
 
 Tests are three-valued (true, false or null), and a rule matches only when every entry is true:
@@ -174,16 +181,17 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 | `long` | to a Java `Long`, whatever the source's class: a whole `int`, `decimal` or Double. A string that is ASCII and matches `[+-]?[0-9]+` within `Long`. | any other string; a boolean; a non-integral number | `decision-conversion-text`: a string with a non-ASCII character. `decision-conversion-range`: a whole number beyond ±(2^53 − 1), which no value holds; a `decimal` with a fraction and more than 15 significant digits, whose fraction CIB looks for through `double`. |
 | `double` | to a Java `Double`: an `int`, a `decimal` or a Double by its nearest `double`. A string `Double.parseDouble` reads: blanks at its ends, a sign, a decimal or hexadecimal number with an exponent and a type suffix, `NaN`, `Infinity`. | any other string; a boolean | `decision-conversion-range`: a string that is a negative zero, which no value holds. `decision-conversion-digits`: a string of more than 4,096 digits, which only raised `Bounds.textBytes` let in (CIB-LIM-0209). |
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
+| `date` | to a Java `Date`: a Date, unchanged. A string `YYYY-MM-DDThh:mm:ss` from 15 October 1582, read in UTC, with a fraction of at most three zeros and a `Z` allowed after it. | a number; a boolean | `decision-conversion-text`: any other string. CIB's `SimpleDateFormat` reads many: it drops an offset and a fraction, turns month 13 into January, and counts earlier days in the Julian calendar. |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
-An input whose value is a Date, a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
+An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a Date under another type than `date` and a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
 
 - `integer`: a whole value within `int` is that `Integer`; a fraction and a number beyond `int` fail.
 - `string`: never fails. A whole value within `long` is the text of that `Long`, so 3.0 is `3`; any other is `String.valueOf` of the Double.
 - `boolean`: fails.
 - `long`: a whole value within `long` is that `Long`, and so is exactly 2^63, which becomes the greatest `Long`, because the check compares two rounded numbers (`LongDataTypeTransformer.java:55-58`, `long-column-large-double`); any other fails.
 - `double`: the Double itself.
-- `date`: fails. Admission refuses the type (`decision.typeRef`).
+- `date`: fails, as a Decimal and a Boolean do. This rests on the source (`DateDataTypeTransformer.java`); CIB's retained answer is for an Integer (`date-form-number`).
 - No type: a whole value within `long` is that `Long`, any other stays a Double. The kernel refuses an input without a type (`decision-input-type`).
 - A NaN or an infinity is null under every type. CIB evaluates the input expression first, where feel-scala gives null for it (`DefaultValueMapper.scala:69`), and converts afterwards (`DecisionTableEvaluationHandler.java:125-126`), which leaves a null alone (`DmnTypeDefinitionImpl.java:42`). The kernel does the same. This rests on the source: the answers of `double-column-nan` and `double-column-nan-text` are equal, although the second's NaN arises in the conversion, so they show only that FEEL reads a NaN as null, not at which moment, nor anything of an infinity or another type. The [question for the next CIB run](../../../scenarios/open-rows/business-rule-hit-policies/README.md#question-for-the-next-cib-run) separates the two moments.
 
@@ -232,12 +240,13 @@ Every field outside the subset stays in the shape and is refused, so a later lev
 inductive TypeRef where
   | string | integer | boolean
   | double | long
-  | date                                         -- carried for a later level, refused `decision.typeRef`
+  | date
   | foreign (name : String)                      -- refused `decision.typeRef`, also any other spelling
 inductive Comparison where
   | lt | le | gt | ge
 inductive FeelLiteral where
   | null | bool (value : Bool) | number (coefficient : Int) (scale : Nat) | string (value : String)
+  | dateTime (text : String)                     -- `date and time("…")`, its text as written
 structure Interval where
   low : FeelLiteral
   lowClosed : Bool
@@ -335,17 +344,18 @@ structure DecisionResource where
 | `decision.literalExpression` | a literal-expression decision, carried with its `variable`, language and text until a level admits it |
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
-| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `long`, `double`, `boolean`; the IL carries `date` for a later level |
+| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `long`, `double`, `boolean`, `date` |
 | `decision.outputName` | a nameless or duplicate output name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
-| `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
+| `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef`, a text under `date` included |
 | `decision.number` | a number literal outside the portable domain; a number output beyond what its `typeRef` admits (item 3), without a `typeRef`, or under `boolean`; a text output that reads as a number no value may hold, or that has a character beyond ASCII under `integer` or `long` |
+| `decision.date` | a date the kernel does not read where it stands: one with a zone, or with a text outside item 4, in a test; an output under `date` that is neither a date with its zone nor `null`; a date as an output of any other type |
 | `decision.outputText` | a text output with a character beyond ASCII under `boolean` |
 | `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); one that is a number of more than 4,096 digits under `double` (CIB-LIM-0209) |
 | `decision.blankOutput` | a blank output entry |
 | `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
 | dynamic `decision-failed` | item 8 |
-| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-digits`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
+| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-digits`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-date`, a date literal admission refuses, met by a program it did not check; `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
 
 `activity.inputMappings`, `activity.outputMappings` and `activity.multiInstanceBody` keep refusing those envelope fields.
 
@@ -419,6 +429,15 @@ The `long-column-*` and `double-column-*` witnesses show what an input and an ou
 | `double-column-tenth`, `double-column-sum`, `double-column-integer`, `double-column-decimal` | equality of a Double with a number literal |
 | `double-column-spaced-text`, `double-column-exponent-text`, `double-column-nan-text`, `double-column-nan` | the texts `Double.parseDouble` takes, and a NaN |
 | `double-column-negative-zero-output`, `double-column-any-outputs` | the output −0.0, and ANY over equal Doubles |
+
+The `date-*` witnesses show the same for the type `date`. The kernel refuses the models of the last row for a limit with a zone or an output without one, and `date-form-text-offset` is `unsupported`:
+
+| Witness | Separates |
+|---|---|
+| `date-form-instant`, `date-form-null` | every admitted test against a Date with milliseconds and against null |
+| `date-form-text-utc`, `date-form-text-offset`, `date-form-number` | a text with `Z` and one with an offset, which CIB drops, and a number |
+| `date-zoned-outputs` | outputs that name their zone, `null` among them, and ANY over one instant written in two zones |
+| `date-column-date`, `date-column-text`, `date-unmet-tests`, `date-any-equal`, `date-output-forms` | what CIB does with a limit with a zone, `date("…")` and a text, and with outputs without a zone |
 
 Every admitted form appears in at least one witness. A form the plan does not witness is refused by a code above.
 

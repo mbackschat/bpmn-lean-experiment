@@ -71,7 +71,7 @@ export {
   negateDouble, orderDoubles,
   remainderDoubles, subtractDoubles, textOfDouble, wholeOfDouble, writtenDecimal,
 } from "./il/double.js";
-export { arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, portableInteger, stringBytes, valueBytes } from "./il/values.js";
+export { arrayBytes, canonicalDecimal, columnDateTime, entriesBytes, inValueDomain, integerBound, localDateTime, portableInteger, stringBytes, valueBytes, zonedDateTime } from "./il/values.js";
 export { admitThen, admitValues } from "./state/values.js";
 export { MomentViewTag, NumberViewTag, TextViewTag, asBool, asMoment, asNumber, asText } from "./state/views.js";
 import { TextViewTag, asText } from "./state/views.js";

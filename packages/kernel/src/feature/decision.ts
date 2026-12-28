@@ -53,6 +53,7 @@ import {
 } from "../il/types/decision.js";
 import {
   decimalBound, decimalOfDouble, digitCount, doubleNumeral, doubleOfDecimal, finiteDouble, inValueDomain, nearestDouble, portableInteger, writtenDecimal,
+  columnDateTime, localDateTime, zonedDateTime,
 } from "../hooks.js";
 import { FailureTag, committed, failed, type Binding, type DecisionEvaluation, type Result } from "../state.js";
 
@@ -95,8 +96,8 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
       // FEEL reads the input expression before any conversion, and gives null for a NaN and an infinity (`DefaultValueMapper.scala:69`).
       return finiteDouble(value.bits) ? convertScalar(ref, value) : committed(untypedNull);
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): a Date is the run's data, and no retained CIB answer shows what a conversion makes of it
-      return failed(FailureTag.Unsupported, "decision-input-kind");
+      // dynamic-only(extension CIB-EXT-0032): no retained CIB answer shows a Date under another type
+      return ref.tag === TypeRefTag.Date ? committed(value) : failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Opaque:
       // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
       return failed(FailureTag.Unsupported, "value-opaque");
@@ -121,8 +122,8 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
       return convertToLong(value);
     case TypeRefTag.Double:
       return convertToDouble(value);
-    // admission refuses a `date` typeRef until a level converts to it (`decision.typeRef`)
     case TypeRefTag.Date:
+      return convertToDate(value);
     case TypeRefTag.Foreign:
       return underUnreadType(value);
   }
@@ -146,6 +147,30 @@ function underUnreadType(value: Value): Result<Value> {
     case ValueTag.Date:
     case ValueTag.Opaque:
       return failed(FailureTag.Unsupported, "decision-type-ref");
+  }
+  return assertNever(value);
+}
+
+/** Every converted value is a `java.util.Date`; `convert` hands a Date itself on. */
+function convertToDate(value: Value): Result<Value> {
+  switch (value.tag) {
+    case ValueTag.String: {
+      const epochMs = columnDateTime(value.value);
+      // dynamic-only(extension CIB-EXT-0032): `SimpleDateFormat` reads far more, and drops an offset and a fraction without a word
+      return epochMs === null ? failed(FailureTag.Unsupported, "decision-conversion-text") : committed({ tag: ValueTag.Date, epochMs });
+    }
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.Double:
+      return decisionFailed();
+    case ValueTag.Date:
+    case ValueTag.Null:
+    case ValueTag.List:
+    case ValueTag.Map:
+    case ValueTag.StringList:
+    case ValueTag.Opaque:
+      return committed(value);
   }
   return assertNever(value);
 }
@@ -343,6 +368,10 @@ function literalValue(literal: FeelLiteral): Result<Value> {
       return committed({ tag: ValueTag.Bool, value: literal.value });
     case FeelLiteralTag.String:
       return committed({ tag: ValueTag.String, value: literal.value });
+    case FeelLiteralTag.DateTime: {
+      const epochMs = zonedDateTime(literal.text);
+      return epochMs === null ? failed(FailureTag.Unsupported, "decision-date") : committed({ tag: ValueTag.Date, epochMs });
+    }
     case FeelLiteralTag.Number:
       if (literal.scale === 0 && portableInteger(literal.coefficient)) return committed(intValue(Number(literal.coefficient), IntClass.Unknown));
       return significantDigits(literal.coefficient) <= 15
@@ -360,22 +389,27 @@ function compareNumber(count: bigint, exponent: number, coefficient: bigint, sca
 }
 
 /**
- * Three-valued FEEL comparison of a converted input with a number literal: `null` is FEEL's null, which a NaN and an
+ * Three-valued FEEL comparison of a converted input with a number or a date: `null` is FEEL's null, which a NaN and an
  * infinity are too. FEEL's numbers are decimals, and it reads a Double by the decimal Java writes for it, so 0.1 equals `0.1`.
+ * It takes a Date as a date and time without a zone, in the server's, which is UTC here (`DefaultValueMapper.scala`,
+ * CIB-CFG-0013).
  */
 function ordering(value: Value, bound: FeelLiteral): number | null {
-  if (bound.tag !== FeelLiteralTag.Number) return null;
   switch (value.tag) {
+    case ValueTag.Date: {
+      const limit = bound.tag === FeelLiteralTag.DateTime ? localDateTime(bound.text) : null;
+      return limit === null ? null : value.epochMs < limit ? -1 : value.epochMs > limit ? 1 : 0;
+    }
     case ValueTag.Int:
-      return compareNumber(BigInt(value.value), 0, bound.coefficient, bound.scale);
+      return bound.tag === FeelLiteralTag.Number ? compareNumber(BigInt(value.value), 0, bound.coefficient, bound.scale) : null;
     case ValueTag.Double: {
+      if (bound.tag !== FeelLiteralTag.Number) return null;
       const written = writtenDecimal(value.bits);
       return written === null ? null : compareNumber(...written, bound.coefficient, bound.scale);
     }
     case ValueTag.Null:
     case ValueTag.Bool:
     case ValueTag.Decimal:
-    case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.StringList:
     case ValueTag.List:
@@ -422,6 +456,7 @@ function equalsLiteral(value: Value, literal: FeelLiteral): boolean {
       }
       return assertNever(value);
     case FeelLiteralTag.Number:
+    case FeelLiteralTag.DateTime:
       return ordering(value, literal) === 0;
     case FeelLiteralTag.String:
       switch (value.tag) {
@@ -484,7 +519,36 @@ function test(value: Value, unary: UnaryTest): boolean | null {
   return assertNever(unary);
 }
 
-/** A test list is the three-valued disjunction of its tests; `not` swaps true and false and keeps null. */
+/** A date limit the kernel does not read, one with a zone included: FEEL would test it as null, or never meet it. */
+function unreadLimit(literal: FeelLiteral): boolean {
+  switch (literal.tag) {
+    case FeelLiteralTag.DateTime:
+      return localDateTime(literal.text) === null;
+    case FeelLiteralTag.Null:
+    case FeelLiteralTag.Bool:
+    case FeelLiteralTag.Number:
+    case FeelLiteralTag.String:
+      return false;
+  }
+  return assertNever(literal);
+}
+
+function unreadTest(unary: UnaryTest): boolean {
+  switch (unary.tag) {
+    case UnaryTestTag.Literal:
+      return unreadLimit(unary.value);
+    case UnaryTestTag.Compare:
+      return unreadLimit(unary.bound);
+    case UnaryTestTag.Interval:
+      return unreadLimit(unary.value.low) || unreadLimit(unary.value.high);
+  }
+  return assertNever(unary);
+}
+
+/**
+ * A test list is the three-valued disjunction of its tests; `not` swaps true and false and keeps null. A date the kernel
+ * does not read stops the decision, so that no other rule is chosen in its place.
+ */
 function entryHolds(value: Value, entry: InputEntry): Result<boolean> {
   switch (entry.tag) {
     case InputEntryTag.Any:
@@ -492,7 +556,9 @@ function entryHolds(value: Value, entry: InputEntry): Result<boolean> {
     case InputEntryTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-feel");
     case InputEntryTag.Tests: {
-      const results = [entry.value.first, ...entry.value.rest].map((unary) => test(value, unary));
+      const list = [entry.value.first, ...entry.value.rest];
+      if (list.some(unreadTest)) return failed(FailureTag.Unsupported, "decision-date");
+      const results = list.map((unary) => test(value, unary));
       const disjunction = results.includes(true) ? true : results.includes(null) ? null : false;
       return committed(entry.value.negated ? disjunction === false : disjunction === true);
     }
@@ -628,8 +694,24 @@ function sameValue(left: Value, right: Value): boolean {
           return false;
       }
       return assertNever(right);
-    case ValueTag.Decimal:
     case ValueTag.Date:
+      switch (right.tag) {
+        case ValueTag.Date:
+          return right.epochMs === left.epochMs;
+        case ValueTag.Null:
+        case ValueTag.Bool:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.Double:
+        case ValueTag.String:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+        case ValueTag.Opaque:
+          return false;
+      }
+      return assertNever(right);
+    case ValueTag.Decimal:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:

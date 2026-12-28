@@ -104,6 +104,25 @@ test("the FEEL subset: literals, comparisons, intervals, lists, negation, dash a
   ]);
 });
 
+test("date and time(…) is one literal, its text as written, wherever a literal or a bound stands", async () => {
+  const at = (text: string) => ({ dateTime: { text } });
+  const [low, high] = ["2026-01-01T00:00:00", "2026-02-01T00:00:00"];
+  assert.deepEqual(await entries(`date and time("${low}")`, `&lt; date and time( "${low}" )`, `&gt;=date and time ("${low}")`,
+    `[date and time("${low}")..date and time("${high}"))`, `not(date and time("${low}"), date and time("soon"))`, "[1..date and time(\"x\")]"), [
+    testsOf(false, literal(at(low))),
+    testsOf(false, { compare: { operator: "lt", bound: at(low) } }),
+    testsOf(false, { compare: { operator: "ge", bound: at(low) } }),
+    testsOf(false, { interval: { value: { low: at(low), lowClosed: true, high: at(high), highClosed: false } } }),
+    testsOf(true, literal(at(low)), literal(at("soon"))),
+    testsOf(false, { interval: { value: { low: num("1"), lowClosed: true, high: at("x"), highClosed: true } } }),
+  ]);
+  const others = ["date(\"2026-01-01\")", "&lt; date(\"2026-01-01\")", "@\"2026-01-01T00:00:00\"", "date and time(due)", "Date and time(\"x\")", "date  and time(\"x\")",
+    "date and time(\"2026-01-01\", \"00:00:00\")", "date and time(\"x\"", "-date and time(\"x\")", "now()", "&lt; \"2026-01-01\""];
+  assert.deepEqual(await entries(...others), others.map((text) => foreign(text.replace("&lt;", "<"))));
+  const table = await resource(dmn(scoreTable(["-"], [`date and time("${low}Z")`])));
+  assert.deepEqual(table.decisions[0].logic.table.value.rules[0].outputs, [literal(at(`${low}Z`))]);
+});
+
 test("a text outside the grammar is foreign, never a guess", async () => {
   const texts = ["score &gt; 5", "trueish", "1e3", "+5", "\"a\\nb\"", "date(\"2020-01-01\")", "not \"a\"", "[1..]", "1,", " 5", "--"];
   assert.deepEqual(await entries(...texts), texts.map((text) => foreign(text.replace("&gt;", ">"))));

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateAny" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:date-any">
+  <process id="Process_DateAny" name="Choose among equal dates" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Rule" sourceRef="StartEvent_Start" targetRef="Rule_Decide" />
+    <businessRuleTask id="Rule_Decide" name="Choose among equal dates" camunda:decisionRef="dateAny"
+                      camunda:mapDecisionResult="singleEntry" camunda:resultVariable="chosen" />
+    <sequenceFlow id="Flow_Rule_Inspect" sourceRef="Rule_Decide" targetRef="UserTask_Inspect" />
+    <userTask id="UserTask_Inspect" name="Inspect the result" camunda:dueDate="${chosen}" />
+    <sequenceFlow id="Flow_Inspect_Done" sourceRef="UserTask_Inspect" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

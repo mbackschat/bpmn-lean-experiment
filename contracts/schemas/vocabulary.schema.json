@@ -632,6 +632,7 @@
         "data.scopedItem",
         "data.store",
         "decision.blankOutput",
+        "decision.date",
         "decision.duplicateId",
         "decision.expressionLanguage",
         "decision.feel",

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DateAny" name="DateAny" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="dateAny" name="dateAny">
+    <decisionTable id="DecisionTable_dateAny" hitPolicy="ANY">
+      <input id="Input_dateAny" label="region">
+        <inputExpression id="InputExpression_dateAny" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_dateAny" name="result" typeRef="date" />
+      <rule id="Rule_dateAny_1">
+        <inputEntry id="InputEntry_dateAny_1"><text>"north"</text></inputEntry>
+        <outputEntry id="OutputEntry_dateAny_1"><text>date and time("1970-01-03T00:00:00")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateAny_2">
+        <inputEntry id="InputEntry_dateAny_2"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateAny_2"><text>"1970-01-03T00:00:00"</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateAny_3">
+        <inputEntry id="InputEntry_dateAny_3"><text>not("south")</text></inputEntry>
+        <outputEntry id="OutputEntry_dateAny_3"><text>date and time("1970-01-03T02:00:00+02:00")</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

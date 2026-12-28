@@ -33,6 +33,8 @@ const feelLiteral: Codec<FeelLiteral> = {
     if (bool_.ok) return mapDecoded(bool.decode(objValD(bool_.value, "value")), (value) => ({ tag: FeelLiteralTag.Bool, value }));
     const string_ = objVal(json, FeelLiteralTag.String);
     if (string_.ok) return mapDecoded(string.decode(objValD(string_.value, "value")), (value) => ({ tag: FeelLiteralTag.String, value }));
+    const dateTime = objVal(json, FeelLiteralTag.DateTime);
+    if (dateTime.ok) return mapDecoded(string.decode(objValD(dateTime.value, "text")), (text) => ({ tag: FeelLiteralTag.DateTime, text }));
     const number = objVal(json, FeelLiteralTag.Number);
     if (!number.ok) return number;
     const coefficient = string.decode(objValD(number.value, "coefficient"));
@@ -51,6 +53,8 @@ const feelLiteral: Codec<FeelLiteral> = {
         return { [FeelLiteralTag.Number]: { coefficient: value.coefficient.toString(), scale: value.scale } };
       case FeelLiteralTag.String:
         return { [FeelLiteralTag.String]: { value: value.value } };
+      case FeelLiteralTag.DateTime:
+        return { [FeelLiteralTag.DateTime]: { text: value.text } };
     }
     return assertNever(value);
   },

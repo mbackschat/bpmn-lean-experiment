@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateZonedOutputs" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:date-zoned-outputs">
+  <process id="Process_DateZonedOutputs" name="Give dates that name their zone" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Any" sourceRef="StartEvent_Start" targetRef="Rule_Any" />
+    <businessRuleTask id="Rule_Any" name="Choose among equal dates" camunda:decisionRef="dateZonedAny"
+                      camunda:mapDecisionResult="singleEntry" camunda:resultVariable="chosen" />
+    <sequenceFlow id="Flow_Any_Forms" sourceRef="Rule_Any" targetRef="Rule_Forms" />
+    <businessRuleTask id="Rule_Forms" name="Collect a date of each form" camunda:decisionRef="dateZonedForms"
+                      camunda:mapDecisionResult="collectEntries" camunda:resultVariable="dates" />
+    <sequenceFlow id="Flow_Forms_Inspect" sourceRef="Rule_Forms" targetRef="UserTask_Inspect" />
+    <userTask id="UserTask_Inspect" name="Inspect the result" camunda:dueDate="${chosen}" />
+    <sequenceFlow id="Flow_Inspect_Done" sourceRef="UserTask_Inspect" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>
