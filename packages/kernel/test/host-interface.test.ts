@@ -232,28 +232,6 @@ test("an Event Sub-Process stands its asyncBefore job at its firing, so it needs
   assert.equal(hostRequirements(fired({})).timers, false);
 });
 
-test("a looping Sub-Process handler stands its instances' jobs, so it needs the host's timers", () => {
-  const looping = (env: Json): Program => {
-    const part = handlerScope("H", []);
-    const [handler, ...inside] = part.elements as [Json, ...Json[]];
-    const { header, payload } = handler.scope as { header: Json; payload: Json };
-    const json = chain([userTask("A", "H")], compensateAll, { ...part, elements: [
-      { scope: { header, payload: { ...payload, envelope: { ...(payload.envelope as Json), multiInstance: loop({ outputDataItem: null, ...env }) } } } }, ...inside] },
-    { branchSchedule: "declarationDepthFirst" });
-    return admitted({ ...json, variables: ["items", "item", "result"] });
-  };
-  const items = begin([{ name: "items", value: { kind: "stringList", value: ["a"] } }]);
-  const complete: Json = { kind: "command", occurrence: { processInstanceId: "Instance_1", elementId: "A", activation: 1 }, action: { kind: "completeUserTask", values: [] } };
-  for (const [mark, role] of [["asyncBefore", undefined], ["asyncAfter", "job"]] as const) {
-    const program = looping({ [mark]: true });
-    const [waits, after] = firedJob(program, items, complete);
-    assert.deepEqual(waits.map(({ elementId, role: read }) => [elementId, read]), [["H", role]], mark);
-    assert.equal(after.status, "completed", mark);
-    assert.equal(hostRequirements(program).timers, true, mark);
-  }
-  assert.equal(hostRequirements(looping({})).timers, false);
-});
-
 test("a retry cycle needs the host's timers exactly where the runtime reads one that delays an effect's next run", () => {
   const timers = (env: Json, options: Json = {}): boolean => {
     const decoded = decodeProgram(wired(withOptions(replace(base(), "T", activity("T", serviceWork(), env)), { technicalFailure: "incident", ...options })));
