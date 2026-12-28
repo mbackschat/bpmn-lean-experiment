@@ -55,10 +55,11 @@ export async function exerciseInstanceSearchRepository(repository: InstanceSearc
   const versions = async (nowEpochMs: number) => (await repository.waiting(nowEpochMs)).map(({ ref }) => ref.version).sort((left, right) => left - right);
   assert.deepEqual([await versions(79_999), await versions(80_000), await versions(90_000)], [[2, 10], [10], []]);
   for (const _ of [1, 2]) await takeUp("a");
-  assert.deepEqual([(await repository.tell(2_000, 10)).versions, (await repository.tell(2_000, 10)).takenUp], [[{ definition: orderVersion(2), instances: 2 }], 1]);
-  assert.equal(await repository.write(3, { state: searched, settled: [odd, "never there"], arrived: { definitions: [orderVersion(2)], asksAtEpochMs: 7_000 } }), true);
-  assert.deepEqual([await due(7_000), await versions(7_000)], [[["b", true]], [10]], "the young one is not known to have committed, and the others run another version");
-  assert.deepEqual((await repository.tell(2_000, 10)).versions, [{ definition: orderVersion(2), instances: 1 }]);
+  assert.deepEqual((await repository.due(99_000, 10)).filter(({ begun }) => begun).map(({ processInstanceId }) => processInstanceId), ["a"]);
+  assert.deepEqual(await repository.tell(2_000, 10), toldBefore, "one that Operate holds and the start's record does not is still to be taken up");
+  assert.equal(await repository.write(3, { state: searched, settled: ["a", odd, "never there"], arrived: { definitions: [orderVersion(2)], asksAtEpochMs: 7_000 } }), true);
+  assert.deepEqual([await due(7_000), await versions(7_000)], [[["b", true]], []], "the young one is not known to have committed, and the others run another version");
+  assert.deepEqual([(await repository.tell(2_000, 10)).versions, (await repository.tell(2_000, 10)).takenUp], [[{ definition: orderVersion(2), instances: 1 }], 1]);
   const other = { ...state, firstRunId: "run-2", round: { ...state.round!, fromEpochMs: 0, page: null } };
   assert.equal(await repository.write(4, { state: other, anew: true, found: found.slice(1, 2) }), true);
   assert.deepEqual([await read(), await due(99_000), await repository.tell(1_001, 10)], [[5, other], [["b", false]], { ...nobody, firstUnaskedAtEpochMs: 1_001, unasked: 1, takenUp: 1 }]);

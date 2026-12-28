@@ -1,9 +1,10 @@
 /** The search for instances the platform has no record of: what each step asks, when the time moves, and what is told. */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { decodePublicInstanceSearch } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, EnginePopulationLook } from "@bpmn-lean/platform-contracts";
@@ -22,7 +23,7 @@ const intent = { protocol: "direct", intentSha256: "1".repeat(64) };
 const direct = (processInstanceId: string, startedAtEpochMs: number, version = 4): Listed =>
   ({ processInstanceId, startedAtEpochMs, definition: orderVersion(version), deploymentId: null });
 
-/** A search over a store in memory at day 100, whose engine holds `at.held` in pages of `pageSize` and answers starts by `at.starts`, committed unless named. */
+/** A search over a store of its own at day 100, whose engine holds `at.held` in pages of `pageSize` and answers starts by `at.starts`, committed unless named. */
 function platform({ pageSize = 500 } = {}) {
   const at = {
     now: 100 * day, run: "run-1" as string | null, look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(), open: new Set<string>(), unsettled: new Set<string>(),
@@ -31,7 +32,10 @@ function platform({ pageSize = 500 } = {}) {
     /** Told after each request to the engine, as something that happens meanwhile. */
     meanwhile: () => {},
   };
-  const repository = new SqliteInstanceSearchRepository(":memory:", () => at.now);
+  const directory = mkdtempSync(join(tmpdir(), "bpmn-lean-instance-search-"));
+  after(() => { rmSync(directory, { recursive: true, force: true }); });
+  const repository = new SqliteInstanceSearchRepository(join(directory, "operate.sqlite"), () => at.now);
+  const instances = new SqliteProcessInstanceRepository(join(directory, "operate.sqlite"));
   const error = new Error("unavailable");
   const service = new InstanceSearchService({
     repository,
@@ -71,7 +75,7 @@ function platform({ pageSize = 500 } = {}) {
   });
   const step = async () => await service.step(Date.now() + 60_000);
   return {
-    at, repository, service, step, error,
+    at, instances, repository, service, step, error,
     /** Steps until none is due. */
     round: async () => { while ((await step()).again); },
     told: async () => decodePublicInstanceSearch(await service.tell()),
@@ -88,7 +92,7 @@ test("an installation without a time searches everything, and each instance with
   at.versions = new Map([[4, "11".repeat(32)], [5, "00".repeat(32)]]);
   assert.deepEqual(await told(), { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 });
   await step();
-  assert.deepEqual(await repository.due(at.now, 10), [{ processInstanceId: "lost-1", committed: false, definition: orderVersion(4) }], "one with a record gets no row");
+  assert.deepEqual(await repository.due(at.now, 10), [{ processInstanceId: "lost-1", committed: false, definition: orderVersion(4), begun: false }], "one with a record gets no row");
   await round();
   const version = (number: number, held: string) => ({ processId: "Order_Process", version: number, sourceSha256: "5f".repeat(32), state: held, instances: 1 });
   assert.deepEqual(await told(), {
@@ -138,16 +142,37 @@ test("nothing is taken up where the engine is another one after the question tha
   assert.deepEqual([at.asked, at.taken], [["elsewhere"], []]);
 });
 
-test("many are taken up in portions, and the page tells how many are done and how many wait", async () => {
-  const { at, step, told } = platform();
+test("many are taken up in portions, and after each of them the page and the task list are told how many wait", async () => {
+  const { at, service, step, told } = platform();
   at.versions = held;
   at.held = Array.from({ length: 250 }, (_, index) => direct(`lost-${String(index)}`, at.now - day));
   await step();
+  assert.equal(await service.leftToTakeUp(), 250);
   for (const done of [100, 200, 250]) {
     assert.equal((await step()).again, done < 250);
     assert.equal(at.taken.length, done);
-    assert.equal((await told()).looking, done < 250);
+    assert.deepEqual([(await told()).looking, await service.leftToTakeUp()], [done < 250, 250 - done]);
   }
+});
+
+test("those that wait are counted whatever number of versions they run, and those of a missing version are not", async () => {
+  const { at, service, round, told } = platform();
+  at.held = Array.from({ length: 60 }, (_, index) => direct(`lost-${String(index)}`, at.now - day, index + 1));
+  await round();
+  assert.equal(await service.leftToTakeUp(), 0);
+  at.versions = new Map(at.held.map((_, index) => [index + 1, "5f".repeat(32)]));
+  assert.deepEqual([(await told()).versions.length, await service.leftToTakeUp()], [50, 60]);
+});
+
+test("one that Temporal removed after a part of it was recorded is recorded whole, as ended, and another is dropped", async () => {
+  const { at, instances, round, told } = platform();
+  at.versions = held;
+  at.held = [direct("half", at.now - day), direct("never", at.now - day)];
+  at.starts = new Map([["half", "missing"], ["never", "missing"]]);
+  await instances.takeUp(processPublication("half"), false);
+  await round();
+  assert.deepEqual(at.taken.map(({ instance, directIntent, ended }) => [instance.processInstanceId, directIntent, ended]), [["half", null, true]]);
+  assert.deepEqual([(await told()).versions, (await told()).takenUp], [[], 1]);
 });
 
 test("an instance whose start is still open here after the taking up stays found and is tried again", async () => {

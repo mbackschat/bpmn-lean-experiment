@@ -229,6 +229,16 @@ test("a repeat of a start that was taken up is answered as not compared where th
   }
 });
 
+test("a found start whose intent was not learned is answered as not compared, whatever values its repeat has", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  const { instance, locator } = (await first.rows.get(instanceId))!;
+  const restored = platform(one);
+  await restored.takeUp({ instance, locator }, null);
+  for (const value of ["a", "b"]) assert.deepEqual(await restored.start(value), started(false, false));
+});
+
 test("a request that stores its start while the same one is taken up goes on with it", async () => {
   const one = await engine();
   const first = platform(one);
