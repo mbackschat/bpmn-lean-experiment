@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DoubleAnyOutputs" name="DoubleAnyOutputs" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="doubleAny" name="doubleAny">
+    <decisionTable id="DecisionTable_doubleAny" hitPolicy="ANY">
+      <input id="Input_doubleAny" label="amount">
+        <inputExpression id="InputExpression_doubleAny" typeRef="double"><text>amount</text></inputExpression>
+      </input>
+      <output id="Output_doubleAny" name="result" typeRef="double" />
+      <rule id="Rule_doubleAny_1">
+        <inputEntry id="InputEntry_doubleAny_1"><text>&lt;= 5</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleAny_1"><text>2.5</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleAny_2">
+        <inputEntry id="InputEntry_doubleAny_2"><text>&gt;= 1</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleAny_2"><text>2.5</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>
