@@ -557,10 +557,9 @@ theorem handlerPlacement_of_scope {program : Program} {throws : List Element} {h
   simp only [passed]
 
 /-- **A marked Event Sub-Process of an admitted program is a compensation handler**: its start is a Compensation start
-(`compensation.handlerEventSubProcessStart`). So every element an admitted program marks `isForCompensation` runs by
-compensation alone, which each reader of the mark takes for granted (`Admission.Flow.handler`,
-`Admission.Work.deferredPosition`, `State.roleMarks`), whatever the order of the checks: an admitted program passed them
-all. -/
+(`compensation.handlerEventSubProcessStart`). Each reader of the mark takes a marked Event Sub-Process for a handler
+(`Admission.Flow.handler`, `Admission.Work.deferredPosition`, `State.roleMarks`), whatever the order of the checks: an
+admitted program passed them all. -/
 theorem markedStart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {header : Header}
     {payload : ScopePayload} (member : Element.scope header payload ∈ program.elements)
     (forHandler : payload.envelope.forCompensation = true) {start : Subscription} {declared : Bool}
