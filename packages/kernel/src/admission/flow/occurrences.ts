@@ -42,12 +42,15 @@ import {
   callersOf,
   chainOf,
   handler,
+  holdsId,
   holdsInput,
   interruption,
   originsOf,
+  outwardFrom,
   removal,
   subjectsOf,
   sameProcess,
+  standsIn,
   surelyRemoves,
   type Reading,
   type Visit,
@@ -86,14 +89,35 @@ export function enclosingAcross(program: Program, element: Element): ElementId[]
 }
 
 /**
- * The Scopes and Calls enclosing both `left` and `right` (`enclosingAcross`), which complete only after everything in
- * them, so after a unit that starts at either. None where an element is unknown or a set is not closed, so that a walk
- * ascends further rather than miss a completion.
+ * Whether every run of `element` stands inside the Scope or Call `id`, whichever Call or throw it came by: no way outward
+ * (`standsIn`) misses `id`. A process that one Call inside a Scope and one beside it call may run without that Scope, and a
+ * handler that a throw outside its Sub-Process begins runs without that Sub-Process.
  */
-export function sharedBy(program: Program, left: Element | null, right: Element | null): ElementId[] {
-  const enclosing = (element: Element | null): ElementId[] => element === null ? [] : enclosingAcross(program, element) ?? [];
-  const other = enclosing(right);
-  return enclosing(left).filter((id) => other.includes(id));
+function alwaysAround(reading: Reading, program: Program, id: ElementId, element: Element): boolean {
+  const next = (member: Element): readonly Element[] | null => elementHeader(member).id === id ? [] : standsIn(reading, program, member);
+  const found = outwardFrom(program, (member) => next(member) ?? [], program.elements.length, [element]);
+  return elementHeader(element).id !== id && found.every((member) => next(member)?.every((around) => holdsId(found, around)) ?? false);
+}
+
+/**
+ * The Scopes and Calls that complete only after a unit that starts at `element`, in the occurrence the unit runs in: those
+ * reached outward by some Call of each process, up to the first compensation handler, itself among them, and beyond it those
+ * always around `element` (`alwaysAround`).
+ */
+function holdsUnit(reading: Reading, program: Program, element: Element): ElementId[] {
+  const next = (member: Element): readonly Element[] => handler(reading, member) ? [] : standsIn(reading, program, member) ?? [];
+  const below = new Set(outwardFrom(program, next, program.elements.length, [element]).flatMap(next).map((around) => elementHeader(around).id));
+  return (enclosingAcross(program, element) ?? []).filter((id) => below.has(id) || alwaysAround(reading, program, id, element));
+}
+
+/**
+ * The Scopes and Calls that hold both `left` and `right` (`holdsUnit`), which complete only after both. None where an
+ * element is unknown or a set is not closed, so that a walk ascends further rather than miss a completion.
+ */
+export function sharedBy(reading: Reading, program: Program, left: Element | null, right: Element | null): ElementId[] {
+  const holding = (element: Element | null): ElementId[] => element === null ? [] : holdsUnit(reading, program, element);
+  const other = holding(right);
+  return holding(left).filter((id) => other.includes(id));
 }
 
 /**
@@ -150,7 +174,8 @@ function levelOnce(reading: Reading, program: Program, element: Element): boolea
  * what is or holds the element and what is or holds the split's origin are then open together: not when one occurrence
  * of that level is open at a time (`levelOnce`) and no two of its tokens rest on the two at once (`besideIn`). What the
  * origin itself encloses may be, an instance of a loop beside the one the split runs in, and an element of another
- * process.
+ * process. So may anything where a compensation handler is or holds either side: it runs beside its throw, not in the level
+ * that declares it (`standsIn`), and a level inside it may be open twice.
  */
 export function heldBeside(reading: Reading, program: Program, source: ElementId): (element: Element) => boolean {
   const origin = programElement(program, source) ?? programBoundary(program, source)?.[0] ?? null;
@@ -158,9 +183,11 @@ export function heldBeside(reading: Reading, program: Program, source: ElementId
   const around = (element: Element): Element[] => [element, ...ancestors(program, elementHeader(element).parent)].reverse();
   const id = (element: Element | undefined): ElementId | null => element === undefined ? null : elementHeader(element).id;
   const outer = around(origin);
+  if (outer.some((scope) => handler(reading, scope))) return () => true;
   const levels = new Map<ElementId, (other: Element) => boolean>();
   return (element) => {
     const inner = around(element);
+    if (inner.some((scope) => handler(reading, scope))) return true;
     let depth = 0;
     while (depth + 1 < inner.length && depth + 1 < outer.length && id(inner[depth]) === id(outer[depth])) depth += 1;
     const [held, fired] = [inner[depth]!, outer[depth]!];
@@ -264,12 +291,15 @@ function regionOnce(reading: Reading, program: Program, withdrawal: Withdrawal, 
 
 /**
  * Whether `withdrawal` removes every open occurrence of `element`, so that its removal excuses a conflict with whichever
- * occurrence the other unit runs in: it surely removes the element (`surelyRemoves`), which itself stands once
- * (`runsTwice`), or lies in the process of a region that does (`regionOnce`). A removal in one of two open copies of a
- * Scope leaves the other copy's work, and the other instance of a process that two Calls call.
+ * occurrence the other unit runs in: it surely removes the element (`surelyRemoves`), which always runs in the region's root
+ * (`alwaysAround`) and itself stands once (`runsTwice`), or lies in the process of a region that does (`regionOnce`). A
+ * removal in one of two open copies of a Scope leaves the other copy's work, the other instance of a process that two Calls
+ * call, and a compensation handler of the Scope that a throw outside it began.
  */
 function removesEvery(reading: Reading, program: Program, withdrawal: Withdrawal, element: Element): boolean {
-  if (!surelyRemoves(program, withdrawal, elementHeader(element).id)) return false;
+  const { id } = elementHeader(element);
+  const { root } = withdrawal;
+  if (!surelyRemoves(program, withdrawal, id) || !(root === null || root === id || alwaysAround(reading, program, root, element))) return false;
   if (!runsTwice(reading, program, program.elements.length + 1, element)) return true;
   const holder = programElement(program, withdrawal.root ?? withdrawal.source);
   return holder !== null && sameProcess(program, holder, element) && regionOnce(reading, program, withdrawal, holder);
@@ -356,37 +386,24 @@ function heldTwice(reading: Reading, program: Program, holder: Element): boolean
 }
 
 /**
- * Whether every occurrence of `element` lies in one of the Scope or Call `id`: `id` is a Scope around it, or its process is
- * called and each of its Calls is `id` or lies in it always. A process that one Call inside a Scope and one beside it call
- * may run without that Scope, which `enclosingAcross` lists. Running out of fuel, which only a Call cycle does, answers no.
- */
-function alwaysAround(program: Program, id: ElementId, fuel: number, element: Element): boolean {
-  if (fuel === 0) return false;
-  const header = elementHeader(element);
-  if (ancestors(program, header.parent).some((scope) => elementHeader(scope).id === id)) return true;
-  const process = programProcessOf(program, header);
-  return process !== null && callers(program, process).every((call) => elementHeader(call).id === id || alwaysAround(program, id, fuel - 1, call));
-}
-
-/**
  * The Scopes and Calls that surely hold the units at `left` and `right` in one occurrence, and so complete only after
- * both: those enclosing both (`sharedBy`) along every caller of their processes (`alwaysAround`) that are not open twice at
+ * both: those holding both (`sharedBy`) whichever Call or throw they came by (`alwaysAround`) that are not open twice at
  * once (`openTwice`).
  */
 export function jointly(reading: Reading, program: Program, left: Element | null, right: Element | null): ElementId[] {
   const apart = openTwice(reading, program);
-  const always = (id: ElementId, unit: Element | null): boolean => unit !== null && alwaysAround(program, id, program.elements.length + 1, unit);
-  return sharedBy(program, left, right).filter((id) => always(id, left) && always(id, right) && !apart(id));
+  const always = (id: ElementId, unit: Element | null): boolean => unit !== null && alwaysAround(reading, program, id, unit);
+  return sharedBy(reading, program, left, right).filter((id) => always(id, left) && always(id, right) && !apart(id));
 }
 
 /**
  * Of the holders `shared` of what `element` begins, `element` itself among them, those that hold it in one occurrence whatever
- * else is open: around it along every caller of its process (`alwaysAround`) and not open twice at once (`openTwice`).
+ * else is open: around it whichever Call or throw it came by (`alwaysAround`) and not open twice at once (`openTwice`).
  */
 export function lasting(reading: Reading, program: Program, element: Element | null, shared: readonly ElementId[]): ElementId[] {
   const apart = openTwice(reading, program);
   return shared.filter((id) => !apart(id) && element !== null &&
-    (elementHeader(element).id === id || alwaysAround(program, id, program.elements.length + 1, element)));
+    (elementHeader(element).id === id || alwaysAround(reading, program, id, element)));
 }
 
 /** Whether the Scope or Call `id` may be open twice at once (`heldTwice`). */
@@ -470,10 +487,11 @@ function holdsAlone(reading: Reading, program: Program, element: Element): boole
     !(elementEnvelope(element)?.multiInstance != null && holdsInput(element));
 }
 
-/** Whether `element` is `anchor` or encloses it. */
-function atOrAround(program: Program, element: Element, anchor: Element): boolean {
-  const id = elementHeader(element).id;
-  return elementHeader(anchor).id === id || ancestors(program, elementHeader(anchor).parent).some((scope) => elementHeader(scope).id === id);
+/** Whether `element` is `anchor` or a Scope around it that it always runs in (`alwaysAround`). */
+function atOrAround(reading: Reading, program: Program, element: Element, anchor: Element): boolean {
+  const { id } = elementHeader(element);
+  return elementHeader(anchor).id === id || (alwaysAround(reading, program, id, anchor) &&
+    ancestors(program, elementHeader(anchor).parent).some((scope) => elementHeader(scope).id === id));
 }
 
 /**
@@ -502,9 +520,20 @@ export function pendingApart(reading: Reading, program: Program, left: Visit, ri
   const around = (visit: Visit, other: Visit): boolean => {
     if (visit.tag !== VisitTag.Released || !holdsAlone(reading, program, visit.element)) return false;
     const anchor = anchorOf(program, other);
-    return anchor !== null && atOrAround(program, visit.element, anchor);
+    return anchor !== null && atOrAround(reading, program, visit.element, anchor);
   };
   return closes(left, right) || closes(right, left) || around(left, right) || around(right, left);
+}
+
+/**
+ * The anchor of the subscription `visit` resumes and the Scopes around it that it always runs in (`alwaysAround`), innermost
+ * first: where a block's region may hold it (`crossJoin`).
+ */
+export function placeOf(reading: Reading, program: Program, visit: Visit): ElementId[] {
+  const anchor = anchorOf(program, visit);
+  if (anchor === null) return [];
+  return [elementHeader(anchor).id, ...ancestors(program, elementHeader(anchor).parent).map((scope) => elementHeader(scope).id)
+    .filter((id) => alwaysAround(reading, program, id, anchor))];
 }
 
 /** The elements whose records the compensation handler `element` runs for (`subjectsOf`). */

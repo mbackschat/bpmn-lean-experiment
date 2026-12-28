@@ -971,18 +971,22 @@ export function callersOf(program: Program, element: Element): Element[] {
   return process === null ? [] : callers(program, process);
 }
 
-/** `found` and, round by round, the Calls of the called processes its members belong to, each once, until a round adds none. */
-export function callerClosure(program: Program, fuel: number, found: readonly Element[]): Element[] {
+/** `found` and, round by round, what `next` gives for its members, each once, until a round adds none. */
+export function outwardFrom(program: Program, next: (member: Element) => readonly Element[], fuel: number, found: readonly Element[]): Element[] {
   let closure = [...found];
   for (let left = fuel; left > 0; left -= 1) {
     const before = closure;
-    const around = before.flatMap((member) => callersOf(program, member));
-    const fresh = program.elements.filter((call) => holdsId(around, call) && !holdsId(before, call));
+    const around = before.flatMap(next);
+    const fresh = program.elements.filter((other) => holdsId(around, other) && !holdsId(before, other));
     if (fresh.length === 0) break;
     closure = [...before, ...fresh];
   }
   return closure;
 }
+
+/** `found` and the Calls of the called processes its members belong to, outward (`outwardFrom`). */
+const callerClosure = (program: Program, fuel: number, found: readonly Element[]): Element[] =>
+  outwardFrom(program, (member) => callersOf(program, member), fuel, found);
 
 /**
  * `element` and every Call around the called process it belongs to, outward, when that list is closed: every Call of the
@@ -1034,43 +1038,53 @@ export function removesChecked(program: Program, withdrawal: Withdrawal, id: Ele
 }
 
 /**
- * Whether `id` is one of `handlers`, lies in one, or lies in a called process a Call in one calls; a set that is not closed
- * counts as holding it.
+ * Where a run of `element` stands: in the Scope that declares it, or at a called process's level in one of its Calls; a
+ * compensation handler beside the throw or Cancel End that began it, one of those `Reading.begins` lists it for, which may
+ * stand outside the Sub-Process that declares the handler and outlive it (`feature/compensation.ts` `beginHandler`). `null`
+ * at the root process's level, which nothing holds, and for a handler while a throw of the program has no entry there.
  */
-function beneath(program: Program, handlers: ReadonlySet<ElementId>, id: ElementId): boolean {
-  const element = handlers.size === 0 ? null : programElement(program, id);
-  if (element === null) return false;
-  const origins = originsOf(program, element);
-  return origins === null || origins.some((origin) => {
-    const chain = chainOf(program, origin);
-    return chain === null || [origin, ...chain].some((enclosing) => handlers.has(elementHeader(enclosing).id));
-  });
+export function standsIn(reading: Reading, program: Program, element: Element): readonly Element[] | null {
+  const { id, parent } = elementHeader(element);
+  if (handler(reading, element)) {
+    const throwers = program.elements.filter(reading.compensates);
+    return throwers.every((thrower) => tabled(reading, thrower) !== null)
+      ? throwers.filter((thrower) => tabled(reading, thrower)?.includes(id))
+      : null;
+  }
+  if (parent !== null) {
+    const scope = programElement(program, parent);
+    return scope === null ? null : [scope];
+  }
+  const process = programProcessOf(program, elementHeader(element));
+  return process === null ? null : callers(program, process);
 }
 
 /**
- * Whether `withdrawal`, whose removed throws may have begun `handlers` (`handlersEnded`), may remove `id`: its region holds
- * it, or `removesChecked` cannot settle that, or such a handler does. Another throw may have begun the handler, so this
- * answers more than the run removes; where a removal excuses a conflict, `surelyRemoves` is asked.
+ * Whether a way outward that has reached `member` meets what `withdrawal` removes: its root, when `inclusive`, what the root
+ * declares, or at `root = null` an element of its source's process level. A way `standsIn` does not settle, or `found` has
+ * not followed, counts as meeting it.
  */
-export const mayRemove = (program: Program, withdrawal: Withdrawal, handlers: ReadonlySet<ElementId>, id: ElementId): boolean =>
-  (removesChecked(program, withdrawal, id) ?? true) || beneath(program, handlers, id);
+function regionMeets(reading: Reading, program: Program, withdrawal: Withdrawal, found: readonly Element[], member: Element): boolean {
+  const { id, parent } = elementHeader(member);
+  const { root } = withdrawal;
+  const source = programElement(program, withdrawal.source);
+  const removed = root === null ? source !== null && sameProcess(program, source, member)
+    : (withdrawal.inclusive && id === root) || (!handler(reading, member) && parent === root);
+  const around = standsIn(reading, program, member);
+  return removed || (around === null ? handler(reading, member) || parent !== null : !around.every((other) => holdsId(found, other)));
+}
 
 /**
- * The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
- * throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event
- * Sub-Process, so its removal ends them. Each round that adds a handler takes a throw more; once every throw's round has
- * passed, every handler is given.
+ * Whether `withdrawal` may remove a run of the element `id`: some way outward from it (`standsIn`) meets the region. A
+ * handler ends with a throw in the region that may have begun it, also where it is declared outside the region
+ * (COMPENSATION-SEMANTICS-SPEC I2), and outlives a region that declares it where only throws outside begin it. Another
+ * throw may have begun the handler, so this answers more than the run removes; what excuses a conflict asks `surelyRemoves`.
  */
-export function handlersEnded(reading: Reading, program: Program, withdrawal: Withdrawal): ReadonlySet<ElementId> {
-  let found: ReadonlySet<ElementId> = new Set();
-  for (let left = reading.begins.length; left > 0; left -= 1) {
-    const before = found;
-    const fresh = reading.begins.filter(([thrower]) => mayRemove(program, withdrawal, before, thrower))
-      .flatMap(([, begun]) => begun).filter((handler) => !before.has(handler));
-    if (fresh.length === 0) return before;
-    found = new Set([...before, ...fresh]);
-  }
-  return new Set(reading.begins.flatMap(([, begun]) => begun));
+export function mayRemove(reading: Reading, program: Program, withdrawal: Withdrawal, id: ElementId): boolean {
+  const element = programElement(program, id);
+  if (withdrawal.everything || element === null) return withdrawal.everything;
+  const found = outwardFrom(program, (member) => standsIn(reading, program, member) ?? [], program.elements.length, [element]);
+  return found.some((member) => regionMeets(reading, program, withdrawal, found, member));
 }
 
 /** Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. */
@@ -1125,9 +1139,8 @@ function heldSubscriptions(program: Program, opening: boolean, element: Element)
  */
 export function endedBy(reading: Reading, program: Program, withdrawals: readonly Withdrawal[]): NameSet {
   if (withdrawals.length === 0) return noNames;
-  const removals = withdrawals.map((withdrawal) => [withdrawal, handlersEnded(reading, program, withdrawal)] as const);
   return program.elements.reduce((found, element) => {
-    if (!removals.some(([withdrawal, handlers]) => mayRemove(program, withdrawal, handlers, elementHeader(element).id))) return found;
+    if (!withdrawals.some((withdrawal) => mayRemove(reading, program, withdrawal, elementHeader(element).id))) return found;
     const event = elementEvent(element);
     const caught = event === null ? null : eventPayloadCatch(event[1]);
     const start = eventSubProcessStart(element);

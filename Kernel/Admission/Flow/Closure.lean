@@ -171,14 +171,17 @@ def holdsId (found : List Element) (element : Element) : Bool := found.any (·.h
 def callersOf (program : Program) (element : Element) : List Element :=
   ((program.processOf element.header).map (callers program)).getD []
 
-/-- `found` and, round by round, the Calls of the called processes its members belong to, each once, until a round adds
-none. -/
-def callerClosure (program : Program) : Nat → List Element → List Element
+/-- `found` and, round by round, what `next` gives for its members, each once, until a round adds none. -/
+def outwardFrom (program : Program) (next : Element → List Element) : Nat → List Element → List Element
   | 0, found => found
   | fuel + 1, found =>
-    let around := found.flatMap (callersOf program)
-    let fresh := program.elements.filter fun call => holdsId around call && !holdsId found call
-    if fresh.isEmpty then found else callerClosure program fuel (found ++ fresh)
+    let around := found.flatMap next
+    let fresh := program.elements.filter fun other => holdsId around other && !holdsId found other
+    if fresh.isEmpty then found else outwardFrom program next fuel (found ++ fresh)
+
+/-- `found` and the Calls of the called processes its members belong to, outward (`outwardFrom`). -/
+def callerClosure (program : Program) (fuel : Nat) (found : List Element) : List Element :=
+  outwardFrom program (callersOf program) fuel found
 
 /-- The catchers of `element`'s own process level: a catching boundary of it or of an enclosing Activity, which also passes
 its host, and a catching Event Sub-Process of an enclosing Scope or of the process level. -/
@@ -717,32 +720,40 @@ def removesChecked (program : Program) (withdrawal : Withdrawal) (id : ElementId
       let held := origins.map fun origin => (chainOf program origin).map (regionHolds program withdrawal origin)
       if held.all (·.isSome) then some (held.any (·.getD false)) else none
 
-/-- Whether `id` is one of `handlers`, lies in one, or lies in a called process a Call in one calls; a set that is not
-closed counts as holding it. -/
-def beneath (program : Program) (handlers : List ElementId) (id : ElementId) : Bool :=
-  !handlers.isEmpty && (program.element? id).any fun element =>
-    ((originsOf program element).map fun origins => origins.any fun origin =>
-      ((chainOf program origin).map fun chain => (origin :: chain).any (handlers.contains ·.header.id)).getD true).getD true
+/-- Where a run of `element` stands: in the Scope that declares it, or at a called process's level in one of its Calls; a
+compensation handler beside the throw or Cancel End that began it, one of those `Reading.begins` lists it for, which may stand
+outside the Sub-Process that declares the handler and outlive it (`Kernel.Feature.Compensation.beginHandler`). `none` at the
+root process's level, which nothing holds, and for a handler while a throw of the program has no entry there. -/
+def standsIn (reading : Reading) (program : Program) (element : Element) : Option (List Element) :=
+  if handler reading element then
+    let throwers := program.elements.filter reading.compensates
+    if throwers.all fun thrower => (tabled reading thrower.header.id).isSome then
+      some (throwers.filter fun thrower => ((tabled reading thrower.header.id).getD []).contains element.header.id)
+    else none
+  else match element.header.parent with
+    | some parent => (program.element? parent).map ([·])
+    | none => (program.processOf element.header).map (callers program)
 
-/-- Whether `withdrawal`, whose removed throws may have begun `handlers` (`handlersEnded`), may remove `id`: its region
-holds it, or `removesChecked` cannot settle that, or such a handler does. Another throw may have begun the handler, so
-this answers more than the run removes; where a removal excuses a conflict, `surelyRemoves` is asked. -/
-def mayRemove (program : Program) (withdrawal : Withdrawal) (handlers : List ElementId) (id : ElementId) : Bool :=
-  (removesChecked program withdrawal id).getD true || beneath program handlers id
+/-- Whether a way outward that has reached `member` meets what `withdrawal` removes: its root, when `inclusive`, what the root
+declares, or at `root = none` an element of its source's process level. A way `standsIn` does not settle, or `found` has not
+followed, counts as meeting it. -/
+def regionMeets (reading : Reading) (program : Program) (withdrawal : Withdrawal) (found : List Element) (member : Element) : Bool :=
+  (match withdrawal.root with
+    | some root => (withdrawal.inclusive && member.header.id == root) || (!handler reading member && member.header.parent == some root)
+    | none => (program.element? withdrawal.source).any fun source =>
+      (program.processOf source.header).map (·.definition) == (program.processOf member.header).map (·.definition)) ||
+    match standsIn reading program member with
+    | some around => !around.all (holdsId found)
+    | none => handler reading member || member.header.parent.isSome
 
-/-- The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
-throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event
-Sub-Process, so its removal ends them. Each round that adds a handler takes a throw more; once every throw's round has
-passed, every handler is given. -/
-def handlersEnded (reading : Reading) (program : Program) (withdrawal : Withdrawal) : List ElementId :=
-  go reading.begins.length []
-where
-  go : Nat → List ElementId → List ElementId
-    | 0, _ => reading.begins.flatMap (·.2)
-    | fuel + 1, found =>
-      let fresh := ((reading.begins.filter (mayRemove program withdrawal found ·.1)).flatMap (·.2)).filter
-        (!found.contains ·)
-      if fresh.isEmpty then found else go fuel (found ++ fresh.eraseDups)
+/-- Whether `withdrawal` may remove a run of the element `id`: some way outward from it (`standsIn`) meets the region. A
+handler ends with a throw in the region that may have begun it, also where it is declared outside the region
+(COMPENSATION-SEMANTICS-SPEC I2), and outlives a region that declares it where only throws outside begin it. Another throw may
+have begun the handler, so this answers more than the run removes; what excuses a conflict asks `surelyRemoves`. -/
+def mayRemove (reading : Reading) (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
+  withdrawal.everything || (program.element? id).any fun element =>
+    let found := outwardFrom program (fun member => (standsIn reading program member).getD []) program.elements.length [element]
+    found.any (regionMeets reading program withdrawal found)
 
 /-- Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. -/
 def surelyRemoves (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
@@ -780,9 +791,8 @@ a catch, an Event Sub-Process. -/
 def endedBy (reading : Reading) (program : Program) (withdrawals : List Withdrawal) : NameSet :=
   if withdrawals.isEmpty then {}
   else
-    let removals := withdrawals.map fun withdrawal => (withdrawal, handlersEnded reading program withdrawal)
     program.elements.foldl (fun found element =>
-      if removals.any (fun (withdrawal, handlers) => mayRemove program withdrawal handlers element.header.id) then
+      if withdrawals.any (mayRemove reading program · element.header.id) then
         let own := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
           (element.event?.bind (·.2.catch?)).toList ++ ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
         found.union (subscriptionNames program false (own.filter conditional))
