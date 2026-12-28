@@ -172,8 +172,7 @@ export function replaceStepContribution(
   const instances = difference([populationCounts(removed)], [populationCounts(added)]);
   const steps = difference(removed?.steps ?? [], added?.steps ?? []);
   if (instances.length + steps.length === 0) return statements;
-  statements.push(addition(tables.population, key, ["instances", ...Object.values(stoppedColumns), "without_steps"],
-    (instances[0] ?? populationCounts(null)).slice(1)));
+  statements.push(populationAddition(tables.population, key, instances[0] ?? populationCounts(null)));
   for (let index = 0; index < steps.length; index += stepsPerStatement) {
     statements.push(stepAddition(tables.steps, key, steps.slice(index, index + stepsPerStatement)));
   }
@@ -187,8 +186,9 @@ function finalOnly(contribution: StepContribution | null): StepContribution | nu
 }
 
 function populationCounts(contribution: StepContribution | null): Counts {
+  const stopped = contribution?.stopped;
   return ["", Number(contribution !== null),
-    ...Object.keys(stoppedColumns).map((reason) => Number(contribution?.stopped === reason)),
+    Number(stopped === ProcessStop.StoppedByEngine), Number(stopped === ProcessStop.EndedOutsideEngine), Number(stopped === ProcessStop.StoppedUnknown),
     Number(contribution !== null && contribution.steps === null)];
 }
 
@@ -204,25 +204,34 @@ function difference(removed: readonly Counts[], added: readonly Counts[]): Count
   return [...changes].filter(([, change]) => change.some((amount) => amount !== 0)).map(([name, change]): Counts => [name, ...change]);
 }
 
-function addition(table: string, key: readonly unknown[], columns: readonly string[], amounts: readonly unknown[]): StepStatisticsStatement {
+function populationAddition(table: string, key: readonly unknown[], [, ...amounts]: Counts): StepStatisticsStatement {
   return {
     text: `
-      INSERT INTO ${table} AS stored (process_id, definition_version, source_sha256, ${columns.join(", ")})
-      VALUES ($1, $2, $3, ${amounts.map((_, index) => `$${String(index + 4)}`).join(", ")})
+      INSERT INTO ${table} AS stored (
+        process_id, definition_version, source_sha256,
+        instances, stopped_by_engine, ended_outside_engine, stopped_unknown, without_steps
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (process_id, definition_version, source_sha256) DO UPDATE SET
-        ${columns.map((column) => `${column} = stored.${column} + excluded.${column}`).join(", ")}
+        instances = stored.instances + excluded.instances,
+        stopped_by_engine = stored.stopped_by_engine + excluded.stopped_by_engine,
+        ended_outside_engine = stored.ended_outside_engine + excluded.ended_outside_engine,
+        stopped_unknown = stored.stopped_unknown + excluded.stopped_unknown,
+        without_steps = stored.without_steps + excluded.without_steps
     `,
     values: [...key, ...amounts],
   };
 }
 
 function stepAddition(table: string, key: readonly unknown[], steps: readonly Counts[]): StepStatisticsStatement {
-  const rows = steps.map((_, row) => `($1, $2, $3, ${[4, 5, 6, 7].map((column) => `$${String(row * 4 + column)}`).join(", ")})`);
+  const rows = steps.map((_, row) => {
+    const next = row * 4 + 4;
+    return `${row === 0 ? "" : ", "}($1, $2, $3, $${String(next)}, $${String(next + 1)}, $${String(next + 2)}, $${String(next + 3)})`;
+  });
   return {
     text: `
       INSERT INTO ${table} AS stored (
         process_id, definition_version, source_sha256, element_id, open_count, completed_count, cancelled_count
-      ) VALUES ${rows.join(", ")}
+      ) VALUES ${rows.join("")}
       ON CONFLICT (process_id, definition_version, source_sha256, element_id) DO UPDATE SET
         open_count = stored.open_count + excluded.open_count,
         completed_count = stored.completed_count + excluded.completed_count,
