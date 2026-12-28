@@ -20,6 +20,7 @@ import {
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
+  rootProcessOverMessage,
   unknownIncidentActionMessage,
 } from "./incident-action-operation.ts";
 import type { EndedIncidentActionNotice, IncidentActionRefusal } from "./incident-action-operation.ts";
@@ -157,7 +158,7 @@ export function IncidentDetailWorkspace({
     const { engineResult } = result;
     if (engineResult.kind === "processClosed" || engineResult.kind === "processStopped") {
       setActionNotice({
-        message: `Rejected, no longer current. The root Process ${engineResult.kind === "processClosed" ? `is ${engineResult.status}` : "has stopped"}.`,
+        message: rootProcessOverMessage(engineResult.kind === "processClosed" ? engineResult.status : null),
         retryable: false,
         checking: false,
         view: incidentActionView(result, false),

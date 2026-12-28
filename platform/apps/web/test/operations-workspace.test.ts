@@ -63,7 +63,7 @@ test("keeps detail full width with exact overview, diagram highlight, audit, and
   assert.match(detail, /<CancelProcessDialog/u);
   assert.match(cancelDialog, /cancelLabel="Keep Process running"/u);
   assert.match(cancelDialog, /title="Cancel root Process\?"/u);
-  assert.match(detail, /Rejected, no longer current/u);
+  assert.match(detail, /rootProcessOverMessage\(engineResult\.kind === "processClosed" \? engineResult\.status : null\)/u);
   assert.match(detail, /retainedIncidentActionLabel\(retainedKind\)/u);
   assert.doesNotMatch(detail, /operation\.hasRetainedAction/u);
 });
