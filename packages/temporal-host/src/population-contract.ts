@@ -143,6 +143,16 @@ export type TakenCommand =
 export type PopulationResult = TakenCommand | { readonly kind: "unknown" };
 
 /**
+ * What the ingress says of itself: the code with which it stands, and since when it does what it does now and makes the
+ * deployment under way, each `null` while there is none. Its reader judges whether that takes too long.
+ */
+export interface IngressStanding {
+  readonly standing: string | null;
+  readonly stepSinceMs: number | null;
+  readonly deploymentSinceMs: number | null;
+}
+
+/**
  * A request the ingress refused before acceptance, with its code: a full queue, a capacity bound, a malformed request
  * or a configuration conflict. It is an answer, never an error, so a caller tells it from a transport failure. It speaks
  * of one sending, which took no effect and recorded nothing. `earlier` is what is known of an earlier sending of the same

@@ -13,7 +13,7 @@ const instance = (processInstanceId: string) => ({
 const failing = (id: string, since: string | null) => ({ instance: instance(id), start: false, reason: "failed", since });
 const early = "2026-12-28T10:00:00.000Z";
 const late = "2026-12-28T11:00:00.000Z";
-const goesOn = { parts: [], more: false };
+const goesOn = { parts: [], more: false, ingress: { known: true, stands: [] } };
 
 test("the failing instances begin with the longest wait and end with those of no known time", () => {
   const listed = { instances: [failing("b", early), failing("a", late), failing("c", late), failing("a", null)], unnamed: 1, more: true, engine: goesOn };
@@ -33,7 +33,7 @@ test("nothing beyond the public fields passes, and no unknown reason", () => {
 
 test("what stands of the engine itself is told by kind and reason, the part most depends on first", () => {
   const part = (kind: string, reason: string, over: object = {}) => ({ part: kind, reason, count: 1, since: early, ...over });
-  const listed = (...parts: readonly object[]) => ({ instances: [], unnamed: 0, more: false, engine: { parts, more: true } });
+  const listed = (...parts: readonly object[]) => ({ instances: [], unnamed: 0, more: false, engine: { parts, more: true, ingress: { known: true, stands: [] } } });
   const all = listed(part("ingress", "otherRelease"), part("registryShard", "failed", { count: 256, since: null }), part("registryShard", "notFinished"),
     part("keyShard", "failed"), part("deployment", "failed"));
   assert.deepEqual(decodePublicFailingInstances(all), all);
@@ -44,6 +44,19 @@ test("what stands of the engine itself is told by kind and reason, the part most
   assert.throws(() => decodePublicFailingInstances(listed(part("ingress", "failed", { count: 0 }))), /count must be positive/u);
   assert.throws(() => decodePublicFailingInstances(listed(part("ingress", "failed", { workflowId: "private" }))), TypeError);
   assert.throws(() => decodePublicFailingInstances({ instances: [], unnamed: 0, more: false }), TypeError, "a report that leaves the engine out is none");
+});
+
+test("what the engine says of itself is told once for each cause, and nothing without its answer", () => {
+  const listed = (ingress: object) => ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress } });
+  for (const ingress of [{ known: false, stands: [] }, { known: true, stands: [{ cause: "shardLost", since: null }] },
+    { known: true, stands: [{ cause: "stepWaits", since: early }, { cause: "deploymentWaits", since: late }] }]) {
+    assert.deepEqual(decodePublicFailingInstances(listed(ingress)), listed(ingress));
+  }
+  const step = { cause: "stepWaits", since: early };
+  assert.throws(() => decodePublicFailingInstances(listed({ known: false, stands: [step] })), /does not know/u);
+  assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [step, step] })), /canonical strict order/u);
+  assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [{ cause: "somethingElse", since: null }] })), /cause is not public/u);
+  assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [{ ...step, workflowId: "private" }] })), TypeError);
 });
 
 test("the route is the collection's alone and takes no query", () => {

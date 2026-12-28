@@ -68,6 +68,7 @@ import {
   type RegistrationAnswer,
   type TakenCommand,
 } from "./population-contract.js";
+import { PopulationStandCause, type PopulationStand } from "./failing-step.js";
 import type { JsonValue } from "./port.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
@@ -76,6 +77,7 @@ import { shardLostCode } from "./population-shards.js";
 import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
+import { sendingBefore } from "./send-limit.js";
 import type { PopulationHost } from "./process-port.js";
 import {
   deploymentProgramQuery,
@@ -85,6 +87,7 @@ import {
   populationDeploymentsQuery,
   populationResultQuery,
   populationShardQuery,
+  populationStandingQuery,
   registerDeploymentUpdate,
   rejectionType,
 } from "./protocol.js";
@@ -163,6 +166,9 @@ const refusedReads = 4;
  * the ingress's: longer than a command is refused after for an instance that does not answer, so that its caller hears that.
  */
 const standsAfterMs = (): number => 1.5 * silenceLimit.ms;
+
+/** How long `standing` waits for the ingress, which a Worker answers for: no longer than an operator's page may take. */
+const standingMs = 5_000;
 
 /** The pause between two looks of a caller whose command's Update is not answered. */
 const unansweredLookMs = 60_000;
@@ -551,6 +557,21 @@ export class PopulationClient implements PopulationHost {
       return pending.standing === undefined && Date.now() - stepSinceMs >= standsAfterMs() ? { ...pending, standing: receiverUnansweredCode } : pending;
     } catch (error) {
       if (error instanceof PopulationGoneError) return { kind: "gone", error };
+      throw error;
+    }
+  }
+
+  async standing(): Promise<readonly PopulationStand[]> {
+    try {
+      const { standing, stepSinceMs, deploymentSinceMs } = await sendingBefore(Date.now() + standingMs, () =>
+        this.asked(() => this.ingress().query(populationStandingQuery)));
+      // What waits meanwhile waits for that.
+      if (standing !== null) return [{ cause: standing === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }];
+      const waits = (cause: PopulationStandCause, sinceMs: number | null): readonly PopulationStand[] =>
+        sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
+      return [...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+    } catch (error) {
+      if (error instanceof PopulationGoneError) return [{ cause: PopulationStandCause.Gone, sinceMs: null }];
       throw error;
     }
   }

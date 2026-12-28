@@ -2,15 +2,21 @@
  * The host's Workflows as a release would ship them that cannot replay some instances it finds, those a test names
  * `silent`, nor the ingress of a population so named, while it runs all others and the population's other Workflows. Their first
  * command is one the host never sends: SDK Core compares a command with its Event by kind and number alone, so a Timer would pass
- * for the Workflow's own first one.
+ * for the Workflow's own first one. A deployment gets nothing but Queries, whose replay ends with its last Task and compares no
+ * command with an Event, so one of a population named `mute` fails outright.
  */
 import { sleep, upsertMemo, workflowInfo } from "@temporalio/workflow";
 
-import { runPopulationIngress as ingress, runProcess as run, type ProcessResult, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
+import { runDeployment as deployment, runPopulationIngress as ingress, runProcess as run, type ProcessResult, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
 
 export {
-  runCommandRecord, runDeployment, runKeyShard, runRegistryShard, runSettledRecord, runTimerStartFiring,
+  runCommandRecord, runKeyShard, runRegistryShard, runSettledRecord, runTimerStartFiring,
 } from "@bpmn-lean/temporal-host/workflow";
+
+export async function runDeployment(args: Parameters<typeof deployment>[0]): Promise<void> {
+  if (args.population.includes("-mute-")) throw new Error("this release cannot run the deployment");
+  return deployment(args);
+}
 
 export async function runPopulationIngress(args: Parameters<typeof ingress>[0]): Promise<void> {
   if (args.population.includes("-silent-")) {

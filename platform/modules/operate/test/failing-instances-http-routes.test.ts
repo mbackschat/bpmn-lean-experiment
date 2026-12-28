@@ -13,7 +13,8 @@ const instance = (processInstanceId: string) => ({
     source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" as const },
   },
 });
-const goesOn = { parts: [], more: false };
+const going = { known: true, stands: [] };
+const goesOn = { parts: [], more: false, ingress: going };
 const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
 
 /** The routes over an engine that answers `reading` and a platform that knows `known`, by whether its start is confirmed. */
@@ -57,10 +58,10 @@ test("the operations group reads the instances the longest waiting first, a star
 
 test("the engine's own parts are told by kind and reason, with their number and since when the first stands", async () => {
   const part = (kind: "ingress" | "keyShard" | "registryShard", sinceEpochMs: number | null, reason: "failed" | "otherRelease" = "failed") => ({ part: kind, reason, sinceEpochMs });
-  const { ask } = platform(async () => ({ instances: [], more: false, engine: { more: true, parts: [
+  const { ask } = platform(async () => ({ instances: [], more: false, engine: { more: true, ingress: { known: true, stands: [{ cause: "stepWaits", sinceEpochMs: 5_000 }] }, parts: [
     part("keyShard", null), part("keyShard", 2_000), part("registryShard", null), part("keyShard", 1_000), part("keyShard", 3_000, "otherRelease"), part("ingress", 4_000),
   ] } }));
-  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, parts: [
+  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, ingress: { known: true, stands: [{ cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }] }, parts: [
     { part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:04.000Z" },
     { part: "registryShard", reason: "failed", count: 1, since: null },
     { part: "keyShard", reason: "failed", count: 3, since: "1970-01-01T00:00:01.000Z" },

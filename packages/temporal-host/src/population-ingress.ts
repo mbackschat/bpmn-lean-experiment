@@ -197,6 +197,7 @@ import {
   openPopulationSignal,
   openShardUpdate,
   populationShardQuery,
+  populationStandingQuery,
   shardClosed,
   shardOpenedQuery,
   registerDeploymentUpdate,
@@ -446,13 +447,21 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       state = { ...state, shards: withOpen(state.shards, name) };
     });
   };
+  /** Since when the deployment under way is, `null` for none. */
+  let deploymentSinceMs: number | null = null;
   /** `register` in its turn, or the refusal once the ingress stands before that turn came. */
   const inTurn = async (register: () => Promise<DeploymentAnswer>): Promise<DeploymentAnswer> => {
     let [begun, left] = [false, false];
     const turn = serialized(async (): Promise<DeploymentAnswer> => {
       begun = true;
       const code = standsWith();
-      return left || code !== null ? { refused: code ?? actionFailedCode } : register();
+      if (left || code !== null) return { refused: code ?? actionFailedCode };
+      deploymentSinceMs = Date.now();
+      try {
+        return await register();
+      } finally {
+        deploymentSinceMs = null;
+      }
     });
     await condition(() => begun || standsWith() !== null);
     left = !begun;
@@ -529,6 +538,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     ? populationResult(state, commandId, digest, { standing: standsWith(), stepSinceMs: steppedMs }) : { kind: "absent" });
   setHandler(populationShardQuery, (name) => opened ? shards.opened(name) : null);
   setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
+  setHandler(populationStandingQuery, () => opened ? {
+    standing: standsWith(),
+    // A Run about to end does nothing but wait for its handlers, and takes nothing meanwhile.
+    stepSinceMs: rolling || state.queue.length > 0 || itemsInFlight(state).length > 0 ? steppedMs : null,
+    deploymentSinceMs,
+  } : null);
   setHandler(populationBacklogQuery, () => opened ? state.queue.length + itemsInFlight(state).length + waiting.length : null);
 
   setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, (request) => {

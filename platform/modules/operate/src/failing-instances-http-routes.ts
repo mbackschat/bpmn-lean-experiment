@@ -8,6 +8,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   EnginePart,
+  EngineStandCause,
   FailingInstanceReason,
   InternalFailureReporter,
   PublicApiErrorResponse,
@@ -25,7 +26,8 @@ import { requireBodylessGet } from "./bodyless-get.js";
 export type FailingInstancesReading = Readonly<{
   instances: readonly Readonly<{ processInstanceId: string; reason: FailingInstanceReason; sinceEpochMs: number | null }>[];
   more: boolean;
-  engine: Readonly<{ parts: readonly Readonly<{ part: EnginePart; reason: FailingInstanceReason; sinceEpochMs: number | null }>[]; more: boolean }>;
+  engine: Readonly<{ parts: readonly Readonly<{ part: EnginePart; reason: FailingInstanceReason; sinceEpochMs: number | null }>[]; more: boolean;
+    ingress: Readonly<{ known: boolean; stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[] }> }>;
 }>;
 
 type FailingInstancesHttpRoutesOptions = Readonly<{
@@ -85,7 +87,12 @@ export class FailingInstancesHttpRoutes {
         instance: record.instance, start: !record.confirmed, reason, since: instant(sinceEpochMs),
       });
     }
-    return decodePublicFailingInstances({ instances: instances.sort(compareFailingInstances), unnamed, more, engine: { parts: standingParts(engine.parts), more: engine.more } });
+    const { known, stands } = engine.ingress;
+    return decodePublicFailingInstances({
+      instances: instances.sort(compareFailingInstances), unnamed, more,
+      engine: { parts: standingParts(engine.parts), more: engine.more,
+        ingress: { known, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })) } },
+    });
   }
 
   /** A record that cannot be read hides its own instance's name alone. */

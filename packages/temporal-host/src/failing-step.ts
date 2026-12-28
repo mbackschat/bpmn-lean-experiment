@@ -46,5 +46,25 @@ export interface FailingChains {
   readonly population: Readonly<{ parts: readonly FailingPart[]; more: boolean }>;
 }
 
+/** Why a population does not go on although no Workflow Task of it fails. */
+export enum PopulationStandCause {
+  /** Its ingress ended, or nobody created it (`PopulationGoneError`). */
+  Gone = "gone",
+  /** A shard ended or was deleted (`shardLostCode`). */
+  ShardLost = "shardLost",
+  /** A call of its ingress fails for good (`actionFailedCode`). */
+  ActionFailed = "actionFailed",
+  /** What its ingress does now takes too long, mostly since a Workflow it asks does not answer. */
+  StepWaits = "stepWaits",
+  /** The same of the deployment under way, which the ingress makes beside its step. */
+  DeploymentWaits = "deploymentWaits",
+}
+
+/** `sinceMs` is `null` where the ingress keeps no time: it tells that of a step or a deployment alone. */
+export interface PopulationStand {
+  readonly cause: PopulationStandCause;
+  readonly sinceMs: number | null;
+}
+
 /** A release that breaks one instance mostly breaks many, and each one told costs a reading of its history. */
 export const failingChainsShown = 50;

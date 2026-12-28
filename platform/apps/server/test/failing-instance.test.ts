@@ -76,13 +76,13 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
     const first = await start("first");
     assert.equal(first.status, 201, JSON.stringify(first.body));
-    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false } });
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
 
     failing = true;
     const open = await start("second");
     assert.deepEqual([open.status, (open.body as Readonly<{ error: Readonly<{ code: string }> }>).error.code], [503, "startFailing"]);
     const { instances, unnamed, engine } = await listed();
-    assert.deepEqual(engine, { more: false, parts: [{ part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:00.500Z" }] });
+    assert.deepEqual(engine, { more: false, ingress: { known: true, stands: [] }, parts: [{ part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:00.500Z" }] });
     assert.deepEqual([instances.map(({ start: unconfirmed }) => unconfirmed), unnamed], [[false, true], 0]);
     assert.equal(instances[0]?.instance.processInstanceId, idOf(first.body));
 
@@ -90,7 +90,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     const again = await start("second");
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(idOf(again.body), instances[1]?.instance.processInstanceId, "the start that was open, and no second instance");
-    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false } });
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
