@@ -64,7 +64,7 @@ export {
 } from "./failing-step.js";
 export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
 export {
-  TimerDriverState, TimerNotMadeReason, timerAnswerLostCode,
+  TimerDriverState, TimerNotMadeReason,
   type TimerDriverView, type TimerName, type TimerNotMade, type TimerOrder, type TimerOrderState, type TimerStarted,
 } from "./timer-driver.js";
 export type { TimerHost, TimerOrdered } from "./timer-host.js";

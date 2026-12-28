@@ -500,7 +500,7 @@ export class PopulationClient implements PopulationHost {
   }
 
   /** The answer the command's record holds for its content, `null` without a record or with other content's. */
-  private async recordedAnswer(kind: string, command: PopulationCommand): Promise<CommandAnswer | null> {
+  async recordedAnswer(kind: string, command: PopulationCommand): Promise<CommandAnswer | null> {
     const record = await readCommandRecord(this.client, this.population, command.commandId);
     return record !== null && record.digest === populationCommandDigest(kind, command) ? record.answer : null;
   }

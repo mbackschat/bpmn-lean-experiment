@@ -440,7 +440,7 @@ function refusalParts(refusal: Failure): RefusalParts {
 const commandRefusalParts = (refusal: Failure | null): ResolutionParts | null => refusal === null ? null : refusalParts(refusal);
 
 /** The kernel's refusals of a Timer start, and the host's own, that say more of a driver than that one date brought no start. */
-const timerRefusals: Readonly<Record<string, Exclude<TimerVerdict["kind"], TimerVerdictKind.Started>>> = {
+const timerRefusals: Readonly<Record<string, TimerVerdictKind.TooEarly | TimerVerdictKind.Superseded | TimerVerdictKind.Used | TimerVerdictKind.Undeployed>> = {
   "timer-not-due": TimerVerdictKind.TooEarly,
   "timer-start-superseded": TimerVerdictKind.Superseded,
   "timer-start-occurrence-consumed": TimerVerdictKind.Used,

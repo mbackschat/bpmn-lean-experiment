@@ -25,7 +25,7 @@ export const requests: { readonly [Name in keyof PopulationActivities]: Paramete
   readCommandRecord: { population: "p", commandId: "command" },
   writeCommandRecord: { population: "p", record: { digest: "d", answer: { commandId: "command", ordinal: 1, atMs: 0, resolution: null, chain: null } } },
   readTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing", reads: 1 } as never,
-  lookForTimerDate: { population: "p", deploymentId: 1, startEvent: "Start", look: { afterMs: null, overMs: null } },
+  lookForTimerDate: { population: "p", deploymentId: 1, startEvent: "Start", look: { afterMs: null, leftOut: [] } },
   askForTimerDate: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "date" } as never,
   readTimerDate: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "date", reads: 1 } as never,
   startShard: { population: "p", kind: "keys", shard: 0 },
