@@ -31,8 +31,8 @@ const { processInstanceWorkflowId } = await import(new URL("../dist/population-a
 const codec = await import(new URL("../dist/wire-codec.js", import.meta.url).href) as typeof import("../src/wire-codec.ts");
 const { planHost } = await import(new URL("../dist/host-machine.js", import.meta.url).href) as typeof import("../src/host-machine.ts");
 
-const durable: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };
-const external: HostConfig = { scheduling: Scheduling.External, effectStartToCloseMs: 1_000, historyEventBudget: null };
+const durable: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
+const external: HostConfig = { scheduling: Scheduling.External, historyEventBudget: null };
 const workflowId = "W";
 
 /** The state pad's variable count: each holds at most 15,000 characters, and a fixed count keeps one byte per character. */

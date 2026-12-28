@@ -14,9 +14,9 @@ import type { EffectResult } from "../src/port.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createEffectActivities } = await load("effect-activities") as typeof import("../src/effect-activities.ts");
-const { handlerErrorBudget, handlerTimeoutMs } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
+const { attemptBeatMs, handlerErrorBudget, handlerTimeoutMs } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
 
-const { attemptBeatMs, effectActivityOptions } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
+const { effectActivityOptions } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
 const { heartbeatTimeout: heartbeatTimeoutMs } = effectActivityOptions;
 
 const success = { kind: "success", outputs: [] } as unknown as EffectResult;
@@ -41,7 +41,13 @@ function activity(handler: EffectHandler, left?: unknown, before?: number, timeo
 }
 const attempts = async (run: ReturnType<typeof activity>, count: number): Promise<unknown[]> => {
   const outcomes = [];
-  for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt());
+  // An attempt's own timers keep no process alive, as a Worker's connection does.
+  const alive = setInterval(() => undefined, 1_000);
+  try {
+    for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt());
+  } finally {
+    clearInterval(alive);
+  }
   return outcomes;
 };
 

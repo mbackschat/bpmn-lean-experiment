@@ -22,7 +22,7 @@ const population = await load("population") as typeof import("../src/population.
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { emptyIngress, fanOutCapacityCode, populationCapacity } = population;
 
-const frame = { population: "P", config: { scheduling: Scheduling.External, effectStartToCloseMs: 60_000, historyEventBudget: null },
+const frame = { population: "P", config: { scheduling: Scheduling.External, historyEventBudget: null },
   rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
 type Ingress = import("../src/population.ts").IngressState<FanOutMachine>;
 type Scan = import("../src/population.ts").SignalScan;

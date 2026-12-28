@@ -27,7 +27,7 @@ const minute = 60_000;
 const hour = 60 * minute;
 const success = { kind: "success", outputs: [] } as unknown as EffectResult;
 const unreadable = { kind: "success", outputs: "no list" } as unknown as EffectResult;
-const durable: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
+const durable: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
 const named = (prefix: string, count: number): readonly string[] => Array.from({ length: count }, (_, index) => `${prefix}${String(index + 1)}`);
 const queueOf = (topic: string): string => handlerQueue("q", { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: topic });
 
@@ -56,7 +56,7 @@ async function crowd(steps: Readonly<Record<string, string>>, answer: (elementId
   const calls: { readonly elementId: string; readonly key: string; readonly at: number }[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: ({ occurrence: { elementId } }: HandlerRequest, { idempotencyKey }) => {
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 24 * 60 * minute, effects: ({ occurrence: { elementId } }: HandlerRequest, { idempotencyKey }) => {
       calls.push({ elementId, key: idempotencyKey, at: temporal.now });
       return Promise.resolve(answer(elementId));
     } }) },

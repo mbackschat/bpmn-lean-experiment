@@ -166,7 +166,7 @@ test("a publication page holds the largest prefix of whole input batches within 
 /** A port no ingress rule here asks anything of: no fan-out is in flight. */
 const silent = new Proxy({}, { get: (_target, name: string) => { throw new TypeError(`unexpected kernel question ${name}`); } }) as
   PopulationPort<never, never, Wire>;
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 type IngressState = import("../src/population.ts").IngressState<Wire>;

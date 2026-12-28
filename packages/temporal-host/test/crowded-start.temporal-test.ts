@@ -25,7 +25,7 @@ const { populationIngressWorkflowId } = await import(new URL("../dist/population
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-crowded-start-test";
-const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 /** The longest an Activity of the ingress may wait for a place. It was 14 s for 150 instances while both kinds shared one queue (hosted run 52219042723); a slow machine stays below. */
 const placeWithinMs = 5_000;

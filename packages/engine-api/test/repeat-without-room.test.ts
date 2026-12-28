@@ -64,7 +64,7 @@ async function committedWithoutAnswer() {
   };
   const run = temporal.begin("runProcess", { workflowId, args: [{ kind: "start",
     program: await boundarySequence("message", true, ...tasks.map((task) => [task, [`M${task}`]] as [string, string[]])),
-    config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, population: { population: "P", deploymentId: 1 },
+    config: { scheduling: "external", historyEventBudget: null }, population: { population: "P", deploymentId: 1 },
     start: { kind: "start", commandId: "start", instanceId: "I", variables: [] } }] }, null);
   await temporal.settle();
   run.info.continueAsNewSuggested = true;

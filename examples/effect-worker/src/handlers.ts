@@ -17,7 +17,7 @@ function pagesPrinted(details: unknown): number {
 /**
  * Prints a report page by page and says after each how far it is. The printer fails once on purpose: an error thrown here is no
  * failure of the process yet, the handler is called again and goes on with the next page. After a lost Worker it may print pages
- * again, since a heartbeat reaches the server only every 30 seconds.
+ * again, since a heartbeat reaches the server only about every 50 seconds.
  */
 const printReport: EffectHandler = async ({ occurrence }, { cancellationSignal, heartbeat, heartbeatDetails }) => {
   const before = pagesPrinted(heartbeatDetails);

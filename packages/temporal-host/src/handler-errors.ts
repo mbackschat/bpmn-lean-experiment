@@ -19,10 +19,9 @@
 // `asyncLocalStorage` is exported and typed, but the SDK documents it nowhere (1.27.0), so an upgrade must look at this use.
 import { ApplicationFailure, CancelledFailure, CompleteAsyncError, Context, asyncLocalStorage } from "@temporalio/activity";
 
-import { attemptBeatMs } from "./activity-retry.js";
 import { jsonText } from "./canonical-json.js";
 import { chainCapacity, utf8Bytes } from "./capacity.js";
-import { handlerErrorBudget } from "./handler-contract.js";
+import { attemptBeatMs, handlerErrorBudget } from "./handler-contract.js";
 import { attemptRecord, type AttemptRecord } from "./host-machine.js";
 import { isRecord } from "./population-attempt.js";
 import { EffectResultKind, type EffectResult } from "./port.js";
@@ -107,12 +106,13 @@ export async function attempted(handle: (context: Context) => Promise<EffectResu
     cancellationSignal: { value: cancellationSignal },
     sleep: { value: sleep },
   }) as Context;
-  const beat = setInterval(() => { context.heartbeat(state); }, attemptBeatMs);
+  // Neither keeps a process alive that has nothing else to do.
+  const beat = setInterval(() => { context.heartbeat(state); }, attemptBeatMs).unref();
   const time = setTimeout(() => {
     // The last details go to the next attempt with the failure.
     context.heartbeat(state);
     over.abort(ApplicationFailure.retryable(`the handler did not answer within ${String(timeoutMs)} ms`, "HandlerTimeout"));
-  }, timeoutMs);
+  }, timeoutMs).unref();
   try {
     return await Promise.race([asyncLocalStorage.run(handlers, async () => handle(handlers)), abandoned(context), timedOut]);
   } catch (error) {

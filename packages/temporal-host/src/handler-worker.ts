@@ -4,10 +4,9 @@
  */
 import type { NativeConnection } from "@temporalio/worker";
 
-import { longestAttemptMs } from "./activity-retry.js";
 import { canonicalJson } from "./canonical-json.js";
 import { createEffectActivities } from "./effect-activities.js";
-import type { EffectRegistration } from "./handler-contract.js";
+import { longestAttemptMs, type EffectRegistration } from "./handler-contract.js";
 import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
 import { openWorker } from "./sdk-worker.js";
 import type { TemporalServer } from "./temporal-server.js";
@@ -63,8 +62,8 @@ export interface HandlerWorkerOptions extends TemporalServer {
 /** The Workers of one process as one: they start, stop and fail together. */
 export interface HandlerWorker {
   /**
-   * Serves until `shutdown`, SIGINT or SIGTERM, then aborts the `cancellationSignal` of the calls under way, waits for them
-   * without a limit and closes the connection. Rejects when a Worker fails, which stops the others.
+   * Serves until `shutdown`, SIGINT or SIGTERM, then aborts the `cancellationSignal` of the calls under way, waits for each until
+   * it answers or its time is over and closes the connection. Rejects when a Worker fails, which stops the others.
    */
   run(): Promise<void>;
   /** Takes no further call. An error before `run`. */

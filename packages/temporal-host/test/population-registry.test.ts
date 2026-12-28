@@ -23,7 +23,7 @@ const { keyedLookup, keyedRegistration } = await import(new URL("../dist/populat
 const { populationCapacity } = population;
 const { registrationCapacityCode } = registrations;
 const { addressKeyCapacityCode, registryCapacity, registryShardFullCode } = registry;
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 const shardFrame = { population: "P", shard: 0 };

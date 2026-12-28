@@ -37,7 +37,7 @@ const { canonicalBytes, chainCapacity } = await load("capacity") as typeof impor
 // A scan reads every registry shard, one after another; one is enough for a few instances.
 Object.assign(registryCapacity, { shards: 1 });
 
-const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], historyEventBudget: null };
 const ingressId = populationIngressWorkflowId("P");
 
 type Command = JsonValue & { readonly commandId: string };
@@ -367,7 +367,7 @@ interface RefusingHost {
   /** Lets a next Run of the ingress take what follows: in the Run that took a command, Temporal joins its repeat to it before any validator. */
   readonly nextRun: () => Promise<void>;
 }
-const other: HostConfig = { ...config, effectStartToCloseMs: 30_000 };
+const other: HostConfig = { ...config, historyEventBudget: 5 };
 
 async function refusingHosts(): Promise<readonly RefusingHost[]> {
   const { deploy, command, answered, temporal, run } = hosted({}, null);

@@ -62,7 +62,7 @@ async function held(program: JsonValue, ...later: readonly (() => Promise<Effect
     ...later,
   ];
   const handlers = await Worker.create({ connection: environment.nativeConnection, taskQueue: handlerQueue(queue, probe), identity: "handlers",
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async ({ occurrence }, { idempotencyKey }) => {
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 60_000, effects: async ({ occurrence }, { idempotencyKey }) => {
       if (occurrence.elementId !== "Slow") return success;
       keys.push(idempotencyKey);
       return (answers[keys.length - 1] ?? (() => assert.fail("the handler is called once more than permitted")))();
@@ -79,7 +79,7 @@ async function held(program: JsonValue, ...later: readonly (() => Promise<Effect
   const client = new ProcessClient(environment.client, queue);
   // A budget below any Run's history tells every Run to continue as new once it took something.
   const started = await client.start({ workflowId: id, program,
-    config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 60_000, historyEventBudget: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+    config: { scheduling: Scheduling.Durable, historyEventBudget: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } });
   assert.equal(started.outcome, "committed");
   const handle = environment.client.workflow.getHandle(id);
   const snapshot = (): Promise<HostSnapshot> => client.hostView(id);

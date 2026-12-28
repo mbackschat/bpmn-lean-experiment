@@ -22,7 +22,7 @@ const { registryCapacity } = await load("population-registry") as typeof import(
 // A scan reads every registry shard, one after another; one is enough for one instance.
 Object.assign(registryCapacity, { shards: 1 });
 
-export const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+export const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], historyEventBudget: null };
 export const ingressId = populationIngressWorkflowId("P");
 /** Takes the Message `M` at its task `H1` any number of times, and opens a task `OnH1M` for each. */
 export const program = await boundarySequence("message", false, ["H1", ["M"]]);

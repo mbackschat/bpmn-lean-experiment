@@ -35,7 +35,7 @@ const { inputIdPrefix, inputLedgerReserve, inputLedgerReserveBytes } = await loa
 
 type Continued = Extract<RunProcessArgs, { readonly kind: "continue" }>;
 const startOf = (program: JsonValue, scheduling = "external", variables: readonly JsonValue[] = []): RunProcessArgs => ({
-  kind: "start", program, config: { scheduling, effectStartToCloseMs: 60_000, historyEventBudget: null },
+  kind: "start", program, config: { scheduling, historyEventBudget: null },
   population: { population: "P", deploymentId: 1 },
   start: { kind: "start", commandId: "start", instanceId: "I", ...scheduling === "external" ? { at: 1 } : {}, variables },
 } as unknown as RunProcessArgs);
@@ -500,7 +500,7 @@ test("a Message on its way to an instance that ended meanwhile finds it gone, wh
 
 test("a halt's texts share the room there is: what one leaves the other takes, and a cut one says so", () => {
   const frame = { port: kernelPort, program: null as never, programBytes: 1_000, population: { population: "P", deploymentId: 1 },
-    config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } } as unknown as Parameters<typeof successorCarry>[0];
+    config: { scheduling: "external", historyEventBudget: null } } as unknown as Parameters<typeof successorCarry>[0];
   const cursor = { revision: 1, sourceTypes: [] };
   const carry = { registeredAddresses: [], deliveries: [], emits: [], startOutcome: null };
   const holds = { issued: 0, keys: "00000000", open: [], line: [] };

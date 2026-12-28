@@ -26,7 +26,7 @@ const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await 
 /** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
 const pendingScheduled = 1;
 const bounded = { timeout: 80_000 };
-const configured = (effectStartToCloseMs: number): HostConfig => ({ scheduling: Scheduling.Durable, effectStartToCloseMs, historyEventBudget: null });
+const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
 const firstStart: JsonValue = { kind: "start", commandId: "start", instanceId, variables: [] };
 let environment: TestWorkflowEnvironment;
 
@@ -46,7 +46,7 @@ test("handler queues: an effect waits without an attempt while no Worker serves 
   const processes = new ProcessClient(environment.client, queue);
   const start = async (label: string): Promise<string> => {
     const id = `served-${label}-${randomUUID()}`;
-    assert.equal((await processes.start({ workflowId: id, program, config: configured(60_000), start: firstStart })).outcome, "committed");
+    assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
     return id;
   };
   const succeeds: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
@@ -66,7 +66,7 @@ test("handler queues: an effect waits without an attempt while no Worker serves 
   let release = (): void => undefined;
   const released = new Promise<void>((resolve) => { release = resolve; });
   await servedBy(environment.nativeConnection, queue, [
-    { ...probe, handler: async () => { probed += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
+    { ...probe, timeoutMs: 60_000, handler: async () => { probed += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
     { ...shipping, handler: async () => { shipped += 1; return { kind: EffectResultKind.Success, outputs: [] }; } },
   ], async () => {
     try {
@@ -90,15 +90,41 @@ test("handler queues: an effect waits without an attempt while no Worker serves 
   assert.deepEqual([...queues ?? []].sort(), [handlerQueue(queue, probe), handlerQueue(queue, shipping)].sort());
 });
 
-test("untaken steps: the server tells of a step nobody took, and of the next attempt of one whose Worker was lost, what the reading needs", bounded, async () => {
+test("a handler's time: one that is changed reaches the step already open, at the next attempt and without a new Activity", bounded, async () => {
+  const queue = `timed-${randomUUID()}`;
+  const id = `timed-${randomUUID()}`;
+  const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const aborted: boolean[] = [];
+  const slow: EffectHandler = async (_request, { cancellationSignal }) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    aborted.push(cancellationSignal.aborted);
+    return { kind: EffectResultKind.Success, outputs: [] };
+  };
+  await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 1_000, handler: slow }], async () => {
+    assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
+    const described = await until("the third attempt", () => processes.describe(id), (value) => value?.pending?.some(({ attempt }) => attempt >= 3) ?? false);
+    assert.equal(described?.pending?.length, 1);
+  });
+  assert.ok(aborted.length > 0 && aborted.every(Boolean), "the handler was told that its time was over");
+  await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 20_000, handler: slow }], async () => {
+    assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+  });
+  const events = (await environment.client.workflow.getHandle(id).fetchHistory()).events ?? [];
+  assert.equal(events.filter((event) => event.activityTaskScheduledEventAttributes != null).length, 1, "the same Activity went on");
+  await replayClosedRuns(id, await chainHistories(environment.client, id));
+});
+
+// The Activity's heartbeat timeout is a minute, which both halves have to wait for.
+test("untaken steps: the server tells of a step nobody took, and of the next attempt of one whose Worker was lost, what the reading needs, and a handler that takes longer than a lost Worker keeps its attempt", { timeout: 130_000 }, async () => {
   const queue = `served-${randomUUID()}`;
   const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
   const processes = new ProcessClient(environment.client, queue);
   const id = `served-${randomUUID()}`;
   /** The one pending step while it waits for its attempt `attempt`, and what is told of it five minutes after that attempt was due. */
-  const waiting = async (attempt: number) => {
+  const waiting = async (attempt: number, withinMs?: number) => {
     const described = await until(`attempt ${String(attempt)} waits`, () => processes.describe(id),
-      (value) => value?.pending?.some((step) => step.attempt === attempt && step.stand === PendingStand.Waiting) ?? false);
+      (value) => value?.pending?.some((step) => step.attempt === attempt && step.stand === PendingStand.Waiting) ?? false, withinMs);
     const [step, ...others] = described?.pending ?? [];
     assert.ok(step !== undefined && others.length === 0);
     assert.deepEqual([step.activity, step.taskQueue], ["executeEffect", handlerQueue(queue, probe)]);
@@ -107,9 +133,19 @@ test("untaken steps: the server tells of a step nobody took, and of the next att
     assert.deepEqual(await at(untakenAfterMs - 1), []);
     return { step, told: await at(untakenAfterMs) };
   };
-  await servedBy(environment.nativeConnection, queue, [], async () => {
+  const long = { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: "long" };
+  const longId = `served-${randomUUID()}`;
+  let called = 0;
+  const longer = { ...long, timeoutMs: 120_000, handler: async () => {
+    called += 1;
+    await new Promise((resolve) => setTimeout(resolve, 65_000));
+    return { kind: EffectResultKind.Success, outputs: [] } as const;
+  } };
+  await servedBy(environment.nativeConnection, queue, [longer], async () => {
+    const longProgram = await model(`<bpmn:serviceTask id="Long" camunda:type="external" camunda:topic="long"/>`, flows(["Start", "Long"], ["Long", "End"]));
+    assert.equal((await processes.start({ workflowId: longId, program: longProgram, config, start: firstStart })).outcome, "committed");
     const before = Date.now();
-    assert.equal((await processes.start({ workflowId: id, program, config: configured(2_000), start: firstStart })).outcome, "committed");
+    assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
     const first = await waiting(1);
     // The server runs on this computer, by the same clock.
     assert.ok(first.step.scheduledAtMs >= before - 1 && first.step.scheduledAtMs <= Date.now(), "it was scheduled when the effect opened");
@@ -128,7 +164,7 @@ test("untaken steps: the server tells of a step nobody took, and of the next att
       const taken = await processes.describe(id);
       assert.deepEqual(taken?.pending?.map(({ stand, attempt }) => [stand, attempt]), [[PendingStand.Taken, 1]]);
       lost.shutdown();
-      const second = await waiting(2);
+      const second = await waiting(2, 75_000);
       assert.ok(second.step.scheduledAtMs > first.step.scheduledAtMs, "the time is the next attempt's own");
       assert.deepEqual(second.told, [{ ...line, reason: UntakenReason.NextAttemptNotTaken, sinceMs: second.step.scheduledAtMs }]);
     } finally {
@@ -136,6 +172,8 @@ test("untaken steps: the server tells of a step nobody took, and of the next att
       if (lost.getState() === "RUNNING") lost.shutdown();
       await over;
     }
+    assert.equal((await processes.result(longId)).kind, ResultKind.Ended);
+    assert.equal(called, 1, "the Worker's heartbeats kept the long call's attempt");
   });
   await servedBy(environment.nativeConnection, queue, [{ ...probe, handler: async () => ({ kind: EffectResultKind.Success, outputs: [] }) }], async () => {
     assert.equal((await processes.result(id)).kind, ResultKind.Ended);
@@ -164,7 +202,7 @@ test("handler errors: five of a handler's own in one run are one failure of its 
   const effects = [{ ...probe, handler }];
   const probed = async () => (await processes.hostView(id)).view?.openWaits.find((wait) => wait.id.elementId === "Probe");
   await servedBy(environment.nativeConnection, queue, effects, async () => {
-    assert.equal((await processes.start({ workflowId: id, program, config: configured(20_000), start: firstStart })).outcome, "committed");
+    assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
     await until("the second error", async () => calls.length, (count) => count === 2);
   });
   await servedBy(environment.nativeConnection, queue, effects, async () => {
@@ -186,7 +224,7 @@ test("handler errors: five of a handler's own in one run are one failure of its 
   await replayClosedRuns(id, await chainHistories(environment.client, id));
 });
 
-test("handler errors: the server refuses one that is reported after its attempt's time, so it is not counted", bounded, async () => {
+test("handler errors: one that is thrown after its call's time is not counted", bounded, async () => {
   const queue = `errors-${randomUUID()}`;
   const id = `errors-${randomUUID()}`;
   const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
@@ -198,7 +236,7 @@ test("handler errors: the server refuses one that is reported after its attempt'
     keys.push(idempotencyKey);
     const own = keys.filter((key) => key === idempotencyKey).length;
     if (idempotencyKey !== keys[0]) return { kind: EffectResultKind.Success, outputs: [] };
-    // The Worker cancels an attempt only 5 s past its time, so it still reports this error, to a server that has begun the next attempt.
+    // Its attempt has failed by then, and the server has begun the next.
     if (own === 1) await second;
     if (own === 2) {
       overtaken();
@@ -206,9 +244,9 @@ test("handler errors: the server refuses one that is reported after its attempt'
     }
     return fails("50ms");
   };
-  await servedBy(environment.nativeConnection, queue, [{ ...probe, handler }], async () => {
+  await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 3_000, handler }], async () => {
     try {
-      assert.equal((await processes.start({ workflowId: id, program, config: configured(3_000), start: firstStart })).outcome, "committed");
+      assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
       assert.equal((await processes.result(id)).kind, ResultKind.Ended);
     } finally {
       overtaken();
@@ -240,7 +278,7 @@ test("forty parallel steps, thirty-two of which nobody serves: the eight others 
   const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle });
   await engine.runUntil(async () => {
     await (await serving("here")).runUntil(async () => {
-      assert.equal((await processes.start({ workflowId: id, program, config: configured(10_000), start: firstStart })).outcome, "committed");
+      assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
       assert.equal((await processes.command(id, completeTask("complete-U", "U", 1))).outcome, "committed");
       await until("the served steps", openSteps, (open) => open === 32);
     });

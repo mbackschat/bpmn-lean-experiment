@@ -61,7 +61,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
     temporalNamespace: "default",
     temporalTaskQueue: "bpmn-semantic",
     temporalConnectTimeoutMs: 5000,
-    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
+    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
     fakeActorId: "demo-user",
     fakeActorGroups: ["reviewers", "operators"],
     operationsGroupId: "operators",
@@ -508,7 +508,7 @@ test("a server whose engine settings are wrong starts, tells its operator so and
     await runtime.listen();
     assert.equal(await versions(), 1);
     assert.deepEqual(reports.map(({ route, error }) => [route, error instanceof DiagnosedFailure && error.diagnosis]),
-      [["DefinitionHttpRoutes", FailureDiagnosis.EngineSettings], ["definitionRegistrationRecovery", FailureDiagnosis.EngineSettings]]);
+      [["DefinitionHttpRoutes", FailureDiagnosis.EngineRegistrationUndecided], ["definitionRegistrationRecovery", FailureDiagnosis.EngineRegistrationUndecided]]);
     await runtime.close();
     assert.equal((await population.deployments()).length, 0);
     conflicting = false;
@@ -698,7 +698,7 @@ test("validates all configuration before creating its data directory", async () 
       temporalNamespace: "default",
       temporalTaskQueue: "bpmn-semantic",
       temporalConnectTimeoutMs: 5000,
-      engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
+      engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
       fakeActorId: "demo-user",
       fakeActorGroups: ["reviewers"],
       operationsGroupId: "operators",
@@ -843,7 +843,7 @@ function platformConfig(
     temporalNamespace: "default",
     temporalTaskQueue: "bpmn-semantic",
     temporalConnectTimeoutMs: 5_000,
-    engineDeployment: { profiles: { "cibseven-2.2.0": [] }, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
+    engineDeployment: { profiles: { "cibseven-2.2.0": [] }, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
     fakeActorId: "demo-user",
     fakeActorGroups: ["reviewers", "operators"],
     operationsGroupId: "operators",

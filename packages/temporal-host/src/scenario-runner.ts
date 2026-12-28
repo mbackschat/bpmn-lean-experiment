@@ -60,7 +60,6 @@ export async function runScenarioThroughHost<P, S, I>(
   const stimuli = readStimuli(scenarioJson);
   const config: HostConfig = {
     scheduling: Scheduling.External,
-    effectStartToCloseMs: 60_000,
     historyEventBudget: host.historyEventBudget ?? null,
   };
   const trace: JsonValue[] = [{ kind: "deployment", outcome: "committed" }];

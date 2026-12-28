@@ -61,6 +61,15 @@ export interface EffectContext {
 /** How long one call of a handler may take whose registration does not say, in milliseconds. A trial value of 2026-12-28. */
 export const handlerTimeoutMs = 30_000;
 
+/**
+ * The Worker's own heartbeats while a handler runs (`handler-errors.ts`). Its SDK passes them on at most every 48 s, 0.8 of the
+ * heartbeat timeout (`effectActivityOptions`), and the latest by itself (1.27.0, `sdk-core/crates/sdk-core/src/worker/activities.rs`).
+ */
+export const attemptBeatMs = 20_000;
+
+/** The longest time one attempt of an effect may take, whatever its handler's Worker allows it (`EffectRegistration.timeoutMs`). */
+export const longestAttemptMs = 86_400_000;
+
 /** How many errors of its handler end one run of an effect. A trial value of 2026-12-28, which no measurement chose. */
 export const handlerErrorBudget = 5;
 
