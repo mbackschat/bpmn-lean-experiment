@@ -176,8 +176,8 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
           <HostRestrictionTable kind={HostRestrictionKind.CallerError} caption="Hosted engine — errors in a request" />
         </section>
         <section className={styles.families} aria-label="Hosted engine configuration refusals">
-          <p>The hosted engine refuses a process that needs a capability its operator configured the Workers not to serve. No issue tracks these: the operator configures the Workers to serve the capability, or the process runs where they do.</p>
-          <HostRestrictionTable kind={HostRestrictionKind.Configuration} caption="Hosted engine — capabilities not configured" />
+          <p>The hosted engine refuses a process that needs a capability its operator configured the Workers not to serve, and every request while its population is not set up. No issue tracks these: the operator configures the Workers to serve the capability, or the process runs where they do, and the operator sets the population up.</p>
+          <HostRestrictionTable kind={HostRestrictionKind.Configuration} caption="Hosted engine — not configured or not set up" />
         </section>
         <section className={styles.families} aria-label="Hosted engine transient refusals">
           <p>These refusals end on their own as a population works through what it holds, so no issue tracks them: retry the request as you would retry a transport failure.</p>

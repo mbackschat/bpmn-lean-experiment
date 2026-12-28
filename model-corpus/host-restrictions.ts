@@ -2,7 +2,7 @@
  * What the hosted engine refuses of what the kernel executes: the stable `host.` code the engine API answers with, what
  * it refuses and the bound it enforces. A restriction names the open issue that tracks it ([kernel status map, Host
  * restrictions](../docs/kernel/KERNEL-STATUS-MAP.md#host-restrictions)); an error in the caller's request, a refusal
- * that ends on its own and a capability the operator did not configure name none, since no issue lifts them.
+ * that ends on its own and what the operator did not set up name none, since no issue lifts them.
  *
  * Product 2 may not import the host, so each limit restates its value from one of the host's capacity tables under that
  * table's key: `chainCapacity` in `packages/temporal-host/src/capacity.ts`, `populationCapacity`, and the registry and
@@ -37,8 +37,8 @@ export type HostLimit = Readonly<{
 }>;
 
 /**
- * What a row discloses: a limit an issue tracks, an error in the caller's request, a refusal that ends on its own, or a
- * capability the operator configured the Workers not to serve. Each has its own remedy, which the About page names.
+ * What a row discloses: a limit an issue tracks, an error in the caller's request, a refusal that ends on its own, or
+ * what the operator did not set up: a capability the Workers were configured not to serve, or the engine's population. Each has its own remedy, which the About page names.
  */
 export const HostRestrictionKind = {
   Restriction: "restriction",
@@ -71,7 +71,7 @@ const restriction = (code: string, text: string, limit: HostLimit | null, issue:
   Object.freeze({ kind: HostRestrictionKind.Restriction, code, restriction: text, limit, issue });
 const callerError = (code: string, text: string): HostRestriction =>
   Object.freeze({ kind: HostRestrictionKind.CallerError, code, restriction: text, limit: null, issue: null });
-/** A capability the operator configured the Workers not to serve; `text` says what to configure. */
+/** What the operator did not set up; `text` says what to do. */
 const configuration = (code: string, text: string): HostRestriction =>
   Object.freeze({ kind: HostRestrictionKind.Configuration, code, restriction: text, limit: null, issue: null });
 /** A refusal that ends on its own; `text` says how to retry. */
@@ -99,6 +99,7 @@ export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   transient("host.population.queueFull", "A population command while the limit's number of commands wait in the population's queue, refused before acceptance. Retry it as a transport failure is retried: the queue empties as its commands settle.", count("queue", 256, population)),
   transient("host.population.handOffsWaiting", "A population command while Signal hand-offs wait for room the next drain frees, refused before acceptance. Retry it as a transport failure is retried: the refusal ends once the hand-offs are taken.", null),
   transient("host.population.nextRun", "A population command or deployment the population's current Workflow Run does not take, refused before it took effect: the Run is ending, or keeps the Updates and the Event History it has left for the fan-out in progress, which may take minutes. The client repeats it for about forty seconds; after that, retry it as a transport failure is retried.", null),
+  transient("host.population.actionFailed", "A population command or deployment while the population stands, because Temporal refused a request of its own as invalid or an operator failed one of its Activities; refused before acceptance. The population makes that request again each minute and goes on once it succeeds. Retry the command as a transport failure is retried; while the refusal lasts, an operator must remove its cause.", null),
   transient("host.chain.movedOn", "A command to an instance that continued in a new Workflow Run three times in turn before a Run accepted the command, and that remembers no commit of it; the command changed nothing. Retry it as a transport failure is retried.", null),
   callerError("host.deployment.programChanged", "A new start, Message start publication, Timer occurrence listing or Schedule of a definition version that the engine now compiles to another program than the registered one, as an engine or profile update can cause; the refused request stores and starts nothing, and the registration stays. Deploy the document again and start the new version. Called instances, reserved Schedules and published Messages keep running the registered program."),
   callerError("host.population.deploymentLost", "A Message, broadcast or Conditional evaluation that a start of a deployed version may decide whose own Workflow Temporal no longer holds, or a start or new Schedule of that version; a command is refused before it reaches any instance. Deploy the document again and send a new request. Running instances of the lost version go on."),
@@ -119,6 +120,8 @@ export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   restriction("host.population.addressKeyCapacity", "An instance whose distinct Message and Signal wait addresses would make the population hold more than the limit halts with this code, never left with a wait no Message or Signal can reach (CIB-LIM-0143).", count("addressKeys", 65_536, population), capacityIssue),
   restriction("host.population.registryShardFull", "An instance that would begin waiting on a Message or Signal while the limit's number of instances wait in its registry shard halts with this code. Instances spread over 256 registry shards by a hash of their caller-chosen identities, so the population's counts hold for identities not chosen to collide; identities chosen to share a shard meet this code at the limit, far below 8,192.", count("registrations", 1_024, HostLimitTable.RegistryShard), capacityIssue),
   restriction("host.population.timerLedgerCapacity", "A Timer start of a current deployment whose occurrence would pass the limit, such as an unbounded cycle's 4,097th; that occurrence does not start.", count("timerOccurrences", 4_096, population), capacityIssue),
+  configuration("host.population.absent", "Any request to an engine whose population nobody created; nothing starts and nothing is deployed. Create the population once with the Worker's command `create-population`, then send the request again."),
+  configuration("host.population.ended", "Any request to an engine whose population ended because an operator ended its Workflow or that Workflow failed; nothing starts and nothing is deployed, and the instances that wait get no Message or Signal. It does not begin again. Set the engine up on another Task Queue, or create the population anew once Temporal has removed everything of the earlier one."),
   configuration("host.timers", "A start of a program that needs Timers, on an engine whose Workers its operator configured not to serve Timers; nothing starts. Configure the Workers to serve Timers, or run the program where they do."),
   configuration("host.messages", "A start of a program that needs Messages, on an engine whose Workers its operator configured not to serve Messages, or a Message published to it; nothing starts. Configure the Workers to serve Messages, or run the program where they do."),
   configuration("host.effects", "A start of a program that needs service work, on an engine whose Workers its operator configured not to serve service work; nothing starts. Configure the Workers to serve service work, or run the program where they do."),

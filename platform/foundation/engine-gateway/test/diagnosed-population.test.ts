@@ -44,7 +44,7 @@ test("a population that stands is told as such, with a command it took and with 
   const failing = (error: Error): EngineHost["population"] =>
     diagnosedPopulation({ ...createMemoryEngineHostRuntime().host.population, command: () => Promise.reject(error) }, (told) => { reported.push(told); });
   await assert.rejects(failing(new PopulationStandsError(enginePopulationStandsCode, "p")).command("publish", command), diagnosis(FailureDiagnosis.EnginePopulationStands));
-  assert.equal(reported.length, 0);
+  assert.deepEqual(reported, []);
   const refused = new NotTakenError(enginePopulationStandsCode);
   await assert.rejects(failing(refused).command("publish", command), (error: unknown) => error === refused);
   assert.ok(reported.length === 1 && diagnosis(FailureDiagnosis.EnginePopulationStands)(reported[0]));
