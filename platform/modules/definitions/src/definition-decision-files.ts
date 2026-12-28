@@ -7,6 +7,7 @@ const controlCharacter = /\p{Cc}/u;
 export function requireDecisionFile(file: StoredDecisionFile): StoredDecisionFile {
   const { name, sha256, byteLength, decisions } = file;
   requireText(name, "name");
+  if (controlCharacter.test(name)) throw new TypeError("a stored DMN file has an invalid name");
   if (typeof sha256 !== "string" || !sha256Pattern.test(sha256)) throw new TypeError("a stored DMN file has an invalid digest");
   if (!Number.isSafeInteger(byteLength) || byteLength <= 0) throw new TypeError("a stored DMN file has an invalid length");
   if (!Array.isArray(decisions)) throw new TypeError("a stored DMN file has no list of decisions");
@@ -39,7 +40,7 @@ function byText(left: string, right: string): number {
 }
 
 function requireText(value: unknown, what: string): void {
-  if (typeof value !== "string" || value.length === 0 || !value.isWellFormed() || controlCharacter.test(value)) {
+  if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) {
     throw new TypeError(`a stored DMN file has an invalid ${what}`);
   }
 }
