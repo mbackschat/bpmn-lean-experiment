@@ -76,7 +76,7 @@ platform/modules/* ------> platform/foundation/*
         v                           v
 platform/contracts       narrowed engine entry points
 
-platform/apps/recovery-worker ---> platform/modules/* + platform/foundation/*
+platform/apps/recovery-worker ---> platform/modules/* + platform/foundation/* + platform/contracts
 platform/apps/postgresql-migrate -> domain migration catalogs + postgresql-runtime
 platform/apps/web -- HTTP only --> platform/apps/server
 platform/workers/* ------ versioned contracts --> hosted effects
@@ -121,15 +121,15 @@ Every process that reaches Temporal can do so by TLS: the engine Worker and its 
 | `ADDRESS` | `host:port`, without `https://` also for a server with TLS |
 | `TLS` | `on`, or `off` for a connection in the clear. The platform may leave it out only together with the address, which is then `127.0.0.1:7233`; whoever names an address says one of the two |
 | `TLS_CA_FILE` | the CAs that may have signed the server's certificate. Without it, those that Node trusts, `NODE_EXTRA_CA_CERTS` included, for clients and Workers alike |
-| `TLS_SERVER_NAME` | the name in the server's certificate, if it is not the address's |
-| `TLS_CERT_FILE`, `TLS_KEY_FILE` | the client certificate and its private key, both or neither. The key has no passphrase and is an RSA, Ed25519 or ECDSA key, the last on P-256 or P-384 |
+| `TLS_SERVER_NAME` | the name in the server's certificate, if it is not the address's. An IPv6 address always needs it |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | the client certificate and its private key, both or neither. The key has no passphrase and is an RSA key of up to 4096 bits, an Ed25519 key or an ECDSA key on P-256 or P-384 |
 | `API_KEY_FILE` | the API key, one line. It needs `TLS=on` |
 
 All but `ADDRESS` and `TLS` are optional and need `TLS=on`; the files are in PEM form, except the API key's. A setting names a file and never holds a secret. One that cannot work, a client certificate that has expired included, ends the process at its start with a sentence that names it, but shows neither its value nor a path.
 
-**Where the server refuses, the engine Worker says why,** and so does its command `create-population` with the same settings: another CA, another name, an unknown key. A client certificate that is missing or not accepted may show only as a broken connection. What it prints may quote the address and the server's name, never a key or a path. The platform server in shared mode and the recovery Worker learn no more than that the connection failed, and name the settings to look at.
+**Where the server refuses, the engine Worker says why,** and so does its command `create-population` with the same settings: another CA, another name, an unknown key. A client certificate that is missing, not accepted or not valid yet may show only as a broken connection, and so may an RSA key that is too long. What it prints may quote the address and the server's name, never a key or a path. The platform server in shared mode and the recovery Worker learn no more than that the connection failed, and name the settings to look at. A platform server with local storage does not connect at its start, so there a wrong CA shows only at the first request that needs the engine.
 
-**With the evaluation distribution,** an override file for `compose.yaml` sets the address at three services: `bpmn-worker`, `platform-api` and `platform-recovery-worker`. Each has `TLS: "off"` beside it, so whoever replaces the address replaces that too, or the process goes on in the clear without a word. The files are mounted into each of the three and must be readable by the user `node`, whom the images run as. If the Namespace exists already on that server, `create-population` makes the population, not `initialize-fresh-namespace`, which refuses it.
+**With the evaluation distribution,** a file `compose.override.yaml` beside `compose.yaml` sets the address at three services: `bpmn-worker`, `platform-api` and `platform-recovery-worker`. Only the source checkout reads it: the published bundle's command `demo` names its two Compose files itself, so it goes on with its own development server without a word. That server starts in the source checkout too, though nobody uses it then. Each has `TLS: "off"` beside it, so whoever replaces the address replaces that too, or the process goes on in the clear without a word. The files are mounted into each of the three and must be readable by the user `node`, whom the images run as. If the Namespace exists already on that server, [`create-population` with the bound on an effect](BPM-PLATFORM-BROWSER-WALKTHROUGH.md#prerequisites-and-lifecycle) makes the population, not `initialize-fresh-namespace`, which refuses it.
 
 **A certificate or an API key is replaced by a restart.** The files are read once, at the start. Put the new file in place, then restart the processes one after the other. Nobody is without service meanwhile if the server accepts the old and the new one side by side for that time and more than one process of each kind runs. The evaluation distribution runs one of each and a server with local storage is always alone, so there a replacement is an interruption. A Worker that is stopped first ends the calls it has.
 

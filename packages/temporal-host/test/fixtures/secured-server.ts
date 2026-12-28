@@ -18,8 +18,8 @@ export interface SecuredServer {
   readonly address: string;
   /** The calls passed on, by gRPC method. */
   readonly passed: ReadonlyMap<string, number>;
-  /** Why callers were turned away since the last call: OpenSSL's code of a failed handshake, or `UNAUTHENTICATED`. */
-  turnedAway(): readonly string[];
+  /** Why callers were turned away, which may show a moment after they know it: OpenSSL's code of a failed handshake, or `UNAUTHENTICATED`. */
+  readonly refusals: readonly string[];
   end(): Promise<void>;
 }
 
@@ -62,7 +62,7 @@ export async function securedServer(address: string, { authority, server: own }:
   return {
     address: `127.0.0.1:${String((door.address() as AddressInfo).port)}`,
     passed,
-    turnedAway: () => refusals.splice(0),
+    refusals,
     end: async () => {
       const closed = once(door, "close");
       door.close();

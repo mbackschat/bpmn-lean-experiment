@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -40,6 +40,8 @@ let server: SecuredServer;
 /** The settings of a process that the server knows, for an engine Worker complete. */
 let known: Record<string, string>;
 let stranger: { readonly apiKeyFile: string };
+/** The API key, and a line out of the client's private key. */
+let secrets: readonly string[];
 
 before(async () => {
   certificates = await testCertificates();
@@ -50,6 +52,7 @@ before(async () => {
   await writeFile(apiKeyFile, `${apiKey}\n`);
   stranger = { apiKeyFile: path.join(certificates.directory, "other-api-key") };
   await writeFile(stranger.apiKeyFile, `other-${apiKey}\n`);
+  secrets = [apiKey, (await readFile(certificates.client.keyFile, "utf8")).split("\n")[5]!];
   known = {
     BPMN_TEMPORAL_ADDRESS: server.address, BPMN_TEMPORAL_TLS: "on", BPMN_TEMPORAL_TLS_CA_FILE: certificates.authority.certFile,
     BPMN_TEMPORAL_TLS_SERVER_NAME: certifiedName, BPMN_TEMPORAL_TLS_CERT_FILE: certificates.client.certFile,
@@ -73,6 +76,10 @@ after(async () => {
 const without = (settings: Record<string, string>, ...names: readonly string[]): Record<string, string> =>
   Object.fromEntries(Object.entries(settings).filter(([name]) => !names.includes(name)));
 
+function assertShowsNoKey(text: string, who: string): void {
+  for (const secret of secrets) assert.equal(text.includes(secret), false, `${who} shows a key`);
+}
+
 /** A process of `main` with nothing but `settings` in its environment. */
 function started(main: string, settings: Record<string, string>, ...args: readonly string[]) {
   const child = spawn(process.execPath, ["--import", ownDeadline, main, ...args], { env: { PATH: process.env["PATH"], ...settings }, stdio: ["ignore", "pipe", "pipe"] });
@@ -80,10 +87,10 @@ function started(main: string, settings: Record<string, string>, ...args: readon
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text: string) => { said += text; });
   const ended = once(child, "close") as Promise<[number | null, NodeJS.Signals | null]>;
   return {
-    /** Its exit code and whatever it said, never with an API key in it. */
+    /** Its exit code and whatever it said, never with a key in it. */
     ended: async (): Promise<readonly [number | null, string]> => {
       const [code] = await ended;
-      assert.equal(said.includes(apiKey), false, "it said an API key");
+      assertShowsNoKey(said, "the process");
       return [code, said.slice(-6_000)];
     },
     stop: () => { child.kill("SIGTERM"); },
@@ -94,7 +101,7 @@ function started(main: string, settings: Record<string, string>, ...args: readon
   };
 }
 
-const clientOf = (settings: Record<string, string>) => createHostClientRuntime({ address: server.address, tls: readTemporalTls(settings, "BPMN_TEMPORAL_"),
+const clientOf = (settings: Record<string, string>) => createHostClientRuntime({ address: settings["BPMN_TEMPORAL_ADDRESS"]!, tls: readTemporalTls(settings, "BPMN_TEMPORAL_"),
   namespace, taskQueue: queue, connectTimeoutMs: 5_000 });
 
 test("the commands, the engine Worker, a process of handlers and the client bring an instance to its end by a secured connection", { timeout: 110_000 }, async () => {
@@ -131,6 +138,25 @@ test("the commands, the engine Worker, a process of handlers and the client brin
   }
 });
 
+/** One attempt has a door for itself: a caller may go on trying for a moment after it was closed, and its refusals would count for the next. */
+async function atOwnDoor(work: (door: SecuredServer) => Promise<void>): Promise<void> {
+  const door = await securedServer(environment.address, certificates, apiKey);
+  try {
+    await work(door);
+  } finally {
+    await door.end();
+  }
+}
+
+async function connecting(settings: Record<string, string>, work: (connected: Promise<void>) => Promise<void>): Promise<void> {
+  const client = clientOf(settings);
+  try {
+    await work(client.ensureConnected());
+  } finally {
+    await client.close();
+  }
+}
+
 test("a server that is not the one expected, or that does not know the caller, ends the Worker and fails the client, and nobody is shown a key", { timeout: 110_000 }, async (context) => {
   // What the engine Worker says, and why the server turned it and the client away. The client knows the reason only for the key; one
   // that does not trust the server hangs up without a word, which is a connection reset at the other end.
@@ -141,28 +167,23 @@ test("a server that is not the one expected, or that does not know the caller, e
     ["another API key", { ...known, BPMN_TEMPORAL_API_KEY_FILE: stranger.apiKeyFile }, /unauthorized/u, /UNAUTHENTICATED/u, /UNAUTHENTICATED/u],
     ["no TLS", { ...without(known, ...Object.keys(known).filter((name) => /_TLS_|API_KEY/u.test(name))), BPMN_TEMPORAL_TLS: "off" }, /transport error/u, /WRONG_VERSION_NUMBER/u, /WRONG_VERSION_NUMBER/u],
   ] as const) {
-    server.turnedAway();
-    const began = performance.now();
-    const [code, said] = await started(engineWorker, settings, "create-population", ...population).ended();
-    context.diagnostic(`${what}: ${String(Math.round(performance.now() - began))} ms: ${said.trim().slice(0, 400)}`);
-    assert.equal(code, 1, `${what}: ${said}`);
-    assert.match(said, /^Evaluation BPMN Worker failed: Temporal at 127\.0\.0\.1:\d+ is unreachable or refuses this connection: /u);
-    assert.match(said, says);
-    assert.match(server.turnedAway().join(), worker, what);
-    const client = clientOf(settings);
-    try {
-      const failure = await client.ensureConnected().then(() => assert.fail(`${what}: it connected`), (error: unknown) => error);
-      assert.equal(inspect(failure, { depth: 9, showHidden: true }).includes(apiKey), false, `${what}: the client's error shows an API key`);
-    } finally {
-      await client.close();
-    }
-    assert.match(server.turnedAway().join(), platform, what);
-  }
-  // The server was there all the time, and takes whoever it knows.
-  const client = clientOf(known);
-  try {
-    await client.ensureConnected();
-  } finally {
-    await client.close();
+    await atOwnDoor(async (door) => {
+      const began = performance.now();
+      const [code, said] = await started(engineWorker, { ...settings, BPMN_TEMPORAL_ADDRESS: door.address }, "create-population", ...population).ended();
+      context.diagnostic(`${what}: ${String(Math.round(performance.now() - began))} ms: ${said.trim().slice(0, 400)}`);
+      assert.equal(code, 1, `${what}: ${said}`);
+      assert.match(said, /^Evaluation BPMN Worker failed: Temporal at 127\.0\.0\.1:\d+ is unreachable or refuses this connection: /u);
+      assert.match(said, says);
+      await until(`${what}: the Worker's ${String(worker)}`, async () => door.refusals.join(), (seen) => worker.test(seen));
+    });
+    await atOwnDoor(async (door) => {
+      await connecting({ ...settings, BPMN_TEMPORAL_ADDRESS: door.address }, async (connected) => {
+        const failure = await connected.then(() => assert.fail(`${what}: it connected`), (error: unknown) => error);
+        assertShowsNoKey(inspect(failure, { depth: 9, showHidden: true }), `${what}: the client's error`);
+      });
+      await until(`${what}: the client's ${String(platform)}`, async () => door.refusals.join(), (seen) => platform.test(seen));
+      // The same door takes whoever it knows.
+      await connecting({ ...known, BPMN_TEMPORAL_ADDRESS: door.address }, (connected) => connected);
+    });
   }
 });
