@@ -132,7 +132,7 @@ test("a step that is held or whose run is due later has no Activity, so it is no
 
 test("a step that gave its slot back is told at once and since its first turn, whether it waits for a slot or has one again", async () => {
   const waits = [open("Ship"), open("Pack")];
-  const back = waits.map(({ id }, index) => ({ occurrence: id, sinceMs: old - 100 + index }));
+  const back = waits.map(({ id }, index) => ({ occurrence: id, sinceMs: old - 100 + index, taken: false }));
   const told = (first: readonly PendingStep[], again = first) => readUntakenSteps(first, snapshot(waits, [], back), "engine", now, async () => again);
   const fresh = pending("1", { scheduledAtMs: now });
   const both = { ...line, steps: 2, sinceMs: old - 100, elements: own("Pack", "Ship") };
@@ -144,4 +144,18 @@ test("a step that gave its slot back is told at once and since its first turn, w
   assert.deepEqual(await told([fresh], [{ ...fresh, stand: PendingStand.Taken }]), { known: true, untaken: [one] });
   assert.deepEqual(await told([fresh], []), { known: true, untaken: [one] }, "one ended meanwhile, so a Worker had it");
   assert.deepEqual((await told([pending("1", { attempt: 2 })])).untaken, [{ ...one, reason: UntakenReason.NextAttemptNotTaken, sinceMs: old }, one].sort((left, right) => left.sinceMs - right.sinceMs));
+});
+
+test("a step that a Worker had before it gave its slot back never reads as one that nobody took, though its new Activity counts attempts from one", async () => {
+  const waits = [open("Ship"), open("Pack")];
+  const told = async (taken: readonly boolean[], first: readonly PendingStep[], of = waits) => (await readUntakenSteps(first,
+    snapshot(of, [], of.map(({ id }, index) => ({ occurrence: id, sinceMs: old - 100 + index, taken: taken[index]! }))), "engine", now, async () => first))
+    .untaken.map(({ reason, steps, sinceMs }) => [reason, steps, sinceMs]);
+  const { NotTaken, NextAttemptNotTaken } = UntakenReason;
+  assert.deepEqual(await told([true, false], []), [[NextAttemptNotTaken, 1, old - 100], [NotTaken, 1, old - 99]]);
+  assert.deepEqual(await told([true, false], [pending("1"), pending("2")]), [[NextAttemptNotTaken, 1, old - 100], [NotTaken, 1, old - 99]]);
+  assert.deepEqual(await told([true, true], [pending("1")]), [[NextAttemptNotTaken, 2, old - 100]]);
+  assert.deepEqual(await told([true, false], [pending("1", { stand: PendingStand.Taken })]), [[NextAttemptNotTaken, 1, old - 100]], "a Worker has either of them");
+  assert.deepEqual(await told([true], [pending("1", { stand: PendingStand.Taken })], [open("Ship")]), []);
+  assert.deepEqual(await told([true], [pending("1", { activity: "evaluateScript", taskQueue: "engine" })], [open("Ship", { protocol: scriptProtocol, operation: "javascript" })]), [[NextAttemptNotTaken, 1, old - 100]]);
 });

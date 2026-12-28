@@ -44,7 +44,8 @@ export interface EffectContext {
   readonly cancellationSignal: AbortSignal;
   /**
    * What the attempt before this one gave `heartbeat` in the same run, `undefined` when there is nothing: the last after an error,
-   * and after a lost Worker or an attempt that ran out of time perhaps one from up to 30 seconds before.
+   * and after a lost Worker or an attempt that ran out of time perhaps one from up to 30 seconds before. Nothing either where no
+   * Worker took this attempt for so long that the step gave its slot back meanwhile (`effect-slots.ts`).
    */
   readonly heartbeatDetails: unknown;
   /**

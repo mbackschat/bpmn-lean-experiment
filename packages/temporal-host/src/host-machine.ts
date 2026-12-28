@@ -22,12 +22,24 @@ import {
   type WaitView,
 } from "./port.js";
 import { chainCapacity } from "./capacity.js";
+import { isCount, isRecord } from "./population-attempt.js";
 import type { HandlerRequest } from "./handler-contract.js";
 import { Scheduling, type HeldStep } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest extends HandlerRequest {
   readonly key: string;
+}
+
+/** What the attempts of one run of an effect hand on: the errors its handler threw so far, and that handler's own last heartbeat, absent where it had no details. */
+export interface AttemptRecord {
+  readonly handlerErrors: number;
+  readonly details?: unknown;
+}
+
+/** The record in an Activity's heartbeat details, `null` where no attempt left one. */
+export function attemptRecord(found: unknown): AttemptRecord | null {
+  return isRecord(found) && isCount(found["handlerErrors"]) ? found as Readonly<Record<string, unknown>> & AttemptRecord : null;
 }
 
 /** One Script evaluation: the Script Task's source over the effect's arguments, read-only. */

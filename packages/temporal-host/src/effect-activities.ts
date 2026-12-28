@@ -15,6 +15,7 @@ import { malformedEffectResult } from "./host-contract.js";
 import type { EffectRequest } from "./host-machine.js";
 import { readEffectResult } from "./kernel-port.js";
 import type { EffectResult } from "./port.js";
+import type { HostActivities } from "./protocol.js";
 
 /**
  * A handler's `answer` as the Workflow gets it, its outputs in name order. One beyond the effect-result bound fails the
@@ -60,11 +61,11 @@ async function abandoned(): Promise<never> {
 }
 
 /** The one Activity a handler's own Worker serves. */
-export function createEffectActivities(handler: EffectHandler): { readonly executeEffect: (request: EffectRequest) => Promise<EffectResult> } {
+export function createEffectActivities(handler: EffectHandler): Pick<HostActivities, "executeEffect"> {
   return {
-    executeEffect: async ({ key, ...request }) => {
+    executeEffect: async ({ key, ...request }, handlerErrors = 0) => {
       const run = async (context: Context): Promise<EffectResult> => handler(request, given(idempotencyKey(key), context));
-      return accepted(await Promise.race([withinErrorBudget(run), abandoned()]));
+      return accepted(await Promise.race([withinErrorBudget(run, handlerErrors), abandoned()]));
     },
   };
 }

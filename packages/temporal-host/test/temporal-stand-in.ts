@@ -1046,7 +1046,10 @@ export class TemporalStandIn {
           const { scheduleToStartTimeout: lent } = options;
           if (lent !== undefined) {
             stopWaiting = this.after(milliseconds(lent), label, `${label} was not taken`, () => {
-              if (open) fails(new TimeoutFailure("activity ScheduleToStart timeout", heartbeatDetails, "SCHEDULE_TO_START"), "TIMEOUT");
+              const untaken = new TimeoutFailure("activity ScheduleToStart timeout", heartbeatDetails, "SCHEDULE_TO_START");
+              // As the server names the end of the attempt before, which the SDK leaves in `failure` alone (`temporal-premises.temporal-test.ts`).
+              untaken.failure = attempt === 1 ? {} : { cause: { message: "the attempt before" } };
+              if (open) fails(untaken, "TIMEOUT");
             });
           }
           await new Promise<void>((taken) => { waiting.push(taken); });

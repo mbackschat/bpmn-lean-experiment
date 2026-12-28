@@ -96,6 +96,7 @@ import {
   arrivalCommandId,
   arrivalInput,
   assertNever,
+  attemptRecord,
   awaited,
   clockStimulus,
   decodeRouted,
@@ -235,9 +236,15 @@ export function effectFailureCause(error: unknown): HoldCause {
   }
 }
 
-/** Whether an Activity ended because no Worker took it while its slot was lent. */
-function untaken(error: unknown): boolean {
-  return error instanceof ActivityFailure && error.cause instanceof TimeoutFailure && error.cause.timeoutType === "SCHEDULE_TO_START";
+/**
+ * What an Activity left that ended because no Worker took it while its slot was lent, `null` for any other end. Its
+ * `handlerErrors` are `null` if none took an attempt before either. The server names the end of that attempt as the timeout's cause
+ * (`AddActivityTaskTimedOutEvent`, Temporal Server 1.31.2), which the SDK's error has in its `failure` alone (1.27.0).
+ */
+function untaken(error: unknown): { readonly handlerErrors: number | null } | null {
+  const end = error instanceof ActivityFailure ? error.cause : undefined;
+  if (!(end instanceof TimeoutFailure) || end.timeoutType !== "SCHEDULE_TO_START") return null;
+  return { handlerErrors: (end.failure?.cause ?? null) === null ? null : attemptRecord(end.lastHeartbeatDetails)?.handlerErrors ?? 0 };
 }
 
 /**
@@ -745,12 +752,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   const scriptOf = (wait: WaitView): ScriptSource | null => port.scriptOf(program, wait);
   /** Starts the Activity of `run`; `judgeCommitted` refused every key whose queue's name Temporal would not take. */
-  const perform = ({ activity, request }: EffectRun, forMs: number): void => {
-    const loan: Loan = { forMs, atMs: Date.now() };
+  const perform = ({ activity, request }: EffectRun, loan: Loan): void => {
     loans.set(request.key, loan);
+    const handlerErrors = line.get(request.key)?.back?.handlerErrors ?? 0;
     const taskQueue = activity === "executeEffect" ? handlerQueue(engineQueue, request) : engineQueue;
-    own(effects, request.key, () => scheduleActivity<unknown>(activity satisfies keyof HostActivities, [request],
-      { ...activityOptions, taskQueue, scheduleToStartTimeout: forMs }),
+    own(effects, request.key, () => scheduleActivity<unknown>(activity satisfies keyof HostActivities, activity === "executeEffect" ? [request, handlerErrors] : [request],
+      { ...activityOptions, taskQueue, scheduleToStartTimeout: loan.forMs }),
       (answer) => {
         const usable = usableAnswer(port, answer);
         arrivals.push("result" in usable ? { kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result: usable.result }
@@ -758,9 +765,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       },
       // Temporal retries every other failure (`transportRetry`).
       (error) => {
-        if (untaken(error)) {
+        const left = untaken(error);
+        if (left !== null) {
           effects.delete(request.key);
-          line = new Map(line).set(request.key, givenBack(line.get(request.key), loan, Date.now()));
+          line = new Map(line).set(request.key, givenBack(line.get(request.key), loan, Date.now(), left.handlerErrors));
           reconciled = -1;
           // Progress, or a Run whose steps nobody serves would write these Events without ever continuing as new.
           taken += 1;
@@ -791,11 +799,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       ...plan.evaluateScripts.map((request) => [request.key, { activity: "evaluateScript", request }] as const)]);
     const keys = [...due.keys()];
     const standing = new Map(linedUp(line, instance.view, keys, Date.now()));
-    for (const { key, forMs } of lend(terms, standing, keys, [...effects.keys()].map((held) => loans.get(held)!))) {
-      if (standing.get(key)?.sinceMs === null) standing.delete(key);
-      perform(due.get(key)!, forMs);
-    }
+    const lent = lend(terms, standing, keys, [...effects.keys()].map((held) => loans.get(held)!), Date.now());
+    for (const { key, loan } of lent) if (!loan.again) standing.delete(key);
     line = standing;
+    for (const { key, loan } of lent) perform(due.get(key)!, loan);
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {
@@ -841,7 +848,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     switch (work.kind) {
       case WorkKind.Timer: settle({ kind: ArrivalKind.Timer, key: work.key, timer: wait.id, deadlineMs: work.dueMs }, wait); break;
       case WorkKind.Effect:
-        line = new Map(line).set(work.key, { atMs: Date.now(), sinceMs: null });
+        line = new Map(line).set(work.key, { atMs: Date.now(), back: null });
         reconciled = -1;
         break;
       default: assertNever(work);

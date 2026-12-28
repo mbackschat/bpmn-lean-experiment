@@ -19,7 +19,7 @@ const success = { kind: "success", outputs: [] } as unknown as EffectResult;
 const request = { key: "k", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, protocol: "p", operation: "o", arguments: [], failures: 0 };
 
 /** One Activity that runs `handler`: each `attempt` gets what the one before it left, and tells its answer or its error. */
-function activity(handler: EffectHandler, left?: unknown) {
+function activity(handler: EffectHandler, left?: unknown, before?: number) {
   const { executeEffect } = createEffectActivities(handler);
   const logged: { readonly message: string; readonly meta: Readonly<Record<string, unknown>> }[] = [];
   const note = (message: string, meta = {}): void => { logged.push({ message, meta }); };
@@ -29,7 +29,7 @@ function activity(handler: EffectHandler, left?: unknown) {
   const attempt = async (during: (environment: MockActivityEnvironment) => void = quiet) => {
     const environment = new MockActivityEnvironment({ heartbeatDetails }, { logger });
     environment.on("heartbeat", (details: unknown) => { heartbeatDetails = JSON.parse(JSON.stringify(details)); });
-    const outcome = environment.run(executeEffect, request).then((answer) => answer.kind as string, (error: unknown) => error);
+    const outcome = environment.run(executeEffect, request, before).then((answer) => answer.kind as string, (error: unknown) => error);
     during(environment);
     return outcome;
   };
@@ -50,6 +50,13 @@ test("the fifth error a handler throws in one run is its technical failure, and 
   assert.deepEqual(await attempts(run, 5), [...errors.slice(0, 4), "technicalFailure"]);
   const told = run.logged.filter(({ message }) => message !== "Activity failed");
   assert.deepEqual(told.map(({ meta }) => [meta["handlerErrors"], meta["error"]]), [[5, errors[4]]], "a returned failure logs nothing by itself");
+});
+
+test("an Activity goes on from the errors its run had under those before it, and from its own attempts' count once there is one", async () => {
+  let calls = 0;
+  const run = activity(() => { calls += 1; throw new Error("always"); }, undefined, 3);
+  const outcomes = await attempts(run, 2);
+  assert.deepEqual([calls, (outcomes[0] as Error).message, outcomes[1]], [2, "always", "technicalFailure"]);
 });
 
 test("a handler keeps its own heartbeats beside the count: it reads back what it left, and never the count", async () => {

@@ -20,8 +20,8 @@ export type Offer = Readonly<{ target: string; update: "add" | "held"; name: str
 /** Activities on a queue of their own, each of which may stand there for `lentMs` until a Worker takes it. */
 export type Lending = Readonly<{ queue: string; count: number; lentMs: number; attemptMs: number; pauseMs: number }>;
 
-/** What came of a lent Activity; `details` are the heartbeat details its last attempt left. */
-export type LentEnd = Readonly<{ kind: "answered"; answer: string } | { kind: "ended"; retryState: string | null; timeout: string | null; details: unknown }>;
+/** What came of a lent Activity; `details` are the heartbeat details its last attempt left, and `before` is whether the timeout names the end of an attempt before it. */
+export type LentEnd = Readonly<{ kind: "answered"; answer: string } | { kind: "ended"; retryState: string | null; timeout: string | null; details: unknown; before: boolean }>;
 
 export type LentActivities = { work(place: number): Promise<string> };
 
@@ -111,7 +111,7 @@ export async function lender({ queue, count, lentMs, attemptMs, pauseMs }: Lendi
     } catch (error) {
       if (!(error instanceof ActivityFailure)) throw error;
       const timeout = error.cause instanceof TimeoutFailure ? error.cause : null;
-      return { kind: "ended", retryState: error.retryState ?? null, timeout: timeout?.timeoutType ?? null, details: timeout?.lastHeartbeatDetails ?? null };
+      return { kind: "ended", retryState: error.retryState ?? null, timeout: timeout?.timeoutType ?? null, details: timeout?.lastHeartbeatDetails ?? null, before: (timeout?.failure?.cause ?? null) !== null };
     }
   }));
 }

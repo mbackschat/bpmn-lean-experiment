@@ -34,13 +34,14 @@ test("the next Run is handed each hold by the place of its work, and reads the s
   assert.throws(() => held.openedHolds(carried, effectFailedRunDue), /handed over with another state/u);
 });
 
-test("the next Run is handed each effect that gave a slot back, by the place of its work, and none that only stands in the line", () => {
+test("the next Run is handed the line, each effect by the place of its work, with what is known of one that gave a slot back", () => {
   const { key } = hostWork(effectUnderDeadline.openWaits[0]!)!;
-  const line = new Map([[key, { atMs: 9, sinceMs: 4 }]]);
-  const carried = held.carriedHolds(held.noHolds, line, effectUnderDeadline);
-  assert.deepEqual([carried.open, carried.givenBack], [[], [[0, 4, 9]]]);
-  assert.deepEqual(held.openedLine(JSON.parse(JSON.stringify(carried)) as CarriedHolds, effectUnderDeadline), line);
-  assert.deepEqual(held.carriedHolds(held.noHolds, new Map([[key, { atMs: 9, sinceMs: null }]]), effectUnderDeadline).givenBack, []);
+  for (const [back, row] of [[null, [0, 9, null, null]], [{ sinceMs: 4, handlerErrors: null }, [0, 9, 4, null]], [{ sinceMs: 4, handlerErrors: 0 }, [0, 9, 4, 0]]] as const) {
+    const line = new Map([[key, { atMs: 9, back }]]);
+    const carried = held.carriedHolds(held.noHolds, line, effectUnderDeadline);
+    assert.deepEqual([carried.open, carried.line], [[], [row]]);
+    assert.deepEqual(held.openedLine(JSON.parse(JSON.stringify(carried)) as CarriedHolds, effectUnderDeadline), line);
+  }
 });
 
 test("a hold ends when no wait asks for its attempt any more, and only a caller's input that leaves its step open with another is refused", () => {
@@ -53,15 +54,15 @@ test("a hold ends when no wait asks for its attempt any more, and only a caller'
   }
 });
 
-test("the widest hold takes 72 bytes, an effect that gave a slot back takes less, and the frame around all of them 79 of the next Run's argument", () => {
+test("the widest hold takes 72 bytes, an effect in the line takes less, and the frame around all of them 74 of the next Run's argument", () => {
   const works = chainCapacity.pendingActivities + chainCapacity.pendingTimers;
   const row = [chainCapacity.stateBytes, Number.MAX_SAFE_INTEGER, 8_640_000_000_000_000, HoldReason.AnswerUnreadable, HoldReceived.Unknown] as const;
-  const member = (open: CarriedHolds["open"], givenBack: CarriedHolds["givenBack"] = []) => canonicalBytes({ holds: { issued: Number.MAX_SAFE_INTEGER, keys: "ffffffff", open, givenBack } }) - 1;
-  assert.deepEqual([works, member([]), member([row, row]) - member([row])], [96, 79, 72]);
-  const back = [row[0], row[2], row[2]] as const;
+  const member = (open: CarriedHolds["open"], line: CarriedHolds["line"] = []) => canonicalBytes({ holds: { issued: Number.MAX_SAFE_INTEGER, keys: "ffffffff", open, line } }) - 1;
+  assert.deepEqual([works, member([]), member([row, row]) - member([row])], [96, 74, 72]);
+  const back = [row[0], row[2], row[2], Number.MAX_SAFE_INTEGER] as const;
   assert.ok(member([], [back, back]) - member([], [back]) < 72);
   const name = canonicalBytes("holds") + 2;
-  assert.deepEqual([name + held.holdReserveBytes(0), held.holdReserveBytes(1) - held.holdReserveBytes(0)], [79, 72]);
+  assert.deepEqual([name + held.holdReserveBytes(0), held.holdReserveBytes(1) - held.holdReserveBytes(0)], [74, 72]);
   for (const reason of Object.values(HoldReason)) {
     for (const received of Object.values(HoldReceived)) {
       assert.ok(name + held.holdReserveBytes(works) >= member(Array.from({ length: works }, () => [...row.slice(0, 3), reason, received] as unknown as typeof row)));

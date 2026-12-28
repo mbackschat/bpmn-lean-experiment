@@ -169,6 +169,7 @@ export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>
 export const recordedAnswerQuery = defineQuery<TextPage, [id: string, from: number]>("recordedAnswer");
 
 export interface HostActivities extends PopulationActivities {
-  readonly executeEffect: (request: EffectRequest) => Promise<EffectResult>;
+  /** `handlerErrors` is how many errors the handler threw in the same run under Activities before this one (`effect-slots.ts`). */
+  readonly executeEffect: (request: EffectRequest, handlerErrors?: number) => Promise<EffectResult>;
   readonly evaluateScript: (request: ScriptRequest) => Promise<EffectResult>;
 }

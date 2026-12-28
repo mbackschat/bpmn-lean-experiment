@@ -42,7 +42,7 @@ export interface PendingStep {
 }
 
 export enum UntakenReason {
-  /** No Worker took it since it became due or, if it gave its slot back, since the attempt that did. What came before, such as a run that failed or was held, may have been taken. */
+  /** No Worker took it since it became due. What came before, such as a run that failed or was held, may have been taken. */
   NotTaken = "notTaken",
   /** An attempt was taken and ended without a result, as where its Worker died, and nobody took the next one. */
   NextAttemptNotTaken = "nextAttemptNotTaken",
@@ -98,7 +98,9 @@ function calledProcessId({ id, definition }: WaitView): string | null {
  * the chain runs no more, and is asked only when there is something to tell. An answer is `null` where it was incomplete.
  *
  * A step that gave its slot back waits anew or has no Activity, so there the instance's word counts (`HostSnapshot.slots`), but
- * for as many of the handler's steps as may have been taken by then.
+ * for as many of the handler's steps as may have been taken by then. Its new Activity counts attempts from 1 again, so the
+ * instance also tells whether a Worker had it before. Where the server leaves open which steps of a handler wait, as many as
+ * can be are told as such, since of one of them its handler may have acted.
  */
 export async function readUntakenSteps(first: readonly PendingStep[] | null, { view, holds, slots: { givenBack } }: HostSnapshot, engineQueue: string, nowMs: number,
   again: () => Promise<readonly PendingStep[] | null | undefined>): Promise<UntakenReading> {
@@ -125,8 +127,8 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     const at = place(step.activity, step.taskQueue);
     taken.set(at, (taken.get(at) ?? 0) + 1);
   }
-  /** By queue, since when each step that gave its slot back is untaken. */
-  const returned = new Map<string, number[]>();
+  /** By queue, the steps that gave a slot back; only the `certain` ones have that queue for sure. */
+  const returned = new Map<string, { readonly sinceMs: number; readonly taken: boolean; readonly certain: boolean }[]>();
   const open = new Map<string, { readonly handler: HandlerKey | null; readonly elements: UntakenElement[] }>();
   for (const wait of view?.openWaits ?? []) {
     const work = hostWork(wait);
@@ -142,11 +144,13 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     };
     const queue = place("executeEffect", handlerQueue(engineQueue, handler));
     opens(queue, handler);
-    const sinceMs = givenBack.find(({ occurrence }) => sameOccurrence(occurrence, wait.id))?.sinceMs;
-    // Which of the two queues such a step of this protocol has is not told, so it counts only where the server shows it.
-    if (sinceMs !== undefined && protocol !== scriptProtocol) returned.set(queue, [...returned.get(queue) ?? [], sinceMs]);
     // Every Script has this protocol, and a Service Task may be bound to it too, so only its Activity tells which it is.
-    if (protocol === scriptProtocol) opens(place("evaluateScript", engineQueue), null);
+    const scripts = protocol === scriptProtocol ? place("evaluateScript", engineQueue) : null;
+    if (scripts !== null) opens(scripts, null);
+    const back = givenBack.find(({ occurrence }) => sameOccurrence(occurrence, wait.id));
+    if (back === undefined) continue;
+    // So such a step counts only where the server shows an Activity of it.
+    for (const at of scripts === null ? [queue] : [queue, scripts]) returned.set(at, [...returned.get(at) ?? [], { ...back, certain: scripts === null }]);
   }
   const untaken: UntakenSteps[] = [];
   for (const at of new Set([...waiting.keys(), ...returned.keys()])) {
@@ -160,12 +164,16 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     const elements = [...new Map(opened.elements.map((element) => [JSON.stringify([element.calledProcessId ?? "", element.elementId]), element]))]
       .sort(([left], [right]) => left < right ? -1 : 1).map(([, element]) => element);
     const later = steps.filter(({ attempt }) => attempt !== 1).map(({ scheduledAtMs }) => scheduledAtMs);
+    const back = (returned.get(at) ?? []).sort((one, other) => one.sinceMs - other.sinceMs);
     // Those that waited longest are taken to be the ones a Worker has or that count as a later attempt.
-    const surely = (returned.get(at) ?? []).sort((one, other) => one - other).slice((taken.get(at) ?? 0) + later.length);
-    const unmoved = steps.filter(({ attempt }) => attempt === 1).map(({ scheduledAtMs }) => scheduledAtMs);
+    const surely = back.filter(({ certain }) => certain).slice((taken.get(at) ?? 0) + later.length);
+    const unmoved = steps.filter(({ attempt }) => attempt === 1).map(({ scheduledAtMs }) => scheduledAtMs).sort((one, other) => one - other);
+    const still = Math.max(unmoved.length, surely.length);
+    // Those that waited shortest, so that the time told is not too early.
+    const had = still === 0 ? [] : back.filter((step) => step.taken).map(({ sinceMs }) => sinceMs).slice(-still);
     for (const [reason, count, since] of [
-      [UntakenReason.NotTaken, Math.max(unmoved.length, surely.length), [...unmoved, ...surely]],
-      [UntakenReason.NextAttemptNotTaken, later.length, later],
+      [UntakenReason.NotTaken, still - had.length, [...unmoved.slice(had.length), ...surely.filter((step) => !step.taken).map(({ sinceMs }) => sinceMs)]],
+      [UntakenReason.NextAttemptNotTaken, later.length + had.length, [...later, ...had]],
     ] as const) {
       if (count === 0) continue;
       untaken.push({ handler: opened.handler, reason, steps: count, sinceMs: Math.min(...since),

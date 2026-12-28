@@ -207,7 +207,7 @@ for (const [what, program, failure] of [["cannot read", unreadable, /malformed-p
   test(`a continued Run whose program this version ${what} keeps its instance: the Workflow Task fails until a version takes it`, async () => {
     const { temporal } = overTemporal();
     temporal.begin("runProcess", { workflowId: "W", args: [{ kind: RunKind.Continue, program, config, population: null, state: {},
-      cursor: { revision: 1, sourceTypes: [] }, holds: { issued: 0, keys: "", open: [], givenBack: [] }, halt: null,
+      cursor: { revision: 1, sourceTypes: [] }, holds: { issued: 0, keys: "", open: [], line: [] }, halt: null,
       carry: { registeredAddresses: [], deliveries: [], emits: [], inputs: [], startOutcome: null } }] }, null);
     await temporal.settle();
     assert.equal(temporal.run("W")?.status, "RUNNING");

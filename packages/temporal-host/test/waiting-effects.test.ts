@@ -8,7 +8,8 @@ import { test } from "node:test";
 import type { HandlerRequest } from "../src/handler-contract.ts";
 import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult } from "../src/port.ts";
-import { flows, model, user } from "./fixtures/service-tasks.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { flows, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -26,20 +27,36 @@ const unreadable = { kind: "success", outputs: "no list" } as unknown as EffectR
 const named = (prefix: string, count: number): readonly string[] => Array.from({ length: count }, (_, index) => `${prefix}${String(index + 1)}`);
 const queueOf = (topic: string): string => handlerQueue("q", { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: topic });
 
-/** An instance with the User Task `U` and `steps` External Tasks open, each of a topic of its own kind, and `Late` after `U`. */
-async function crowd(steps: Readonly<Record<string, string>>, answer: (elementId: string) => EffectResult | Promise<EffectResult> = () => success, unserved: readonly string[] = ["away"]) {
+/** Where the steps of a `crowd` are, beside its User Task `U`: in its own Process, in a Subprocess that a Timer of five minutes interrupts, or in a Process it calls. */
+type Place = "own" | "bounded" | "called";
+
+/** An instance with the User Task `U` and `steps` External Tasks open, each of a topic of its own kind, and `Late` after `U` and after `steps` that are not its own. */
+async function crowd(steps: Readonly<Record<string, string>>, answer: (elementId: string) => EffectResult | Promise<EffectResult> = () => success,
+  unserved: readonly string[] = ["away"], place: Place = "own") {
   const task = ([id, topic]: readonly [string, string]): string => `<bpmn:serviceTask id="${id}" camunda:type="external" camunda:topic="${topic}"/>`;
-  const program = await model('<bpmn:parallelGateway id="Fork"/>', user("U"), task(["Late", "here"]), ...Object.entries(steps).map(task),
-    flows(["Start", "Fork"], ["Fork", "U"], ["U", "Late"], ["Late", "End"], ...Object.keys(steps).flatMap((id) => [["Fork", id], [id, "End"]] as const)));
-  const state = { rolls: false };
+  const tasks = Object.entries(steps).map(task).join("");
+  const within = `<bpmn:startEvent id="Begin"/><bpmn:parallelGateway id="Each"/><bpmn:endEvent id="Left"/>${tasks}${
+    flows(["Begin", "Each"], ...Object.keys(steps).flatMap((id) => [["Each", id], [id, "Left"]] as const)).replaceAll('id="F', 'id="G')}`;
+  const own = '<bpmn:parallelGateway id="Fork"/>' + user("U") + task(["Late", "here"]);
+  const always = [["Start", "Fork"], ["Fork", "U"], ["U", "Late"], ["Late", "End"]] as const;
+  const programs: Readonly<Record<Place, () => ReturnType<typeof wireProgram>>> = {
+    own: () => wireProgram("message", [], own + tasks + flows(...always, ...Object.keys(steps).flatMap((id) => [["Fork", id], [id, "End"]] as const))),
+    bounded: () => wireProgram("message", [], `${own}<bpmn:subProcess id="Trip">${within}</bpmn:subProcess>
+      <bpmn:boundaryEvent id="Deadline" attachedToRef="Trip">${timer("PT5M")}</bpmn:boundaryEvent>${flows(...always, ["Fork", "Trip"], ["Trip", "End"], ["Deadline", "Late"])}`),
+    called: () => wireProgram("message", [], `${own}<bpmn:callActivity id="Call" calledElement="Child"/>${flows(...always, ["Fork", "Call"], ["Call", "Late"])}`, null,
+      { beside: `<bpmn:process id="Child" isExecutable="true" camunda:historyTimeToLive="P1D">${within}</bpmn:process>` }),
+  };
+  const program = await programs[place]();
+  /** `rolls`: the server suggests to continue as new; `late`: no Worker takes a Workflow Task. */
+  const state = { rolls: false, late: false };
   const calls: { readonly elementId: string; readonly key: string; readonly at: number }[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: createHostActivities({ scriptTimeoutMs: 1_000, effects: ({ occurrence: { elementId } }: HandlerRequest, { idempotencyKey }) => {
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: ({ occurrence: { elementId } }: HandlerRequest, { idempotencyKey }) => {
       calls.push({ elementId, key: idempotencyKey, at: temporal.now });
       return Promise.resolve(answer(elementId));
-    } }),
-    scheduler: { ...inOrder, suggests: () => state.rolls },
+    } }) },
+    scheduler: { ...inOrder, suggests: () => state.rolls, pick: (open) => state.late ? Math.max(0, open.findIndex(({ timer: waits }) => waits)) : inOrder.pick(open) },
   });
   for (const topic of unserved) temporal.stopPolling(queueOf(topic));
   const client = new ProcessClient(temporal.client(), "q");
@@ -67,6 +84,7 @@ async function crowd(steps: Readonly<Record<string, string>>, answer: (elementId
     under: (): number => temporal.run("W")!.pending.size,
     complete: (): Promise<CommandResult> => send(() => client.command("W", { kind: "command", commandId: "complete U",
       occurrence: { processInstanceId: "W", elementId: "U", activation: 1 }, action: { kind: "completeUserTask", values: [] } })),
+    cancel: (): Promise<CommandResult> => send(() => client.command("W", { kind: "cancelInstance", commandId: "cancel", processInstanceId: "W", externallyTerminated: true })),
     release: (step: HeldStep) => send(() => {
       const release: HoldRelease = { life: temporal.run("W")!.info.firstExecutionRunId, number: step.number, occurrence: step.occurrence, commandId: "release" };
       return client.release("W", release, Infinity);
@@ -164,4 +182,94 @@ test("an instance with unserved steps alone still continues as new, since each s
   run.state.rolls = true;
   await run.pass(3 * hour);
   assert.ok(run.temporal.run("W")!.ordinal >= 3, "the second Run took nothing but its own slot back");
+});
+
+test("a handler that always throws ends its run after five errors though its slot came back after each, also in the next Run", async () => {
+  const run = await crowd({ S: "here" }, () => {
+    run.temporal.stopPolling(queueOf("here"));
+    throw new Error("always");
+  });
+  for (let hours = 0; hours < 14; hours += 1) {
+    run.state.rolls = hours === 1;
+    await run.pass(hour + minute);
+    run.temporal.startPolling(queueOf("here"));
+    await run.pass(1);
+  }
+  const perKey = new Map<string, number>();
+  for (const { key } of run.calls) perKey.set(key, (perKey.get(key) ?? 0) + 1);
+  assert.deepEqual([...perKey.values()], [5, 5, 5], "the three runs an External Task has, as with a Worker that is always there");
+  assert.ok(run.temporal.run("W")!.ordinal > 1);
+  await run.pass(2 * hour);
+  assert.deepEqual([run.calls.length, run.under(), run.snapshot().slots], [15, 0, { waiting: 0, givenBack: [] }], "its incident is open");
+});
+
+test("a step nobody took reads as untaken since its first turn though the engine's Worker was away when its slot came back, and one that was taken says so", async () => {
+  const run = await crowd({ A1: "away", S1: "here" }, () => {
+    run.temporal.stopPolling(queueOf("here"));
+    throw new Error("once");
+  });
+  const from = run.temporal.now;
+  await run.pass(hour - 1);
+  run.state.late = true;
+  await run.pass(3_000);
+  run.state.late = false;
+  await run.pass(hour + minute);
+  const [never, once] = run.snapshot().slots.givenBack;
+  assert.deepEqual([never?.occurrence.elementId, never?.sinceMs, never?.taken], ["A1", from, false]);
+  assert.deepEqual([once?.occurrence.elementId, once?.taken], ["S1", true]);
+  assert.ok(once!.sinceMs >= from + 1_000 && once!.sinceMs < from + 4_000, "since the attempt after the one a Worker had");
+});
+
+test("steps that an interrupting boundary event ends give their slots back at once, and those in the line leave it", async () => {
+  const run = await crowd(all("away", named("A", 40)), () => success, ["away"], "bounded");
+  assert.deepEqual([run.under(), run.snapshot().slots.waiting], [32, 8]);
+  await run.pass(5 * minute);
+  assert.deepEqual([run.called(), run.under(), run.snapshot().slots], [["Late"], 0, { waiting: 0, givenBack: [] }]);
+});
+
+test("an instance with more open steps than slots can be cancelled, and none of them starts after that", async () => {
+  const run = await crowd(all("away", named("A", 40)));
+  assert.equal((await run.cancel()).outcome, "committed");
+  assert.deepEqual([run.temporal.run("W")!.status, run.under(), run.called()], ["COMPLETED", 0, []]);
+});
+
+test("forty steps of a called Process share the slots of the instance that called it", async () => {
+  const waiting: (() => void)[] = [];
+  const run = await crowd(all("here", named("S", 40)), (elementId) => elementId === "Late" ? success
+    : new Promise((resolve) => { waiting.push(() => { resolve(success); }); }), [], "called");
+  assert.deepEqual([run.calls.length, run.snapshot().slots.waiting], [32, 8]);
+  while (waiting.length > 0) {
+    waiting.shift()!();
+    await run.pass(1);
+  }
+  assert.deepEqual([new Set(run.called()).size, run.calls.length, run.called().at(-1)], [41, 41, "Late"], "each once, and then what comes after the call");
+});
+
+test("a released step goes to the end of the line", async () => {
+  const done: (() => void)[] = [];
+  const run = await crowd(all("here", named("S", 40)), (elementId) => elementId === "S1" && done.length === 0 ? unreadable
+    : new Promise((resolve) => { done.push(() => { resolve(success); }); }));
+  assert.deepEqual([run.calls.length, run.snapshot().slots.waiting], [33, 7]);
+  await run.pass(1);
+  assert.equal((await run.release(run.snapshot().holds[0]!)).kind, "released");
+  for (let next = 0; next < 8; next += 1) {
+    done[next]!();
+    await run.pass(1);
+  }
+  assert.deepEqual(run.called().slice(33), [...named("S", 40).slice(33), "S1"]);
+});
+
+test("a new step whose Worker runs waits ten minutes at most beside a hundred and fifty that nobody serves and that had their turn, after a Run change too", async () => {
+  const run = await crowd(all("away", named("A", 150)));
+  await run.pass(8 * hour);
+  run.state.rolls = true;
+  const from = run.temporal.run("W")!.ordinal;
+  await run.pass(2 * hour);
+  run.state.rolls = false;
+  await run.pass(2 * hour);
+  assert.ok(run.temporal.run("W")!.ordinal > from);
+  assert.equal(run.snapshot().slots.givenBack.length, 150, "each had its turn");
+  assert.equal((await run.complete()).outcome, "committed");
+  await run.pass(10 * minute);
+  assert.deepEqual(run.called(), ["Late"]);
 });

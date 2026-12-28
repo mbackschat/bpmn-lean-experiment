@@ -404,14 +404,14 @@ async function lentEvents(workflowId: string) {
 
 test("an Activity that no Worker takes in its schedule-to-start time ends with that timeout, without another attempt and with two Events", bounded, async (t: TestContext) => {
   const handle = await startLender("never-taken", { count: 1, lentMs: 1_000, attemptMs: 10_000, pauseMs: 100 });
-  assert.deepEqual(await handle.result(), [{ ...untaken, details: null }] satisfies LentEnd[]);
+  assert.deepEqual(await handle.result(), [{ ...untaken, details: null, before: false }] satisfies LentEnd[]);
   const { count, tookMs } = await lentEvents("never-taken");
   t.diagnostic(`given back after ${tookMs.toFixed(0)} ms`);
   assert.equal(count, 2);
   assert(tookMs >= 1_000 && tookMs < 5_000);
 });
 
-test("the time to take a next attempt begins after the pause before it, and its end hands over the lost attempt's heartbeat", bounded, async (t: TestContext) => {
+test("the time to take a next attempt begins after the pause before it, and its end hands over the lost attempt's heartbeat and names that attempt's end as its cause", bounded, async (t: TestContext) => {
   const [lentMs, attemptMs, pauseMs] = [1_000, 2_000, 6_000];
   const gate = Promise.withResolvers<void>();
   const calls: number[] = [];
@@ -427,7 +427,7 @@ test("the time to take a next attempt begins after the pause before it, and its 
     await until("the pause before the second attempt", async () => (await handle.describe()).raw.pendingActivities?.[0]?.attempt, (attempt) => attempt === 2);
     gate.resolve();
   });
-  assert.deepEqual(await handle.result(), [{ ...untaken, details: { done: 7 } }] satisfies LentEnd[]);
+  assert.deepEqual(await handle.result(), [{ ...untaken, details: { done: 7 }, before: true }] satisfies LentEnd[]);
   assert.deepEqual(calls, [1]);
   const { count, tookMs } = await lentEvents("lost-worker");
   t.diagnostic(`given back after ${tookMs.toFixed(0)} ms`);
