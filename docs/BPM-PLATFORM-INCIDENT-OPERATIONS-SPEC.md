@@ -185,7 +185,7 @@ The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-f
 
 ### Held steps
 
-A held step waits because the engine could not use what its last attempt brought, for example an answer that is too large, while every other path of its instance goes on ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md)). It is not an incident: the Process knows nothing of it, and it has no Retry, no generation and no CIB job behind it. CIB Seven has no counterpart to a held step. It shares the page, the action route and the audit of the incidents because the same operations group looks after both.
+A held step waits because the engine could not use what its last attempt brought, for example an answer that is too large, while every other path of its instance goes on ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#held-steps)). It is not an incident: the Process knows nothing of it, and it has no Retry, no generation and no CIB job behind it. CIB Seven has no counterpart to a held step. It shares the page, the action route and the audit of the incidents because the same operations group looks after both.
 
 ```ts
 type PublicHeldStepId = DeepReadonly<{

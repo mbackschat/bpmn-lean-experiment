@@ -27,6 +27,9 @@ export interface EffectContext {
    * its own, also where the handler had succeeded and what follows the element failed, so a write that must happen once an
    * element needs a business key. Only an instance started again under a used identity, which takes its predecessor to have
    * left retention, repeats that one's keys.
+   *
+   * The attempt that a release of a held step permits has the held one's key. A handler that answers a known key with the
+   * answer it stored brings the unusable one again, so whoever repairs it must repair that stored answer too.
    */
   readonly idempotencyKey: string;
 }
