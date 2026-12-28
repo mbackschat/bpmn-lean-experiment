@@ -15,6 +15,7 @@ import {
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
 } from "@bpmn-lean/platform-work";
+import type { EngineInputVariable } from "@bpmn-lean/platform-work";
 
 const definition = {
   processId: "Review_Process",
@@ -342,7 +343,7 @@ function createDetailService(
           status: "found",
           detail: {
             task: structuredClone(detailTask),
-            inputVariables: structuredClone(inputVariables),
+            inputVariables: structuredClone(inputVariables) as readonly EngineInputVariable[],
           },
         }),
       },

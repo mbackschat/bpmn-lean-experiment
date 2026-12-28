@@ -25,6 +25,7 @@ import {
   WorkService,
   WorkTaskDetailService,
 } from "@bpmn-lean/platform-work";
+import type { EngineInputVariable } from "@bpmn-lean/platform-work";
 
 const definition = {
   processId: "ExpenseReview",
@@ -338,7 +339,7 @@ test("a repeat that names the same fields in another order is the same request",
 
 async function createHarness(options: Readonly<{
   catalog?: HumanTaskCatalogV1;
-  inputVariables?: readonly unknown[];
+  inputVariables?: readonly EngineInputVariable[];
 }> = {}) {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-structured-work-red-"));
   const repository = new SqliteWorkRepository(join(root, "work.sqlite"));

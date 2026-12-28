@@ -8,6 +8,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import { publicFormValueOf } from "./engine-form-value.js";
+import type { EngineInputVariable } from "./engine-form-value.js";
 import {
   readStructuredCurrentFieldValues,
 } from "./structured-form-computation.js";
@@ -31,7 +32,7 @@ type WorkDetailGatewayPort = Readonly<{
         status: "found";
         detail: Readonly<{
           task: PublicWorkTask["task"];
-          inputVariables: readonly unknown[];
+          inputVariables: readonly EngineInputVariable[];
         }>;
       }>
     | Readonly<{ status: "unreadable"; cause: unknown }>
