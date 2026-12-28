@@ -43,7 +43,7 @@ export async function refreshBrowserWalkthroughScreenshots(
   try {
     await run("docker", [...composePrefix, "build"], environment);
     await run("docker", [...composePrefix, "up", "--no-build", "--wait", "temporal"], environment);
-    await run("docker", [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400"], environment);
+    await run("docker", [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "604800"], environment);
     await run("docker", [...composePrefix, "up", "--no-build", "--wait"], environment);
     await run("./scripts/pnpm.sh", [
       "--filter",

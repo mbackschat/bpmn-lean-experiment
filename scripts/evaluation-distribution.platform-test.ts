@@ -274,7 +274,7 @@ test("evaluation readiness and fresh setup share one explicitly selected Namespa
   assert.match(launcher, /export BPMN_EVALUATION_NAMESPACE/u);
   const prepare = launcher.slice(launcher.indexOf("  prepare)"), launcher.indexOf("  start)"));
   const start = launcher.slice(launcher.indexOf("  start)"), launcher.indexOf("  status)"));
-  const command = "bpmn-worker initialize-fresh-namespace --retention-seconds 86400";
+  const command = "bpmn-worker initialize-fresh-namespace --retention-seconds 604800";
   assert.match(prepare, new RegExp(String.raw`compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never ${command}\n\s+compose up --no-build --pull never --wait`, "u"));
   assert.doesNotMatch(start, /initialize-fresh-namespace/u);
   // The hosted job runs what the README prints, on the Namespace a newcomer gets.

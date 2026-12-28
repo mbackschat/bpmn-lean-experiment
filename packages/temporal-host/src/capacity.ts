@@ -71,6 +71,14 @@ export const chainCapacity = {
   continuationBytes: 448 * KiB,
 } as const;
 
+/**
+ * The time of one Workflow Task of an instance, set at its start; every Run that continues the chain keeps it. A Worker that
+ * does not hold a Run replays it within its first Task, and in Temporal's own 10 s one of 13,000 Events was accepted at
+ * the fifth attempt only, a minute later (28 December 2026; owner's decision of that day). The price: an instance whose Worker
+ * dies during a Task stands still for up to as long. The SDK's 5 s for each uninterrupted piece of code stay as they are.
+ */
+export const instanceTaskTimeout = "30s";
+
 /** The refused bounds; each value is its refusal code's last segment. */
 export enum CapacityBound {
   Program = "program",

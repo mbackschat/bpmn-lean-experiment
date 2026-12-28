@@ -21,7 +21,7 @@ import {
   type WorkflowUpdateHandle,
 } from "@temporalio/client";
 
-import { Refuser, readPages } from "./capacity.js";
+import { Refuser, instanceTaskTimeout, readPages } from "./capacity.js";
 import { askChain, closedForGood, committedBy, missedBy, runClosed } from "./closed-chain.js";
 import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
@@ -340,6 +340,7 @@ export class ProcessClient implements ProcessHost {
     const startWorkflowOperation = new WithStartWorkflowOperation<ProcessWorkflow>(workflowType, {
       taskQueue: this.taskQueue,
       workflowId: request.workflowId,
+      workflowTaskTimeout: instanceTaskTimeout,
       workflowIdConflictPolicy: "FAIL",
       workflowIdReusePolicy: "REJECT_DUPLICATE",
       args: [{

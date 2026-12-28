@@ -23,7 +23,7 @@ const committedView = { status: "running", openWaits: [], addresses: [] };
  * `startAnswered` is false; its `settle` Update answers with `settle`, sent with the start or after it alike. The start
  * began the Run `R`, or `null` when its client was not told; `held` is the first Run that holds the Workflow ID since.
  */
-function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, startAnswered = view !== null, queries = [] as number[], began = "R" as string | null, held = "R" } = {}): Client {
+function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, startAnswered = view !== null, queries = [] as number[], began = "R" as string | null, held = "R", sent = [] as unknown[] } = {}): Client {
   /** What answers for the Run `runId`, the Workflow ID's current one without. */
   const handle = (runId: string = held) => ({
     query: async (_query: unknown, from: number) => {
@@ -42,12 +42,22 @@ function chainClient(view: object | null, settle: () => Promise<number>, { resul
       start: async () => handle(),
       getHandle: (_workflowId: string, runId?: string) => handle(runId),
       // As the SDK's client answers, by a handle that names the Run or by the failure without one.
-      startUpdateWithStart: () => began === null ? settle() : Promise.resolve({ workflowRunId: began, result: settle }),
+      startUpdateWithStart: (_update: unknown, options: unknown) => {
+        sent.push(options);
+        return began === null ? settle() : Promise.resolve({ workflowRunId: began, result: settle });
+      },
     },
   } as unknown as Client;
 }
 
 const request = { workflowId: "W", program: {}, config: {} as never, start: { kind: "start" } };
+
+// A Run's later Workflow Tasks and every Run that continues it keep the time of the start (server 1.31.2, `mutable_state_impl.go`).
+test("a start gives the chain's Workflow Tasks 30 seconds", async () => {
+  const sent: { readonly startWorkflowOperation: { readonly options: { readonly workflowTaskTimeout?: string } } }[] = [];
+  await new ProcessClient(chainClient(committedView, async () => 1, { sent }), "queue").start(request);
+  assert.equal(sent[0]?.startWorkflowOperation.options.workflowTaskTimeout, "30s");
+});
 
 test("a start's verdict waits for the ingress's answer to the Signals it threw, even once its registration is done", async () => {
   let answer: (revision: number) => void = () => undefined;
