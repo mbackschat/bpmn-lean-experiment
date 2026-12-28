@@ -86,7 +86,6 @@ export function IncidentsPanel({
   const loadCollection = useCallback(async (focusHeading = false): Promise<PublicIncidentSnapshot | null> => {
     const generation = requests.current.begin();
     setLoading(true);
-    setError(null);
     void loadFailing();
     void loadLosses();
     void loadEngine();
@@ -94,6 +93,7 @@ export function IncidentsPanel({
       const snapshot = await api.listIncidents();
       if (!requests.current.isCurrent(generation)) return null;
       show(snapshot);
+      setError(null);
       if (focusHeading && active.current) queueFocus(heading.current);
       return snapshot;
     } catch (cause: unknown) {

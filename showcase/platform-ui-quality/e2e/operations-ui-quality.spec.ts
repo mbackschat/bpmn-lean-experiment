@@ -408,6 +408,37 @@ test("reading the incidents again moves nothing that can be pressed", async ({ p
   expect(await row.boundingBox()).toEqual(settled);
 });
 
+test("an empty incident snapshot is not told again after a failed reading before the next one answers", async ({ page }) => {
+  await openOperations(page, { incidents: FixtureIncidentCollectionState.Empty });
+  const owner = page.locator('[data-ui="incident-collection"]');
+  const incidents = page.getByRole("tab", { name: "Incidents" });
+  const others = page.getByRole("tab", { name: "Process instances" });
+  const none = owner.getByText("No current incidents.", { exact: true });
+  await incidents.click();
+  await expect(none).toBeVisible();
+  let fails = true;
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/v1/incidents", async (route) => {
+    if (fails) return route.abort("connectionreset");
+    await held.promise;
+    return route.fallback();
+  });
+  await others.click();
+  await incidents.click();
+  await expect(owner.getByRole("alert")).toBeVisible();
+  await expect(none).toHaveCount(0);
+  fails = false;
+  try {
+    await others.click();
+    await incidents.click();
+    await expect(owner.getByRole("status").filter({ hasText: "Loading current incidents…" })).toBeVisible();
+    await expect(owner.getByRole("alert")).toBeVisible();
+    await expect(none).toHaveCount(0);
+  } finally { held.resolve(); }
+  await expect(none).toBeVisible();
+  await expect(owner.getByRole("alert")).toHaveCount(0);
+});
+
 test("empty and error audit states are explicit", async ({ browser }) => {
   for (const stateCase of [{
     state: FixtureIncidentAuditState.Empty,

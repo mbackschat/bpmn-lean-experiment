@@ -16,7 +16,7 @@ const workDetailSource = await readFile(
 );
 
 test("definition diagrams fetch resolved presentation instead of admitted source", () => {
-  assert.match(diagramSource, /api\.getPresentation\(definition\)/u);
+  assert.match(diagramSource, /api\.getPresentation\(drawn\)/u);
   assert.doesNotMatch(diagramSource, /api\.getSource\(definition\)/u);
   assert.match(diagramSource, /Source layout/u);
   assert.match(diagramSource, /Generated layout/u);
