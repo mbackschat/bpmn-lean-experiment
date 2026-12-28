@@ -13,7 +13,7 @@ import { holdReserveBytes } from "./held-steps.js";
 import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
-import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome } from "./port.js";
+import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal } from "./port.js";
 import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
@@ -66,10 +66,10 @@ export type Origin = { readonly kind: InputOrigin.Chain } | PopulationOrigin;
 /** A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. */
 export type Judged<S> =
   | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry }
-  | { readonly committed: false; readonly rejected: boolean; readonly outcome: string; readonly code: string; readonly capacity: boolean };
+  | StepRefusal;
 
 /** A capacity refusal: no kernel verdict, so `unsupported`; a caller's Update is refused with it in its validator. */
-export function capacityRefusal(bound: CapacityBound): Judged<never> {
+export function capacityRefusal(bound: CapacityBound): StepRefusal {
   return { committed: false, rejected: false, outcome: "unsupported", code: capacityCode(bound), capacity: true };
 }
 

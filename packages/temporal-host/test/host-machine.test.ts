@@ -205,14 +205,14 @@ const fakePort: KernelPort<null, FakeState, FakeInput> = {
   route: (input) => input.route,
   timerInput: (timer, deadlineMs, atMs) => ({
     route: Route.TimerFire,
-    result: { committed: false, rejected: true, outcome: "rejected", code: `${timer.elementId}@${String(deadlineMs)}/${String(atMs)}` },
+    result: { committed: false, rejected: true, outcome: "rejected", code: `${timer.elementId}@${String(deadlineMs)}/${String(atMs)}`, capacity: false },
   }),
   readEffectResult: () => {
     throw new TypeError("the fake kernel reads no answer");
   },
   effectInput: (effect, result, atMs) => ({
     route: Route.EffectResult,
-    result: { committed: false, rejected: true, outcome: "rejected", code: `${effect.elementId}:${result.kind}/${String(atMs)}` },
+    result: { committed: false, rejected: true, outcome: "rejected", code: `${effect.elementId}:${result.kind}/${String(atMs)}`, capacity: false },
   }),
   step: (_program, _before, input) => input.result,
   hostView: (_program, state) => state.view,
@@ -234,9 +234,9 @@ test("a committed input yields the new state and its host view", () => {
 test("a refused input carries the kernel's outcome and code and no state", () => {
   const applied = machine.applyInput(fakePort, null, { view: views.effectOpen }, {
     route: Route.Command,
-    result: { committed: false, rejected: false, outcome: "rolledBack", code: "no-outgoing" },
+    result: { committed: false, rejected: false, outcome: "rolledBack", code: "no-outgoing", capacity: false },
   });
-  assert.deepEqual(applied, { committed: false, rejected: false, outcome: "rolledBack", code: "no-outgoing" });
+  assert.deepEqual(applied, { committed: false, rejected: false, outcome: "rolledBack", code: "no-outgoing", capacity: false });
 });
 
 test("a host arrival becomes the timer firing at its deadline or the effect's business result, at the host's time", () => {

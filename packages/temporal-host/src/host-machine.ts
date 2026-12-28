@@ -19,6 +19,7 @@ import {
   type OccurrenceId,
   type Requirements,
   type ScriptSource,
+  type StepRefusal,
   type WaitView,
 } from "./port.js";
 import { chainCapacity } from "./capacity.js";
@@ -366,7 +367,7 @@ export function historyBudget(requirements: Requirements): number {
 
 export type Applied<S> =
   | { readonly committed: true; readonly state: S; readonly view: HostView }
-  | { readonly committed: false; readonly rejected: boolean; readonly outcome: string; readonly code: string };
+  | StepRefusal;
 
 /** One input through the kernel. A refusal leaves `before` untouched; the caller keeps it. */
 export function applyInput<P, S, I>(port: KernelPort<P, S, I>, program: P, before: S | null, input: I): Applied<S> {

@@ -103,7 +103,7 @@ import {
 
 import { canonicalBytes, chainCapacity, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
-import { hostRecorded } from "./kernel-port.js";
+import { hostRecorded, outcomeWithinHost, programWithinHost } from "./kernel-port.js";
 import { fanOutCapacityCode } from "./population.js";
 import type {
   CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
@@ -343,7 +343,8 @@ function nextStep(machine: FanOutMachine): FanOutStep {
   return assertNever(next);
 }
 
-function populationStep(outcome: Outcome): PopulationStep<State> {
+function populationStep(program: Program, stepped: Outcome): PopulationStep<State> {
+  const outcome = outcomeWithinHost(program, stepped);
   return outcome.ok ? { kind: "committed", state: outcome.value } : { kind: "failed", failure: toWire(hostRecorded(outcome.failure)) };
 }
 
@@ -624,11 +625,11 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const sent = decode<Delivery>(delivery);
     if ("signal" in sent) {
       const { address, variables, issuer, target } = sent.signal;
-      const reached = runReachOccurrence(program, state, address, variables, issuer, target, atMs);
-      return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
+      const reached = runReachOccurrence(programWithinHost(program), state, address, variables, issuer, target, atMs);
+      return reached.skipped ? { kind: "skipped" } : populationStep(program, reached.outcome);
     }
     const { target, channel, publication } = sent.message;
-    return populationStep(runStep(program, state, {
+    return populationStep(program, runStep(programWithinHost(program), state, {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
@@ -650,7 +651,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       if (!verdict.ok) return { kind: "failed", failure: toWire(hostRecorded(verdict.failure)) };
       if (!verdict.value) return { kind: "passed" };
     }
-    return populationStep(runStep(program, null, { tag: InputTag.Start, payload: input }, null));
+    return populationStep(program, runStep(programWithinHost(program), null, { tag: InputTag.Start, payload: input }, null));
   },
   hostRefusal: (code) => toWire({ tag: FailureTag.Rejected, code } satisfies RecordedFailure),
   capacityFailure: (code) => toWire({ tag: FailureTag.Unsupported, code } satisfies RecordedFailure),

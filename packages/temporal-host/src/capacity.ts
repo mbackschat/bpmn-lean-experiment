@@ -55,6 +55,13 @@ export const chainCapacity = {
   stateBytes: 256 * KiB,
   /** One input's execution and occurrence batches together. */
   publicationBatchBytes: 64 * KiB,
+  /**
+   * The units of one input's closure the host has the kernel run at most, for a program whose every unit publishes a
+   * transition (`programWithinHost`). No batch holds nearly as many, so the input is refused by the row above in any case; run
+   * to the kernel's own bound first, it can outlast the 5 s that the SDK gives a Workflow Task's code, and Temporal
+   * repeats such a Task until one is in time. Whoever raises that row judges this value again (`closure-units.test.ts`).
+   */
+  closureUnits: 10_000,
   queryBytes: 192 * KiB,
   effectRequestBytes: 64 * KiB,
   /** An effect's protocol and operation together, as they stand in the name of its handler's Task Queue (`handler-queue.ts`). */
