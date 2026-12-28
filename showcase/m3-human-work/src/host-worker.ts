@@ -6,7 +6,7 @@
  * Namespace would; the old adapter registered one only to initialize Worker deployment versioning, which the host
  * does not use.
  */
-import { createEnginePopulation } from "@bpmn-lean/temporal-host/client";
+import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker, type EffectRegistration } from "@bpmn-lean/temporal-host/worker";
 
@@ -49,7 +49,7 @@ export class ShowcaseWorker {
     options: Readonly<{ taskQueue: string; identity: string; effects: readonly EffectRegistration[] }>,
   ): Promise<ShowcaseWorker> {
     // A Worker started again finds the population there, which stays as it is.
-    await createEnginePopulation(environment.client, options.taskQueue, showcaseEffectStartToCloseMs);
+    await setUpEnginePopulation(environment.client, options.taskQueue, showcaseEffectStartToCloseMs);
     const worker = await createHostWorker({
       connection: environment.nativeConnection,
       namespace: environmentNamespace(environment),

@@ -20,7 +20,8 @@ const grpcNotFound = 5;
 /**
  * Creates the population of the engine deployment `taskQueue`, once it is known that no earlier one of the name left
  * anything behind: its instances and records would be taken for the new one's. Where the ingress is there already, its
- * creation is only brought to its end.
+ * creation is only brought to its end, and the name is not asked about: only a late copy of a creation's start could have
+ * begun that ingress beside what an earlier one left, and the check would refuse to finish a creation that broke off.
  */
 export function setUpEnginePopulation(client: Client, taskQueue: string, effectStartToCloseMs: number): Promise<void> {
   return client.withDeadline(Date.now() + setupMs, async () => {
@@ -71,4 +72,4 @@ async function requireFreeName(client: Client, taskQueue: string): Promise<void>
 }
 
 const inUse = (taskQueue: string, what: string): Error =>
-  new Error(`Task Queue ${taskQueue} is not free for a new population: ${what}; choose another, or wait until Temporal has forgotten the earlier one's`);
+  new Error(`Task Queue ${taskQueue} is not free for a new population: ${what}; choose another, or end what is open there and delete its Schedules, then wait until the retention period has removed the Workflows`);

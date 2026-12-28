@@ -22,7 +22,7 @@ export type EngineHost = Readonly<{
   /**
    * The deployment's population ingress, which every definition version registers with and every engine start runs
    * under: one engine deployment, one population, named by its Task Queue. Whoever sets the deployment up creates it once
-   * (`createEnginePopulation`), and until then every call that needs it fails.
+   * (`setUpEnginePopulation`), and until then every call that needs it fails.
    */
   population: PopulationHost;
   /** The Task Queue the deployment's Workers poll; retained by Temporal and compared on recovery. */

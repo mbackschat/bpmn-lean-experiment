@@ -77,7 +77,7 @@ export type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } fr
 export { EarlierUnreadError, NotTakenError } from "./not-taken.js";
 export { ScheduleClient } from "./schedule-client.js";
 export { PopulationClient } from "./population-client.js";
-export { createEnginePopulation, createPopulation } from "./population-creation.js";
+export { setUpEnginePopulation } from "./population-setup.js";
 export { PopulationGoneError, PopulationStandsError } from "./population-gone.js";
 export type { PopulationRefusal, PopulationResult } from "./population-contract.js";
 export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";

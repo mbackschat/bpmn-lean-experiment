@@ -7,7 +7,7 @@ import type { IngressLimits } from "../../src/population-creation.ts";
 import "../temporal-stand-in.ts";
 import type { Run, TemporalStandIn } from "../temporal-stand-in.ts";
 
-const { createPopulation } = await import("@bpmn-lean/temporal-host/client");
+const { createPopulation } = await import("@bpmn-lean/temporal-host/testing");
 
 /** What `createPopulation` leaves, without a move: its start is made at once, and its Signal before anything else happens. */
 export function createdIngress(temporal: TemporalStandIn, config: HostConfig, limits: IngressLimits = {}, population = "P"): Run {

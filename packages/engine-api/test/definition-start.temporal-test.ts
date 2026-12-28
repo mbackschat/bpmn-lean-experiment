@@ -19,7 +19,7 @@ import {
   type EngineHostRuntime,
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
-import { createEnginePopulation } from "@bpmn-lean/temporal-host/client";
+import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
@@ -44,7 +44,7 @@ before(async () => {
     effects: [],
   });
   running = worker.run();
-  await createEnginePopulation(environment.client, taskQueue, 10_000);
+  await setUpEnginePopulation(environment.client, taskQueue, 10_000);
   runtime = createEngineHostRuntime({
     address: environment.address, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
     served: servesEverything, effectStartToCloseMs: 10_000, taskQueue, reportFailure: () => undefined,

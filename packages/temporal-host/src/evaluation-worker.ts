@@ -217,7 +217,7 @@ async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentio
     await setUpFreshEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue, effectStartToCloseMs);
   } catch (error) {
     if (isGrpcServiceError(error) && error.code === grpcAlreadyExists) {
-      throw new Error(`Temporal Namespace ${config.namespace} already exists; fresh initialization refuses an existing Namespace`, { cause: error });
+      throw new Error(`Temporal Namespace ${config.namespace} already exists; fresh initialization refuses an existing Namespace, in which create-population makes a population`, { cause: error });
     }
     throw error;
   } finally {

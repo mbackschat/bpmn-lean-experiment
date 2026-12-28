@@ -1,5 +1,6 @@
 /** A population on a real server, for the hosted tests. */
-import { PopulationClient, createPopulation, type HostConfig } from "@bpmn-lean/temporal-host/client";
+import { PopulationClient, type HostConfig } from "@bpmn-lean/temporal-host/client";
+import { createPopulation } from "@bpmn-lean/temporal-host/testing";
 
 /** The client of `population`, once that was created on `taskQueue`. */
 export async function createdPopulation(client: ConstructorParameters<typeof PopulationClient>[0], taskQueue: string, population: string,
