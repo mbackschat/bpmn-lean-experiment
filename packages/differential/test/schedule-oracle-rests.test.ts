@@ -19,12 +19,22 @@ function drawn(kind: RestKind, inside: boolean, ...draws: readonly number[]): Re
   return rests(new Drawing((options) => { const picked = script[next] ?? 0; next += 1; assert.ok(picked < options); return picked; }));
 }
 const searched = (shape: RestShape): ModelVerdict => checkModel(shape.json, { depth: 0, cap: 300, total: 1_200 }, shape.scripted, runReach);
-const choiceAt = (verdict: ModelVerdict, kind: Reached): number | null | undefined => verdict.prefixes.find(({ inputs }) => inputs === 2)?.reach?.reached.get(kind)?.choice;
+const choiceAt = (shape: RestShape, verdict: ModelVerdict, kind: Reached): number | null | undefined => verdict.prefixes.find(({ inputs }) => inputs === shape.scripted![0]!.length)?.reach?.reached.get(kind)?.choice;
 
 /** Two lines of the drawn model that write one name. */
 const racing: Readonly<Record<RestKind, readonly number[]>> = {
   [Reached.Fed]: [0, 2, 2], [Reached.Freed]: [0, 2, 2], [Reached.Outstanding]: [2, 2], [Reached.Failed]: [3],
+  [Reached.Holders]: [2, 2], [Reached.Round]: [0, 2],
 };
+
+test("schedule oracle rests: a join whose lines part and meet in one closure fires in both instances at one rest, with a choice of orders, all of which agree", () => {
+  const shape = drawn(Reached.Round, false, 1);
+  assert.equal(admissionOf(programOf(shape.json)).code, null);
+  const verdict = searched(shape);
+  assert.deepEqual([verdict.tier, verdict.truncated, verdict.apart], [RaceTier.None, false, null], verdict.racing ?? "");
+  // Both arrivals of each instance come in the closure that fires the join, each picked among up to four units.
+  assert.equal(choiceAt(shape, verdict, Reached.Round), 4);
+});
 
 for (const kind of restKinds) {
   for (const inside of [false, true]) {
@@ -33,7 +43,7 @@ for (const kind of restKinds) {
       assert.equal(admissionOf(programOf(shape.json)).code, null);
       const verdict = searched(shape);
       assert.deepEqual([verdict.tier, verdict.truncated, verdict.apart], [RaceTier.None, false, null], verdict.racing ?? "");
-      assert.ok((choiceAt(verdict, kind) ?? 0) > 1, `${kind}: ${String(choiceAt(verdict, kind))}`);
+      assert.ok((choiceAt(shape, verdict, kind) ?? 0) > 1, `${kind}: ${String(choiceAt(shape, verdict, kind))}`);
     });
   }
 }
@@ -42,9 +52,15 @@ for (const kind of restKinds) {
   test(`schedule oracle rests: a refused model reaches ${kind} and its orders race`, () => {
     const shape = drawn(kind, false, ...racing[kind]);
     const admission = admissionOf(programOf(shape.json));
-    assert.ok(checkedCodes.includes(admission.code ?? ""), admission.code ?? "admitted");
     const verdict = searched(shape);
-    assert.equal(classify(shape.json, admission, verdict).action, Action.Agree);
-    assert.notEqual(choiceAt(verdict, kind), undefined);
+    if (kind === Reached.Round) {
+      // Both instances run the write behind the join, which admission refuses with a code the hunt leaves out.
+      assert.equal(admission.code, "multiInstance.concurrentInstances");
+      assert.ok(verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal, verdict.tier);
+    } else {
+      assert.ok(checkedCodes.includes(admission.code ?? ""), admission.code ?? "admitted");
+      assert.equal(classify(shape.json, admission, verdict).action, Action.Agree);
+    }
+    assert.notEqual(choiceAt(shape, verdict, kind), undefined);
   });
 }
