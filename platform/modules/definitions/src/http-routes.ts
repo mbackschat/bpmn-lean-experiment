@@ -16,8 +16,11 @@ import type {
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
 
+import { definitionDecisionFilesDriftCode } from "@bpmn-lean/platform-engine-gateway";
+
 import {
   DefinitionDeploymentStatus,
+  DefinitionEngineRegistrationError,
   DefinitionStartFailingError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
@@ -26,6 +29,7 @@ import type {
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
   DefinitionNotice,
+  DefinitionReference,
   DefinitionVersionStartResult,
 } from "./contracts.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
@@ -165,6 +169,9 @@ export class DefinitionHttpRoutes {
           PublicApiErrorCode.StartFailing,
           "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
         );
+      }
+      if (error instanceof DefinitionEngineRegistrationError && error.code === definitionDecisionFilesDriftCode) {
+        return errorResponse(409, PublicApiErrorCode.Conflict, usedUpNumber(error.definition));
       }
       return errorResponse(
         500,
@@ -462,6 +469,13 @@ function matchRoute(pathname: string): DefinitionRoute | null {
     };
   }
   return null;
+}
+
+/** Only a store that is older than the engine, as a restored one, gives a number again that the engine holds. */
+function usedUpNumber({ processId, version }: DefinitionReference): string {
+  return `The engine already has version ${version} of ${processId} with other DMN files than the ones sent, probably because the platform's database was restored from a backup. ` +
+    `Number ${version} is used up, and the platform can never show the instances that run it. ` +
+    "If the Incidents page names more versions that the platform does not have, deploy those first, each with the DMN files it had. Deploying again makes the next version.";
 }
 
 /** The name as RFC 8187 writes it in a header, where `encodeURIComponent` leaves four characters that it does not allow. */
