@@ -11,6 +11,7 @@ import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrence
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
 import { Reached, runReach } from "./schedule-oracle-reach.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
+import { restShapes } from "./schedule-oracle-rests.ts";
 import { resultBounds, resultShapes } from "./schedule-oracle-results.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
@@ -60,6 +61,7 @@ export const families: readonly Family[] = [
   { name: "results", share: 2, perSeed: 20, draw: resultShapes, bounds: resultBounds },
   { name: "readiness", share: 2, perSeed: 10, draw: readinessShapes, bounds: occurrenceBounds, beside: nearBounds },
   { name: "merges", share: 2, perSeed: 20, draw: mergeShapes, bounds: occurrenceBounds },
+  { name: "rests", share: 1, perSeed: 20, draw: restShapes, bounds: occurrenceBounds },
 ];
 
 /**
