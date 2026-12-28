@@ -16,13 +16,12 @@ export const instanceSearchDueSql = `
   )
 `;
 
-/** What is told: each instance whose question was due, without those that were registered since. */
+/** What is told of: each instance without those that were registered since. */
 const told = `
   FROM ${instancesTable} AS unrecorded
-  WHERE (start_state <> 'unasked' OR asks_at_epoch_ms <= $1::bigint)
-    AND NOT EXISTS (
-      SELECT 1 FROM bpmn_platform.operate_process_instances AS registered WHERE registered.process_instance_id = unrecorded.process_instance_id
-    )
+  WHERE NOT EXISTS (
+    SELECT 1 FROM bpmn_platform.operate_process_instances AS registered WHERE registered.process_instance_id = unrecorded.process_instance_id
+  )
 `;
 
 /** The shared store's search for instances without a record, in the time of the database. */
@@ -93,23 +92,24 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
     }));
   }
 
-  async tell(nowEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
+  async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
     const { rows: [counts] } = await this.runtime.query({
       text: `
-        SELECT count(*) FILTER (WHERE start_state <> 'committed') AS undecided,
+        SELECT count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= $1::bigint) AS unasked,
+          count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
           count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
       `,
-      values: [nowEpochMs],
+      values: [unaskedSinceEpochMs],
     });
     const { rows } = await this.runtime.query({
       text: `
         SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL
         GROUP BY definition_json
         ORDER BY definition_json::json #>> '{ref,definitionKey}' COLLATE "C", (definition_json::json #>> '{ref,version}')::bigint, definition_json COLLATE "C"
-        LIMIT $2
+        LIMIT $1
       `,
-      values: [nowEpochMs, versions],
+      values: [versions],
     });
-    return { undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+    return { unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
   }
 }

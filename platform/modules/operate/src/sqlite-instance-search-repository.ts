@@ -6,11 +6,10 @@ import type { InstanceSearchChange, InstanceSearchRepository } from "./instance-
 import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole } from "./instance-search-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
-/** What is told: each instance whose question was due, without those that were registered since. */
+/** What is told of: each instance without those that were registered since. */
 const told = `
   FROM unrecorded_instances AS unrecorded
-  WHERE (start_state <> 'unasked' OR asks_at_epoch_ms <= ?)
-    AND NOT EXISTS (SELECT 1 FROM process_instances WHERE process_instances.process_instance_id = unrecorded.process_instance_id)
+  WHERE NOT EXISTS (SELECT 1 FROM process_instances WHERE process_instances.process_instance_id = unrecorded.process_instance_id)
 `;
 
 /** Local mode's search for instances without a record, in the time of this process. */
@@ -75,16 +74,17 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
     }));
   }
 
-  async tell(nowEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
+  async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
     const counts = this.#database.prepare(`
-      SELECT count(*) FILTER (WHERE start_state <> 'committed') AS undecided,
+      SELECT count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= ?) AS unasked,
+        count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
         count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
-    `).get(nowEpochMs);
+    `).get(unaskedSinceEpochMs);
     const rows = this.#database.prepare(`
       SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL
       GROUP BY definition_json
       ORDER BY definition_json ->> '$.ref.definitionKey', definition_json ->> '$.ref.version', definition_json LIMIT ?
-    `).all(nowEpochMs, versions);
-    return { undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+    `).all(versions);
+    return { unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
   }
 }

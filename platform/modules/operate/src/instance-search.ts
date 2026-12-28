@@ -53,7 +53,7 @@ export type UnrecordedInstance = Readonly<{
   processInstanceId: string;
   definition: PublicationDefinitionIdentity | null;
   deploymentId: number | null;
-  /** When the engine is to be asked for its start; until then nobody is told of it. */
+  /** When the engine is to be asked for its start; nobody is told of it before it was. */
   asksAtEpochMs: number;
 }>;
 
@@ -70,6 +70,8 @@ export type InstanceSearchChange = Readonly<{
 }>;
 
 export type UnrecordedInstancesReading = Readonly<{
+  /** Those that were to be asked by the time given and were not. */
+  unasked: number;
   undecided: number;
   startedByEngine: number;
   /** One more than are told, in the order of process and number. */
@@ -83,8 +85,8 @@ export interface InstanceSearchRepository {
   write(revision: number, change: InstanceSearchChange): Promise<boolean>;
   /** The instances the engine is to be asked for by `nowEpochMs`, those due longest first. */
   due(nowEpochMs: number, limit: number): Promise<readonly Readonly<{ processInstanceId: string; committed: boolean }>[]>;
-  /** The instances whose starts are committed or could not be asked by `nowEpochMs`, without those that Operate holds by now. */
-  tell(nowEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
+  /** The instances found, without those that Operate holds by now. */
+  tell(unaskedSinceEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
 }
 
 /** What the search asks of the engine; both are given up at `sendBeforeEpochMs`, a time of this process. */
@@ -148,11 +150,14 @@ export class InstanceSearchService {
   async tell(): Promise<PublicInstanceSearch> {
     const { repository, repeats, version } = this.options;
     const { state, nowEpochMs } = await repository.read();
-    const { undecided, startedByEngine, versions } = await repository.tell(nowEpochMs, maximumUnrecordedVersions + 1);
-    const { searchedToEpochMs, away, round, foreign } = state ?? nothingSearched;
+    const { searchedToEpochMs, away, round, foreign, restsUntilEpochMs } = state ?? nothingSearched;
+    // One that began just now is due a round after this, so what the engine begins by itself is asked before it is missed here.
+    const { unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
+    // While the search rests, those not asked were left out because nobody runs the instances.
+    const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
     return {
-      looking: away || (behind && (repeats || round !== null)),
+      looking: away || (behind && (repeats || round !== null)) || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(searchedToEpochMs).toISOString(),
       versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;
@@ -161,7 +166,7 @@ export class InstanceSearchService {
           : samePublicationDefinition(publicationDefinition(held), definition) ? UnrecordedVersionState.Present : UnrecordedVersionState.Replaced;
         return { processId, version: number, sourceSha256, state, instances };
       })),
-      moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided, foreign,
+      moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided: undecided + leftOut, foreign,
     };
   }
 
@@ -179,9 +184,9 @@ export class InstanceSearchService {
         foreign += 1;
         continue;
       }
-      // One that began just now rests until the next round, by when whoever started it may have recorded it.
+      // One that began just now rests until the next round, by when whoever started it may have recorded it; an older one is due since it began.
       const young = startedAtEpochMs > round.beganAtEpochMs - instanceSearchEveryMs;
-      found.push({ processInstanceId, definition, deploymentId, asksAtEpochMs: young ? Math.min(startedAtEpochMs, nowEpochMs) + instanceSearchEveryMs : nowEpochMs });
+      found.push({ processInstanceId, definition, deploymentId, asksAtEpochMs: young ? round.beganAtEpochMs + instanceSearchEveryMs : startedAtEpochMs });
     }
     if (next !== null) return { found, state: { ...state, round: { ...round, page: next, foreign }, restsUntilEpochMs: nowEpochMs } };
     const daily = round.fromEpochMs === null || round.fromEpochMs <= round.beganAtEpochMs - dailyBackMs;

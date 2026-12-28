@@ -168,6 +168,35 @@ test("one that began just now is left alone until the next round, by when it is 
   assert.deepEqual([at.asked, (await told()).versions.length], [["never recorded"], 1]);
 });
 
+test("what the engine begins by itself is no warning at any moment, before it is asked for or while it is", async () => {
+  const { at, step, round, told, state } = platform();
+  await round();
+  const calm = async (when: string) => {
+    const { looking, undecided } = await told();
+    assert.deepEqual({ looking, undecided }, { looking: false, undecided: 0 }, `${when} at minute ${String((at.now - 100 * day) / minute)}`);
+  };
+  for (let passed = 1; passed <= 180; passed += 1) {
+    at.now += minute;
+    if (passed % 7 === 0) at.held.push({ ...direct(`by itself ${String(passed)}`, at.now), definition: null, deploymentId: 7 });
+    await calm("before a step");
+    while ((await state())!.restsUntilEpochMs <= at.now) {
+      await step();
+      await calm("after a step");
+    }
+  }
+  assert.ok((await told()).startedByEngine >= 23);
+});
+
+test("an older instance is looked for until it was asked, and only then told as one that could not be", async () => {
+  const { at, step, told } = platform();
+  at.held = [direct("lost", at.now - day)];
+  at.starts.set("lost", "undecided");
+  await step();
+  assert.deepEqual([(await told()).looking, (await told()).undecided], [true, 0]);
+  await step();
+  assert.deepEqual([(await told()).looking, (await told()).undecided], [false, 1]);
+});
+
 test("an instance whose start cannot be told is asked for in each round and holds no time, and one that never began or is gone is left out", async () => {
   const { at, round, told, state } = platform();
   at.held = ["fails for ever", "never began", "went on"].map((id) => direct(id, at.now - day));
