@@ -3021,8 +3021,8 @@ What it takes away is a generated chain, such as one comparison for each of 200 
 
 - **Its text** (`juel.dateText`): a composite text around a Date, or a Date compared with a String, reads `Date.toString()` (`TypeConverterImpl.java:249-262`), such as `Thu Jan 01 00:00:01 UTC 1970`, which names the JVM's zone and drops the milliseconds.
 - **A count that is no `int`** (`juel.dateCount`): each of Joda's `plusDays`, `minusMonths` and their like takes one Java `int`. The kernel counts by an Integer of any class within `int`, a negative one included. For null, a text, a Boolean, a Decimal, a Double or a whole number beyond `int`, Jakarta's `BeanELResolver` picks a coercion the kernel does not model. A literal of these is refused at deployment (`expression.juel.dateCount`).
-- **An instant outside the years 1 to 9999** (`juel.dateRange`), checked at each function and after each step, since each call of a chain is applied by itself: a step out and back again is `unsupported` too. CIB computes on.
-- **A Timer due before 1970** (`timer-date`), as for a Timer's text: a deadline is counted from the epoch. CIB fires such a Timer at once, as the kernel does one due between 1970 and now. A task's due and follow-up date may lie before 1970.
+- **An instant outside the years 1 to 9999** (`juel.dateRange`), checked at each function and after each step, since each call of a chain is applied by itself: a step out and back again is `unsupported` too. By its source CIB sets no such limit.
+- **A Timer due before 1970** (`timer-date`), as for a Timer's text: a deadline is counted from the epoch. By its source CIB fires such a Timer at once, which it was not asked; the kernel does so with one due between 1970 and now. A task's due and follow-up date may lie before 1970.
 
 A bean property of a Date, such as `.time` or `.year`, is `unsupported` as any class's is (`juel.beanProperty`, CIB-LIM-0010).
 
