@@ -212,37 +212,6 @@ export class PostgresqlProcessInstanceRepository
     return result.rows.map(decodeRegistrationRow);
   }
 
-  async listExactDefinitionVersion(
-    definitionValue: DeployedDefinitionVersion,
-  ): Promise<ReadonlyArray<OperateProcessRegistration>> {
-    const definition = snapshotDefinition(definitionValue);
-    const result = await this.#runtime.query({
-      text: `
-        SELECT ${selectedRegistrationColumns}
-        FROM bpmn_platform.operate_process_instances
-        WHERE process_id = $1
-          AND definition_version = $2
-          AND source_sha256 = $3
-        ORDER BY ordinal ASC
-        LIMIT 101
-      `,
-      values: [
-        encodePostgresqlByteText(definition.processId),
-        definition.version,
-        definition.source.sha256,
-      ],
-    });
-    return result.rows.map((row) => {
-      const registration = decodeRegistrationRow(row);
-      if (!sameJson(registration.instance.definition, definition)) {
-        throw new ProcessInstanceStoredValueError(
-          new TypeError("stored Process-instance definition version drifted"),
-        );
-      }
-      return registration;
-    });
-  }
-
   async recordObservation(
     processInstanceIdValue: string,
     observationValue: OperateProcessObservation,

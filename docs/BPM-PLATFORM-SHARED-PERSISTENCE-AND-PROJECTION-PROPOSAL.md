@@ -9,7 +9,7 @@ Review: approved-with-required-edits
 
 Owner-approved on 2026-08-16 after independent proposal review and one correction round; implemented, context-cold closure-reviewed, and evidence-closed for Horizon 1 on 2026-08-17. The shared PostgreSQL runtime, checksum migration command through ordinal 0009 and epoch 9, exact artifact storage, all twelve business-repository adapters, both Audit sinks, generic bounded recovery lease kernel, all eleven candidate and lease-fenced recovery families, append-only freshness reads, recovery-worker composition, and shared API composition are implemented with separate database-free and PostgreSQL 18 evidence. Two API replicas share exact definition, source, generated presentation, Human Task catalog, start, Schedule, and Message Start state. Two recovery workers claim disjoint bounded work, reclaim one dead lease, and refuse its stale callback without duplicate or lost facts. API and worker readiness remain independent of 5,000 retained registrations. The gate records the required version, epoch, replica, batch, lease, freshness, and wall-time facts. This proposal selects the focused Product 2 architecture required by Horizon 1 of the owner-approved [Temporal BPMN execution scalability roadmap](TEMPORAL-BPMN-EXECUTION-SCALABILITY-PROPOSAL.md#horizon-1-remove-product-2s-single-node-scale-boundary). It changes no BPMN meaning, semantic profile, Product 1 Workflow behavior, public semantic observation, or capacity claim.
 
-The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#persistence-and-projection-rules) advanced the catalog to ordinal 0012 and epoch 12; the current catalog ends at ordinal 0031 and epoch 31. The addendum requires paired complete terminal publication evidence before age-independent reads; closed registration alone is insufficient. The Horizon 1 receipt below retains its original epoch and review boundary.
+The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#persistence-and-projection-rules) advanced the catalog to ordinal 0012 and epoch 12; the current catalog ends at ordinal 0032 and epoch 32. The addendum requires paired complete terminal publication evidence before age-independent reads; closed registration alone is insufficient. The Horizon 1 receipt below retains its original epoch and review boundary.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) owns the implemented deployment shape after this proposal closes. [PLAN.md](PLAN.md) owns sequencing, the [`implementation-status-owner:BPM-PLATFORM`](BPM-PLATFORM-IMPLEMENTATION-MAP.md) owns current absences, and the existing Product 2 specifications retain their business and public API contracts except for the bounded projection-freshness rule selected here.
 
@@ -150,6 +150,7 @@ The recovery-worker composition must own all current autonomous repair rather th
 | Flow-node occurrence | pull and apply strict contiguous occurrence suffixes after the corresponding execution head exists |
 | Work snapshot | replace one Process's current open-task snapshot from one exact Product 1 observation |
 | Incident snapshot | replace one Process's current incident snapshot from one exact Product 1 observation |
+| Step metrics | count the instances that were stored before the sums were ([contract](#stored-sums-of-the-step-metrics)) |
 | Replaced snapshots of Work, and of incidents | delete the generations nobody needs any more ([contract](#generations-that-are-kept)) |
 
 API readiness checks only configuration, database connectivity, exact schema epoch, and required dependency health. It never scans the Process population. Recovery-worker readiness likewise proves it can claim work and reach required gateways, not that the backlog is empty.
@@ -224,7 +225,28 @@ A generation from before migration 0031 has an item for each closed instance too
 
 The age budget is a correctness configuration, not a measured service level. Shared mode refuses to start without an explicit value. A later public contract may select a different freshness model, but an implementation may not silently omit the headers, return an older generation, or convert unavailability into stale success.
 
-Work and incident snapshots are replaceable per-Process current images, while committed execution and occurrences are append-only suffix projections. Metrics aggregate only a complete exact-definition population from those retained projections. Work claim and release remain local Product 2 compare-and-set operations after the exact current-task check. Completion and incident action still use content-bound commands against Product 1, so a Process change after a valid projection snapshot can produce the existing semantic rejection or conflict rather than a false commit.
+Work and incident snapshots are replaceable per-Process current images, while committed execution and occurrences are append-only suffix projections. Metrics aggregate only a complete exact-definition population: the stored sums of its finished instances and the retained projections of the others ([contract](#stored-sums-of-the-step-metrics)). Work claim and release remain local Product 2 compare-and-set operations after the exact current-task check. Completion and incident action still use content-bound commands against Product 1, so a Process change after a valid projection snapshot can produce the existing semantic rejection or conflict rather than a false commit.
+
+### Stored sums of the step metrics
+
+An answer of the metrics must not read the history of every instance that ever ran. So the store keeps what each instance adds to its definition version, its contribution, and the sums over the contributions that are final.
+
+| Table (migration 0032) | Holds |
+|---|---|
+| `operate_step_contributions` | for each instance the revision it was counted at, whether it is final, the reason of a stop, and for each step the open, completed and cancelled runs |
+| `operate_step_population_totals` | for each definition version how many final instances it has, how many of them stopped for each reason, and how many have no steps |
+| `operate_step_totals` | for each step of a definition version the sums of the three counts over the final instances |
+| `operate_process_instances.counted` | whether the sums hold the instance, with an index of those they do not |
+
+A contribution comes from the two stored projections of the instance and from nothing else. It is counted at the revision its steps stand at. The execution may be ahead of them; the instance then counts as still running, as it was at that revision. It is final when the instance has ended or stopped, and all of its steps are stored, or when it was ended outside the engine and can be read no more. The transaction that writes a projection replaces the contribution and changes the sums by the difference between the old one and the new one. A page that is read twice, a rebuilt history, a reason that arrives after the last step and a gap that is found later therefore need no rules of their own.
+
+One statement reads the sums and every instance that is not final, so an instance that ends meanwhile is in one of the two. At most 1,000 such instances are read; with more, the metrics of the version are unavailable. The steps of each must have been seen whole, at the revision of its contribution, within the configured maximum age. So 1,000 is an upper limit, and what is reached depends on how long the recovery Workers take for one round over all running instances: where a round takes longer than the maximum age, the metrics are unavailable, also below 1,000. The same holds from the start of an instance until its steps are read for the first time. How many finished instances there are is not limited. Damage in the stored history of an instance that is counted already does not show in the metrics.
+
+Instances of one version that end at the same time wait for each other, since they change the same sums. The sums are therefore written last, those of the version before those of its steps, so that the instances wait in one line and two never block each other. A write that waits longer than the lock timeout, or that PostgreSQL ends as a deadlock, is rolled back whole; the recovery loop reports it and tries the instance again, and the Worker goes on. Measurements of the wait and of an answer over 100,000 finished instances are printed by the [test of the stored sums](../platform/apps/recovery-worker/test/postgresql/postgresql-step-statistics.test.ts).
+
+The migration creates empty tables. The family `operate.step-statistics` counts the instances from before it, one in each transaction, and an answer reads the histories of up to 100 that are not counted yet. While a version has more of them, its metrics are unavailable. An instance whose stored history is damaged fails alone.
+
+Local mode keeps the same three tables in SQLite. There an answer counts at most 100 instances from before the tables. It asks the engine for each instance that is not final, so its limit is 100. An instance that was ended outside the engine and can be read no more is asked for with every answer too, and counts toward that limit.
 
 ## Schema and migration contract
 

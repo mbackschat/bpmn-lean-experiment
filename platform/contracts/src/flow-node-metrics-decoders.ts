@@ -81,9 +81,6 @@ function requireSnapshot(
     readOwn(population, "processInstances"),
     "flow-node metrics snapshot.population.processInstances",
   );
-  if (processInstances > 100) {
-    throw new TypeError("flow-node metrics snapshot.population.processInstances must not exceed 100");
-  }
   if (readOwn(population, "label") !== "allRetainedEvidence") {
     throw new TypeError("flow-node metrics snapshot.population.label must be allRetainedEvidence");
   }

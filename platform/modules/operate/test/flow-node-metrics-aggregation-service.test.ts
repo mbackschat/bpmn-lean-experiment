@@ -10,6 +10,7 @@ import {
   FlowNodeOccurrenceReconciliationKind,
   FlowNodeOccurrenceProjectionStatus,
   SqliteProcessInstanceRepository,
+  SqliteStepStatisticsRepository,
 } from "@bpmn-lean/platform-operate";
 import type {
   ExecutionPublicationReconciliationResult,
@@ -75,7 +76,7 @@ test("returns an exact available empty aggregate for zero retained members", asy
   });
 });
 
-test("aggregates the exact maximum population of 100 retained members", async () => {
+test("asks the engine for as many as 100 members that did not finish", async () => {
   await withPopulation(async (population) => {
     for (let index = 1; index <= 100; index += 1) {
       await record(population, `instance-${index}`);
@@ -215,8 +216,7 @@ test("keeps the unexpected failure behind an unavailable aggregate, and names no
       assert.equal(result?.kind, "unavailable");
       return result !== null && "cause" in result ? result.cause : "none";
     };
-    const unreadable = { listExactDefinitionVersion: throwing } as unknown as SqliteProcessInstanceRepository;
-    assert.equal(await causeOf(aggregateService(unreadable, {})), failure);
+    assert.equal(await causeOf(aggregateService(Object.assign(Object.create(population) as typeof population, { cut: throwing }), {})), failure);
     assert.equal(await causeOf(aggregateService(population, { executions: throwing })), failure);
     assert.equal(await causeOf(aggregateService(population, { occurrenceReconciliation: throwing })), failure);
     assert.equal(await causeOf(aggregateService(population, {
@@ -327,7 +327,7 @@ test("counts only the hosting instance's element occurrences and publishes no co
 });
 
 function aggregateService(
-  population: SqliteProcessInstanceRepository,
+  population: Population,
   options: Readonly<{
     executions?: (processInstanceId: string) => Promise<ExecutionPublicationReconciliationResult>;
     occurrences?: readonly ProjectedFlowNodeOccurrence[];
@@ -339,7 +339,7 @@ function aggregateService(
 ) {
   return new FlowNodeMetricsAggregationService({
     definitions: { get: async () => structuredClone(definition) },
-    population,
+    statistics: population,
     executions: {
       reconcile: options.executions ?? (async () => availableExecution()),
     },
@@ -431,15 +431,19 @@ async function record(
   await population.recordConfirmed({ instance, locator: `private:${processInstanceId}` });
 }
 
+type Population = SqliteProcessInstanceRepository & Pick<SqliteStepStatisticsRepository, "cut">;
+
 async function withPopulation(
-  run: (population: SqliteProcessInstanceRepository) => Promise<void>,
+  run: (population: Population) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-metrics-population-"));
-  const population = new SqliteProcessInstanceRepository(join(root, "operate.sqlite"));
+  const instances = new SqliteProcessInstanceRepository(join(root, "operate.sqlite"));
+  const statistics = new SqliteStepStatisticsRepository(join(root, "operate.sqlite"));
   try {
-    await run(population);
+    await run(Object.assign(instances, { cut: statistics.cut.bind(statistics) }));
   } finally {
-    population.close();
+    statistics.close();
+    instances.close();
     await rm(root, { recursive: true, force: true });
   }
 }

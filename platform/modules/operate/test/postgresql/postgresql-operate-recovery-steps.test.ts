@@ -424,6 +424,12 @@ if (baseUrl === undefined) {
     assert.equal(await attempt(occurrences), true);
     assert.equal(await attempt(occurrences), false);
     assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.EndedOutside);
+    assert.deepEqual((await runtime.query({
+      text: `
+        SELECT total.ended_outside_engine::int AS held, total.without_steps::int AS bare, registration.counted
+        FROM bpmn_platform.operate_step_population_totals AS total CROSS JOIN bpmn_platform.operate_process_instances AS registration
+      `,
+    })).rows, [{ held: 1, bare: 1, counted: true }], "the mark itself counts it");
     assert.deepEqual(await counted(), [1, 1, 0], "its steps do not reach the state in which it stopped");
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), [processInstanceId]);
   });

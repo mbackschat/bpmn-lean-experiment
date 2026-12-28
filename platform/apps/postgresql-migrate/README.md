@@ -24,6 +24,8 @@ After migration 0030 the incident list says for every open instance that it is n
 
 Migration 0031 takes longer the more instances an installation has ever started, because it builds an index over them. Across it all servers must stop too: an earlier one takes the new, shorter generations for incomplete, so both lists stay unavailable there. The replaced generations of the time before are not deleted by the migration but [by the recovery Workers after it](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept).
 
+Migration 0032 also builds an index over the instances. Across it all servers and all recovery Workers must stop first: an earlier Worker stores pages without counting them for the [step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics), so an instance that a new Worker has counted while it ran, and whose end an earlier one stores, keeps the metrics of its version unavailable for good. No wrong number is shown.
+
 ## Tests
 
 The ordinary package loop is database-free:

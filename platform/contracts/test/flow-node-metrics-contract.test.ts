@@ -179,11 +179,11 @@ test("requires canonical element order and exact completed-duration bounds", () 
       }],
     },
   }, definition), /minimum.*average.*maximum/u);
-  assert.throws(() => decodeFlowNodeMetricsResult({
-    ...available,
-    snapshot: {
-      ...available.snapshot,
-      population: { processInstances: 101, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
-    },
-  }, definition), /must not exceed 100/u);
+});
+
+test("takes any number of process instances, since finished ones cost a reader nothing", () => {
+  const available = availableMetrics();
+  const { snapshot } = available;
+  const many = { ...available, snapshot: { ...snapshot, population: { ...snapshot.population, processInstances: 100_001 } } };
+  assert.deepEqual(decodeFlowNodeMetricsResult(many, definition), many);
 });

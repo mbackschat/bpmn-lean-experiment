@@ -31,6 +31,7 @@ import {
 import { isOver } from "./execution-publication-projection.js";
 import { decodeRetainedCurrent } from "./execution-publication-storage.js";
 import { occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
+import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
@@ -189,7 +190,7 @@ const executionReadSql = `
       SELECT count(*)
       FROM bpmn_platform.operate_flow_node_occurrences AS n
       WHERE n.hosting_process_instance_id = p.process_instance_id
-        AND n.occurrence_json::jsonb ->> 'terminal' IS NULL
+        AND ${isOpenOccurrenceSql("n")}
     )::text AS occurrence_open_count,
     b.lies_around,
     b.from_revision::text,

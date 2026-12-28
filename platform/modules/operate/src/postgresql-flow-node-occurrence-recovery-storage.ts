@@ -31,6 +31,8 @@ import type { ExecutionPublicationProjectionImage } from "./execution-publicatio
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { lockProjectedInstance, sameCanonicalValue, sameRegistration } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
+import { settleStepContribution } from "./postgresql-step-statistics.js";
+import { stepContribution } from "./step-contribution.js";
 
 /** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. */
 export async function applyPreparedFlowNodeOccurrencePage(
@@ -40,7 +42,9 @@ export async function applyPreparedFlowNodeOccurrencePage(
   page: FlowNodeOccurrencePage,
 ): Promise<void> {
   const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
-  await writeAppliedPostgresqlOccurrences(session, prior, applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead"));
+  const next = applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead");
+  await writeAppliedPostgresqlOccurrences(session, prior, next);
+  await settle(session, expectedRegistration, execution, next);
 }
 
 /**
@@ -54,7 +58,18 @@ export async function markFlowNodeOccurrencesEndedOutside(
 ): Promise<void> {
   const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
   if (isFinalWith(prior, execution)) return;
-  await writePostgresqlOccurrenceHeader(session, { ...prior, status: FlowNodeOccurrenceProjectionStatus.EndedOutside });
+  const next = { ...prior, status: FlowNodeOccurrenceProjectionStatus.EndedOutside };
+  await writePostgresqlOccurrenceHeader(session, next);
+  await settle(session, expectedRegistration, execution, next);
+}
+
+async function settle(
+  session: PostgresqlSession,
+  { instance }: OperateProcessRegistration,
+  execution: ExecutionPublicationProjectionImage,
+  occurrences: FlowNodeOccurrenceProjectionImage,
+): Promise<void> {
+  await settleStepContribution(session, instance, stepContribution(instance.processInstanceId, execution, occurrences));
 }
 
 /** Locks the instance's projections and requires them to be what was prepared from, the execution ready for a page. */

@@ -35,8 +35,11 @@ import {
   markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
+import { FlowNodeOccurrenceIntegrityError } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { readSqliteOccurrences } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
+import { settleSqliteStepContribution } from "./sqlite-step-statistics.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
@@ -96,6 +99,7 @@ export class SqliteExecutionPublicationRepository
         );
       }
       this.#closeFinished(next);
+      if (isFinal(prior) || isFinal(next)) this.#settle(registration, next);
       return structuredClone(next);
     });
   }
@@ -123,6 +127,7 @@ export class SqliteExecutionPublicationRepository
       this.#requireRegistration(registration);
       this.#replace(candidate);
       this.#closeFinished(candidate);
+      this.#settle(registration, candidate);
       return structuredClone(candidate);
     });
   }
@@ -326,6 +331,17 @@ export class SqliteExecutionPublicationRepository
     if (!isFinal(image)) return;
     this.#database.prepare("UPDATE process_instances SET observation = 'closed' WHERE process_instance_id = ?")
       .run(image.identity.processInstanceId);
+  }
+
+  /** Damaged occurrences add nothing: whoever reads them reports the damage, and the execution is not at fault for it. */
+  #settle({ instance }: OperateProcessRegistration, image: ExecutionPublicationProjectionImage): void {
+    let occurrences = null;
+    try {
+      occurrences = readSqliteOccurrences(this.#database, instance.processInstanceId, image);
+    } catch (error: unknown) {
+      if (!(error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError || error instanceof FlowNodeOccurrenceIntegrityError)) throw error;
+    }
+    settleSqliteStepContribution(this.#database, instance, image, occurrences);
   }
 
   #writeHeader(image: ExecutionPublicationProjectionImage): void {

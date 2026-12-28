@@ -5,6 +5,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import type {
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
@@ -25,6 +26,7 @@ import {
 } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
+import { settleStoredStepContribution } from "./postgresql-step-statistics.js";
 
 /** Applies one prepared suffix inside the caller's existing lease-fenced transaction. Nothing else but a mark writes executions. The end closes the registration. */
 export async function applyPreparedExecutionPublicationPage(
@@ -40,6 +42,8 @@ export async function applyPreparedExecutionPublicationPage(
   const next = applyExecutionPublicationPage(prior, page);
   await writeAppliedExecutionPublication(session, prior, next);
   if (isFinal(next)) await closeFinishedRegistration(session, next.identity.processInstanceId);
+  // The reason of a stop, or an end without a new step, can arrive after the last occurrences, which nothing writes again then.
+  if (isOverForGood(prior) || isOverForGood(next)) await settleStoredStepContribution(session, expectedRegistration);
 }
 
 /** Closes the registration of the retained image, which holds all of an instance that is over (`isFinal`). */
@@ -61,6 +65,12 @@ export async function applyPreparedExecutionPublicationMark(
 ): Promise<void> {
   await requirePreparedExecution(session, expectedRegistration, expectedImage);
   await writeExecutionPublicationHeader(session, marked);
+  await settleStoredStepContribution(session, expectedRegistration);
+}
+
+/** Whether the instance can have a final contribution. That of a running one follows its occurrences alone. */
+function isOverForGood(image: ExecutionPublicationProjectionImage): boolean {
+  return isFinal(image) || image.status === ExecutionPublicationProjectionStatus.EndedOutside;
 }
 
 /** Locks the instance's projections and requires them to be what was prepared from. */

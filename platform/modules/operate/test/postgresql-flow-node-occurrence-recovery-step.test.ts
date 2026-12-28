@@ -76,6 +76,7 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
     await (result as Extract<typeof result, { kind: "complete" }>).apply({
       query: async ({ text }: PostgresqlQuery) => {
         if (!text.trimStart().startsWith("SELECT")) written.push(text);
+        if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
         return { rows: [{ ...storedPairRow(execution, retained), ...registered }], rowCount: 1 };
       },
     } as never).catch((error: unknown) => {
@@ -101,6 +102,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
     const written: unknown[] = [];
     if ("apply" in result && result.apply !== undefined) {
       await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
+        if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
         if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
         return { rows: [underLock], rowCount: 1 };
       } } as never);

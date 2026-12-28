@@ -36,6 +36,8 @@ type MutableRun = {
   errors: number;
 };
 
+type SettledField = "completed" | "retried" | "permanentlyFailed";
+
 type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
@@ -185,8 +187,8 @@ export class RecoveryLoop {
       );
     } catch (error: unknown) {
       this.#options.reportFailure(error);
-      // A write that outlives its attempt still holds the lease's row. Written now, the retry would wait for that row and
-      // fail at the lock timeout, which ends the Worker with all its families. The lease runs out instead.
+      // A write that outlives its attempt still holds the lease's row. Written now, the retry would only
+      // wait for that row until the lock timeout. The lease runs out instead.
       if (writesUnderWay > 0) {
         batch.run.retried += 1;
         return;
@@ -199,11 +201,7 @@ export class RecoveryLoop {
       if (outcome.cause !== null) this.#options.reportFailure(outcome.cause.error);
       switch (outcome.kind) {
         case RecoveryHandlerOutcomeKind.Complete:
-          recordMutation(
-            await this.#store.complete(fencedLease, outcome.apply),
-            batch.run,
-            "completed",
-          );
+          await this.#settle(fencedLease, "completed", async () => await this.#store.complete(fencedLease, outcome.apply), batch);
           return;
         case RecoveryHandlerOutcomeKind.Undecided: {
           const retryDelayMs = recoveryBackoffMs(this.#options.retryDelayMs, fencedLease.attempt);
@@ -229,11 +227,7 @@ export class RecoveryLoop {
   }
 
   async #fail(lease: RecoveryLease, failure: FailLeaseInput, batch: Batch): Promise<void> {
-    try {
-      recordMutation(await this.#store.fail(lease, snapshotFailure(failure)), batch.run, "permanentlyFailed");
-    } catch (error: unknown) {
-      this.#settlementFailed(error, batch);
-    }
+    await this.#settle(lease, "permanentlyFailed", async () => await this.#store.fail(lease, snapshotFailure(failure)), batch);
   }
 
   async #applyRetry(
@@ -241,14 +235,40 @@ export class RecoveryLoop {
     input: RetryLeaseInput,
     batch: Batch,
   ): Promise<void> {
+    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch);
+  }
+
+  /**
+   * Writes what became of an item. A write that lost a wait for another transaction was rolled back whole, the item's domain
+   * work with it, so the item is only tried again: the same work may succeed next time, and no other family has to end for it.
+   */
+  async #settle(
+    lease: RecoveryLease,
+    settledField: SettledField,
+    write: () => Promise<LeaseMutationResult>,
+    batch: Batch,
+  ): Promise<void> {
     try {
-      recordMutation(
-        await this.#store.retry(lease, input),
-        batch.run,
-        "retried",
-      );
+      recordMutation(await write(), batch.run, settledField);
+      return;
     } catch (error: unknown) {
-      this.#settlementFailed(error, batch);
+      if (!isLostWait(error)) {
+        this.#settlementFailed(error, batch);
+        return;
+      }
+      this.#options.reportFailure(error);
+    }
+    try {
+      recordMutation(await this.#store.retry(lease, { retryDelayMs: this.#options.retryDelayMs }), batch.run, "retried");
+    } catch (error: unknown) {
+      if (!isLostWait(error)) {
+        this.#settlementFailed(error, batch);
+        return;
+      }
+      // This write waits for the item's own row alone. Whoever has it took the item over after the lease, or was cut off
+      // while holding it; either way the item is free again by itself.
+      this.#options.reportFailure(error);
+      batch.run.retried += 1;
     }
   }
 
@@ -257,6 +277,14 @@ export class RecoveryLoop {
     batch.settlementFailure ??= { error };
     this.#options.reportFailure(error);
   }
+}
+
+/**
+ * Whether PostgreSQL ended a statement because of its wait for another transaction: `lock_not_available`, which the lock
+ * timeout raises, or `deadlock_detected`. A `serialization_failure` does not occur at the READ COMMITTED of the runtime.
+ */
+function isLostWait(error: unknown): boolean {
+  return error instanceof Error && "code" in error && (error.code === "55P03" || error.code === "40P01");
 }
 
 function validateLoopOptions(options: RecoveryLoopOptions): void {
@@ -318,7 +346,7 @@ async function withDeadline<Result>(
 function recordMutation(
   result: LeaseMutationResult,
   run: MutableRun,
-  appliedField: "completed" | "retried" | "permanentlyFailed",
+  appliedField: SettledField,
 ): void {
   switch (result) {
     case LeaseMutationResult.Applied:

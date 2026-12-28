@@ -3,7 +3,9 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import { columnKey, RecoveryCandidatePager, replacedSnapshotsPending } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
+import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import { incidentSnapshotTables, PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
+import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
 
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
@@ -16,6 +18,7 @@ export enum OperatePostgresqlRecoveryFamily {
   FlowNodeOccurrence = "operate.flow-node-occurrence",
   IncidentSnapshot = "operate.incident-snapshot",
   ReplacedSnapshots = "operate.replaced-snapshots",
+  StepStatistics = "operate.step-statistics",
 }
 
 /**
@@ -24,7 +27,8 @@ export enum OperatePostgresqlRecoveryFamily {
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
  * exact `stream` singleton at cardinality zero or one, the clean-up of replaced snapshots likewise `replaced`, and incident snapshots additionally require an
- * explicit positive freshness threshold. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
+ * explicit positive freshness threshold. The step statistics list the instances that could be counted and are not, which only
+ * those stored before the statistics are. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
 export class PostgresqlOperateRecoveryCandidateSource {
@@ -100,7 +104,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
                      SELECT 1
                      FROM bpmn_platform.operate_flow_node_occurrences AS open_occurrence
                      WHERE open_occurrence.hosting_process_instance_id = process.process_instance_id
-                       AND open_occurrence.occurrence_json::jsonb ->> 'terminal' IS NULL
+                       AND ${isOpenOccurrenceSql("open_occurrence")}
                    ))
                  )
                )
@@ -114,6 +118,23 @@ export class PostgresqlOperateRecoveryCandidateSource {
         return await this.#incidentSnapshots.listCandidateKeys(limit, incidentSnapshotMaxAgeMs);
       case OperatePostgresqlRecoveryFamily.ReplacedSnapshots:
         return await this.#pager.singleton(this.runtime, replacedSnapshotsKey, replacedSnapshotsPending(incidentSnapshotTables));
+      case OperatePostgresqlRecoveryFamily.StepStatistics:
+        return await this.#pager.page(this.runtime, {
+          family,
+          text: `
+            SELECT process.process_instance_id AS candidate_key
+            FROM bpmn_platform.operate_process_instances AS process
+            INNER JOIN bpmn_platform.operate_execution_publications AS execution
+              ON execution.process_instance_id = process.process_instance_id
+            LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+              ON occurrence.process_instance_id = process.process_instance_id
+            WHERE NOT process.counted AND NOT EXISTS (
+              SELECT 1 FROM ${postgresqlStepStatisticsTables.contributions} AS contribution
+              WHERE contribution.process_instance_id = process.process_instance_id
+            ) AND ${countableHeadersSql}
+          `,
+          key: columnKey("candidate_key"),
+        }, limit);
       default:
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }

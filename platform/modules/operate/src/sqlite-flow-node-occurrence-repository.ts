@@ -1,8 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SQLOutputValue } from "node:sqlite";
 
 import {
-  decodePublicProcessInstanceIdentity,
   flowNodeOccurrenceKeyText,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -26,7 +24,6 @@ import {
   isFinalWith,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
-  replayStoredFlowNodeOccurrences,
 } from "./flow-node-occurrence-projection.js";
 import type {
   FlowNodeOccurrenceProjectionImage,
@@ -35,7 +32,9 @@ import type {
 } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
+import { readSqliteOccurrences, requireNonnegative, requirePositive, requireText } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
+import { settleSqliteStepContribution } from "./sqlite-step-statistics.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
@@ -75,7 +74,7 @@ export class SqliteFlowNodeOccurrenceRepository
       const execution = this.#hasPositiveHead(exactId)
         ? await this.#requireExecution(exactId)
         : null;
-      return this.#read(exactId, execution);
+      return readSqliteOccurrences(this.#database, exactId, execution);
     } catch (error: unknown) {
       if (error instanceof FlowNodeOccurrenceStoredValueError) throw error;
       throw new FlowNodeOccurrenceStoredValueError(error);
@@ -93,7 +92,7 @@ export class SqliteFlowNodeOccurrenceRepository
       this.#requireRegistration(registration);
       const identity = occurrenceIdentityFromRegistration(registration);
       this.#requireExecutionAsFar(execution);
-      const prior = this.#read(registration.instance.processInstanceId, execution) ??
+      const prior = readSqliteOccurrences(this.#database, registration.instance.processInstanceId, execution) ??
         createEmptyFlowNodeOccurrenceProjection(identity);
       if (prior.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         throw new FlowNodeOccurrenceIntegrityError("a retained occurrence gap admits no page");
@@ -102,6 +101,7 @@ export class SqliteFlowNodeOccurrenceRepository
       if (JSON.stringify(prior) !== JSON.stringify(next)) {
         this.#writeHeader(next);
         this.#appendSuffix(prior, next);
+        settleSqliteStepContribution(this.#database, registration.instance, execution, next);
       }
       return structuredClone(next);
     });
@@ -152,6 +152,7 @@ export class SqliteFlowNodeOccurrenceRepository
         );
       }
       this.#replace(verified);
+      settleSqliteStepContribution(this.#database, registration.instance, retainedExecution, verified);
       return structuredClone(verified);
     });
   }
@@ -169,7 +170,7 @@ export class SqliteFlowNodeOccurrenceRepository
       const execution = positive ? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId) : null;
       if (positive && execution === null) throw new FlowNodeOccurrenceAuthorityNotReadyError();
       const identity = occurrenceIdentityFromRegistration(registration);
-      const prior = this.#read(processInstanceId, execution);
+      const prior = readSqliteOccurrences(this.#database, processInstanceId, execution);
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         return status === FlowNodeOccurrenceProjectionStatus.Gap;
       }
@@ -201,106 +202,6 @@ export class SqliteFlowNodeOccurrenceRepository
 
   close(): void {
     if (this.#database.isOpen) this.#database.close();
-  }
-
-  #read(
-    processInstanceId: string,
-    execution: ExecutionPublicationProjectionImage | null,
-  ): FlowNodeOccurrenceProjectionImage | null {
-    const row = this.#database.prepare(`
-      SELECT
-        o.identity_json,
-        o.status,
-        o.head_revision,
-        o.producer_head_revision,
-        p.public_identity_json
-      FROM flow_node_occurrence_publications o
-      JOIN process_instances p USING (process_instance_id)
-      WHERE o.process_instance_id = ?
-    `).get(processInstanceId);
-    if (row === undefined) return null;
-    const publicInstance = decodePublicProcessInstanceIdentity(
-      JSON.parse(requireText(row.public_identity_json, "public_identity_json")),
-    );
-    const identity = occurrenceIdentityFromRegistration({ instance: publicInstance });
-    if (requireText(row.identity_json, "identity_json") !== occurrenceIdentityText(identity)) {
-      throw new TypeError("stored occurrence identity disagrees with registration");
-    }
-    const status = requireStatus(row.status);
-    const headRevision = requireNonnegative(row.head_revision, "head_revision");
-    const producerHeadRevision = row.producer_head_revision === null
-      ? null
-      : requirePositive(row.producer_head_revision, "producer_head_revision");
-    const batches = this.#readBatches(processInstanceId);
-    let image = createEmptyFlowNodeOccurrenceProjection(identity);
-    if (headRevision > 0) {
-      if (producerHeadRevision === null || execution === null) {
-        throw new TypeError("positive occurrence head has no producer authority");
-      }
-      image = replayStoredFlowNodeOccurrences(identity, producerHeadRevision, batches, execution);
-    } else if (batches.length > 0 || producerHeadRevision !== null) {
-      throw new TypeError("revision-zero occurrence projection retained content");
-    }
-    const storedOccurrences = this.#readOccurrences(processInstanceId);
-    if (
-      image.headRevision !== headRevision ||
-      storedOccurrences.length !== image.occurrences.length ||
-      storedOccurrences.some((occurrence, index) =>
-        canonicalOccurrenceText(occurrence) !==
-          canonicalOccurrenceText(image.occurrences[index]!)
-      )
-    ) {
-      throw new TypeError("stored occurrence projection columns disagree");
-    }
-    return { ...image, status };
-  }
-
-  #readBatches(processInstanceId: string): FlowNodeOccurrenceBatch[] {
-    return this.#database.prepare(`
-      SELECT
-        from_revision,
-        through_revision,
-        command_id,
-        batch_json
-      FROM flow_node_occurrence_batches
-      WHERE process_instance_id = ?
-      ORDER BY from_revision ASC
-    `).all(processInstanceId).map((row) => {
-      const encoded = requireText(row.batch_json, "batch_json");
-      const batch = JSON.parse(encoded) as FlowNodeOccurrenceBatch;
-      if (
-        canonicalBatchText(batch) !== encoded ||
-        batch.fromRevision !== requireNonnegative(row.from_revision, "from_revision") ||
-        batch.throughRevision !== requirePositive(row.through_revision, "through_revision") ||
-        batch.commandId !== requireText(row.command_id, "command_id")
-      ) {
-        throw new TypeError("stored occurrence batch columns disagree");
-      }
-      return batch;
-    });
-  }
-
-  #readOccurrences(processInstanceId: string): ProjectedFlowNodeOccurrence[] {
-    return this.#database.prepare(`
-      SELECT start_revision, start_index, occurrence_json
-      FROM flow_node_occurrences
-      WHERE hosting_process_instance_id = ?
-      ORDER BY start_revision ASC, start_index ASC
-    `).all(processInstanceId).map((row) => {
-      const encoded = requireText(row.occurrence_json, "occurrence_json");
-      const occurrence = JSON.parse(encoded) as ProjectedFlowNodeOccurrence;
-      if (
-        canonicalOccurrenceText(occurrence) !== encoded ||
-        occurrence.startRevision !== requirePositive(
-          row.start_revision,
-          "start_revision",
-        ) ||
-        occurrence.startIndex !== requireNonnegative(row.start_index, "start_index")
-      ) {
-        throw new TypeError("stored occurrence row columns disagree");
-      }
-      return occurrence;
-    });
   }
 
   #requireRegistration(registration: OperateProcessRegistration): void {
@@ -519,45 +420,4 @@ function requireTerminalSuccessor(
       "occurrence suffix changed an accepted occurrence outside terminal closure",
     );
   }
-}
-
-function requireStatus(value: SQLOutputValue | undefined): FlowNodeOccurrenceProjectionStatus {
-  switch (value) {
-    case FlowNodeOccurrenceProjectionStatus.Healthy:
-    case FlowNodeOccurrenceProjectionStatus.Gap:
-    case FlowNodeOccurrenceProjectionStatus.Unavailable:
-    case FlowNodeOccurrenceProjectionStatus.EndedOutside:
-      return value;
-    default:
-      throw new TypeError("stored occurrence status is invalid");
-  }
-}
-
-function requireText(value: SQLOutputValue | undefined, name: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError(`${name} must be nonempty text`);
-  }
-  return value;
-}
-
-function requirePositive(
-  value: SQLOutputValue | number | undefined,
-  name: string,
-): number {
-  const number = typeof value === "bigint" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0) {
-    throw new RangeError(`${name} must be a positive safe integer`);
-  }
-  return number;
-}
-
-function requireNonnegative(
-  value: SQLOutputValue | undefined,
-  name: string,
-): number {
-  const number = typeof value === "bigint" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) {
-    throw new RangeError(`${name} must be a nonnegative safe integer`);
-  }
-  return number;
 }
