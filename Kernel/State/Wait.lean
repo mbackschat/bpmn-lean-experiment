@@ -364,7 +364,7 @@ inductive CallerInput where
   | deliver
   deriving DecidableEq
 
-def CallerInput.tag : CallerInput → InputTag
+def CallerInput.inputTag : CallerInput → InputTag
   | .command => .command
   | .deliver => .deliver
 
@@ -395,9 +395,9 @@ inductive Closing where
   | effect (detail : EffectDetail)
 
 /-- The input that closes a wait, `none` for one a variable write closes. -/
-def Closing.input : Closing → Option InputTag
+def Closing.inputTag : Closing → Option InputTag
   | .write => none
-  | .caller input => some input.tag
+  | .caller input => some input.inputTag
   | .timer _ | .job _ => some .timerFire
   | .effect _ => some .effectResult
 
@@ -423,9 +423,6 @@ structure WaitView where
   incident : Option IncidentDetail := none
   job : Option JobDetail := none
   timer : Option TimerDetail := none
-
-/-- `Closing.input` of the wait. -/
-def WaitView.input (view : WaitView) : Option InputTag := view.closing.input
 
 /-- `Closing.deadlineMs` of the wait. -/
 def WaitView.deadlineMs (view : WaitView) : Option Nat := view.closing.deadlineMs

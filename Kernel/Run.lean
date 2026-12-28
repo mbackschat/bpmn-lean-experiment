@@ -158,7 +158,7 @@ def renderWait (wait : Host.OpenWait) : PublishedWait :=
   let (kind, shown) := detailJson wait.view
   { id := wait.id, kind
     json := Json.mkObj [("id", referenceJson wait.id), ("definition", nullable wait.definition definitionRefJson),
-      ("input", nullable wait.view.input fun tag => Json.str (inputTagName tag)),
+      ("input", nullable wait.view.closing.inputTag fun tag => Json.str (inputTagName tag)),
       ("detail", shown)] }
 
 /-- The schema's canonical order: process instance, element (both in `String` order), activation, role (the element's

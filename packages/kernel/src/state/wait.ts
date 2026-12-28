@@ -454,11 +454,11 @@ export interface Firing {
   readonly retries: number | null;
 }
 
-function timerFiring(timer: TimerDetail): Firing {
+function owedTimerFiring(timer: TimerDetail): Firing {
   return { dueMs: timer.deadlineMs, failures: timer.failures, retries: timer.retries };
 }
 
-function jobFiring(job: JobDetail): Firing {
+function owedJobFiring(job: JobDetail): Firing {
   return { dueMs: job.dueMs, failures: job.failures, retries: job.retries };
 }
 
@@ -573,7 +573,7 @@ export function openKindView(kind: OpenKind): WaitView {
         ? { ...emptyView, closing: byCommand, published: ["incident", 4], timer: kind.detail }
         : {
           ...emptyView,
-          closing: { tag: ClosingTag.Timer, firing: timerFiring(kind.detail) },
+          closing: { tag: ClosingTag.Timer, firing: owedTimerFiring(kind.detail) },
           published: ["timer", 2],
           recurrence: kind.detail.recurrence,
           timer: kind.detail,
@@ -588,7 +588,7 @@ export function openKindView(kind: OpenKind): WaitView {
     case OpenKindTag.Job:
       return jobIncidentOpen(kind.detail)
         ? { ...emptyView, closing: byCommand, published: ["incident", 4], job: kind.detail }
-        : { ...emptyView, closing: { tag: ClosingTag.Job, firing: jobFiring(kind.detail) }, published: ["job", 5], job: kind.detail };
+        : { ...emptyView, closing: { tag: ClosingTag.Job, firing: owedJobFiring(kind.detail) }, published: ["job", 5], job: kind.detail };
   }
   return assertNever(kind);
 }

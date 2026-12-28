@@ -564,7 +564,7 @@ function leanMirrorFindings(tree: KernelTree, types: readonly GuardedType[]): st
     for (const [name, constructors] of inductives) {
       if (guardedCtors.has(name)) continue;
       for (const [guarded, record] of guardedCtors) {
-        // `InputTag` is `Input`'s own tag, the one the design's `WaitView.input` reads.
+        // `InputTag` is `Input`'s own tag, the one `Closing.inputTag` reads.
         if (name === `${guarded}Tag`) continue;
         const shared = constructors.filter((ctor) => record.ctors.has(ctor.name)).length;
         if (mirrors(shared) && !isJustified(source, constructors[0]?.line ?? 0, 3)) {

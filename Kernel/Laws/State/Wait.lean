@@ -83,7 +83,7 @@ theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer
 `Closing`'s readings per constructor, by which the laws rewrite, so no law matches it: its owners are `Kernel.State.Wait`,
 `Kernel.Run` and `Kernel.Proofs.Step`. -/
 
-theorem input_caller (input : CallerInput) : (Closing.caller input).input = some input.tag := by rfl
+theorem inputTag_caller (input : CallerInput) : (Closing.caller input).inputTag = some input.inputTag := by rfl
 theorem deadlineMs_caller (input : CallerInput) : (Closing.caller input).deadlineMs = none := by rfl
 theorem deadlineMs_timer (firing : Firing) : (Closing.timer firing).deadlineMs = some firing.dueMs := by rfl
 theorem deadlineMs_job (firing : Firing) : (Closing.job firing).deadlineMs = none := by rfl
@@ -106,9 +106,9 @@ theorem job_closing (detail : JobDetail) : (OpenKind.job detail).view.closing =
 /-- A Timer whose incident is open names no due time, publishes an incident command and stays a Timer, so a firing that
 names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`), as CIB acquires no such job (R3). -/
 theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
-    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
+    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.closing.inputTag = some .command ∧
       (OpenKind.timer detail).view.timer = some detail := by
-  simp [OpenKind.view, WaitView.deadlineMs, deadlineMs_caller, WaitView.input, input_caller, CallerInput.tag, open_]
+  simp [OpenKind.view, WaitView.deadlineMs, deadlineMs_caller, inputTag_caller, CallerInput.inputTag, open_]
 
 /-- A Timer whose incident is not open names its deadline. -/
 theorem timer_dated {detail : TimerDetail} (closed : detail.incidentOpen = false) :
