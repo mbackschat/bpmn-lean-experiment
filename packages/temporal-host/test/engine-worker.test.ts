@@ -34,32 +34,21 @@ const closedRun = (type: string, args: readonly unknown[]) => ({ events: [
 
 const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/verdict-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
 
-type Built = (activation: unknown, init: { readonly arguments: readonly { readonly data: Uint8Array }[] }, codec: unknown) => Promise<unknown>;
+/** Replays a Run of `type` that was sent `sent`; its Workflow checks that it is given `beside` after the first argument, and fails the replay otherwise. */
+const replayed = (type: string, sent: readonly [object, ...unknown[]], beside: readonly unknown[]): Promise<void> => {
+  const [first, ...more] = sent;
+  return EngineWorker.runReplayHistory({ workflowBundle }, closedRun(type, [{ ...first, expected: beside }, ...more]), "W");
+};
 
-/** The arguments the SDK built the Workflow with, `null` when it built it past the overridden method. */
-async function builtWith(type: string, args: readonly unknown[]): Promise<readonly unknown[] | null> {
-  let seen: readonly unknown[] | null = null;
-  // The declaration keeps the method protected, and the class passes its replays through this very prototype chain.
-  class Seen extends EngineWorker {}
-  const inherited = (EngineWorker.prototype as unknown as { createWorkflow: Built }).createWorkflow;
-  Object.defineProperty(Seen.prototype, "createWorkflow", { async value(...[activation, init, codec]: Parameters<Built>) {
-    const built = await inherited.call(this, activation, init, codec);
-    seen = init.arguments.map(({ data }) => JSON.parse(Buffer.from(data).toString()) as unknown);
-    return built;
-  } });
-  await Seen.runReplayHistory({ workflowBundle }, closedRun(type, args), "W");
-  return seen;
-}
-
-test("the installed SDK builds a process Workflow with the Run's argument and the verdict, and with nothing else that was sent", async () => {
+test("the installed SDK gives a process Workflow the Run's argument and the verdict, and nothing else that was sent", async () => {
   assert.equal(typeof (Worker.prototype as unknown as Record<string, unknown>)["createWorkflow"], "function");
   const started = { kind: "start", program: admitted };
-  assert.deepEqual(await builtWith("runProcess", [started]), [started, { refused: null }]);
-  assert.deepEqual(await builtWith("runProcess", [started, { refused: "sent by a caller" }, 3]), [started, { refused: null }]);
-  const refusedStart = { kind: "start", program: refused };
-  assert.deepEqual(await builtWith("runProcess", [refusedStart]), [refusedStart, { refused: "work.call.calledProcessMissing" }]);
+  await replayed("runProcess", [started], [{ refused: null }]);
+  await replayed("runProcess", [started, { refused: "sent by a caller" }, 3], [{ refused: null }]);
+  await replayed("runProcess", [{ kind: "start", program: refused }], [{ refused: "work.call.calledProcessMissing" }]);
+  await assert.rejects(replayed("runProcess", [started], []), "the Workflow's own look decides");
 });
 
 test("any other Workflow keeps what it was sent", async () => {
-  assert.deepEqual(await builtWith("other", [{ program: refused }, 2]), [{ program: refused }, 2]);
+  await replayed("other", [{ program: refused }, 2], [2]);
 });

@@ -286,8 +286,8 @@ export function createRunProcess<P, S, I, M>(
 /** The program a Run is given, or the code that refuses it: the codec cannot read it, or the Worker says that admission refuses it. */
 function judgedProgram<P, S, I>(port: KernelPort<P, S, I>, program: JsonValue, verdict: ProgramVerdict | undefined): ReadOrRefused<P> {
   if (verdict === undefined) throw new TypeError("the Worker that built this Workflow did not judge its program (`EngineWorker`)");
-  const received = readOrRefusal("malformed-program", () => port.decodeProgram(program));
-  return "read" in received && verdict.refused !== null ? { refused: verdict.refused } : received;
+  // First, since the code may be the one a closed Run ended with, whose program this release cannot read.
+  return verdict.refused !== null ? { refused: verdict.refused } : readOrRefusal("malformed-program", () => port.decodeProgram(program));
 }
 
 /**

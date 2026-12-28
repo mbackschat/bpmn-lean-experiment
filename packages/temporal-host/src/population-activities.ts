@@ -20,6 +20,7 @@ import {
 import type { QueryDefinition } from "@temporalio/workflow";
 
 import { invalidRequestType } from "./activity-retry.js";
+import { programAdmission } from "./admission-service.js";
 import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
@@ -87,6 +88,7 @@ import { answerIn } from "./chain-candidate.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
+import { judgedDeployment } from "./run-verdict.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -660,6 +662,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
   const settling = <Request, Result>(activity: (request: Request) => Promise<Result>) =>
     (request: Request): Promise<Result> => Promise.race([activity(request).catch(failingForGood), Context.current().cancelled]);
   return {
+    judgeProgram: settling(activities.judgeProgram),
     askReceivers: settling(activities.askReceivers),
     readSnapshot: settling(activities.readSnapshot),
     findFirstReceiver: settling(activities.findFirstReceiver),
@@ -691,6 +694,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 /** The Activities; `clock` tells an attempt its time in milliseconds. */
 export function createPopulationActivities(clock: () => number = () => performance.now()): PopulationActivities {
   return settlingOnCancellation({
+    judgeProgram: ({ program }) => judgedDeployment(program, (given, waitMs, report) => programAdmission.admit(given, waitMs, report)),
     askReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,

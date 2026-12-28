@@ -177,6 +177,9 @@ export type ProcessResult =
  */
 export type ProgramVerdict = Readonly<{ refused: string | null }>;
 
+/** The code of a program that is not taken because its check did not finish (`admission-service.ts`), which judges nothing of it. */
+export const admissionNoVerdictCode = "host.admission.noVerdict";
+
 /** A host view without its journal, which the publication pages carry. */
 export type SnapshotView = Omit<HostView, "journal">;
 

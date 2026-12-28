@@ -894,8 +894,8 @@ test("a Run that began to end and goes on, since a deployment took the room, kee
   await roomy.until("the next Run", () => roomy.run().ordinal === 2);
   const { carried } = roomy.run().args as { readonly carried: import("../src/population.ts").IngressState<import("../src/port.ts").Wire> };
   const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 300_000, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
-  // The digits the fence spares, less the one its counts gained since the scan, and half of the six bytes three deployments take.
-  const bound = besideFanOutBytes(frame, carried, widestCounts(emptyIngress, updateBudget.perRun)) + canonicalBytes(carried.current) + countedDigits - 1 + 3;
+  // The digits the fence spares, less the one its counts gained since the scan, and half of the two bytes a deployment takes.
+  const bound = besideFanOutBytes(frame, carried, widestCounts(emptyIngress, updateBudget.perRun)) + canonicalBytes(carried.current) + countedDigits - 1 + 1;
 
   const { call, until, settled, standing, hold, run, gate, emitter, update, calls, program, answers, open } = await fanning(bound);
   const first = run();
@@ -929,7 +929,8 @@ test("a Run that began to end and goes on, since a deployment took the room, kee
   let start = (): void => undefined;
   gate.deployment = new Promise((resolve) => { start = resolve; });
   const before = calls.deployments;
-  const deployed = [0, 1, 2].map((index) => call((client) => client.registerDeployment({ deploymentRequestId: `late-${String(index)}`, digest: "d", program })));
+  // One alone: those behind it would go to the next Run, before they are judged.
+  const deployed = [call((client) => client.registerDeployment({ deploymentRequestId: "late", digest: "d", program }))];
   await until("the deployment's start", () => calls.deployments === before + 1);
   const go = hold();
   open();

@@ -12,11 +12,12 @@ import {
   QueryNotRegisteredError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type Client, type QueryRejectedError, type WorkflowHandle,
 } from "@temporalio/client";
 
-import type { KeptStart, ProcessResult, RunProcessArgs } from "./host-contract.js";
+import { ResultKind, type KeptStart, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import type { PopulationActivities, RegistrationRequest } from "./population-contract.js";
 import type { ReachOutcome } from "./port.js";
 import { EndedUnreadableError } from "./process-port.js";
 import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
+import type { RunEnd } from "./run-verdict.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
@@ -210,6 +211,15 @@ export type Missed =
 export async function runClosed(client: Client, workflowId: string, runId: string): Promise<boolean> {
   const { status } = await client.workflow.getHandle(workflowId, runId).describe();
   return status.name === "CONTINUED_AS_NEW" || closedForGood[status.code];
+}
+
+/** How the Run `runId` ended (`RunEnd`), `open` while it may go on. */
+export async function runEnd(client: Client, workflowId: string, runId: string): Promise<RunEnd | "open"> {
+  if (!await runClosed(client, workflowId, runId)) return "open";
+  const run = client.workflow.getHandle<(args: RunProcessArgs) => Promise<ProcessResult>>(workflowId, runId, { followRuns: false });
+  if ((await run.describe()).status.name !== "COMPLETED") return { refused: null };
+  const result = await run.result();
+  return { refused: result.kind === ResultKind.Refused ? result.code : null };
 }
 
 /**

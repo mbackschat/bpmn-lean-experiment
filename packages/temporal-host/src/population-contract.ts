@@ -3,7 +3,7 @@
  * the arguments of the ingress and deployment Workflows, their Update payloads and the Activities' requests. It imports
  * nothing from the Temporal SDK; `protocol.ts` adds the SDK definitions.
  */
-import type { HostConfig, KeptStart } from "./host-contract.js";
+import type { HostConfig, KeptStart, ProgramVerdict } from "./host-contract.js";
 import type { RecordedInput } from "./input-ledger.js";
 import type {
   Action,
@@ -457,6 +457,8 @@ export interface KeyShardWrite {
  * answer stands in the history, while an Activity a Worker does not know fails and is repeated.
  */
 export interface PopulationActivities {
+  /** What the kernel's admission says of a program to be registered, or that its check did not finish (`judgedDeployment`). */
+  readonly judgeProgram: (request: { readonly program: JsonValue }) => Promise<ProgramVerdict>;
   readonly askReceivers: (request: ScanRequest) => Promise<AtShard<ScanPage> | ReceiverUnanswered>;
   readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */

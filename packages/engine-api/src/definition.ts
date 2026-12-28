@@ -14,6 +14,7 @@ import {
 import type { AdmissionRefusal } from "@bpmn-lean/kernel/admission";
 
 import { programAdmission, type AdmissionReporter } from "@bpmn-lean/temporal-host/admission";
+import { admissionNoVerdictCode } from "@bpmn-lean/temporal-host/host";
 import {
   overlayIdentity,
   requireBytes,
@@ -107,7 +108,7 @@ export type ReadDefinition = Readonly<{
 }>;
 
 /** The answer for a source whose admission did not finish (`AdmissionUnfinished`): it accepts nothing and judges nothing. */
-export const engineAdmissionNoVerdictCode = "host.admission.noVerdict";
+export const engineAdmissionNoVerdictCode = admissionNoVerdictCode;
 
 /**
  * How long the compilation of a document may wait for its admission: two runs and a second more, so of two extreme models

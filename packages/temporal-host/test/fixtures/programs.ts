@@ -3,10 +3,10 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 
 import type { JsonValue } from "../../src/port.ts";
 
-/** The program of a document under the standards profile, as it is sent to a host. */
-export async function programOf(bytes: Uint8Array): Promise<JsonValue> {
+/** The program of a document under the standards profile, or one of `relations`, as it is sent to a host. */
+export async function programOf(bytes: Uint8Array, relations: readonly string[] = []): Promise<JsonValue> {
   const read = await readKernelProgram({ bytes, overlay: null, profile: "test-standard", limits: { maxBytes: 1_048_576, parserDeadlineMs: 5_000 } },
-    kernelProfileOptions([]));
+    kernelProfileOptions(relations));
   if (read.kind === "refused") throw new Error(`${read.code}: ${read.evidence}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;
 }

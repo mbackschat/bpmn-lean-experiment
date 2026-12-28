@@ -9,6 +9,7 @@ export {
   ResultKind,
   RunKind,
   Scheduling,
+  admissionNoVerdictCode,
   engineConfig,
   workflowClosed,
   workflowType,

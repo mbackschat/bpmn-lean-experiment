@@ -36,7 +36,7 @@ export type DeploymentCandidate =
   | { readonly summary: Wire; readonly identifierBytes: number; readonly identityBytes: number }
   | { readonly refused: string };
 
-/** The candidate a program admission accepted registers as. */
+/** The candidate a program registers as that admission accepted. */
 export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): Exclude<DeploymentCandidate, { readonly refused: string }> {
   return { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program), identityBytes: port.identityBytes(program) };
 }
@@ -71,8 +71,8 @@ export interface DeploymentRegistration<M> {
 /**
  * Register a deployment `candidate` (its kernel summary) under the caller's request identifier at `atMs`, over `read`,
  * the key shards' records of what the registration reads (`registryAskNext`): the next deploy ordinal and each key's
- * version, or the kernel's refusal, which also takes its ordinal, as does a candidate that the memory host's admission
- * refused before (population contract §2.3); the ingress admits none. The request's shard decides it then (`requestAnswered`). A registered deployment
+ * version, or the kernel's refusal, which also takes its ordinal, as does a candidate that the kernel's admission
+ * refused before (population contract §2.3). The request's shard decides it then (`requestAnswered`). A registered deployment
  * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
  * the ledger.
  */
@@ -124,6 +124,11 @@ function proposedDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: Ingre
   return { state: next, answer, summary, writes: { ordinal: next.deployments, records, requests: [{ deploymentRequestId, digest, answer }] } };
 }
 
+/** What the request that `known` records is answered when it comes again with `digest`. */
+export function requestAnswer(known: DeploymentRequestRecord, digest: string): DeploymentAnswer {
+  return known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode };
+}
+
 /**
  * `registration` as the key shards decide it: `known`, the record the request's shard holds, answers again, another
  * digest is a conflict (population contract §2.3); `room`, the refusal a key shard would give the records the request
@@ -132,7 +137,7 @@ function proposedDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: Ingre
 export function requestAnswered<M>(state: IngressState<M>, digest: string, registration: DeploymentRegistration<M>,
   known: DeploymentRequestRecord | null, room: string | null): DeploymentRegistration<M> {
   const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, summary: null, writes: null });
-  if (known !== null) return unchanged(known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode });
+  if (known !== null) return unchanged(requestAnswer(known, digest));
   return registration.writes !== null && room !== null ? unchanged({ refused: room }) : registration;
 }
 

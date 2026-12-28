@@ -6,6 +6,7 @@ export const openShards = "_".repeat(43);
 
 /** A request for each population Activity, as far as it gets before Temporal answers its first call. */
 export const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
+  judgeProgram: { program: {} },
   askReceivers: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null, openShards, silent: [] } as never,
   readSnapshot: { population: "p", action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,

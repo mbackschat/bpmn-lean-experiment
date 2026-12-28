@@ -1,61 +1,86 @@
 /**
  * What the Worker does with each answer about a Run's program (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "Verdict
  * before the Workflow"): a refusal ends a start and never a running instance, a check that did not finish for the program's own
- * sake lets the instance go on, and one that failed for the engine's sake fails the Workflow Task, which Temporal repeats.
+ * sake lets an instance that was judged before go on, and one that failed for the engine's sake fails the Workflow Task, which Temporal repeats.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Client } from "@temporalio/client";
+
 import type { AdmissionVerdict } from "../src/admission-service.ts";
-import type { Judges, RunToBuild } from "../src/run-verdict.ts";
+import type { Judges, RunEnd, RunToBuild } from "../src/run-verdict.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionThreadFailed, AdmissionTookTooLong, admissionLimits } =
   await load("admission-service") as typeof import("../src/admission-service.ts");
+const { runEnd } = await load("closed-chain") as typeof import("../src/closed-chain.ts");
 const { RunKind } = await load("host-contract") as typeof import("../src/host-contract.ts");
-const { RefusedWhileRunning, programVerdict, verdictWaitMs } = await load("run-verdict") as typeof import("../src/run-verdict.ts");
+const { UnfitRelease, judgedDeployment, programVerdict, verdictWaitMs } = await load("run-verdict") as typeof import("../src/run-verdict.ts");
 const { instanceTaskTimeout } = await load("capacity") as typeof import("../src/capacity.ts");
 
 const program = { some: "program" };
-const run = (over: Partial<RunToBuild> & { readonly kind?: string } = {}): RunToBuild =>
-  ({ workflowId: "W", args: { kind: over.kind ?? RunKind.Start, program }, replaying: false, taskTimeoutMs: 30_000, ...over });
+const run = ({ kind = RunKind.Start, population = null, ...over }: Partial<RunToBuild> & { readonly kind?: string; readonly population?: object | null } = {}): RunToBuild =>
+  ({ workflowId: "W", args: { kind, program, population }, replaying: false, taskTimeoutMs: 30_000, ...over });
 const refusal: AdmissionVerdict = { skipped: [], refusals: [{ code: "flow.x", element: "E", related: [], property: null }, { code: "flow.y", element: "F", related: [], property: null }] };
+const inPopulation = { population: { population: "P", deploymentId: 1 } };
 
-/** Judges that answer `verdict`, with what the log was told. */
-function judging(verdict: AdmissionVerdict, open: Judges["open"] = () => assert.fail("nobody asks whether the Run is open")) {
+/** Judges that answer `verdict`, and `end` where they may be asked how the Run ended, with what the log was told. */
+function judging(verdict: AdmissionVerdict, end: RunEnd | "open" | "unknown" | (() => never) = () => assert.fail("nobody asks how the Run ended")) {
   const told: Readonly<Record<string, unknown>>[] = [];
-  const judges: Judges = { admit: async () => verdict, open, warn: (_message, about) => { told.push(about); }, stopping: new AbortController().signal };
+  const judges: Judges = { admit: async () => verdict, end: async () => typeof end === "function" ? end() : end,
+    warn: (_message, about) => { told.push(about); }, stopping: new AbortController().signal };
   return { judges, told };
 }
 
-test("a Run whose program is admitted, or that the codec cannot read, goes on, whatever Run it is", async () => {
-  for (const verdict of [{ refusals: [], skipped: [] }, "undecodable"] as const) {
-    for (const kind of Object.values(RunKind)) {
-      for (const replaying of [false, true]) assert.deepEqual(await programVerdict(run({ kind, replaying }), judging(verdict).judges), { refused: null });
+test("a Run whose program is admitted goes on, whatever Run it is, and nobody asks the server", async () => {
+  for (const kind of Object.values(RunKind)) {
+    for (const replaying of [false, true]) assert.deepEqual(await programVerdict(run({ kind, replaying }), judging({ refusals: [], skipped: [] }).judges), { refused: null });
+  }
+});
+
+test("a refusal goes to a starting Run and to a continued one with the kernel's first code, and both tell by themselves of a program nobody can read", async () => {
+  for (const kind of [RunKind.Start, RunKind.PopulationStart]) {
+    assert.deepEqual(await programVerdict(run({ kind }), judging(refusal).judges), { refused: "flow.x" });
+    assert.deepEqual(await programVerdict(run({ kind }), judging("undecodable").judges), { refused: null });
+  }
+  // The Workflow of a continued Run throws, whether the Run is open or a Query reads a closed one.
+  for (const replaying of [false, true]) {
+    assert.deepEqual(await programVerdict(run({ kind: RunKind.Continue, replaying }), judging(refusal).judges), { refused: "flow.x" });
+    assert.deepEqual(await programVerdict(run({ kind: RunKind.Continue, replaying }), judging("undecodable").judges), { refused: null });
+  }
+});
+
+test("a first Run that goes on keeps its instance when this release refuses its program or cannot read it", async () => {
+  for (const kind of [RunKind.Start, RunKind.PopulationStart]) {
+    for (const [verdict, said] of [[refusal, /flow\.x/u], ["undecodable", /cannot be read/u]] as const) {
+      await assert.rejects(programVerdict(run({ kind, replaying: true }), judging(verdict, "open").judges), (error) => error instanceof UnfitRelease && said.test(error.message));
+      await assert.rejects(programVerdict(run({ kind, replaying: true }), judging(verdict, () => { throw new Error("no server"); }).judges), /no server/u);
     }
   }
 });
 
-test("a refusal goes to a starting Run and to a continued one with the kernel's first code", async () => {
-  for (const kind of [RunKind.Start, RunKind.PopulationStart]) assert.deepEqual(await programVerdict(run({ kind }), judging(refusal).judges), { refused: "flow.x" });
-  // The Workflow of a continued Run throws it itself, whether the Run is open or a Query reads a closed one.
-  for (const replaying of [false, true]) assert.deepEqual(await programVerdict(run({ kind: RunKind.Continue, replaying }), judging(refusal).judges), { refused: "flow.x" });
-});
-
-test("a first Run that is running keeps its instance when its program is refused, and a closed one answers for its refused start", async () => {
-  for (const kind of [RunKind.Start, RunKind.PopulationStart]) {
-    await assert.rejects(programVerdict(run({ kind, replaying: true }), judging(refusal, async () => true).judges), (error) =>
-      error instanceof RefusedWhileRunning && /flow\.x/u.test(error.message));
-    assert.deepEqual(await programVerdict(run({ kind, replaying: true }), judging(refusal, async () => false).judges), { refused: "flow.x" });
-    await assert.rejects(programVerdict(run({ kind, replaying: true }), judging(refusal, async () => { throw new Error("no server"); }).judges), /no server/u);
+test("a first Run that closed answers as it ended: refused with its own code, and otherwise as the instance it was, or not at all once nobody can read its program", async () => {
+  const tooLong: AdmissionVerdict = { unfinished: new AdmissionTookTooLong(admissionLimits) };
+  for (const verdict of [refusal, "undecodable", tooLong] as const) {
+    assert.deepEqual(await programVerdict(run({ replaying: true }), judging(verdict, { refused: "as.recorded" }).judges), { refused: "as.recorded" });
   }
+  assert.deepEqual(await programVerdict(run({ replaying: true }), judging(refusal, { refused: null }).judges), { refused: null });
+  await assert.rejects(programVerdict(run({ replaying: true }), judging("undecodable", { refused: null }).judges), UnfitRelease);
 });
 
-test("a program whose own check takes too long or too much memory runs, and the log names the instance each time", async () => {
+test("a replay Worker, which has no server to ask, hands the refusal over", async () => {
+  assert.deepEqual(await programVerdict(run({ replaying: true }), judging(refusal, "unknown").judges), { refused: "flow.x" });
+  assert.deepEqual(await programVerdict(run({ replaying: true }), judging("undecodable", "unknown").judges), { refused: null });
+});
+
+test("a program whose own check takes too long or too much memory goes on where somebody judged it before, and the log names the instance each time", async () => {
   for (const unfinished of [new AdmissionTookTooLong(admissionLimits), new AdmissionOutOfMemory(admissionLimits, null)]) {
-    const { judges, told } = judging({ unfinished });
-    for (const replaying of [false, true]) assert.deepEqual(await programVerdict(run({ replaying }), judges), { refused: null });
-    assert.deepEqual(told, [0, 1].map(() => ({ workflowId: "W", reason: unfinished.message })));
+    const { judges, told } = judging({ unfinished }, "open");
+    const before = [run({ replaying: true }), run({ kind: RunKind.Continue }), run(inPopulation), run({ kind: RunKind.PopulationStart, ...inPopulation })];
+    for (const known of before) assert.deepEqual(await programVerdict(known, judges), { refused: null });
+    assert.deepEqual(told, before.map(() => ({ workflowId: "W", reason: unfinished.message })));
+    assert.deepEqual(await programVerdict(run(), judging({ unfinished }).judges), { refused: "host.admission.noVerdict" }, "a start that no registration vouches for");
   }
 });
 
@@ -87,4 +112,30 @@ test("the wait leaves time of the Workflow Task and holds the longest check ther
   let asked = 0;
   await programVerdict(run(), { ...judging("undecodable").judges, admit: async (_program, waitMs) => { asked = waitMs; return "undecodable"; } });
   assert.equal(asked, 20_000);
+});
+
+test("a program to be registered is refused with its first code, or since its check did not finish, and a check nobody got to is asked again", async () => {
+  const asked = (verdict: AdmissionVerdict) => judgedDeployment(program, async () => verdict);
+  assert.deepEqual(await asked({ refusals: [], skipped: [] }), { refused: null });
+  assert.deepEqual(await asked(refusal), { refused: "flow.x" });
+  for (const unfinished of [new AdmissionTookTooLong(admissionLimits), new AdmissionOutOfMemory(admissionLimits, null)]) {
+    assert.deepEqual(await asked({ unfinished }), { refused: "host.admission.noVerdict" });
+  }
+  const notReached = new AdmissionNotReached();
+  await assert.rejects(asked({ unfinished: notReached }), (error) => error === notReached);
+});
+
+test("the server's records tell how a Run ended: open while it may go on, a paused one too, and refused by its result alone", async () => {
+  const ended = (name: string, code: number, result: unknown = null) => runEnd({ workflow: { getHandle: (_id: string, runId: string) => {
+    assert.equal(runId, "r");
+    return { describe: async () => ({ status: { name, code } }), result: async () => result };
+  } } } as unknown as Client, "W", "r");
+  // `temporal.api.enums.v1.WorkflowExecutionStatus`, by the SDK's names; the last is one it does not know.
+  for (const [name, code] of [["RUNNING", 1], ["PAUSED", 8], ["UNKNOWN", 99]] as const) assert.equal(await ended(name, code), "open", name);
+  for (const [name, code] of [["FAILED", 3], ["CANCELLED", 4], ["TERMINATED", 5], ["CONTINUED_AS_NEW", 6], ["TIMED_OUT", 7]] as const) {
+    assert.deepEqual(await ended(name, code), { refused: null }, name);
+  }
+  const completed = (result: unknown) => ended("COMPLETED", 2, result);
+  assert.deepEqual(await completed({ kind: "refused", code: "flow.x", populationStart: null }), { refused: "flow.x" });
+  assert.deepEqual(await completed({ kind: "ended", status: "completed", revision: 3 }), { refused: null });
 });

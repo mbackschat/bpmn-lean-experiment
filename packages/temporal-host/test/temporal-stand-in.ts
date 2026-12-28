@@ -316,6 +316,8 @@ export interface StandInOptions {
   readonly activities: Activities;
   /** The verdict of the Worker on an instance's program, the kernel's own without it. */
   readonly verdict?: () => ProgramVerdict;
+  /** The Activity that judges a program to be registered, the kernel's own admission without it: its thread would answer in no order the scheduler knows. */
+  readonly judges?: (request: { readonly program: JsonValue }) => Promise<ProgramVerdict>;
   readonly scheduler?: Scheduler;
   /** A short name for a Workflow ID in labels; its type and arguments tell one from another. */
   readonly nameOf?: (type: string, workflowId: string, args: unknown) => string | null;
@@ -1039,7 +1041,8 @@ export class TemporalStandIn {
   /** Runs the Activity `name` until an attempt's answer arrives or its options know no next one; what it returns ends that. */
   perform(run: Run, name: string, args: readonly unknown[], options: Timed, resolve: (value: unknown) => void, reject: (error: Error) => void): () => void {
     const label = this.once(`${name} of ${this.name(run.info.workflowId)}`);
-    const activity = this.options.activities[name] as Handler | undefined;
+    const activity = (name === "judgeProgram" ? this.options.judges ?? (async (request: unknown) => verdictOf(request))
+      : this.options.activities[name]) as Handler | undefined;
     if (activity === undefined) throw new Error(`no Activity ${name}`);
     const taskQueue = options.taskQueue ?? run.info.taskQueue;
     record(run, 1, sizeOf(args));

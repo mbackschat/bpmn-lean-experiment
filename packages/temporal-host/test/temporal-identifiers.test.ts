@@ -72,6 +72,7 @@ function recordingClient(failure: ServiceError): { readonly client: Client; read
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
+  judgeProgram: { program: {} },
   askReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards, silent: [] } as never,
   readSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
@@ -124,6 +125,8 @@ for (const name of Object.keys(requests) as (keyof PopulationActivities)[]) {
     }
   });
 
+  // It asks no service.
+  if (name === "judgeProgram") continue;
   test(`${name} tells an INVALID_ARGUMENT apart for the options of its Workflow, and leaves any other service failure to its transport retry`, async () => {
     const permanent = await outcome(name, recordingClient(refusal(invalidArgument)).client);
     // The SDK's client calls it a failed Query, which says nothing of the request, so Temporal repeats it.

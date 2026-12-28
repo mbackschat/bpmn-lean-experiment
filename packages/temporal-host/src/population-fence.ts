@@ -121,11 +121,11 @@ export const loads = {
   /** Its addresses stand in the Update and in its shard's Activity, before which two others may open the shard. */
   register: (request: unknown): Load => ({ bytes: 2 * (canonicalBytes(request) + step.bytes) + receiverLoad.opening.bytes, events: 2 * step.events + receiverLoad.opening.events }),
   /**
-   * The program stands in the Update, in the Activity that starts its Workflow and, read into its summary, there again.
+   * The program stands in the Update, in the Activity that judges it, in the one that starts its Workflow and, read into its summary, there again.
    * Its key records are read, measured and written, each at most `deploymentKeyRecordBytes`, by an Activity for each
    * shard they spread to, at most one a record, and two more Activities open each shard that a record is the first of.
    */
-  registerDeployment: (request: unknown): Load => ({ bytes: 3 * canonicalBytes(request) + 3 * deploymentKeyRecordBytes + 2 * writtenShards * step.bytes, events: (80 + 2 * writtenShards) * step.events }),
+  registerDeployment: (request: unknown): Load => ({ bytes: 4 * canonicalBytes(request) + 3 * deploymentKeyRecordBytes + (1 + 2 * writtenShards) * step.bytes, events: (81 + 2 * writtenShards) * step.events }),
 } as const;
 
 /** The widest key records one deployment leaves: 4 Message start names, each with 64 subscribing keys of 255 bytes, and 16 keys. */

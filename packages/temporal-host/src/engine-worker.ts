@@ -4,6 +4,7 @@ import type { Workflow } from "@temporalio/worker/lib/workflow/interface";
 import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-runner";
 
 import { programAdmission } from "./admission-service.js";
+import { runEnd } from "./closed-chain.js";
 import { workflowType, type ProgramVerdict } from "./host-contract.js";
 import { programVerdict } from "./run-verdict.js";
 import { DiscardableWorker } from "./sdk-worker.js";
@@ -37,8 +38,7 @@ class JudgingWorker extends DiscardableWorker {
       }, {
         admit: (program, waitMs, report) => programAdmission.admit(program, waitMs, report),
         // A replay Worker has no server and replays closed Runs only (`replayClosedRuns`).
-        open: async () => this.client !== undefined &&
-          (await this.client.workflow.getHandle(init.workflowId ?? "", activation.runId ?? undefined).describe()).status.name === "RUNNING",
+        end: async () => this.client === undefined ? "unknown" : runEnd(this.client, init.workflowId ?? "", activation.runId ?? ""),
         warn: (message, about) => { this.logger.warn(message, about); },
         stopping: this.#stopping.signal,
       });

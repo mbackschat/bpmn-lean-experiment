@@ -12,8 +12,8 @@
  * are held, but for that one question, only by Updates that end without the main loop. A chain's registration waits on its
  * registry shard's opening and Update, which wait on nothing, on the chain's registration before it (`registration-order.ts`), and
  * near the population's count on the registrations already at their shards. A deployment's
- * registration is serialized with every other: it reads the key and name records it registers over from the key shards
- * and its request's record from its shard, takes the next ordinal, starts the deployment's Workflow, only then becomes
+ * registration is serialized with every other: it reads its request's record from its shard, has its program judged by the
+ * Worker (`judgeProgram`), reads the key and name records it registers over from the key shards, takes the next ordinal, starts the deployment's Workflow, only then becomes
  * visible to commands, writes the records it changed to the key shards, and records its answer in the shard. A command's
  * read of a key record is serialized with the deployments, so it never sees one written midway.
  *
@@ -78,6 +78,7 @@ import {
   ActivityFailure,
   ApplicationFailure,
   allHandlersFinished,
+  CancellationScope,
   condition,
   continueAsNew,
   isCancellation,
@@ -138,6 +139,7 @@ import {
   registrationCapacityCode,
   registrationProceeds,
   registrationRefusal,
+  requestAnswer,
   requestAnswered,
   startedDeployment,
   withRegistered,
@@ -158,6 +160,7 @@ import {
 } from "./population-carry.js";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { admissionNoVerdictCode } from "./host-contract.js";
 import { readOrRefusal } from "./host-machine.js";
 import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
@@ -548,27 +551,40 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   } : null);
   setHandler(populationBacklogQuery, () => opened ? state.queue.length + itemsInFlight(state).length + waiting.length : null);
 
+  /** The code `program` is refused with, `null` for none, and `nextRunCode` once this Run is about to end, which waits for no check. */
+  const judged = async (program: JsonValue): Promise<string | null> => {
+    const scope = new CancellationScope();
+    const { refused } = await scope.run(() => Promise.race([
+      activities.judgeProgram({ program }), condition(() => rolling).then(() => ({ refused: nextRunCode })),
+    ]));
+    scope.cancel();
+    return refused;
+  };
   setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, (request) => {
     return inTurn(async (): Promise<DeploymentAnswer> => {
-      // The ingress admits nothing: whoever sends a deployment had it admitted, and the Worker judges the program again
-      // for every Run that starts on it (`run-verdict.ts`).
-      const candidate = deploymentCandidate(port, kernel.decodeProgram(request.program));
+      const key = { kind: "keys", shard: keyShardOf("request", request.deploymentRequestId) } as const;
+      // First, so a request that was answered is never judged again, which another release might do otherwise.
+      const known = shards.opened(key)
+        ? await refusedAt.at(() => activities.findDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId })) : null;
+      if (known !== null) return requestAnswer(known, request.digest);
+      // Nothing is computed of a program that nobody judged, whose cost no bound holds.
+      const refused = await judged(request.program);
+      // No judgement of the program: nothing is recorded, so the same request can be made again.
+      if (refused === nextRunCode || refused === admissionNoVerdictCode) return { refused };
+      const candidate = refused === null ? deploymentCandidate(port, kernel.decodeProgram(request.program)) : { refused };
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
       const atMs = Date.now();
-      const records = await readRegistration(refusedAt, args.population, port.registryReads(candidate.summary));
+      const records = "summary" in candidate
+        ? await readRegistration(refusedAt, args.population, port.registryReads(candidate.summary)) : noRecords;
       const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       // The room is measured for the writes the request leaves whatever the ingress's own room, which other inputs change
       // during the awaits: an evaluation refused for that room before them may be taken after them.
       const measured = deploymentWrites(port, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
-      const [known, keysRefusal] = await Promise.all([
-        shards.opened({ kind: "keys", shard: keyShardOf("request", request.deploymentRequestId) })
-          ? refusedAt.at(() => activities.findDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId })) : null,
-        keysRoom(refusedAt, args.population, measured),
-      ]);
+      const keysRefusal = await keysRoom(refusedAt, args.population, measured);
       // Only deployments change the key shards' records, the readings and the ordinal, and they are serialized here, so
       // evaluating again after the reads gives the records the shards measured, over the state the ingress holds now.
-      const settled = requestAnswered(state, request.digest, evaluate(), known, keysRefusal);
+      const settled = requestAnswered(state, request.digest, evaluate(), null, keysRefusal);
       if (settled.state === state) return settled.answer;
       // Nothing of it was taken yet, so its caller makes it again.
       if (fence.lacks(settled.state, 0, noLoad, "other") !== null) return { refused: nextRunCode };
