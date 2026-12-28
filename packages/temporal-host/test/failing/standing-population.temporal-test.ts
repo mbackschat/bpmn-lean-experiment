@@ -16,16 +16,16 @@ import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
 import { FailingReason, PopulationPart, PopulationStandCause } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
-import { createdPopulation } from "./fixtures/created-population.ts";
-import { servedBy, until } from "./fixtures/live-instance.ts";
-import { startedBy } from "./fixtures/boundary-sequence.ts";
-import { flows, model, user } from "./fixtures/service-tasks.ts";
+import { createdPopulation } from "../fixtures/created-population.ts";
+import { servedBy, until } from "../fixtures/live-instance.ts";
+import { startedBy } from "../fixtures/boundary-sequence.ts";
+import { flows, model, user } from "../fixtures/service-tasks.ts";
 
-const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
-const { workerParts } = await load("worker") as typeof import("../src/worker.ts");
-const { openPopulationSignal, registerDeploymentUpdate } = await load("protocol") as typeof import("../src/protocol.ts");
-const { silenceLimit } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
+const { populationIngressWorkflowId } = await load("population-address") as typeof import("../../src/population-address.ts");
+const { workerParts } = await load("worker") as typeof import("../../src/worker.ts");
+const { openPopulationSignal, registerDeploymentUpdate } = await load("protocol") as typeof import("../../src/protocol.ts");
+const { silenceLimit } = await load("population-silent") as typeof import("../../src/population-silent.ts");
 
 const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 let environment: TestWorkflowEnvironment;
@@ -33,8 +33,8 @@ let unreplayable: WorkflowBundleWithSourceMap;
 
 before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "standing-population",
-    downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)) });
-  unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)),
+    downloadDirectory: fileURLToPath(new URL("../../../../.cache/temporal-cli/", import.meta.url)) });
+  unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/unreplayable-workflows.ts", import.meta.url)),
     logger: new DefaultLogger("ERROR") });
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });

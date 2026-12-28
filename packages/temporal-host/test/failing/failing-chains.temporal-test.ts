@@ -15,18 +15,18 @@ import { loadWorkflowBundle } from "@bpmn-lean/temporal-host/worker";
 import { FailingReason } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
-import { instanceId } from "./fixtures/capacity-journey.ts";
-import { hasUserTask, servedBy, until } from "./fixtures/live-instance.ts";
-import { flows, model, timer, user } from "./fixtures/service-tasks.ts";
+import { instanceId } from "../fixtures/capacity-journey.ts";
+import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
+import { flows, model, timer, user } from "../fixtures/service-tasks.ts";
 
-const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
-const { RunKind, workflowType } = await import(new URL("../dist/host-contract.js", import.meta.url).href) as typeof import("../src/host-contract.ts");
+const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
+const { RunKind, workflowType } = await import(new URL("../../dist/host-contract.js", import.meta.url).href) as typeof import("../../src/host-contract.ts");
 
 let environment: TestWorkflowEnvironment;
 
 before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "failing-chains",
-    downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)) });
+    downloadDirectory: fileURLToPath(new URL("../../../../.cache/temporal-cli/", import.meta.url)) });
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
@@ -63,7 +63,7 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
   assert.deepEqual(await processes.failing(queue), { chains: [], more: false, population: { parts: [], more: false } });
 
   const other = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleWorkflowCode({
-    workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }) });
+    workflowsPath: fileURLToPath(new URL("../fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }) });
   const over = other.run();
   try {
     assert.equal(await inTime("the mark", failing, (reason) => reason !== null), FailingReason.OtherRelease);
