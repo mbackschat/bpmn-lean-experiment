@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { consumerSources, hostSurfaceFindings, javaRunnerFindings } from "./kernel-guards-host.ts";
+import { admissionCallerFindings, consumerSources, hostSurfaceFindings, javaRunnerFindings } from "./kernel-guards-host.ts";
 
 test("consumers import only the contract types and the host interface", () => {
   assert.deepEqual(hostSurfaceFindings(), []);
@@ -80,6 +80,33 @@ test("the host clause fails a kernel internal, a function taking the hooks recor
       "G4 packages/temporal-host/src/port.ts:6: imports ../../kernel/src/hooks.ts; a consumer reaches the kernel through @bpmn-lean/kernel alone",
       "G4 packages/temporal-host/src/port.ts:8: integerBound comes from hooks, outside the host surface",
       "G4 platform/apps/server/src/start.ts:1: step takes the hooks record, which only the run layer supplies",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the engine API and the platform admit no program in their caller's thread", () => {
+  assert.deepEqual(admissionCallerFindings(), []);
+});
+
+test("the admission clause fails an admission outside the engine API's thread and the host's port, never a type", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "admission-callers-"));
+  try {
+    const write = (relative: string, text: string): void => {
+      mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+      writeFileSync(path.join(root, relative), text);
+    };
+    const admitting = 'import { admit, admitAll, type AdmissionReport } from "@bpmn-lean/kernel";\n';
+    write("packages/engine-api/src/admission-thread.ts", admitting);
+    write("packages/temporal-host/src/kernel-port.ts", admitting);
+    write("packages/engine-api/src/admission-service.ts", 'import type { AdmissionReport } from "@bpmn-lean/kernel";\n');
+    write("packages/engine-api/src/definition.ts", admitting);
+    write("platform/apps/server/src/main.ts", 'export { admitLocated as located } from "@bpmn-lean/kernel";\n');
+    assert.deepEqual(admissionCallerFindings(root), [
+      "G4 packages/engine-api/src/definition.ts:1: admit admits a program in its caller's thread",
+      "G4 packages/engine-api/src/definition.ts:1: admitAll admits a program in its caller's thread",
+      "G4 platform/apps/server/src/main.ts:1: admitLocated admits a program in its caller's thread",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

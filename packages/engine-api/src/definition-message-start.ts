@@ -17,8 +17,8 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { EngineMessageChannel, EngineStartCapability } from "./definition-capabilities.js";
-import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
-import { atVersion, compileProgram, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
+import { compileStoredProgram, engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
+import { atVersion, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import {
   EngineStartReadinessStatus,
@@ -204,7 +204,7 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
 }
 
 async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | Refusal> {
-  const read = await compileProgram(snapshot);
+  const read = await compileStoredProgram({ ...snapshot, host });
   if (!("program" in read)) {
     return {
       status: EngineDefinitionMessageStartStatus.IntegrityFailure,

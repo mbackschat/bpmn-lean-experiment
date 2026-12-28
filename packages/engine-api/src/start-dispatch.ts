@@ -27,7 +27,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
-import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, readingLimitCodes } from "./definition.js";
+import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, compilationLimitCodes } from "./definition.js";
 import { engineDefinitionNotDeployedCode, engineDeploymentScope, programCapacityRefusal, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 
@@ -156,7 +156,7 @@ export type EngineStartReadiness<Answer> =
   | Readonly<{ status: Exclude<EngineStartReadinessStatus, EngineStartReadinessStatus.Ready>; failure: EngineFailure }>;
 
 const undecidedStartCodes: ReadonlySet<string> =
-  new Set([...Object.values(engineHostRefusalCodes), engineRequestLoopCode, ...readingLimitCodes, engineDefinitionNotDeployedCode]);
+  new Set([...Object.values(engineHostRefusalCodes), engineRequestLoopCode, ...compilationLimitCodes, engineDefinitionNotDeployedCode]);
 
 /** The one place that tells which refusals of a stored start end it. */
 export function unreadyStart(kind: "rejected" | "integrityFailure", failure: EngineFailure): EngineStartReadiness<never> {

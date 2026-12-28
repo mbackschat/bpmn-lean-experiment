@@ -7,7 +7,6 @@
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
 import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
-import { admit, decodeProgram } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
   NotTakenError,
@@ -22,6 +21,7 @@ import {
   type PopulationScope,
 } from "@bpmn-lean/temporal-host/host";
 
+import { engineAdmission } from "./admission-service.js";
 import {
   overlayIdentity,
   requireBytes,
@@ -37,17 +37,21 @@ import {
   type JsonValue,
 } from "./common.js";
 import {
+  admissionWaitMs,
   admitDefinition,
+  admittedDefinition,
   atVersion,
+  compilationLimitCodes,
+  engineAdmissionNoVerdictCode,
   readDefinition,
-  readingLimitCodes,
   rejected,
   storedCompilationFailure,
   type CompiledDefinition,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
+  type EngineRejectedDefinitionCompilation,
 } from "./definition.js";
-import { engineDeploymentRequestId, type EngineHost } from "./host.js";
+import { engineDeploymentRequestId, reportUnanswered, type EngineHost } from "./host.js";
 
 /** A start or publication naming a definition version no registration holds (the kernel's selector refusal). */
 export const engineDefinitionNotDeployedCode = "definition-not-deployed";
@@ -139,7 +143,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   // Before the compiler or a record may answer: a record names the artifacts by their digests alone.
   const damaged = damagedArtifact(stored);
   if (damaged !== null) return damaged;
-  const compiled = await compileStored(stored);
+  const compiled = await compileStored(stored, host);
   if ("status" in compiled) {
     const { profile, sourceOverlay } = stored;
     const record = await host.population.deployment(engineDeploymentRequestId({
@@ -207,7 +211,7 @@ export async function compileDefinitionForDeployment(
   if (!("decoded" in read)) return read;
   const oversized = programCapacityRefusal(read.program);
   if (oversized !== null) return rejected(read.source, oversized.code, null, oversized.evidence);
-  const admitted = admitDefinition(read);
+  const admitted = await admitDefinition(read, admissionWaitMs, (error) => { reportUnanswered(host, error); });
   if ("program" in admitted) return admitted.compilation;
   if (admitted.diagnostics[0].code !== calledProcessMissingCode || !await admittedWithRegistered(host, read.program)) {
     return admitted;
@@ -217,8 +221,15 @@ export async function compileDefinitionForDeployment(
 }
 
 /**
+ * How long an operation waits for an admission whose answer it can do without: classifying a refusal, and starting a
+ * version that is registered.
+ */
+const dispensableWaitMs = 5_000;
+
+/**
  * Whether kernel admission accepts `program` assembled, as the population's next deployment, with every registered
- * deployment's processes, each copy stamped with the version tag its program's identity carries.
+ * deployment's processes, each copy stamped with the version tag its program's identity carries. The assembly has no
+ * byte bound, and one that gets no verdict counts as not accepted.
  */
 async function admittedWithRegistered(host: EngineHost, program: JsonValue): Promise<boolean> {
   const registered = await host.population.deployments();
@@ -226,8 +237,34 @@ async function admittedWithRegistered(host: EngineHost, program: JsonValue): Pro
   const deploymentId = Math.max(...registered.map((deployment) => deployment.deploymentId)) + 1;
   const assembled = assembleProgram([...registered, { deploymentId, program }].map((deployment) =>
     ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson })), deploymentId);
-  const decoded = decodeProgram(JSON.parse(JSON.stringify(assembled)) as JsonValue);
-  return decoded.ok && admit(decoded.value) === null;
+  const verdict = await engineAdmission.admit(assembled as unknown as JsonValue, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
+  return verdict !== "undecodable" && "refusals" in verdict && verdict.refusals.length === 0;
+}
+
+/** A stored version's source with the version the platform stored it under. */
+export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost; version: number }>;
+
+/**
+ * Compiles a stored version for an operation of it. When its admission does not finish, a registered deployment of the
+ * version with the very same program stands in for the verdict, since a program is admitted before it registers: a start
+ * then depends on no clock.
+ */
+export async function compileStoredProgram(request: EngineStoredCompilationRequest):
+  Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
+  const { host } = request;
+  const read = await readDefinition(request);
+  if (!("decoded" in read)) return read;
+  const admitted = await admitDefinition(read, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
+  if ("program" in admitted || admitted.diagnostics[0].code !== engineAdmissionNoVerdictCode) return admitted;
+  const compiled = admittedDefinition(read);
+  const deployment = await engineDeployment(host, atVersion(compiled, request.version).compilation.definition);
+  return "code" in deployment || deployment.programSha256 !== programSha256(compiled) ? admitted : compiled;
+}
+
+/** `compileBpmnDefinition` for a stored version (`compileStoredProgram`). */
+export async function compileStoredBpmnDefinition(request: EngineStoredCompilationRequest): Promise<EngineDefinitionCompilationResult> {
+  const compiled = await compileStoredProgram(request);
+  return "program" in compiled ? compiled.compilation : compiled;
 }
 
 /** A definition version's registered deployment with the registration that answered it and the digest of the program it runs. */
@@ -339,15 +376,15 @@ function damagedArtifact({ bytes, expectedSha256, sourceOverlay }: StoredVersion
   return null;
 }
 
-async function compileStored(stored: StoredVersion): Promise<CompiledDefinition | Failed> {
+async function compileStored(stored: StoredVersion, host: EngineHost): Promise<CompiledDefinition | Failed> {
   const { sourceId, expectedSha256, profile, expectedProcessId, version } = stored;
   const read = await readDefinition(stored);
   const oversized = "decoded" in read ? programCapacityRefusal(read.program) : null;
   if (oversized !== null) return unproducible(oversized.code, oversized.evidence);
-  const admitted = "decoded" in read ? admitDefinition(read) : read;
+  const admitted = "decoded" in read ? await admitDefinition(read, admissionWaitMs, (error) => { reportUnanswered(host, error); }) : read;
   if (!("program" in admitted)) {
     const failure = storedCompilationFailure(admitted, EngineDeploymentIntegrityCode.CompilationRejected);
-    return { status: readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
+    return { status: compilationLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
   }
   const compiled = atVersion(admitted, version);
   const { source, definition } = compiled.compilation;

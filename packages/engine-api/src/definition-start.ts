@@ -18,8 +18,8 @@ import {
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
-import { atVersion, compileProgram, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
-import { deploymentScope, engineDeploymentScope, registeredDeployment, type EngineDeploymentScope } from "./definition-deployment.js";
+import { atVersion, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
+import { compileStoredProgram, deploymentScope, engineDeploymentScope, registeredDeployment, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
@@ -239,7 +239,7 @@ function expectedIdentity(snapshot: Snapshot): EngineDefinitionIdentity {
 }
 
 async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | EngineDefinitionStartRefusal> {
-  const read = await compileProgram(snapshot);
+  const read = await compileStoredProgram({ ...snapshot, host });
   const definition = expectedIdentity(snapshot);
   if (!("program" in read)) {
     return {

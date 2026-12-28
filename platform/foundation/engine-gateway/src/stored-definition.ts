@@ -5,7 +5,7 @@
  */
 import {
   EngineDefinitionCompilationStatus,
-  compileBpmnDefinition,
+  compileStoredBpmnDefinition,
   type EngineAcceptedDefinitionCompilation,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
@@ -36,7 +36,9 @@ export async function recompileStoredDefinition(
   sourceOverlay: EngineSourceOverlaySelection | null,
   stored: StoredDefinitionVersion,
 ): Promise<StoredDefinitionResolution> {
-  const result = await compileBpmnDefinition({
+  const result = await compileStoredBpmnDefinition({
+    host: context.host,
+    version: stored.version,
     bytes,
     sourceId: stored.source.id,
     expectedSha256: stored.source.sha256,

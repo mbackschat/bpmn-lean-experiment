@@ -186,6 +186,31 @@ export function hostSurfaceFindings(root = projectRoot, files: readonly string[]
   return findings;
 }
 
+/** The kernel's admission of a whole program. */
+const admissionNames: ReadonlySet<string> = new Set(["admit", "admitAll", "admitLocated"]);
+
+/** The consumers that may call it: the engine API's thread, which its owner can end, and the Temporal host's own port. */
+const admissionCallers: ReadonlySet<string> = new Set(["packages/engine-api/src/admission-thread.ts", "packages/temporal-host/src/kernel-port.ts"]);
+
+/**
+ * Guard 4's admission clause over `files`, production sources of consumers: nothing bounds what the admission of a program
+ * costs, so the engine API and the platform reach it only through the thread that can be ended (`admission-service.ts`).
+ * The thread's file refuses to load anywhere else.
+ */
+export function admissionCallerFindings(root = projectRoot, files: readonly string[] = consumerSources(root)): string[] {
+  const findings: string[] = [];
+  for (const file of files) {
+    const relative = path.relative(root, file).split(path.sep).join("/");
+    for (const { specifier, names, line } of importClauses(readFileSync(file, "utf8"))) {
+      if (specifier !== kernelPackage || admissionCallers.has(relative)) continue;
+      for (const { name, typeOnly } of names) {
+        if (!typeOnly && admissionNames.has(name)) findings.push(`G4 ${relative}:${line}: ${name} admits a program in its caller's thread`);
+      }
+    }
+  }
+  return findings;
+}
+
 /** `text` with every Java comment blanked, newlines kept so a line number still holds; a string, a character or a
  * text block keeps its content, since a path to the kernel is a string. */
 export function javaWithoutComments(text: string): string {
