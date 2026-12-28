@@ -1,6 +1,6 @@
 # Decision files
 
-Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for what a file deployed again changes ([PC-AUTO-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md#parser-and-source-binding)). The profile is `cibseven-2.2.0` with no source overlay. The [hit-policy schedules](../business-rule-hit-policies/README.md) own what a table's rules mean. CIB answered every schedule that has an evidence file beside it as the tables below say (Verify run 52355247828).
+Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for what a file deployed again changes ([PC-AUTO-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md#parser-and-source-binding)). The profile is `cibseven-2.2.0` with no source overlay. The [hit-policy schedules](../business-rule-hit-policies/README.md) own what a table's rules mean. CIB answered every schedule that has an evidence file beside it as the tables below say (Verify run 52355247828; the `nameless-output-*` schedules and `bound-by-version` run 52367662192).
 
 [bonus.bpmn](bonus.bpmn) starts with the variable `customerClass`, evaluates `customerBonus` and waits at the User Task *Confirm the bonus*, where the variable `bonus` shows which rule answered. Unless the table says otherwise, a table gives 5 for `"gold"` and 1 for every other class, and the schedule starts with `gold`. Every file validates against `DMN13.xsd`, so a refusal is not one of the schema.
 
@@ -24,7 +24,7 @@ Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for wh
 
 ## A single output without a name
 
-[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`. CIB answered all six as predicted (2026-12-28). The kernel agrees with the first four answers and refuses the last two processes (`work.rule.outputName`).
+[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`. CIB answered all six as predicted (Verify run 52367662192). The kernel agrees with the first four answers and refuses the last two processes (`work.rule.outputName`).
 
 | Schedule | Process | Case it separates |
 |---|---|---|

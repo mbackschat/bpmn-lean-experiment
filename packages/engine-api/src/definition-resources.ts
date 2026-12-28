@@ -150,7 +150,7 @@ function* decisionPlaces(check: (decision: Decision) => string | null, decision:
       cell: (rule: DecisionRule) => ({ ...rule, inputs: rule.inputs.slice(at, at + 1), outputs: [] }) })),
   ];
   const outputs = [
-    ...table.outputs.map((output, at) => ({ place: `output ${String(at + 1)}`, only: { inputs: [], outputs: [{ ...output, name: output.name ?? "unnamed" }] },
+    ...table.outputs.map((output, at) => ({ place: `output ${String(at + 1)}`, only: { inputs: [], outputs: [output] },
       cell: (rule: DecisionRule) => ({ ...rule, inputs: [], outputs: rule.outputs.slice(at, at + 1) }) })),
   ];
   const sound: (typeof inputs | typeof outputs)[number][] = [];

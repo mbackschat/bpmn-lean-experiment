@@ -9,14 +9,6 @@ type ContainmentCardinalityMismatch = Readonly<{
   property: string;
   sourceOccurrences: number;
   projectedOccurrences: number;
-  expectedOccurrences: number | null;
-}>;
-
-export type ExactContainmentCardinality = Readonly<{
-  property: string;
-  projectedType: string;
-  xmlLocalName: string;
-  expectedOccurrences: number;
 }>;
 
 type SingletonContainmentSpec = Readonly<{
@@ -30,14 +22,12 @@ type SingletonContainmentSpec = Readonly<{
  *
  * The parser exposes neither the discarded value nor a warning, so comparing its projected owner
  * properties with the exact XML element occurrences is the only way to preserve the manifest's
- * upper bound before the raw source is discarded. Selected source checkpoints can additionally
- * require an exact occurrence count for repeatable containments. This is a cardinality check, not
- * a second BPMN parser: `bpmn-moddle` still owns namespaces, structure, values, and references.
+ * upper bound before the raw source is discarded. This is a cardinality check, not a second BPMN
+ * parser: `bpmn-moddle` still owns namespaces, structure, values, and references.
  */
 export function firstContainmentCardinalityMismatch(
   xml: string,
   elements: ReadonlyMap<ElementRecord, unknown>,
-  exactCardinalities: ReadonlyArray<ExactContainmentCardinality> = [],
 ): ContainmentCardinalityMismatch | undefined {
   const opened = startTagCounts(xml);
   const generic = genericDescendants(elements);
@@ -51,7 +41,6 @@ export function firstContainmentCardinalityMismatch(
         property: `${property.owner}.${property.name}`,
         sourceOccurrences: -1,
         projectedOccurrences: -1,
-        expectedOccurrences: null,
       };
     }
     const sourceOccurrences = spec.xmlLocalNames.reduce(
@@ -67,24 +56,6 @@ export function firstContainmentCardinalityMismatch(
         property: `${property.owner}.${property.name}`,
         sourceOccurrences,
         projectedOccurrences,
-        expectedOccurrences: null,
-      };
-    }
-  }
-  for (const cardinality of exactCardinalities) {
-    const sourceOccurrences = opened.get(cardinality.xmlLocalName) ?? 0;
-    const projectedOccurrences = [...elements.keys()].filter(
-      ({ $type }) => $type === cardinality.projectedType,
-    ).length;
-    if (
-      sourceOccurrences !== cardinality.expectedOccurrences ||
-      projectedOccurrences !== cardinality.expectedOccurrences
-    ) {
-      return {
-        property: cardinality.property,
-        sourceOccurrences,
-        projectedOccurrences,
-        expectedOccurrences: cardinality.expectedOccurrences,
       };
     }
   }
