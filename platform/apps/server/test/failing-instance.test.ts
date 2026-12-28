@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { decodePublicFailingInstances, definitionVersionStartPath, failingInstancesPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicFailingInstances, definitionVersionStartPath, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
 import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
@@ -50,6 +50,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     failing: async () => ({ more: false, population: { more: false, parts: failing ? [{ part: EnginePart.Ingress, reason: EngineFailingReason.Failed, sinceMs: 500 }] : [] }, chains: !failing ? [] : await Promise.all([...chains].map(async (workflowId, index) => ({
       workflowId, memo: (await processes.describe(workflowId))?.memo ?? null, reason: EngineFailingReason.Failed, sinceMs: 1_000 + index,
     }))) }),
+    retentionMs: async () => 604_800_000,
   } } };
   const runtime = await createPlatformServer({
     host: "127.0.0.1", port, publicOrigin: origin, dataDirectory, maxSourceBytes: 1024 * 1024, parserDeadlineMs: 1_000,
@@ -77,6 +78,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     const first = await start("first");
     assert.equal(first.status, 201, JSON.stringify(first.body));
     assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
+    assert.deepEqual(await send("GET", historyLossesPath()), { status: 200, body: { withGap: 0, atRisk: null, retentionMs: 604_800_000 } });
 
     failing = true;
     const open = await start("second");

@@ -8,6 +8,7 @@ import {
 import type {
   CommittedTransitionBatch,
   CurrentCommittedExecution,
+  ExecutionHistoryGap,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -24,9 +25,8 @@ import type {
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
 import {
-  applyExecutionPublicationPage,
-  createEmptyExecutionPublicationProjection,
   projectionIdentityFromRegistration,
+  replayStoredExecutionPublication,
 } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
@@ -79,10 +79,32 @@ export async function closeFinishedRegistration(session: PostgresqlSession, proc
   await session.query({
     text: `
       UPDATE bpmn_platform.operate_process_instances
-      SET observation = 'closed'
-      WHERE process_instance_id = $1 AND observation <> 'closed'
+      SET observation = 'closed', history_read_at_epoch_ms = NULL
+      WHERE process_instance_id = $1 AND (observation <> 'closed' OR history_read_at_epoch_ms IS NOT NULL)
     `,
     values: [encodeByteText(processInstanceId)],
+  });
+}
+
+/**
+ * Notes until when the engine's history of the instance is read, under the caller's `lockProjectedInstance`. A running
+ * instance is read about twice a minute and the time is asked for in hours, so one of the last ten minutes stays.
+ */
+export async function noteHistoryRead(session: PostgresqlSession, image: ExecutionPublicationProjectionImage): Promise<void> {
+  const nothingFollows = image.status === ExecutionPublicationProjectionStatus.EndedOutside;
+  if (!nothingFollows && !isWhole(image)) return;
+  await session.query({
+    text: nothingFollows ? `
+      UPDATE bpmn_platform.operate_process_instances
+      SET history_read_at_epoch_ms = NULL
+      WHERE process_instance_id = $1 AND history_read_at_epoch_ms IS NOT NULL
+    ` : `
+      UPDATE bpmn_platform.operate_process_instances
+      SET history_read_at_epoch_ms = floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+      WHERE process_instance_id = $1
+        AND history_read_at_epoch_ms < floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - 600000
+    `,
+    values: [encodeByteText(image.identity.processInstanceId)],
   });
 }
 
@@ -98,6 +120,33 @@ function isWhole(image: ExecutionPublicationProjectionImage): boolean {
     image.headRevision === image.producerHeadRevision;
 }
 
+/** The gaps of the instance whose id is the SQL `processInstanceId`. A statement that reads execution batches reads them too. */
+export function executionGapsSql(processInstanceId: string): string {
+  return `COALESCE((
+    SELECT jsonb_agg(jsonb_build_object(
+      'after_revision', gap.after_revision::text,
+      'through_revision', gap.through_revision::text,
+      'noticed_at_epoch_ms', gap.noticed_at_epoch_ms::text,
+      'early', gap.early
+    ) ORDER BY gap.after_revision)
+    FROM bpmn_platform.operate_execution_history_gaps AS gap
+    WHERE gap.process_instance_id = ${processInstanceId}
+  ), '[]'::jsonb)`;
+}
+
+export function decodeExecutionGaps(value: unknown): readonly ExecutionHistoryGap[] {
+  if (!Array.isArray(value)) throw new TypeError("stored execution history gaps are not a list");
+  return value.map((row: PostgresqlRow) => {
+    if (typeof row.early !== "boolean") throw new TypeError("early must be a boolean");
+    return {
+      afterRevision: requireNonnegative(row.after_revision, "after_revision"),
+      throughRevision: requirePositive(row.through_revision, "through_revision"),
+      noticedAtEpochMs: requireNonnegative(row.noticed_at_epoch_ms, "noticed_at_epoch_ms"),
+      ...(row.early ? { early: true } : {}),
+    };
+  });
+}
+
 /** Writes what one page made of `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
 export async function writeAppliedExecutionPublication(
   session: PostgresqlSession,
@@ -106,6 +155,16 @@ export async function writeAppliedExecutionPublication(
 ): Promise<void> {
   if (sameCanonicalValue(prior, next) && !isWhole(next)) return;
   await writeExecutionPublicationHeader(session, next);
+  for (const { afterRevision, throughRevision, noticedAtEpochMs, early } of next.gaps.slice(prior.gaps.length)) {
+    await session.query({
+      text: `
+        INSERT INTO bpmn_platform.operate_execution_history_gaps (
+          process_instance_id, after_revision, through_revision, noticed_at_epoch_ms, early
+        ) VALUES ($1, $2, $3, $4, $5)
+      `,
+      values: [encodeByteText(next.identity.processInstanceId), afterRevision, throughRevision, noticedAtEpochMs, early === true],
+    });
+  }
   await insertExecutionPublicationBatches(
     session,
     next.identity.processInstanceId,
@@ -232,6 +291,7 @@ const publicationReadSql = `
       e.head_revision,
       e.producer_head_revision,
       e.current_json,
+      ${executionGapsSql("r.process_instance_id")} AS execution_gaps,
       b.from_revision,
       b.through_revision,
       b.command_id,
@@ -320,36 +380,7 @@ function decodeImage(
   const current = decodeRetainedCurrent(identity, header, first.current_json);
   const batches = decodeBatches(rows);
   requireExactRecords(batches, rows);
-  let image = createEmptyExecutionPublicationProjection(identity);
-  if (header.headRevision > 0) {
-    if (header.producerHeadRevision === null) {
-      throw new TypeError("positive stored head has no producer head");
-    }
-    for (const batch of batches) {
-      const reachesProducer = batch.throughRevision === header.producerHeadRevision;
-      image = applyExecutionPublicationPage(image, decodeExecutionPublicationPage({
-        ...identity,
-        requestedAfterRevision: batch.fromRevision,
-        pageThroughRevision: batch.throughRevision,
-        headRevision: header.producerHeadRevision,
-        batches: [batch],
-        current: reachesProducer ? current : null,
-      }, {
-        ...identity,
-        afterRevision: batch.fromRevision,
-        limit: 1,
-      }));
-    }
-  } else if (batches.length > 0 || header.producerHeadRevision !== null) {
-    throw new TypeError("revision-zero projection retained positive publication content");
-  }
-  if (
-    image.headRevision !== header.headRevision ||
-    !sameCanonicalValue(image.current, current)
-  ) {
-    throw new TypeError("stored publication projection columns disagree");
-  }
-  return { ...image, status: header.status };
+  return replayStoredExecutionPublication(identity, { ...header, current }, batches, decodeExecutionGaps(first.execution_gaps));
 }
 
 function decodeHeader(row: PostgresqlRow): Readonly<{

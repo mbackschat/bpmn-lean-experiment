@@ -24,6 +24,8 @@ The ordinal-0032 migration adds the [stored sums of the step metrics](../../../d
 
 The ordinal-0033 migration stores when an instance is registered, by the database's clock. The metrics need it to tell an instance that is [not counted yet](../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) from one that recovery cannot read.
 
+The ordinal-0034 migration stores the [gaps](../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached) of a history, the occurrence status `lost` and how many counted instances have a gap, and has the histories read once more that an earlier Worker had given up for one. It also notes on each registration until when its history was read whole (`history_read_at_epoch_ms`), at most ten minutes behind, and nothing once no step can follow. Local databases take the same with their epoch 10; those of epochs 6 to 9 are opened in place and keep every row.
+
 ## Quick start
 
 ```sh

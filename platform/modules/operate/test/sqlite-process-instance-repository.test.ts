@@ -115,6 +115,7 @@ test("persists private classification across independent connections without a c
           ORDER BY name
         `).all().map(({ name }) => name);
         assert.deepEqual(tables, [
+          "execution_history_gaps",
           "execution_publication_batches",
           "execution_publication_records",
           "execution_publications",

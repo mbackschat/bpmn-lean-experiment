@@ -152,7 +152,8 @@ function occurrenceCandidates(instances: string): string {
      AND execution.status = 'healthy'
     LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
       ON occurrence.process_instance_id = process.process_instance_id
-    WHERE process.observation <> 'closed'
+    WHERE occurrence.status IS DISTINCT FROM 'lost' AND (
+      process.observation <> 'closed'
        OR (
          execution.current_json IS NOT NULL
          AND execution.head_revision = execution.producer_head_revision
@@ -170,6 +171,7 @@ function occurrenceCandidates(instances: string): string {
            ))
          )
        )
+    )
   `;
 }
 

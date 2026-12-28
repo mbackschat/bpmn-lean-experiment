@@ -71,7 +71,7 @@ function pageFrame(
 function withoutPage(result: Exclude<EnginePublicationResult<never>, { status: EnginePublicationStatus.Available }>) {
   switch (result.status) {
     case EnginePublicationStatus.Gap:
-      return { kind: ExecutionPublicationResultKind.Gap };
+      return { kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: result.retainedAfterRevision, early: result.early };
     case EnginePublicationStatus.Unknown:
       return { kind: ExecutionPublicationResultKind.NotFound };
     case EnginePublicationStatus.Unavailable:

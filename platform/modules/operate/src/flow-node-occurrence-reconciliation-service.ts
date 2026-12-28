@@ -26,6 +26,7 @@ export enum FlowNodeOccurrenceReconciliationKind {
   Unavailable = "unavailable",
   Gap = "gap",
   EndedOutside = "endedOutside",
+  Lost = "lost",
 }
 
 export type FlowNodeOccurrenceReconciliationResult =
@@ -38,6 +39,8 @@ export type FlowNodeOccurrenceReconciliationResult =
       kind: FlowNodeOccurrenceReconciliationKind.EndedOutside;
       projection: FlowNodeOccurrenceProjectionImage;
     }>
+  /** The steps after `projection` can no longer be reached (`FlowNodeOccurrenceProjectionStatus.Lost`). */
+  | Readonly<{ kind: FlowNodeOccurrenceReconciliationKind.Lost; projection: FlowNodeOccurrenceProjectionImage }>
   | IncompleteReconciliation;
 
 /** `cause` is set only when nobody expects the result, not for an engine that has no answer yet. */
@@ -63,6 +66,7 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
  * execution cannot admit the page yet the answer is `unavailable`, and nothing is marked, so that a later call goes on.
  * A retained `unavailable` is a passing failure or a history longer than one call takes, so the next call goes on from the
  * retained head. A retained `gap` may be a contradiction, which only a rebuild settles, so it is answered without asking.
+ * So are steps that can no longer be reached, which the engine's `gap` tells of.
  *
  * Two calls may read one instance at once. A page is judged against what is retained when it is applied, so there a gap is
  * a contradiction. An answer without a page to compare is a gap only while the retained head is still the one it was asked
@@ -119,9 +123,10 @@ export class FlowNodeOccurrenceReconciliationService {
     const pages: FlowNodeOccurrencePage[] = [];
     let afterRevision = 0;
     if (!rebuild) {
-      const retained = await this.#retainedHead(registration);
-      if (retained === null) return gap(historyRefused(registration));
-      afterRevision = retained;
+      const retained = await this.#options.publications.get(registration.instance.processInstanceId);
+      if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) return gap(historyRefused(registration));
+      if (retained?.status === FlowNodeOccurrenceProjectionStatus.Lost) return lost(retained);
+      afterRevision = retained?.headRevision ?? 0;
     }
     let pageCount = 0;
     while (pageCount === 0 || (pageCount < this.#options.maxPagesPerReconciliation && this.#options.now() < untilMs)) {
@@ -167,6 +172,7 @@ export class FlowNodeOccurrenceReconciliationService {
             }
             throw error;
           }
+          if (projection.status === FlowNodeOccurrenceProjectionStatus.Lost) return lost(projection);
           // A late page takes no mark back, so the engine is asked again from the head that another call has reached.
           if (projection.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
               projection.headRevision === projection.producerHeadRevision) {
@@ -185,7 +191,9 @@ export class FlowNodeOccurrenceReconciliationService {
           return await this.#withoutPage(registration, askedFrom, result);
         case FlowNodeOccurrencePublicationResultKind.Gap:
         case FlowNodeOccurrencePublicationResultKind.IntegrityFailure: {
-          const reached = await this.#gapOrReachedHead(registration, askedFrom, historyRefused(registration));
+          const isGone = result.kind === FlowNodeOccurrencePublicationResultKind.Gap && !rebuild;
+          const reached = await this.#gapOrReachedHead(registration, askedFrom, historyRefused(registration),
+            isGone ? FlowNodeOccurrenceProjectionStatus.Lost : FlowNodeOccurrenceProjectionStatus.Gap);
           if (typeof reached !== "number") return reached;
           afterRevision = reached;
           pageCount += 1;
@@ -240,32 +248,32 @@ export class FlowNodeOccurrenceReconciliationService {
     const marked = await this.#options.publications.mark(registration, stopped === undefined ? Unavailable : EndedOutside, askedFrom);
     const projection = await this.#options.publications.get(registration.instance.processInstanceId);
     if (!marked && askedFrom !== undefined && areWholeAt(projection, askedFrom)) return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection };
+    if (projection?.status === FlowNodeOccurrenceProjectionStatus.Lost) return lost(projection);
     return projection?.status === EndedOutside
       ? { kind: FlowNodeOccurrenceReconciliationKind.EndedOutside, projection }
       : { kind: FlowNodeOccurrenceReconciliationKind.Unavailable, ...(cause === undefined ? {} : { cause }) };
   }
 
-  /** The head to ask from, or null where a gap is retained. */
-  async #retainedHead(registration: OperateProcessRegistration): Promise<number | null> {
-    const retained = await this.#options.publications.get(registration.instance.processInstanceId);
-    if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) return null;
-    return retained?.headRevision ?? 0;
-  }
-
-  /** Marks a gap, or answers the head to ask from where another call has moved it, or what is retained where that is all. */
+  /** Marks a gap, or steps that can no longer be reached, or answers the head to ask from where another call has moved it, or what is retained where that is all. */
   async #gapOrReachedHead(
     registration: OperateProcessRegistration,
     askedFrom: number | undefined,
     cause: unknown,
+    status: FlowNodeOccurrenceProjectionStatus.Gap | FlowNodeOccurrenceProjectionStatus.Lost = FlowNodeOccurrenceProjectionStatus.Gap,
   ): Promise<number | FlowNodeOccurrenceReconciliationResult> {
-    const marked = await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap, askedFrom);
-    if (marked || askedFrom === undefined) return gap(cause);
+    const marked = await this.#options.publications.mark(registration, status, askedFrom);
     const retained = await this.#options.publications.get(registration.instance.processInstanceId);
+    if (retained?.status === FlowNodeOccurrenceProjectionStatus.Lost) return lost(retained);
+    if (marked || askedFrom === undefined) return gap(cause);
     if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) return gap(cause);
     const head = retained?.headRevision ?? 0;
     // A mark that did not apply to occurrences still at the head it was asked from met all there are of the instance.
     return areWholeAt(retained, askedFrom) ? { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained } : head;
   }
+}
+
+function lost(projection: FlowNodeOccurrenceProjectionImage): FlowNodeOccurrenceReconciliationResult {
+  return { kind: FlowNodeOccurrenceReconciliationKind.Lost, projection };
 }
 
 function gap(cause: unknown): IncompleteReconciliation {

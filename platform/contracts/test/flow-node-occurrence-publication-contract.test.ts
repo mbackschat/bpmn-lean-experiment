@@ -86,8 +86,16 @@ test("decodes the exact occurrence page, request, and every closed result arm", 
     kind: FlowNodeOccurrencePublicationResultKind.Available,
     page,
   }, context), { kind: "available", page });
-  for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"] as const) {
+  for (const kind of ["notFound", "unavailable", "integrityFailure"] as const) {
     assert.deepEqual(decodeFlowNodeOccurrencePublicationResult({ kind }, context), { kind });
+  }
+});
+
+test("a gap says after which revision the history is retained again, and whether it was gone early", () => {
+  const gap = { kind: "gap", retainedAfterRevision: 4, early: true };
+  assert.deepEqual(decodeFlowNodeOccurrencePublicationResult(gap, context), gap);
+  for (const refused of [{ kind: "gap" }, { ...gap, early: undefined }, { ...gap, retainedAfterRevision: context.afterRevision }, { ...gap, headRevision: 9 }]) {
+    assert.throws(() => decodeFlowNodeOccurrencePublicationResult(refused, context), TypeError);
   }
 });
 

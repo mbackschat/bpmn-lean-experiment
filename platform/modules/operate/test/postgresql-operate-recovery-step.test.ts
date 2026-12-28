@@ -18,8 +18,8 @@ import {
   PostgresqlFlowNodeOccurrenceRecoveryStep,
 } from "@bpmn-lean/platform-operate";
 
-import { current, firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
-import { storedExecution } from "./stored-occurrence-pair-fixture.ts";
+import { current, firstPage, headOnlyPage, registration, secondPage } from "./execution-publication-fixture.ts";
+import { storedExecution, storedGaps } from "./stored-occurrence-pair-fixture.ts";
 
 test("PostgreSQL Operate recovery exposes one erasable closed step result", () => {
   assert.deepEqual(Object.values(PostgresqlOperateRecoveryStepKind), [
@@ -121,6 +121,7 @@ function executionRows(
     head_revision: image === null ? null : String(image.headRevision),
     producer_head_revision: image === null ? null : String(image.producerHeadRevision),
     current_json: image === null || image.current === null ? null : canonical(image.current),
+    execution_gaps: storedGaps(image?.gaps),
   };
   const none = {
     from_revision: null, through_revision: null, command_id: null, batch_json: null,
@@ -180,5 +181,58 @@ test("a late answer of a worker writes nothing over what another one has stored 
       await prepared.apply({ query } as never);
       assert.notEqual(written.length, 0, "the same answer is written where nothing changed");
     }
+  }
+});
+
+/** What a step makes of `stored` while the engine answers `answers` in turn, and the cursors it asked for. */
+async function prepareStep(stored: ExecutionPublicationProjectionImage | null, answers: readonly unknown[]) {
+  const cursors: number[] = [];
+  const query = async ({ text }: Readonly<{ text: string }>) => ({ rows: /^\s*WITH registration/u.test(text) ? executionRows(stored) : [] });
+  const step = new PostgresqlExecutionRecoveryStep({ runtime: { query } as never, gateway: { observe: async ({ afterRevision }) => {
+    cursors.push(afterRevision);
+    return answers[cursors.length - 1];
+  } } });
+  return { prepared: await step.prepare(new TextEncoder().encode(registration.instance.processInstanceId)), cursors };
+}
+
+const missing = { kind: "gap", retainedAfterRevision: 4, early: true } as const;
+const afterGap = { ...headOnlyPage(4, true), headRevision: 4 };
+
+test("a gap is written with the page after it, ends the occurrences and is judged against what is stored by then", async () => {
+  const { prepared, cursors } = await prepareStep(storedExecution(firstPage()), [missing, { kind: "available", page: afterGap }]);
+  if (prepared.kind !== "complete") return assert.fail(prepared.kind);
+  assert.deepEqual(cursors, [2, 4]);
+  for (const [stored, overtaken] of [[storedExecution(firstPage()), false], [storedExecution(firstPage(3), secondPage()), true]] as const) {
+    const written: (readonly [table: string | undefined, values: readonly unknown[]])[] = [];
+    const query = async ({ text, values = [] }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      if (text.includes("clock_timestamp") && text.trimStart().startsWith("SELECT")) return { rows: [{ now_epoch_ms: "7000" }] };
+      if (/^\s*(?:INSERT|UPDATE|DELETE)/u.test(text)) written.push([/bpmn_platform\.(\w+)/u.exec(text)?.[1], values]);
+      return { rows: /^\s*WITH registration/u.test(text) ? executionRows(stored) : [], rowCount: 1 };
+    };
+    if (overtaken) {
+      await assert.rejects(prepared.apply({ query } as never), PostgresqlOperateRecoveryFenceError);
+      assert.deepEqual(written, []);
+      continue;
+    }
+    await prepared.apply({ query } as never);
+    assert.deepEqual(written.map(([table]) => table).slice(0, 3),
+      ["operate_execution_publications", "operate_execution_history_gaps", "operate_flow_node_occurrence_publications"]);
+    assert.deepEqual(written[1]![1].slice(1), [2, 4, 7_000, true]);
+    assert.equal(written[2]![1][2], "lost");
+  }
+});
+
+test("a gap without a page after it, and an instance that Temporal does not know, leave nothing behind", async () => {
+  for (const [answers, kind] of [
+    [[missing, { kind: "unavailable" }], "retry"],
+    [[missing, { kind: "unavailable", paused: true }], "undecided"],
+    [[missing, { ...missing, retainedAfterRevision: 5 }], "undecided"],
+    [[missing, { kind: "available", page: { ...afterGap, current: null } }], "retry"],
+    [[missing, { kind: "available", page: firstPage() }], "fail"],
+    [[{ kind: "notFound" }], "fail"],
+  ] as const) {
+    const { prepared } = await prepareStep(storedExecution(firstPage()), answers);
+    assert.equal(prepared.kind, kind, JSON.stringify(answers));
+    assert.equal("apply" in prepared && prepared.apply !== undefined, false);
   }
 });

@@ -109,9 +109,9 @@ test("keeps why nobody expected a result, and no cause for an engine that has no
   const cases: ReadonlyArray<readonly [result: unknown, kind: ExecutionPublicationReconciliationKind, expected: (cause: unknown) => boolean]> = [
     [lost, unavailable, (cause) => cause === lost],
     [{ kind: "available", page: { ...firstPage(), requestedAfterRevision: 1 } }, refused, (cause) => cause instanceof TypeError],
-    ...["gap", "integrityFailure"].map((kind) => [{ kind }, refused, (cause: unknown) =>
+    [{ kind: "integrityFailure" }, refused, (cause) =>
       cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.ExecutionHistoryRefused &&
-      cause.processInstanceId === "Instance_1"] as const),
+      cause.processInstanceId === "Instance_1"],
     [{ kind: "notFound" }, unavailable, (cause) => cause === undefined],
     [{ kind: "unavailable" }, unavailable, (cause) => cause === undefined],
   ];
@@ -251,7 +251,7 @@ test("late rebuild failures classify the stale image without retaining partial p
   const cases = [
     {
       name: "producer gap",
-      result: { kind: "gap" },
+      result: { kind: "gap", retainedAfterRevision: 3, early: false },
       status: ExecutionPublicationProjectionStatus.Gap,
       reconciliation: ExecutionPublicationReconciliationKind.Gap,
     },
@@ -437,7 +437,7 @@ const answersWithoutPage: ReadonlyArray<readonly [name: string, answer: unknown]
   ["no instance", { kind: "notFound" }],
   ["no answer", { kind: "unavailable" }],
   ["ended outside", ended],
-  ["a gap", { kind: "gap" }],
+  ["a gap", { kind: "gap", retainedAfterRevision: 5, early: false }],
   ["another instance", { kind: "integrityFailure" }],
   ["a malformed page", { kind: "available", page: { ...firstPage(), requestedAfterRevision: 1 } }],
 ];
@@ -505,7 +505,7 @@ test("after a late page that adds nothing to a marked history the engine is aske
   const { Gap: gapMark, EndedOutside: endedMark, Healthy } = ExecutionPublicationProjectionStatus;
   const { Available, EndedOutside, Gap } = ExecutionPublicationReconciliationKind;
   for (const [mark, answer, kind, status] of [
-    [gapMark, { kind: "gap" }, Gap, gapMark],
+    [gapMark, { kind: "integrityFailure" }, Gap, gapMark],
     [gapMark, { kind: "available", page: headOnlyPage(3, true) }, Available, Healthy],
     [endedMark, { kind: "notFound" }, EndedOutside, endedMark],
   ] as const) {
@@ -572,7 +572,7 @@ test("ends though another call moves the stored head before each of its answers"
     gateway: { observe: async ({ afterRevision }) => {
       cursors.push(afterRevision);
       headRevision += 1;
-      return [{ kind: "gap" }, { kind: "unavailable" }, { kind: "nonsense" }][afterRevision];
+      return [{ kind: "gap", retainedAfterRevision: 9, early: false }, { kind: "unavailable" }, { kind: "nonsense" }][afterRevision];
     } },
     maxPagesPerReconciliation: 3,
   });

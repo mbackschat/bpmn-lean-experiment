@@ -346,7 +346,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationReading> {
     const { log } = this.#chain(workflowId);
     const page = readPage(log, afterRevision, limit);
-    return page.kind === PageKind.Gap ? { ...page, headRevision: log.cursor.revision } : page;
+    return page.kind === PageKind.Gap ? { ...page, headRevision: log.cursor.revision, early: false } : page;
   }
 
   async describe(workflowId: string): Promise<ProcessDescription | null> {
@@ -363,6 +363,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   /** None: a step that fails here throws to its caller. */
   async failing(): Promise<FailingChains> {
     return { chains: [], more: false, population: { parts: [], more: false } };
+  }
+
+  /** Nothing is ever removed here. */
+  async retentionMs(): Promise<null> {
+    return null;
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */

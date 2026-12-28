@@ -55,6 +55,7 @@ import {
   FlowNodeMetricsHttpRoutes,
   IncidentActionAuditOutboxService,
   FailingInstancesHttpRoutes,
+  HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationDeliveryMode,
   IncidentMutationService,
@@ -62,6 +63,7 @@ import {
   OperatorAuditExportService,
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
+  readPostgresqlHistoryLosses,
   incidentListLimits,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
@@ -477,6 +479,13 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     },
     reportInternalFailure,
   });
+  const historyLossRoutes = new HistoryLossesHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    engine: dependencies.processOperations,
+    read: async (atRiskAfterMs) => await readPostgresqlHistoryLosses(database, atRiskAfterMs),
+    reportInternalFailure,
+  });
   const failingInstanceRoutes = new FailingInstancesHttpRoutes({
     actors,
     authorization: operationsAuthorization,
@@ -540,6 +549,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => operatorAuditRoutes.handle(request),
     (request: Request) => incidentRoutes.handle(request),
     (request: Request) => failingInstanceRoutes.handle(request),
+    (request: Request) => historyLossRoutes.handle(request),
     (request: Request) => workRoutes.handle(request),
     (request: Request) => executionRoutes.handle(request),
     (request: Request) => metricsRoutes.handle(request),

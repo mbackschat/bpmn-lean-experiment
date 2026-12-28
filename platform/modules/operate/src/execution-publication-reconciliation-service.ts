@@ -5,6 +5,7 @@ import {
   decodeExecutionPublicationResult,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  ExecutionHistoryGap,
   ExecutionPublicationPage,
   ProcessStop,
 } from "@bpmn-lean/platform-contracts";
@@ -83,6 +84,8 @@ export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
  * from and the instance is not retained to its end; otherwise the call goes on from what another call has retained, within
  * the same number of pages. A rebuild asks from revision 0 whatever is retained, so its marks name no head.
  *
+ * Where the engine can no longer reach what follows the retained head, the gap is retained with the first page after it.
+ *
  * A history longer than one call takes, by its pages or its time, is `unavailable` too, and the next call goes on from the
  * retained head. Every call reads one page at least.
  */
@@ -118,7 +121,9 @@ export class ExecutionPublicationReconciliationService {
     let currentReads = 0;
     let pageCount = 0;
     let retainedHead = 0;
-    while (pageCount === 0 ||
+    let missing: ExecutionHistoryGap | undefined;
+    // A gap is entered with the page after it, so the two are one step of a call, however long the first took.
+    while (pageCount === 0 || (pageCount === 1 && missing !== undefined) ||
         (pageCount < this.#options.maxPagesPerReconciliation && this.#options.now() - beganAtMs < this.#options.reconciliationMs)) {
       const prior = await this.#options.publications.get(processInstanceId);
       // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
@@ -129,7 +134,9 @@ export class ExecutionPublicationReconciliationService {
       }
       const afterRevision = prior?.headRevision ?? 0;
       retainedHead = afterRevision;
-      const observed = await this.#observe(registration, afterRevision);
+      if (missing?.afterRevision !== afterRevision) missing = undefined;
+      const askedAfter = missing?.throughRevision ?? afterRevision;
+      const observed = await this.#observe(registration, askedAfter);
       if (observed.kind === ExecutionPublicationReconciliationKind.Unavailable) {
         const answer = await this.#withoutPage(registration, afterRevision, { cause: observed.cause });
         if (answer !== null) return answer;
@@ -141,7 +148,7 @@ export class ExecutionPublicationReconciliationService {
         const identity = projectionIdentityFromRegistration(registration);
         result = decodeExecutionPublicationResult(observed.value, {
           ...identity,
-          afterRevision,
+          afterRevision: askedAfter,
           limit: 100,
         });
       } catch (error: unknown) {
@@ -157,6 +164,7 @@ export class ExecutionPublicationReconciliationService {
             projection = await this.#options.publications.applyPage(
               registration,
               result.page,
+              missing,
             );
           } catch (error: unknown) {
             if (
@@ -199,6 +207,13 @@ export class ExecutionPublicationReconciliationService {
           break;
         }
         case ExecutionPublicationResultKind.Gap:
+          // The page is asked for as any other is: from here on the gap lies before it, or another call has entered it.
+          missing = {
+            afterRevision, throughRevision: result.retainedAfterRevision, noticedAtEpochMs: this.#options.now(),
+            ...(result.early ? { early: true } : {}),
+          };
+          pageCount += 1;
+          break;
         case ExecutionPublicationResultKind.IntegrityFailure: {
           const answer = await this.#gap(registration, afterRevision, historyRefused(registration));
           if (answer !== null) return answer;

@@ -106,10 +106,12 @@ export interface ProcessDescription {
  * `pending`: an earlier Run holds what was asked for and is being read, so the same request is answered a little later.
  * `paused` says that this Run was not found, or could not be read several times, and is tried again only after a minute or
  * more; how a Run failed is thrown to one caller.
+ *
+ * A gap is `early` where the Run was gone although the time for which Temporal keeps it had not passed, or was not known.
  */
 export type PublicationReading =
   | Extract<PublicationPage, { readonly kind: PageKind.Available }>
-  | (Extract<PublicationPage, { readonly kind: PageKind.Gap }> & { readonly headRevision: number })
+  | (Extract<PublicationPage, { readonly kind: PageKind.Gap }> & { readonly headRevision: number; readonly early: boolean })
   | { readonly kind: "pending"; readonly paused: boolean };
 
 /** What a release is told: its receipt, or the code its chain refused it with, whose hold it left as it was. */
@@ -156,6 +158,8 @@ export interface ProcessHost {
    * Workflows (`failing-chains.ts`). It takes no Worker.
    */
   failing(taskQueue: string): Promise<FailingChains>;
+  /** For how long Temporal keeps a Run that ended, `null` where it does not say; it takes no Worker. */
+  retentionMs(): Promise<number | null>;
 }
 
 /**

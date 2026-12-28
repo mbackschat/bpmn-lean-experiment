@@ -22,7 +22,7 @@ import type {
   FlowNodeOccurrencePublicationResult,
   ProcessInstanceRecord,
 } from "./flow-node-occurrence-publications.js";
-import { isDenseFlowNodeArray, requireUnavailablePublication } from "./flow-node-publication-decoder-primitives.js";
+import { isDenseFlowNodeArray, requireGapPublication, requireUnavailablePublication } from "./flow-node-publication-decoder-primitives.js";
 import {
   requirePublicationDefinitionIdentity,
   samePublicationDefinition,
@@ -72,8 +72,10 @@ export function decodeFlowNodeOccurrencePublicationResult(
       exact(value, "available flow-node occurrence publication result", ["kind", "page"]);
       requirePage(readOwn(value, "page"), context);
       return value as FlowNodeOccurrencePublicationResult;
-    case FlowNodeOccurrencePublicationResultKind.NotFound:
     case FlowNodeOccurrencePublicationResultKind.Gap:
+      requireGapPublication(value, context.afterRevision, "flow-node occurrence publication result");
+      return value as FlowNodeOccurrencePublicationResult;
+    case FlowNodeOccurrencePublicationResultKind.NotFound:
     case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
       exact(value, "flow-node occurrence publication result", ["kind"]);
       return value as FlowNodeOccurrencePublicationResult;

@@ -35,6 +35,7 @@ async function started() {
     observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
     publication: (...given) => processes.publication(...given),
     failing: (taskQueue) => processes.failing(taskQueue),
+    retentionMs: () => processes.retentionMs(),
   };
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const request = await deployed({
@@ -106,8 +107,8 @@ test("a publication whose earlier part is being read, or is tried again only aft
       assert.deepEqual(await at({ publication: async () => ({ kind: "pending", paused }) }, async (host) => await observe({ ...publication, host })),
         { answer: { status: EnginePublicationStatus.Unavailable, ...expected }, told: [] });
     }
-    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9 }) }, async (host) => await observe({ ...publication, host }))).answer,
-      { status: EnginePublicationStatus.Gap, retainedAfterRevision: 3, headRevision: 9 });
+    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9, early: true }) }, async (host) => await observe({ ...publication, host }))).answer,
+      { status: EnginePublicationStatus.Gap, retainedAfterRevision: 3, headRevision: 9, early: true });
   }
 });
 

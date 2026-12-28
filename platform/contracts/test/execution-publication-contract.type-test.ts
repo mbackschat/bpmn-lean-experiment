@@ -30,7 +30,7 @@ publication.definition.ref.version = 2;
 // The page's current state is absent until the head is reached; an export always has one.
 page.current satisfies CurrentCommittedExecution | null;
 publication.current.state.status satisfies ExecutionState["status"];
-publication.batches[0].transitions[0].revision satisfies number;
+publication.batches[0]?.transitions[0].revision satisfies number | undefined;
 state.openWaits[0]!.id.activation satisfies number;
 state.openWaits[0]!.detail.kind satisfies string;
 state.failure satisfies PublicJsonObject | undefined;
@@ -39,8 +39,8 @@ const nullFailure: ExecutionState = { ...state, failure: null };
 
 // @ts-expect-error a batch carries at least one micro-step
 const emptyBatch: CommittedTransitionBatch = { commandId: "c", fromRevision: 0, throughRevision: 1, transitions: [] };
-// @ts-expect-error an export carries at least one batch
-const emptyExport: ExecutionPublicationExport = { ...publication, batches: [] };
+// Every step of the instance may lie in a gap.
+const emptyExport: ExecutionPublicationExport = { ...publication, batches: [], gaps: [{ afterRevision: 0, throughRevision: 3, noticedAtEpochMs: 1 }] };
 
 switch (role.kind) {
   case "input":

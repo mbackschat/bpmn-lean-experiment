@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import type { CommittedTransitionBatch } from "@bpmn-lean/platform-contracts";
+import type { CommittedTransitionBatch, ExecutionHistoryGap } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -26,7 +26,7 @@ const historyModule = await import(
     .replaceAll('"@bpmn-lean/platform-contracts"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-contracts"))))
     .toString("base64")}`
 ) as Readonly<{
-  ProcessInstanceExecutionHistory: ComponentType<Readonly<{ batches: readonly CommittedTransitionBatch[] }>>;
+  ProcessInstanceExecutionHistory: ComponentType<Readonly<{ batches: readonly CommittedTransitionBatch[]; gaps?: readonly ExecutionHistoryGap[] }>>;
 }>;
 
 const batches = [{
@@ -70,4 +70,17 @@ test("shows each record's role, element and element type in revision order, and 
   assert.match(markup, /<strong>Scope idle<\/strong>[\s\S]*<dt>Element<\/dt><dd>None<\/dd>/u);
   assert.match(markup, /<strong>Timer or job firing<\/strong>[\s\S]*<code>command-timer<\/code>/u);
   assert.doesNotMatch(markup, /Logical time|Stimulus|Operation|Owner scope|Idle scope/u);
+});
+
+test("shows in its place which steps Product 2 can no longer reach, when it noticed, and whether nobody expected it", () => {
+  const show = (gaps: readonly ExecutionHistoryGap[]) => renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, {
+    batches: [batches[0], { ...batches[1], fromRevision: 9, throughRevision: 10, transitions: [{ ...batches[1].transitions[0], revision: 10 }] }], gaps,
+  }));
+  const gap = { afterRevision: 3, throughRevision: 8, noticedAtEpochMs: Date.UTC(2026, 11, 28, 12) };
+  const markup = show([gap, { afterRevision: 8, throughRevision: 9, noticedAtEpochMs: gap.noticedAtEpochMs, early: true }]);
+  assert.deepEqual([...markup.matchAll(/data-(?:revision|gap)="(\d+)"/gu)].map((match) => match[1]), ["1", "2", "3", "4", "9", "10"]);
+  assert.match(markup, /data-gap="4"[^>]*><div[^>]*><strong>Product 2 can no longer reach these steps<\/strong><span>Revisions 4 to 8<\/span>/u);
+  assert.match(markup, /<time dateTime="2026-12-28T12:00:00.000Z">/u);
+  assert.match(markup, /<span>Revision 9<\/span>[\s\S]*Temporal should still have kept these steps/u);
+  assert.doesNotMatch(show([gap]), /should still have kept|deleted/u);
 });

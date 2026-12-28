@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import {
   flowNodeOccurrenceKeyText,
+  maximumCountedHistories,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FlowNodeOccurrenceBatch,
@@ -81,6 +82,12 @@ export class SqliteFlowNodeOccurrenceRepository
     }
   }
 
+  /** How many instances have steps that can no longer be reached, up to `maximumCountedHistories`. */
+  async countLost(): Promise<number> {
+    const { lost } = this.#database.prepare("SELECT count(*) AS lost FROM flow_node_occurrence_publications WHERE status = 'lost'").get() as { lost: number };
+    return Math.min(lost, maximumCountedHistories);
+  }
+
   async applyPage(
     registration: OperateProcessRegistration,
     page: FlowNodeOccurrencePage,
@@ -97,6 +104,7 @@ export class SqliteFlowNodeOccurrenceRepository
       if (prior.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         throw new FlowNodeOccurrenceIntegrityError("a retained occurrence gap admits no page");
       }
+      if (prior.status === FlowNodeOccurrenceProjectionStatus.Lost) return structuredClone(prior);
       const next = applyFlowNodeOccurrencePage(prior, page, execution);
       if (JSON.stringify(prior) !== JSON.stringify(next)) {
         this.#writeHeader(next);
@@ -174,6 +182,7 @@ export class SqliteFlowNodeOccurrenceRepository
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         return status === FlowNodeOccurrenceProjectionStatus.Gap;
       }
+      if (prior?.status === FlowNodeOccurrenceProjectionStatus.Lost) return status === FlowNodeOccurrenceProjectionStatus.Lost;
       if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
       if (execution !== null && isFinalWith(prior, execution)) return false;
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
@@ -195,6 +204,11 @@ export class SqliteFlowNodeOccurrenceRepository
             "occurrence status classification lost its retained row",
           );
         }
+      }
+      if (status === FlowNodeOccurrenceProjectionStatus.Lost) {
+        settleSqliteStepContribution(this.#database, registration.instance,
+          execution ?? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId),
+          { ...prior ?? createEmptyFlowNodeOccurrenceProjection(identity), status });
       }
       return true;
     });

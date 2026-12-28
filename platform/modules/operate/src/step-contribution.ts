@@ -22,8 +22,10 @@ export type StepContribution = Readonly<{
   /** Whether the engine can add nothing, so that the totals of the version hold the instance. */
   final: boolean;
   stopped: ProcessStop | null;
-  /** `null` where what is retained of the steps does not reach the last state of an instance that stopped. */
+  /** `null` where what is retained of the steps does not reach the last state of an instance that stopped, and with a `gap`. */
   steps: readonly StepCounts[] | null;
+  /** Some steps can no longer be reached (`FlowNodeOccurrenceProjectionStatus.Lost`), so the instance adds none, whatever comes. */
+  gap?: true;
 }>;
 
 /**
@@ -38,6 +40,16 @@ export function stepContribution(
   occurrences: FlowNodeOccurrenceProjectionImage | null,
 ): StepContribution | null {
   if (execution === null) return null;
+  if (occurrences?.status === FlowNodeOccurrenceProjectionStatus.Lost) {
+    const ended = execution.status === ExecutionPublicationProjectionStatus.EndedOutside;
+    return {
+      headRevision: occurrences.headRevision,
+      final: ended || isFinal(execution),
+      stopped: ended ? ProcessStop.EndedOutsideEngine : execution.current?.stopped ?? null,
+      steps: null,
+      gap: true,
+    };
+  }
   const { headRevision } = execution;
   const retained = reachesRetainedState(occurrences, execution) ? stepCounts(processInstanceId, occurrences.occurrences) : null;
   if (execution.status === ExecutionPublicationProjectionStatus.EndedOutside) {
@@ -90,18 +102,19 @@ export function stepCounts(hostingProcessInstanceId: string, occurrences: readon
 }
 
 /** The stored form. Every control character is escaped, so that a store without U+0000 in its text takes any id. */
-export function encodeStepContribution({ headRevision, final, stopped, steps }: StepContribution): string {
-  return JSON.stringify({ headRevision, final, stopped, steps });
+export function encodeStepContribution({ headRevision, final, stopped, steps, gap }: StepContribution): string {
+  return JSON.stringify({ headRevision, final, stopped, steps, gap });
 }
 
 export function decodeStepContribution(encoded: unknown): StepContribution {
   if (typeof encoded !== "string") throw new TypeError("stored step contribution is not text");
   const value = JSON.parse(encoded) as StepContribution;
-  const { headRevision, final, stopped, steps } = value;
+  const { headRevision, final, stopped, steps, gap } = value;
   if (
     !isCount(headRevision) || typeof final !== "boolean" ||
     (stopped !== null && !Object.values(ProcessStop).includes(stopped)) ||
-    (steps === null ? stopped === null : !Array.isArray(steps) || !steps.every(isStepCounts)) ||
+    (gap !== undefined && (gap !== true || steps !== null)) ||
+    (steps === null ? stopped === null && gap === undefined : !Array.isArray(steps) || !steps.every(isStepCounts)) ||
     encodeStepContribution(value) !== encoded
   ) {
     throw new TypeError("stored step contribution is invalid");
@@ -189,7 +202,7 @@ function populationCounts(contribution: StepContribution | null): Counts {
   const stopped = contribution?.stopped;
   return ["", Number(contribution !== null),
     Number(stopped === ProcessStop.StoppedByEngine), Number(stopped === ProcessStop.EndedOutsideEngine), Number(stopped === ProcessStop.StoppedUnknown),
-    Number(contribution !== null && contribution.steps === null)];
+    Number(contribution !== null && contribution.steps === null && contribution.gap === undefined), Number(contribution?.gap === true)];
 }
 
 /** What has to be added to `removed` to get `added`, without the names for which that is nothing. */
@@ -209,14 +222,15 @@ function populationAddition(table: string, key: readonly unknown[], [, ...amount
     text: `
       INSERT INTO ${table} AS stored (
         process_id, definition_version, source_sha256,
-        instances, stopped_by_engine, ended_outside_engine, stopped_unknown, without_steps
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        instances, stopped_by_engine, ended_outside_engine, stopped_unknown, without_steps, with_gap
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       ON CONFLICT (process_id, definition_version, source_sha256) DO UPDATE SET
         instances = stored.instances + excluded.instances,
         stopped_by_engine = stored.stopped_by_engine + excluded.stopped_by_engine,
         ended_outside_engine = stored.ended_outside_engine + excluded.ended_outside_engine,
         stopped_unknown = stored.stopped_unknown + excluded.stopped_unknown,
-        without_steps = stored.without_steps + excluded.without_steps
+        without_steps = stored.without_steps + excluded.without_steps,
+        with_gap = stored.with_gap + excluded.with_gap
     `,
     values: [...key, ...amounts],
   };

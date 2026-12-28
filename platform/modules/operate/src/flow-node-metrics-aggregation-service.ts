@@ -17,7 +17,7 @@ import type {
   FlowNodeOccurrenceReconciliationService,
 } from "./flow-node-occurrence-reconciliation-service.js";
 import { isFinal } from "./execution-publication-projection.js";
-import { reachesRetainedState } from "./flow-node-occurrence-projection.js";
+import { FlowNodeOccurrenceProjectionStatus, reachesRetainedState } from "./flow-node-occurrence-projection.js";
 import { FlowNodeMetricsTally } from "./flow-node-metrics-tally.js";
 import type { StepTotals } from "./flow-node-metrics-tally.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -91,12 +91,13 @@ export class FlowNodeMetricsAggregationService {
   }
 
   /** What one instance adds, or the cause why nobody can tell at the moment. */
-  async #read(registration: OperateProcessRegistration, beganAtMs: number): Promise<Pick<StepContribution, "stopped" | "steps"> | Readonly<{ unavailable: unknown }>> {
+  async #read(registration: OperateProcessRegistration, beganAtMs: number): Promise<Pick<StepContribution, "stopped" | "steps" | "gap"> | Readonly<{ unavailable: unknown }>> {
     const { processInstanceId } = registration.instance;
     const execution = await this.options.executions.reconcile(processInstanceId, beganAtMs);
     switch (execution.kind) {
       case ExecutionPublicationReconciliationKind.EndedOutside: {
         const retained = await this.options.occurrences.retained(processInstanceId);
+        if (retained?.status === FlowNodeOccurrenceProjectionStatus.Lost) return { stopped: ProcessStop.EndedOutsideEngine, steps: null, gap: true };
         return {
           stopped: ProcessStop.EndedOutsideEngine,
           steps: reachesRetainedState(retained, execution.projection) ? stepCounts(processInstanceId, retained.occurrences) : null,
@@ -116,6 +117,8 @@ export class FlowNodeMetricsAggregationService {
     switch (steps.kind) {
       case FlowNodeOccurrenceReconciliationKind.Available:
         return { stopped, steps: stepCounts(processInstanceId, steps.projection.occurrences) };
+      case FlowNodeOccurrenceReconciliationKind.Lost:
+        return { stopped, steps: null, gap: true };
       case FlowNodeOccurrenceReconciliationKind.EndedOutside:
         // An instance retained as running is known to have ended from its next reading on.
         if (stopped === null) return { unavailable: undefined };

@@ -41,6 +41,11 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
      * are not among the `stopped` ones, also where they have stopped by then. While it is not 0, every count in `flowNodes` is incomplete.
      */
     notYetCounted: number;
+    /**
+     * How many of the instances add no steps, because the platform can no longer reach some of them. They are not among the
+     * `withoutSteps` ones, also where they stopped. While it is not 0, every count in `flowNodes` is incomplete.
+     */
+    withGap: number;
   };
   flowNodes: FlowNodeMetric[];
 }>;

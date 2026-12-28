@@ -5,8 +5,10 @@ import {
   decodeIncidentAuditRequest,
   decodeIncidentDetailApiResponse,
   decodeFailingInstancesApiResponse,
+  decodeHistoryLossesApiResponse,
   decodeIncidentListApiResponse,
   failingInstancesPath,
+  historyLossesPath,
   incidentActionPath,
   incidentAuditPath,
   incidentDetailPath,
@@ -24,6 +26,7 @@ import type {
   IncidentListApiErrorCode,
   PublicEffectIncidentId,
   PublicFailingInstances,
+  PublicHistoryLosses,
   PublicIncident,
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
@@ -32,6 +35,8 @@ export type IncidentOperationsApi = Readonly<{
   listIncidents(): Promise<PublicIncidentSnapshot>;
   /** The instances the engine itself fails to carry on, which it is asked for with every call. */
   listFailingInstances(): Promise<PublicFailingInstances>;
+  /** How many histories lack steps and how many may come to. */
+  readHistoryLosses(): Promise<PublicHistoryLosses>;
   getIncident(incidentId: PublicEffectIncidentId): Promise<PublicIncident>;
   submitAction(
     actionId: string,
@@ -96,6 +101,14 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     const decoded = await decodeJson(response, decodeFailingInstancesApiResponse, "Failing instances response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "Failing instances");
+    return decoded;
+  }
+
+  async readHistoryLosses(): Promise<PublicHistoryLosses> {
+    const response = await this.#get(historyLossesPath());
+    const decoded = await decodeJson(response, decodeHistoryLossesApiResponse, "History losses response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    requireStatus(response.status, 200, "History losses");
     return decoded;
   }
 
@@ -193,7 +206,7 @@ const actionErrorStatus: ErrorStatus = {
   listCeilingExceeded: 503,
   internalFailure: 500,
 };
-/** Also that of the failing instances. */
+/** Also that of the failing instances and of the history losses. */
 const auditErrorStatus: ErrorStatus = {
   invalidRequest: 400,
   methodNotAllowed: 405,

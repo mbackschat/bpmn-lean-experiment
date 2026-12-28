@@ -87,7 +87,7 @@ test("the state at the head tells why an instance stopped without an end, and no
     const shown: EngineHost["processes"] = {
       start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
       release: (...given) => processes.release(...given),
-      observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given), failing: (taskQueue) => processes.failing(taskQueue),
+      observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given), failing: (taskQueue) => processes.failing(taskQueue), retentionMs: () => processes.retentionMs(),
       describe: async (id) => ({ ...(await processes.describe(id))!, chain }),
       hostView: async (id) => ({ ...await processes.hostView(id), halt: halted }),
     };
@@ -113,7 +113,7 @@ test("a publication tells a chain that was terminated and answers no more from o
   const { processes } = host;
   const failing = (error: Error): EngineHost => ({ ...host, processes: {
     start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
-    release: (...given) => processes.release(...given), failing: (taskQueue) => processes.failing(taskQueue),
+    release: (...given) => processes.release(...given), failing: (taskQueue) => processes.failing(taskQueue), retentionMs: () => processes.retentionMs(),
     observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
     publication: () => Promise.reject(error),
   } });

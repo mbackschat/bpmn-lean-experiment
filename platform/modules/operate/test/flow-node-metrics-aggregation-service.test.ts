@@ -69,6 +69,7 @@ test("returns an exact available empty aggregate for zero retained members", asy
         stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 },
         withoutSteps: 0,
         notYetCounted: 0,
+        withGap: 0,
       },
       flowNodes: [],
     });

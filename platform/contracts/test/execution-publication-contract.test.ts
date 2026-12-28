@@ -91,9 +91,35 @@ test("decodes one exact page and every closed result arm", () => {
     kind: ExecutionPublicationResultKind.Available,
     page,
   }, context), { kind: "available", page });
-  for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"] as const) {
+  for (const kind of ["notFound", "unavailable", "integrityFailure"] as const) {
     assert.deepEqual(decodeExecutionPublicationResult({ kind }, context), { kind });
   }
+});
+
+test("a gap says after which revision the history is retained again, and whether it was gone early", () => {
+  const gap = { kind: "gap", retainedAfterRevision: 4, early: true };
+  assert.deepEqual(decodeExecutionPublicationResult(gap, context), gap);
+  for (const refused of [{ kind: "gap" }, { ...gap, early: undefined }, { ...gap, retainedAfterRevision: context.afterRevision }, { ...gap, headRevision: 9 }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
+test("a page of the platform names what is missing between its batches, and one of the engine never does", () => {
+  const { batches: [first], ...page } = executionPublicationPage();
+  const gap = { afterRevision: 3, throughRevision: 4, noticedAtEpochMs: 1_000, early: true } as const;
+  const across = { ...page, batches: [first!, completeBatch], gaps: [gap], pageThroughRevision: 7, headRevision: 9, current: null };
+  assert.deepEqual(decodePage(across), across);
+  const only = { ...page, batches: [], gaps: [{ ...gap, afterRevision: 0, throughRevision: 3 }] };
+  assert.deepEqual(decodePage(only), only, "the gap may reach to the head");
+  assert.throws(() => decodeExecutionPublicationResult({ kind: "available", page: across }, context), /public fields/u);
+  for (const gaps of [undefined, [], [{ ...gap, afterRevision: 2 }], [{ ...gap, throughRevision: 3 }], [gap, gap], [{ ...gap, early: false }], [{ ...gap, runId: "1" }]]) {
+    assert.throws(() => decodePage({ ...across, gaps }), TypeError, JSON.stringify(gaps));
+  }
+  const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...rest } = only;
+  const exported = { ...rest, format: "bpmn-lean.execution-publication" };
+  assert.deepEqual(decodeExecutionPublicationExport(exported, publicationIdentity), exported);
+  const { gaps: _gaps, ...undeclared } = exported;
+  assert.throws(() => decodeExecutionPublicationExport(undeclared, publicationIdentity), TypeError);
 });
 
 test("only an unavailable result tells that the instance ended outside the engine, and no other reason", () => {

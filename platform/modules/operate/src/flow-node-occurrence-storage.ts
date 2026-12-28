@@ -1,5 +1,4 @@
 import {
-  decodeExecutionPublicationPage,
   decodePublicProcessInstanceIdentity,
   serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
@@ -20,11 +19,10 @@ import type {
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
 import {
-  applyExecutionPublicationPage,
-  createEmptyExecutionPublicationProjection,
   projectionIdentityFromRegistration,
+  replayStoredExecutionPublication,
 } from "./execution-publication-projection.js";
-import { decodeRetainedCurrent } from "./execution-publication-storage.js";
+import { decodeExecutionGaps, decodeRetainedCurrent, executionGapsSql } from "./execution-publication-storage.js";
 import {
   canonicalBatchText,
   canonicalOccurrenceText,
@@ -98,6 +96,7 @@ export async function readPostgresqlOccurrenceSnapshot(
           FROM bpmn_platform.operate_execution_publication_records r
           WHERE r.process_instance_id = p.process_instance_id
         ), '[]'::jsonb) AS execution_records,
+        ${executionGapsSql("p.process_instance_id")} AS execution_gaps,
         COALESCE((
           SELECT jsonb_agg(jsonb_build_object(
             'from_revision', b.from_revision::text,
@@ -209,31 +208,8 @@ function decodeExecution(
   const storedCurrent = decodeRetainedCurrent(identity, { headRevision, producerHeadRevision }, row.execution_current_json);
   const batches = decodeExecutionBatches(row);
   requireExactExecutionRecords(batches, requireObjectArray(row, "execution_records"));
-  let image = createEmptyExecutionPublicationProjection(identity);
-  if (headRevision > 0) {
-    if (producerHeadRevision === null) {
-      throw new TypeError("positive stored E1 head has no producer head");
-    }
-    for (const batch of batches) {
-      image = applyExecutionPublicationPage(image, decodeExecutionPublicationPage({
-        ...identity,
-        requestedAfterRevision: batch.fromRevision,
-        pageThroughRevision: batch.throughRevision,
-        headRevision: producerHeadRevision,
-        batches: [batch],
-        current: batch.throughRevision === producerHeadRevision ? storedCurrent : null,
-      }, { ...identity, afterRevision: batch.fromRevision, limit: 1 }));
-    }
-  } else if (batches.length > 0 || producerHeadRevision !== null) {
-    throw new TypeError("revision-zero E1 projection retained positive content");
-  }
-  if (
-    image.headRevision !== headRevision ||
-    canonicalText(image.current) !== canonicalText(storedCurrent)
-  ) {
-    throw new TypeError("stored E1 projection columns disagree");
-  }
-  return { ...image, status };
+  return replayStoredExecutionPublication(
+    identity, { status, headRevision, producerHeadRevision, current: storedCurrent }, batches, decodeExecutionGaps(row.execution_gaps));
 }
 
 function decodeExecutionBatches(row: PostgresqlRow): CommittedTransitionBatch[] {
@@ -372,6 +348,7 @@ function requireOccurrenceStatus(row: PostgresqlRow): FlowNodeOccurrenceProjecti
     case FlowNodeOccurrenceProjectionStatus.Gap:
     case FlowNodeOccurrenceProjectionStatus.Unavailable:
     case FlowNodeOccurrenceProjectionStatus.EndedOutside:
+    case FlowNodeOccurrenceProjectionStatus.Lost:
       return row.occurrence_status;
     default:
       throw new TypeError("stored occurrence status is invalid");

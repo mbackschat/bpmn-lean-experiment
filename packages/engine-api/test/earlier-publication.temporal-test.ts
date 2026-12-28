@@ -58,7 +58,7 @@ const rolling = (host: EngineHost): EngineHost => {
     command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
     hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
-    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue),
+    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), retentionMs: () => processes.retentionMs(),
   };
   return { ...host, processes: bound };
 };
@@ -170,5 +170,5 @@ test("both observations read a chain of several Runs from revision 0, and a remo
   // The same client where a Run counts as gone at the second look, however soon that is.
   const hasty = new ProcessClient(environment.client, taskQueue, { secondLookMs: 0, goneEarlyMs: 0 });
   assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "pending", paused: true });
-  assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "gap", retainedAfterRevision: firstEnd, headRevision: [...heads][0] });
+  assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "gap", retainedAfterRevision: firstEnd, headRevision: [...heads][0], early: false });
 });
