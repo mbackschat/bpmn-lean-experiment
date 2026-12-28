@@ -98,3 +98,22 @@ test("a Call binding another registered deployment's root by its version tag is 
   assert.equal(await codeUnder(byTag("t1")), engineCrossDeploymentCallCode);
   assert.equal(await codeUnder(byTag("t2")), "work.call.calledProcessMissing", "no registered root carries the tag t2");
 });
+
+test("a program over the host's byte bound is refused by its size, whatever admission would say of it", async () => {
+  const tasks = Array.from({ length: 400 }, (_entry, index) => `Task_${String(index + 1)}`);
+  const row = (calledElement: string | null): Uint8Array => {
+    const steps = ["Start", ...tasks, ...(calledElement === null ? [] : ["Call"]), "End"];
+    return definitions(`<bpmn:process id="Row" isExecutable="true"><bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/>` +
+      tasks.map((id) => `<bpmn:userTask id="${id}"/>`).join("") + (calledElement === null ? "" : `<bpmn:callActivity id="Call" calledElement="${calledElement}"/>`) +
+      steps.slice(1).map((id, index) => `<bpmn:sequenceFlow id="f${String(index)}" sourceRef="${String(steps[index])}" targetRef="${id}"/>`).join("") + "</bpmn:process>");
+  };
+  const host = testHost();
+  for (const [bytes, told] of [[row(null), "a sound model"], [row("Nowhere"), "a model whose Call nothing answers"]] as const) {
+    assert.equal(await codeOf(host, bytes), "host.capacity.program", told);
+    const registered = await registerEngineDeployment({
+      host, bytes, sourceId: "row", expectedSha256: await sha256(bytes), profile: standardProfile, expectedProcessId: "Row", version: 1, limits,
+    });
+    assert.equal(registered.status, EngineDeploymentStatus.Unproducible, told);
+    assert.equal("failure" in registered && registered.failure.code, "host.capacity.program", told);
+  }
+});
