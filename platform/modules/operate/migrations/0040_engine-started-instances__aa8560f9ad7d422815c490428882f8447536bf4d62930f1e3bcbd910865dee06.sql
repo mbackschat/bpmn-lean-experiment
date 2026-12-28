@@ -1,10 +1,12 @@
--- The number under which the engine registered a definition version: all that an instance which the engine began by itself tells of
--- its version. A version without a row was not asked for yet. The engine numbers its deployments itself and never changes one.
+-- The number under which an engine, named by its first Run, registered a definition version: all that an instance which it began by
+-- itself tells of its version. A version without a row was not asked for there yet. An engine never changes a number.
 CREATE TABLE bpmn_platform.definition_engine_deployments (
+  first_run_id text NOT NULL CHECK (length(first_run_id) > 0),
   process_id bytea NOT NULL,
   version bigint NOT NULL,
-  deployment_id bigint NOT NULL UNIQUE CHECK (deployment_id BETWEEN 0 AND 9007199254740991),
-  PRIMARY KEY (process_id, version),
+  deployment_id bigint NOT NULL CHECK (deployment_id BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (first_run_id, process_id, version),
+  UNIQUE (first_run_id, deployment_id),
   FOREIGN KEY (process_id, version)
     REFERENCES bpmn_platform.definition_versions (process_id, version)
 );

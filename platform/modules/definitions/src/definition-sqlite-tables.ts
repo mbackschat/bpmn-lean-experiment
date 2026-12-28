@@ -47,13 +47,15 @@ export const definitionEngineRegistrationsTableSql = `
     ) STRICT
   `;
 
-/** The engine's number for a registered version; a version without a row was not asked for yet. */
+/** The number of a registered version at an engine, named by its first Run; a version without a row was not asked for there yet. */
 export const definitionEngineDeploymentsTableSql = `
     CREATE TABLE IF NOT EXISTS definition_engine_deployments (
+      first_run_id TEXT NOT NULL CHECK (length(first_run_id) > 0),
       process_id TEXT NOT NULL,
       version INTEGER NOT NULL CHECK (version > 0),
-      deployment_id INTEGER NOT NULL UNIQUE CHECK (deployment_id >= 0),
-      PRIMARY KEY (process_id, version),
+      deployment_id INTEGER NOT NULL CHECK (deployment_id >= 0),
+      PRIMARY KEY (first_run_id, process_id, version),
+      UNIQUE (first_run_id, deployment_id),
       FOREIGN KEY (process_id, version) REFERENCES definition_versions (process_id, version)
     ) STRICT
   `;

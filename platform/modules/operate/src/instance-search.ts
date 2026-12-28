@@ -147,12 +147,15 @@ export interface InstanceSearchEngine {
   deployedSource(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; sourceSha256: string }> | null>;
 }
 
-/** Which stored version the engine holds under a deployment's number. */
+/** Which stored version an engine, named by its first Run, holds under a deployment's number. */
 export interface DeploymentVersions {
   /** As far as the store tells it. */
-  known(deploymentId: number): Promise<Readonly<{ processId: string; version: number }> | null>;
-  /** Asks the engine for the numbers the store lacks. One left out belongs to no stored version, and what cannot be told is thrown. */
-  of(deploymentIds: readonly number[], sendBeforeEpochMs: number): Promise<ReadonlyMap<number, Readonly<{ processId: string; version: number }>>>;
+  known(engineRunId: string, deploymentId: number): Promise<Readonly<{ processId: string; version: number }> | null>;
+  /**
+   * Asks the engine for the numbers the store lacks, and keeps none unless `isShown` says after the answers that Temporal still shows
+   * it. One left out belongs to no stored version, and what cannot be told is thrown.
+   */
+  of(engine: Readonly<{ firstRunId: string; isShown: () => Promise<boolean> }>, deploymentIds: readonly number[], sendBeforeEpochMs: number): Promise<ReadonlyMap<number, Readonly<{ processId: string; version: number }>>>;
 }
 
 export type RecordedInstances = Readonly<{
@@ -283,7 +286,7 @@ export class InstanceSearchService {
     const { engine, deployments } = this.options;
     const nobody = { recorded: [], failure: null };
     if ((await this.#engine()).firstRunId !== state.firstRunId) return nobody;
-    const versions = await deployments.of([...new Set(found.map(({ deploymentId }) => deploymentId))], sendBeforeEpochMs);
+    const versions = await deployments.of(this.#numbering(state), [...new Set(found.map(({ deploymentId }) => deploymentId))], sendBeforeEpochMs);
     const committed: InstanceToTakeUp[] = [];
     await severalAtOnce(found, async ({ processInstanceId, deploymentId }) => {
       const version = await this.#heldVersion(versions.get(deploymentId));
@@ -300,7 +303,7 @@ export class InstanceSearchService {
     const { repository, population } = this.options;
     const { state, nowEpochMs } = await repository.read();
     // The store follows another engine before the search does, and what was found at the former one is none of its instances.
-    if (state === null || state.firstRunId !== ((await population.known())?.firstRunId ?? null)) {
+    if (state === null || state.firstRunId === null || state.firstRunId !== ((await population.known())?.firstRunId ?? null)) {
       return { looking: true, searchedAt: null, versions: [], deployments: [], moreVersions: false, undecided: 0, takenUp: 0, foreign: 0 };
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
@@ -312,12 +315,12 @@ export class InstanceSearchService {
     return {
       looking: away || behind || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
-      ...await this.#versionsAndDeployments(versions, deployments), undecided: undecided + leftOut, takenUp, foreign,
+      ...await this.#versionsAndDeployments(state.firstRunId, versions, deployments), undecided: undecided + leftOut, takenUp, foreign,
     };
   }
 
   /** What is told of the versions, with the deployments whose version is known among them and the others by their number. */
-  async #versionsAndDeployments(versions: UnrecordedInstancesReading["versions"], deployments: UnrecordedInstancesReading["deployments"],
+  async #versionsAndDeployments(engineRunId: string, versions: UnrecordedInstancesReading["versions"], deployments: UnrecordedInstancesReading["deployments"],
   ): Promise<Pick<PublicInstanceSearch, "versions" | "deployments" | "moreVersions">> {
     const told = await Promise.all(versions.map(async ({ definition, instances }) => {
       const { definitionKey: processId, version, sha256: sourceSha256 } = definition.ref;
@@ -325,7 +328,7 @@ export class InstanceSearchService {
     }));
     const unknown: PublicInstanceSearch["deployments"][number][] = [];
     for (const { deploymentId: number, source, instances } of deployments) {
-      const version = await this.#heldVersion(await this.options.deployments.known(number) ?? undefined);
+      const version = await this.#heldVersion(await this.options.deployments.known(engineRunId, number) ?? undefined);
       if (version === null) {
         unknown.push({ number, processId: source?.processId ?? null, sourceSha256: source?.sourceSha256 ?? null, instances });
         continue;
@@ -376,14 +379,14 @@ export class InstanceSearchService {
   }
 
   /** The versions that the platform has by now of instances that wait for theirs. */
-  async #arrived(nowEpochMs: number, sendBeforeEpochMs: number): Promise<NonNullable<InstanceSearchChange["arrived"]>> {
+  async #arrived(state: InstanceSearchState, nowEpochMs: number, sendBeforeEpochMs: number): Promise<NonNullable<InstanceSearchChange["arrived"]>> {
     const waiting = await this.options.repository.waiting(nowEpochMs);
     const definitions: PublicationDefinitionIdentity[] = [];
     for (const definition of waiting.definitions) {
       if ((await this.#held(definition)).state === UnrecordedVersionState.Present) definitions.push(definition);
     }
     // Where the engine gives no number the round is through all the same, and the next one asks again.
-    const versions = waiting.deploymentIds.length === 0 ? new Map() : await this.options.deployments.of(waiting.deploymentIds, sendBeforeEpochMs).catch(() => new Map());
+    const versions = waiting.deploymentIds.length === 0 ? new Map() : await this.options.deployments.of(this.#numbering(state), waiting.deploymentIds, sendBeforeEpochMs).catch(() => new Map());
     return { definitions, deploymentIds: [...versions.keys()], asksAtEpochMs: nowEpochMs };
   }
 
@@ -408,7 +411,7 @@ export class InstanceSearchService {
     }
     if (next !== null) return { found, state: { ...state, round: { ...round, page: next, foreign }, restsUntilEpochMs: nowEpochMs } };
     const daily = round.fromEpochMs === null || round.fromEpochMs <= round.beganAtEpochMs - dailyBackMs;
-    return { found, arrived: await this.#arrived(nowEpochMs, sendBeforeEpochMs), state: {
+    return { found, arrived: await this.#arrived(state, nowEpochMs, sendBeforeEpochMs), state: {
       ...state, searchedToEpochMs: round.beganAtEpochMs, away: false, round: null, restsUntilEpochMs: nowEpochMs,
       ...daily ? { dailyAtEpochMs: round.beganAtEpochMs, foreign } : {},
     } };
@@ -427,7 +430,7 @@ export class InstanceSearchService {
     const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId) && !open.has(processInstanceId));
     const numbers = [...new Set(unasked.flatMap(({ deploymentId }) => deploymentId === null ? [] : [deploymentId]))];
     let unresolved: InstanceSearchStep["failure"] = null;
-    const versions = numbers.length === 0 ? new Map<number, never>() : await deployments.of(numbers, sendBeforeEpochMs).catch((error: unknown) => {
+    const versions = numbers.length === 0 ? new Map<number, never>() : await deployments.of(this.#numbering(state), numbers, sendBeforeEpochMs).catch((error: unknown) => {
       unresolved = { error };
       return null;
     });
@@ -490,6 +493,12 @@ export class InstanceSearchService {
   async #engine(): Promise<Readonly<{ firstRunId: string | null; failure: InstanceSearchStep["failure"] }>> {
     const { look, known, failure } = await this.options.population.look();
     return { firstRunId: look === EnginePopulationLook.Same ? known?.firstRunId ?? null : null, failure };
+  }
+
+  /** The engine whose numbers are asked for, which has to be the one Temporal shows after the answers too. */
+  #numbering({ firstRunId }: InstanceSearchState): Parameters<DeploymentVersions["of"]>[0] {
+    if (firstRunId === null) throw new TypeError("an instance is stored without the engine that has it");
+    return { firstRunId, isShown: async () => (await this.#engine()).firstRunId === firstRunId };
   }
 
   /** What a look means that did not find the engine: one without an answer says nothing of the round, which goes on where it is. */

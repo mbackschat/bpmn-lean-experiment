@@ -83,8 +83,9 @@ function platform({ pageSize = 500 } = {}) {
         definition: { processId, version, source: { sha256 }, semanticProfile: "cibseven-2.2.0", sourceOverlay: null } as DeployedDefinitionVersion };
     },
     deployments: {
-      known: async (number) => at.numbers.has(number) ? { processId: "Order_Process", version: at.numbers.get(number)! } : null,
-      of: async (numbers) => {
+      known: async (engine, number) => engine === "run-1" && at.numbers.has(number) ? { processId: "Order_Process", version: at.numbers.get(number)! } : null,
+      of: async ({ firstRunId }, numbers) => {
+        assert.equal(firstRunId, at.run);
         if (at.numberless) throw error;
         return new Map(numbers.filter((number) => at.numbers.has(number)).map((number) => [number, { processId: "Order_Process", version: at.numbers.get(number)! }]));
       },
