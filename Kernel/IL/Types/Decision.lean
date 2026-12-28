@@ -21,8 +21,7 @@ spelling but the six lower-case names CIB registers a transformer for as `foreig
 inductive TypeRef where -- guard-exception(3): DMN's column types, a separate vocabulary from JUEL's values.
   | string | integer | boolean
   | double | long
-  /-- DMN `date` (`DateDataTypeTransformer`): carried so a later level converts to `Value.date` without another shape;
-  admission refuses it (`decision.typeRef`). -/
+  /-- DMN `date` (`DateDataTypeTransformer`), whose values are `Value.date`. -/
   | date
   | foreign (name : String)
 
@@ -30,12 +29,14 @@ inductive Comparison where
   -- guard-exception(3): FEEL unary-test comparisons (decision semantics item 4), a separate expression language from JUEL's operators.
   | lt | le | gt | ge
 
-/-- A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale`, exactly as written. -/
+/-- A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale` and a `date and time(…)` its text,
+both exactly as written. -/
 inductive FeelLiteral where -- guard-exception(3): FEEL unary-test literals (decision semantics item 4), a separate expression language from JUEL's values.
   | null
   | bool (value : Bool)
   | number (coefficient : Int) (scale : Nat)
   | string (value : String)
+  | dateTime (text : String)
 
 structure Interval where
   low : FeelLiteral

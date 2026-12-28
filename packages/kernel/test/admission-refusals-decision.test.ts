@@ -9,7 +9,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
-  any, between, cmp, decision, eq, grades, input, lit, output, resource, rule, ruleProgram, table, tests,
+  any, between, cmp, decision, eq, grades, input, lit, not, output, resource, rule, ruleProgram, table, tests,
 } from "./decision-support.ts";
 
 const withRule = (work: Json, resources: Json[] = [resource([grades("d", "unique")])]) =>
@@ -22,6 +22,9 @@ const withLogic = (logic: Json) => withRule({}, [resource([decision("d", logic)]
 const oneRule = (inputs: Json[], outputs: Json[], entries: Array<Json | string>, results: Array<Json | string>, hitPolicy = "unique") =>
   withLogic(table(hitPolicy, inputs, outputs, [rule("r1", entries, results)]));
 const integerTest = (entry: Json | string) => oneRule([input("score")], [output("grade")], [entry], [lit.str("x")]);
+/** One rule whose entry tests the `date` input `due`. */
+const dateTest = (entry: Json | string) => oneRule([input("due", "date")], [output("grade")], [entry], [lit.str("x")]);
+const limit = tests({ compare: { operator: "lt", bound: lit.at("2026-01-01T00:00:00.5") } });
 const stringOutput = (value: Json | string, typeRef: Json | string | null = "string") =>
   oneRule([input("score")], [output("grade", typeRef)], [any], [value]);
 const foreignText = (text: string, language: string | null = null): Json => ({ foreign: { value: { language, text } } });
@@ -109,13 +112,32 @@ const rows: Row[] = [
     mutate: withLogic(table("unique", [input("score", { foreign: { name: "Integer" } })], [output("grade")], [])) },
   { code: "decision.typeRef", description: "an output typeRef double",
     mutate: withLogic(table("unique", [input("score")], [output("grade", { foreign: { name: "double" } })], [])) },
-  // A later level converts to the `date` typeRef the IL carries; until then admission refuses it.
-  { code: "decision.typeRef", description: "an input typeRef date",
-    mutate: withLogic(table("unique", [input("score", "date")], [output("grade")], [])),
-    control: withLogic(table("unique", [input("score", "double"), input("count", "long")], [output("grade")], [])) },
-  { code: "decision.typeRef", description: "an output typeRef date",
-    mutate: withLogic(table("unique", [input("score")], [output("grade", "date")], [])),
-    control: withLogic(table("unique", [input("score")], [output("grade", "double"), output("count", "long")], [])) },
+  ...(["2026-01-01T00:00:00Z", "2026-01-01T00:00:00+01:00", "2026-02-29T00:00:00", "2026-01-01T24:00:00", "2026-01-01T00:00:00.0001",
+    "0000-01-01T00:00:00", "2026-01-01t00:00:00", "2026-01-01", "2026-01-01T00:00", "2026-01-01T00:00:00@Europe/Berlin", "soon", ""]).flatMap((text): Row[] => [
+    { code: "decision.date", description: `a test ${JSON.stringify(text)} of a date input`, mutate: dateTest(tests(eq(lit.at(text)))), control: dateTest(limit) },
+    { code: "decision.date", description: `a bound ${JSON.stringify(text)} of a date input`,
+      mutate: dateTest(tests({ compare: { operator: "lt", bound: lit.at(text) } })), control: dateTest(limit) },
+    { code: "decision.date", description: `the high end ${JSON.stringify(text)} of an interval of a date input`,
+      mutate: dateTest(not({ interval: { value: { low: lit.at("2026-01-01T00:00:00"), lowClosed: true, high: lit.at(text), highClosed: true } } })),
+      control: dateTest(limit) },
+  ]),
+  ...([lit.str("2026-01-01T00:00:00"), lit.num(5), lit.bool(true)]).map((literal): Row => (
+    { code: "decision.testKind", description: `a test ${JSON.stringify(literal)} of a date input`, mutate: dateTest(tests(eq(literal))),
+      control: dateTest(tests(eq(lit.null))) })),
+  { code: "decision.testKind", description: "a number bound of a date input", mutate: dateTest(tests(cmp("lt", 5))), control: dateTest(limit) },
+  ...["string", "integer", "long", "double", "boolean"].map((typeRef): Row => (
+    { code: "decision.testKind", description: `a date test of a ${typeRef} input`,
+      mutate: oneRule([input("x", typeRef)], [output("grade")], [limit], [lit.str("x")]), control: dateTest(limit) })),
+  ...(["2026-01-01T00:00:00", "2026-01-01T00:00:00.500", "2026-01-01T00:00:00z", "2026-01-01t00:00:00Z", "2026-01-01T00:00:00+18:01", "2026-01-01T00:00:00+19:00",
+    "2026-02-29T00:00:00Z", "2026-01-01T00:00:00.0001Z", "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "2026-01-01"]).map((text): Row => (
+    { code: "decision.date", description: `an output ${JSON.stringify(text)} under date`, mutate: stringOutput(lit.at(text), "date"),
+      control: stringOutput(lit.at("2026-01-01T00:00:00.500+01:00"), "date") })),
+  ...([lit.str("2026-01-01T00:00:00"), lit.str("2026-01-01T00:00:00Z"), lit.num(5), lit.bool(true)]).map((literal): Row => (
+    { code: "decision.date", description: `an output ${JSON.stringify(literal)} under date`, mutate: stringOutput(literal, "date"),
+      control: stringOutput(lit.null, "date") })),
+  ...["string", "integer", "long", "double", "boolean", null].map((typeRef): Row => (
+    { code: "decision.date", description: `a date output under ${typeRef ?? "no type"}`, mutate: stringOutput(lit.at("2026-01-01T00:00:00Z"), typeRef),
+      control: stringOutput(lit.at("2026-01-01T00:00:00Z"), "date") })),
   { code: "decision.outputName", description: "a nameless output", mutate: withLogic(table("unique", [input("score")], [output(null)], [])) },
   { code: "decision.outputName", description: "two outputs of one name",
     mutate: withLogic(table("unique", [input("score")], [output("grade"), output("grade")], [])),

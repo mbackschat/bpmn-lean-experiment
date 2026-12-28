@@ -121,10 +121,16 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
       -- dynamic-only(extension CIB-EXT-0032): a Double is the run's data, and no retained CIB answer shows its text or its failure under `boolean`
       .error (.unsupported "decision-input-kind")
     else .ok (.null .untyped)
-  | _, .date _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a Date is the run's data, and no retained CIB answer shows its conversion
-  -- admission refuses a `date` typeRef until a level converts to it (`decision.typeRef`)
-  | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _
-  | .date, .bool _ | .date, .int _ _ | .date, .decimal _ _ | .date, .string _ =>
+  | .date, .date epochMs => .ok (.date epochMs)
+  | .date, .string text =>
+    match Moment.columnDateTime? text.toList with
+    | some epochMs => .ok (.date epochMs)
+    -- dynamic-only(extension CIB-EXT-0032): `SimpleDateFormat` reads far more, and drops an offset and a fraction without a word
+    | none => .error (.unsupported "decision-conversion-text")
+  | .date, .bool _ | .date, .int _ _ | .date, .decimal _ _ =>
+    .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): no retained CIB answer shows a number or a Boolean here
+  | _, .date _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): no retained CIB answer shows a Date under another type
+  | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _ =>
     .error (.unsupported "decision-type-ref")
 
 /-- An input's value: the visible binding nearest its scope occurrence, converted by its `typeRef`. An absent variable
@@ -143,6 +149,10 @@ def literalValue : FeelLiteral → Except Failure Value
   | .null => .ok (.null .untyped)
   | .bool value => .ok (.bool value)
   | .string value => .ok (.string value)
+  | .dateTime text =>
+    match Moment.zonedDateTime? text.toList with
+    | some epochMs => .ok (.date epochMs)
+    | none => .error (.unsupported "decision-date")
   | .number coefficient scale =>
     if scale == 0 && portableInteger coefficient then .ok (.int coefficient .unknown)
     else if significantDigits coefficient ≤ 15 then .ok (.decimal coefficient scale)
@@ -154,14 +164,16 @@ def compareNumber (count exponent coefficient : Int) (scale : Nat) : Ordering :=
   compare (count * (10 : Int) ^ shift.toNat) (coefficient * (10 : Int) ^ (-shift).toNat)
 
 /-- Three-valued FEEL comparison of a converted input with a literal: `none` is null, which a NaN and an infinity are
-too. FEEL's numbers are decimals, and it reads a Double by the decimal Java writes for it, so 0.1 equals `0.1`. -/
+too. FEEL's numbers are decimals, and it reads a Double by the decimal Java writes for it, so 0.1 equals `0.1`. It takes a
+Date as a date and time without a zone, in the server's, which is UTC here (`DefaultValueMapper.scala`, CIB-CFG-0013). -/
 def ordering (value : Value) (bound : FeelLiteral) : Option Ordering :=
   match value, bound with
   | .int n _, .number coefficient scale => some (compareNumber n 0 coefficient scale)
   | .double value, .number coefficient scale =>
     (Double.writtenDecimal? value.bits).map fun (count, exponent) => compareNumber count exponent coefficient scale
-  | .int _ _, _ | .double _, _ => none
-  | .null _, _ | .bool _, _ | .decimal _ _, _ | .date _, _ | .string _, _ | .stringList _, _ | .list _, _
+  | .date epochMs, .dateTime text => (Moment.localDateTime? text.toList).map (compare epochMs ·)
+  | .int _ _, _ | .double _, _ | .date _, _ => none
+  | .null _, _ | .bool _, _ | .decimal _ _, _ | .string _, _ | .stringList _, _ | .list _, _
   | .map _, _ | .opaque _, _ => none
 
 def satisfies (operator : Comparison) (order : Ordering) : Bool :=
@@ -184,11 +196,11 @@ def test (value : Value) : UnaryTest → Option Bool
   | .literal literal =>
     match value, literal with
     | .null _, _ => some false
-    | .int _ _, .number _ _ | .double _, .number _ _ => some (ordering value literal == some .eq)
+    | .int _ _, .number _ _ | .double _, .number _ _ | .date _, .dateTime _ => some (ordering value literal == some .eq)
     | .string text, .string expected => some (text == expected)
     | .bool flag, .bool expected => some (flag == expected)
-    | .int _ _, _ | .double _, _ | .string _, _ | .bool _, _ => some false
-    | .decimal _ _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ =>
+    | .int _ _, _ | .double _, _ | .date _, _ | .string _, _ | .bool _, _ => some false
+    | .decimal _ _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ =>
       some false
   | .compare operator bound => (ordering value bound).map (satisfies operator)
   | .interval range =>
@@ -197,11 +209,23 @@ def test (value : Value) : UnaryTest → Option Bool
       some ((if range.lowClosed then low != .lt else low == .gt) && (if range.highClosed then high != .gt else high == .lt))
     | _, _ => none
 
-/-- A test list is the three-valued disjunction of its tests; `not` swaps true and false and keeps null. -/
+/-- A date limit the kernel does not read, one with a zone included: FEEL would test it as null, or never meet it. -/
+def unreadLimit : FeelLiteral → Bool
+  | .dateTime text => (Moment.localDateTime? text.toList).isNone
+  | .null | .bool _ | .number _ _ | .string _ => false
+
+def unreadTest : UnaryTest → Bool
+  | .literal value => unreadLimit value
+  | .compare _ bound => unreadLimit bound
+  | .interval range => unreadLimit range.low || unreadLimit range.high
+
+/-- A test list is the three-valued disjunction of its tests; `not` swaps true and false and keeps null. A date the kernel
+does not read stops the decision, so that no other rule is chosen in its place. -/
 def entryHolds (value : Value) : InputEntry → Except Failure Bool
   | .any => .ok true
   | .foreign _ => .error (.unsupported "decision-feel")
   | .tests list =>
+    if (list.first :: list.rest).any unreadTest then .error (.unsupported "decision-date") else
     let results := (list.first :: list.rest).map (test value)
     let disjunction : Option Bool :=
       if results.any (· == some true) then some true else if results.any (·.isNone) then none else some false
@@ -252,7 +276,12 @@ def sameValue : Value → Value → Bool
     | .double right => left.bits == right.bits
     | .null _ | .bool _ | .int _ _ | .decimal _ _ | .date _ | .string _ | .stringList _ | .list _ | .map _
     | .opaque _ => false
-  | .decimal _ _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ => false
+  | .date left, right =>
+    match right with
+    | .date right => left == right
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
+  | .decimal _ _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ => false
 
 def sameEntries (left right : List (String × Value)) : Bool :=
   left.length == right.length && (left.zip right).all fun (l, r) => l.1 == r.1 && sameValue l.2 r.2

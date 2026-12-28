@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  any, b, between, bitsOf, cmp, dbl, dec, decision, eq, grades, input, lit, n, nil, not, output, resource, rootValue, rule, ruleProgram, s,
+  any, b, between, bitsOf, cmp, date, dbl, dec, decision, eq, grades, input, lit, n, nil, not, output, resource, rootValue, rule, ruleProgram, s,
   started, startedUngated, table, tests,
 } from "./decision-support.ts";
 import { withOptions } from "./admission-refusal-support.ts";
@@ -177,14 +177,13 @@ test("a Double under integer: a whole one within int is that Integer, any other 
   }
 });
 
-// Admission refuses both types, so only an ungated run reaches them.
+// Admission refuses such a type, so only an ungated run reaches it.
 test("a finite Double under an unread type is unsupported by its kind, any other scalar by the type", () => {
-  for (const typeRef of ["date", { foreign: { name: "money" } }]) {
-    const program = ruleProgram({}, [resource([decision("d", oneOutput([input("score", typeRef)], [rule("any", [any], [lit.str("x")])]))])]);
-    const outcome = (value: Json) => startedUngated(program, { score: value });
-    assert.deepEqual(outcome(dbl(3)), unsupported("decision-input-kind"), JSON.stringify(typeRef));
-    assert.deepEqual(outcome(n(3)), unsupported("decision-type-ref"), JSON.stringify(typeRef));
-  }
+  const program = ruleProgram({}, [resource([decision("d",
+    oneOutput([input("score", { foreign: { name: "money" } })], [rule("any", [any], [lit.str("x")])]))])]);
+  const outcome = (value: Json) => startedUngated(program, { score: value });
+  assert.deepEqual(outcome(dbl(3)), unsupported("decision-input-kind"));
+  assert.deepEqual(outcome(n(3)), unsupported("decision-type-ref"));
 });
 
 // feel-scala reads the input expression before any conversion and gives null for either (`DefaultValueMapper.scala:69`).
@@ -330,6 +329,97 @@ test("a mapped result outside the value domain is unsupported, one more matching
 test("a dash and an empty entry both match", () => {
   const logic = oneOutput([input("score"), input("channel", "string")], [rule("r1", [any, any], [lit.str("both")])]);
   assert.deepEqual(rootValue(run(logic, { channel: s("web"), score: s("1") }), "grade"), str("both"));
+});
+
+/** The rules of a COLLECT over the `date` input `moment` that match, each test under its own name. */
+const metBy = (moment: Json, named: Record<string, Json | string>) =>
+  run(table("collect", [input("moment", "date")], [output("grade")],
+    Object.entries(named).map(([name, entry]) => rule(name, [entry], [lit.str(name)]))), { moment }, { resultMapping: "collectEntries" });
+const met = (moment: Json, named: Record<string, Json | string>) =>
+  (rootValue(metBy(moment, named), "grade") as { items: Array<{ value: string }> }).items.map((item) => item.value);
+const dayTwo = 86_400_000;
+const beside = (operator: string, text: string): Json => ({ compare: { operator, bound: lit.at(text) } });
+const within = (low: string, lowClosed: boolean, high: string, highClosed: boolean): Json =>
+  ({ interval: { value: { low: lit.at(low), lowClosed, high: lit.at(high), highClosed } } });
+/** The rules of the `date-form-*` witnesses. */
+const dateForms = {
+  fromHere: tests(within("1970-01-02T00:00:00.500", true, "1970-01-03T00:00:00", true)),
+  afterHere: tests(within("1970-01-02T00:00:00.500", false, "1970-01-03T00:00:00", true)),
+  toHere: tests(within("1970-01-01T00:00:00", true, "1970-01-02T00:00:00.500", true)),
+  beforeHere: tests(within("1970-01-01T00:00:00", true, "1970-01-02T00:00:00.500", false)),
+  notHere: not(eq(lit.at("1970-01-02T00:00:00.500"))),
+  notMidnight: not(eq(lit.at("1970-01-02T00:00:00"))),
+  notBeforeMidnight: not(beside("lt", "1970-01-02T00:00:00")),
+  listed: tests(eq(lit.at("1970-01-01T00:00:00")), eq(lit.at("1970-01-02T00:00:00.500"))),
+  shortFraction: tests(eq(lit.at("1970-01-02T00:00:00.5"))),
+  beforeNextMillisecond: tests(beside("lt", "1970-01-02T00:00:00.501")),
+  none: tests(eq(lit.null)),
+};
+
+test("a date input meets the tests of its instant, read in UTC (date-form-instant, date-form-null)", () => {
+  assert.deepEqual(met(date(dayTwo + 500), dateForms),
+    ["fromHere", "toHere", "notMidnight", "notBeforeMidnight", "listed", "shortFraction", "beforeNextMillisecond"]);
+  assert.deepEqual(met(nil, dateForms), ["notHere", "notMidnight", "none"]);
+  assert.deepEqual(met(dbl(NaN), dateForms), ["notHere", "notMidnight", "none"]);
+  assert.deepEqual(met(date(-62_135_596_800_000), { first: tests(eq(lit.at("0001-01-01T00:00:00"))), last: tests(beside("ge", "9999-12-31T23:59:59.999")) }), ["first"]);
+  assert.deepEqual(met(date(253_402_300_799_999), { first: tests(beside("le", "0001-01-01T00:00:00")), last: tests(eq(lit.at("9999-12-31T23:59:59.999"))) }), ["last"]);
+});
+
+test("a text under date is read only where nothing after its seconds changes the instant", () => {
+  for (const text of ["1970-01-02T00:00:00", "1970-01-02T00:00:00Z", "1970-01-02T00:00:00.000Z", "1970-01-02T00:00:00.0"]) {
+    assert.deepEqual(met(s(text), dateForms), ["toHere", "beforeHere", "notHere", "notBeforeMidnight", "beforeNextMillisecond"], text);
+  }
+  // `SimpleDateFormat` counts a day before 15 October 1582 in the Julian calendar.
+  assert.deepEqual(met(s("1582-10-15T00:00:00"), { gregorian: tests(eq(lit.at("1582-10-15T00:00:00"))) }), ["gregorian"]);
+  for (const text of [
+    "1970-01-02T00:00:00+02:00", "1970-01-02T00:00:00+00:00", "1970-01-02T00:00:00.500", "1970-01-02T00:00:00.0000", "1970-01-02T00:00:00ZZ",
+    "1970-01-02T00:00:00.", "1970-01-02t00:00:00", "1970-01-02T00:00:00z", "1970-13-02T00:00:00", "1970-02-29T00:00:00", "1970-1-2T0:0:0",
+    "1970-01-02", "1970-01-02T00:00", " 1970-01-02T00:00:00", "1582-10-14T23:59:59", "0000-01-01T00:00:00", "Z", "", "soon",
+  ]) {
+    assert.deepEqual(metBy(s(text), { always: any }), unsupported("decision-conversion-text"), text);
+  }
+});
+
+test("a number, a Boolean or a collection under date is unsupported before any rule is tested", () => {
+  for (const moment of [n(dayTwo), dec(5, 1), dbl(1.5), b(true), { kind: "list", value: [date(0)] }]) {
+    assert.deepEqual(metBy(moment, { always: any }), unsupported("decision-input-kind"));
+  }
+  for (const typeRef of ["string", "integer", "long", "double", "boolean"]) {
+    assert.deepEqual(run(oneOutput([input("moment", typeRef)], [rule("r1", [any], [lit.str("x")])]), { moment: date(0) }), unsupported("decision-input-kind"));
+  }
+});
+
+/** A `grade` column of type `date` over rules that all match. */
+const dated = (hitPolicy: string, ...texts: string[]) =>
+  oneOutput([input("region", "string")], texts.map((text, index) => rule(`r${index}`, [any], [text === "null" ? lit.null : lit.at(text)])), hitPolicy, "date");
+
+test("an output date names its zone and is one Date however it is written (date-zoned-outputs)", () => {
+  const instant = (epochMs: bigint) => ({ tag: "date", epochMs });
+  const same = run(dated("any", "1970-01-03T00:00:00Z", "1970-01-03T02:00:00+02:00", "1970-01-02T22:30:00.000-01:30"), { region: s("north") });
+  assert.deepEqual(rootValue(same, "grade"), instant(172_800_000n));
+  assert.deepEqual(run(dated("any", "1970-01-03T00:00:00Z", "1970-01-03T00:00:00.001Z"), { region: s("north") }), decisionFailed);
+  assert.deepEqual(run(dated("any", "1970-01-03T00:00:00Z", "null"), { region: s("north") }), decisionFailed);
+  assert.deepEqual(rootValue(run(dated("ruleOrder", "1970-01-03T00:00:00.250Z", "1970-01-03T00:00:00-18:00", "null"), { region: s("north") },
+    { resultMapping: "collectEntries" }), "grade"), { tag: "list", items: [instant(172_800_250n), instant(237_600_000n), none] });
+});
+
+test("a date literal the evaluator cannot read is unsupported in a test, negated or not, and never a miss", () => {
+  // Admission refuses each (`decision.date`), so no admitted model reaches this.
+  for (const text of ["1970-01-02T00:00:00Z", "1970-01-02T00:00:00+02:00", "1970-02-30T00:00:00", "1970-01-02t00:00:00"]) {
+    for (const entry of [
+      tests(eq(lit.at(text))), not(eq(lit.at(text))), tests(beside("lt", text)), not(beside("lt", text)),
+      tests(within("1970-01-01T00:00:00", true, text, true)), tests(within(text, true, "1970-01-03T00:00:00", true)),
+      tests(eq(lit.at("1970-01-02T00:00:00")), eq(lit.at(text))),
+    ]) {
+      const program = ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry" }, [resource([decision("d",
+        table("first", [input("moment", "date")], [output("grade")], [rule("r1", [entry], [lit.str("x")])]))])]);
+      for (const moment of [date(dayTwo), nil]) assert.deepEqual(startedUngated(program, { moment }), unsupported("decision-date"), text);
+    }
+  }
+  for (const text of ["1970-01-02T00:00:00", "1970-01-02T00:00:00+18:01"]) {
+    const program = ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry" }, [resource([decision("d", dated("first", text))])]);
+    assert.deepEqual(startedUngated(program, { region: s("north") }), unsupported("decision-date"), text);
+  }
 });
 
 test("a Business Rule Task's binding selects among the carried definitions of its key, as a Call's does (R-38)", () => {

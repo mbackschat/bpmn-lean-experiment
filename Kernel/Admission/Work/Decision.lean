@@ -33,10 +33,12 @@ def typeRef : TypeRef → Option String
   | .boolean => none
   | .double => none
   | .long => none
-  | .date | .foreign _ => some "decision.typeRef"
+  | .date => none
+  | .foreign _ => some "decision.typeRef"
 
 /-- A literal a test of an input with `typeRef` may name (item 3): numbers under `integer`, `long` and `double`, Strings
-under `string`, `true` and `false` under `boolean`, `null` under every one. -/
+under `string`, `true` and `false` under `boolean`, a date without a zone under `date`, `null` under every one. A date with a
+zone never meets an input in CIB, whose FEEL compares the two kinds to null (`ValComparator.scala`). -/
 def testLiteral (typeRef : TypeRef) : FeelLiteral → Option String
   | .null => none
   | .number coefficient scale =>
@@ -44,23 +46,32 @@ def testLiteral (typeRef : TypeRef) : FeelLiteral → Option String
     | .integer | .long | .double => if portableNumber coefficient scale then none else some "decision.number"
     | .string => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .date | .foreign _ => some "decision.typeRef"
+    | .date => some "decision.testKind"
+    | .foreign _ => some "decision.typeRef"
   | .string _ =>
     match typeRef with
     | .string => none
     | .integer | .long | .double => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .date | .foreign _ => some "decision.typeRef"
+    | .date => some "decision.testKind"
+    | .foreign _ => some "decision.typeRef"
+  | .dateTime text =>
+    match typeRef with
+    | .date => if (Moment.localDateTime? text.toList).isSome then none else some "decision.date"
+    | .string | .integer | .long | .double | .boolean => some "decision.testKind"
+    | .foreign _ => some "decision.typeRef"
   | .bool _ =>
     match typeRef with
     | .boolean => none
     | .integer | .long | .double => some "decision.testKind"
     | .string => some "decision.testKind"
-    | .date | .foreign _ => some "decision.typeRef"
+    | .date => some "decision.testKind"
+    | .foreign _ => some "decision.typeRef"
 
-/-- A number bound, the only one a comparison or an interval has in the grammar; under a number type only. -/
+/-- A bound of a comparison or an interval, a number or a date in the grammar, each under its own type only. -/
 def bound (typeRef : TypeRef) : FeelLiteral → Option String
   | .number coefficient scale => testLiteral typeRef (.number coefficient scale)
+  | .dateTime text => testLiteral typeRef (.dateTime text)
   | .null => some "decision.testKind"
   | .string _ => some "decision.testKind"
   | .bool _ => some "decision.testKind"
@@ -78,8 +89,8 @@ def inputEntry (typeRef : TypeRef) : InputEntry → Option String
 /-- A literal written as text is at most `textBytes` long, so the written String lies in the value domain
 (CIB-LIM-0140); one read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits
 (CIB-LIM-0209). Java reads Unicode digits under `integer` and `long` and folds letters beyond ASCII under `boolean`, which
-the kernel does not decide, so such a text is refused. Any other text the type does not read fails when its rule matches,
-as in CIB. -/
+the kernel does not decide, so such a text is refused. So is every text under `date`, whose zone CIB does not read
+(`DateDataTypeTransformer.java`). Any other text the type does not read fails when its rule matches, as in CIB. -/
 def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Option String :=
   match typeRef with
   | none | some .string => if text.utf8ByteSize > bounds.textBytes then some "decision.textTooLong" else none
@@ -97,19 +108,33 @@ def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Op
       if numeral.digitCount > Double.decimalBound then some "decision.textTooLong"
       else if (KeptDouble.of? numeral.nearest).isNone then some "decision.number"
       else none
-  | some .date | some (.foreign _) => none
+  | some .date => some "decision.date"
+  | some (.foreign _) => none
 
 /-- A number output (item 3): an `int` under `integer` or `string`, a whole number a value may hold under `long`, any in
 the portable domain under `double`; none without a type, since CIB holds an untyped number as a `Long` or `Double`, and
-none under `boolean`, which refuses every number. -/
+none under `boolean` and `date`, which refuse every number. -/
 def numberOutput (typeRef : Option TypeRef) (coefficient : Int) (scale : Nat) : Option String :=
   match typeRef with
   | some .integer | some .string => if scale == 0 && withinJavaInt coefficient then none else some "decision.number"
   | some .long => if scale == 0 && portableInteger coefficient then none else some "decision.number"
   | some .double => if portableNumber coefficient scale then none else some "decision.number"
   | some .boolean => some "decision.number"
-  | some .date | some (.foreign _) => some "decision.typeRef"
+  | some .date => some "decision.date"
+  | some (.foreign _) => some "decision.typeRef"
   | none => some "decision.number"
+
+/-- A date output names its zone, as a literal due date does (CIB-LIM-0092), so that it is the same instant on every
+server; only a `date` column gives a Date, and nothing but one and `null` fits it. -/
+def dateOutput (typeRef : Option TypeRef) (text : String) : Option String :=
+  match typeRef with
+  | some .date => if (Moment.zonedDateTime? text.toList).isSome then none else some "decision.date"
+  | none | some .string | some .integer | some .long | some .double | some .boolean | some (.foreign _) => some "decision.date"
+
+def boolOutput (typeRef : Option TypeRef) : Option String :=
+  match typeRef with
+  | some .date => some "decision.date"
+  | none | some .string | some .integer | some .long | some .double | some .boolean | some (.foreign _) => none
 
 /-- An output entry is a non-blank literal. -/
 def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → Option String
@@ -117,7 +142,8 @@ def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → O
   | .foreign _ => some "decision.feel"
   | .literal (.number coefficient scale) => numberOutput typeRef coefficient scale
   | .literal .null => none
-  | .literal (.bool _) => none
+  | .literal (.bool _) => boolOutput typeRef
+  | .literal (.dateTime text) => dateOutput typeRef text
   | .literal (.string text) => textOutput bounds typeRef text
 
 def input (entry : DecisionInput) : Option String :=

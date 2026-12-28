@@ -54,6 +54,13 @@ def Matches (entries : List Bool) (matched : Bool) : Prop :=
 def EveryMatchConverted {α : Type} (converted : List Bool) (outcome : Except Failure α) : Prop :=
   (∃ ok ∈ converted, ok = false) → outcome = .error decisionFailed
 
+/-- A date limit the kernel does not read stops the decision, negated or not and whatever the input, so no other rule is
+chosen in its place. -/
+theorem unread_date_stops (value : Value) (list : TestList)
+    (unread : ∃ test ∈ list.first :: list.rest, Feature.Decision.unreadTest test = true) :
+    Feature.Decision.entryHolds value (.tests list) = .error (.unsupported "decision-date") :=
+  if_pos (List.any_eq_true.mpr unread)
+
 /-! ## Hit policies
 
 Each takes the entry maps of the matching rules in rule order and the selected list. -/

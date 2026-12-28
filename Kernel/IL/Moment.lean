@@ -183,6 +183,45 @@ def readDate (chars : List Char) : DateReading :=
       | true, some none => .malformed
       | _, _ => .unread
 
+/-! ## The dates of a decision table -/
+
+/-- A small `t` or `z`, which `readDate` takes for Joda and neither FEEL nor `SimpleDateFormat` reads. -/
+def smallDesignator (chars : List Char) : Bool := chars.any fun char => char == 't' || char == 'z'
+
+/-- A FEEL `date and time` without a zone, read as UTC: `YYYY-MM-DDTHH:MM:SS` and a fraction of at most three digits.
+feel-scala takes one without seconds and a date alone too (`FeelParser.scala`, `parseDateTime`); no table editor writes
+them, and they are refused. -/
+def localDateTime? (chars : List Char) : Option Int :=
+  if smallDesignator chars then none
+  else match readDate (chars ++ ['Z']) with
+    | .instant ms => if withinYears ms then some ms else none
+    | .unread | .malformed => none
+
+/-- Whether the zone a text ends in is `Z` or an offset of at most 18 hours, Java's bound (`java.time.ZoneOffset`). -/
+def javaOffset (chars : List Char) : Bool :=
+  chars.getLast? == some 'Z' || fieldDigits chars (chars.length - 5) 2 * 60 + fieldDigits chars (chars.length - 2) 2 ≤ 1080
+
+/-- A FEEL `date and time` with `Z` or an offset. -/
+def zonedDateTime? (chars : List Char) : Option Int :=
+  if smallDesignator chars then none
+  else match readDate chars with
+    | .instant ms => if javaOffset chars && withinYears ms then some ms else none
+    | .unread | .malformed => none
+
+/-- The first instant `SimpleDateFormat` counts in the Gregorian calendar, 1582-10-15T00:00:00Z. -/
+def gregorianStart : Int := -12219292800000
+
+/-- A text without the `Z` it ends in. -/
+def withoutZ (chars : List Char) : List Char := if chars.getLast? == some 'Z' then chars.dropLast else chars
+
+/-- A text a `date` column reads: the date and time of `SimpleDateFormat`'s pattern `yyyy-MM-dd'T'HH:mm:ss`
+(`DateDataTypeTransformer.java:42`) in UTC. That parser ignores what follows the seconds, so only a `Z` and a fraction
+of zeros may, which name the same instant. -/
+def columnDateTime? (chars : List Char) : Option Int :=
+  match localDateTime? (withoutZ chars) with
+  | some ms => if ms % 1000 == 0 && gregorianStart ≤ ms then some ms else none
+  | none => none
+
 /-! ## The dates of a User Task -/
 
 /-- A whole number within Java's `int`, negative by a leading `-`, and the rest. Joda reads at most ten digits. -/

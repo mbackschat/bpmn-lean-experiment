@@ -16,10 +16,7 @@ export enum TypeRefTag {
   Boolean = "boolean",
   Double = "double",
   Long = "long",
-  /**
-   * DMN `date` (`DateDataTypeTransformer`): carried so a later level converts to a Date without another shape; admission
-   * refuses it (`decision.typeRef`).
-   */
+  /** DMN `date` (`DateDataTypeTransformer`), whose values are Dates. */
   Date = "date",
   Foreign = "foreign",
 }
@@ -47,14 +44,19 @@ export enum FeelLiteralTag {
   Bool = "bool",
   Number = "number",
   String = "string",
+  DateTime = "dateTime",
 }
 
-/** A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale`, exactly as written. */
+/**
+ * A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale` and a `date and time(…)` its text, both
+ * exactly as written.
+ */
 export type FeelLiteral =
   | { readonly tag: FeelLiteralTag.Null }
   | { readonly tag: FeelLiteralTag.Bool; readonly value: boolean }
   | { readonly tag: FeelLiteralTag.Number; readonly coefficient: bigint; readonly scale: number }
-  | { readonly tag: FeelLiteralTag.String; readonly value: string };
+  | { readonly tag: FeelLiteralTag.String; readonly value: string }
+  | { readonly tag: FeelLiteralTag.DateTime; readonly text: string };
 
 export interface Interval {
   readonly low: FeelLiteral;

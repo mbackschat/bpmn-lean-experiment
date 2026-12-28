@@ -17,6 +17,8 @@ export const lit = {
   bool: (value: boolean): Json => ({ bool: { value } }),
   num: (coefficient: number | bigint | string, scale = 0): Json => ({ number: { coefficient: String(coefficient), scale } }),
   str: (value: string): Json => ({ string: { value } }),
+  /** `date and time("text")`. */
+  at: (text: string): Json => ({ dateTime: { text } }),
 };
 
 export const eq = (value: Json | string): Json => ({ literal: { value } });
@@ -65,6 +67,7 @@ export const s = (value: string): Json => ({ kind: "string", value });
 export const n = (value: number): Json => ({ kind: "integer", value });
 export const b = (value: boolean): Json => ({ kind: "boolean", value });
 export const nil: Json = { kind: "null" };
+export const date = (epochMs: number): Json => ({ kind: "date", epochMs: String(epochMs) });
 export const dec = (coefficient: bigint | number, scale = 0): Json => ({ kind: "decimal", coefficient: String(coefficient), scale });
 /** The Double `value` by its bits; a JavaScript NaN is Java's canonical one. */
 export const dbl = (value: number): Json => ({ kind: "double", bits: String(bitsOf(value)) });
