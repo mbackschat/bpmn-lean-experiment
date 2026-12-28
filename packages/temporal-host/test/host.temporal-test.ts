@@ -319,6 +319,8 @@ test("chain handoff beside a waiting retry: Runs continue as new and start other
   assert.equal(slowRuns().length, 2, "no run is lost and none made twice");
   const histories = await chainHistories(environment.client, id);
   assert.ok(histories.length > 2, "the retry's wait crossed Runs");
+  assert.deepEqual([...new Set(histories.map(({ events }) =>
+    Number(events[0]?.workflowExecutionStartedEventAttributes?.workflowTaskTimeout?.seconds)))], [30], "every Run keeps the start's `instanceTaskTimeout`");
   assert.deepEqual(histories.flatMap(({ events }) => events.flatMap(({ activityTaskScheduledEventAttributes: scheduled }) =>
     scheduled?.activityType?.name === "executeEffect" ? [scheduled.taskQueue?.name] : [])),
   [1, 2, 3].map(() => handlerQueue(taskQueue, probe)), "every run in every Run went to the handler's queue");
