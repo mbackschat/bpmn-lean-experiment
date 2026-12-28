@@ -47,6 +47,8 @@ const Environment = {
   Workflow: "workflow",
   Client: "client",
   Host: "host",
+  ProcessPort: "process-port",
+  MemoryHost: "memory-host",
   Worker: "worker",
   HandlerContract: "handler-contract",
   HandlerWorker: "handler-worker",
@@ -82,6 +84,19 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
     nodeBuiltins: true,
     workspacePackages: true,
     allowedSdk: new Set(["@temporalio/client", "@temporalio/workflow"]),
+  },
+  // Whose declarations the engine API compiles without the SDK's, which do not type-check there: a type import counts too.
+  [Environment.ProcessPort]: {
+    entry: "src/process-port.ts",
+    nodeBuiltins: true,
+    workspacePackages: true,
+    allowedSdk: new Set(),
+  },
+  [Environment.MemoryHost]: {
+    entry: "src/memory-host.ts",
+    nodeBuiltins: true,
+    workspacePackages: true,
+    allowedSdk: new Set(),
   },
   [Environment.Worker]: {
     entry: "src/worker.ts",

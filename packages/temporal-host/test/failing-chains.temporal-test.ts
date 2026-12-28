@@ -11,13 +11,13 @@ import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
+import { FailingReason } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { instanceId } from "./fixtures/capacity-journey.ts";
 import { hasUserTask, servedBy, until } from "./fixtures/live-instance.ts";
 import { flows, model, timer, user } from "./fixtures/service-tasks.ts";
 
-const { FailingReason } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as typeof import("../src/failing-chains.ts");
 const { RunKind, workflowType } = await import(new URL("../dist/host-contract.js", import.meta.url).href) as typeof import("../src/host-contract.ts");
 
 let environment: TestWorkflowEnvironment;

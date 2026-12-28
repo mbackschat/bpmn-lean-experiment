@@ -27,7 +27,7 @@ const { inputUpdateId } = await import(new URL("../dist/population-address.js", 
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 
-type Description = Readonly<{ status: Readonly<{ name: string; code?: number }> }> | "not found" | Error;
+type Description = Readonly<{ status: Readonly<{ name: string; code?: number }>; searchAttributes?: object }> | "not found" | Error;
 
 /** A Temporal client whose every Update finds no Workflow to take it and whose `describe` answers `description`. */
 function clientDescribing(description: Description): Client {
@@ -47,6 +47,13 @@ const stimulus = { kind: "command", commandId: "c" };
 test("an Update to an address Temporal cannot describe is workflow-unknown", async () => {
   const client = new ProcessClient(clientDescribing("not found"), "queue");
   assert.deepEqual(await client.command("W", stimulus), { outcome: "rejected", code: "workflow-unknown", revision: null });
+});
+
+// Only a completed task takes the mark away, so a chain that was ended keeps it, and nothing tries its step again.
+test("a chain that the server marked is described as failing only while it runs", async () => {
+  const failing = async (name: string, code: number) => (await new ProcessClient(clientDescribing({ status: { name, code },
+    searchAttributes: { TemporalReportedProblems: ["category=WorkflowTaskFailed", "cause=WorkflowTaskFailedCauseWorkflowWorkerUnhandledFailure"] } }), "queue").describe("W"))?.failing;
+  assert.deepEqual(await Promise.all([failing("RUNNING", 1), failing("TERMINATED", 5), failing("TIMED_OUT", 7)]), ["failed", null, null]);
 });
 
 test("a chain is described as ended outside only when Temporal says it was terminated, and a paused one still runs", async () => {

@@ -26,7 +26,7 @@
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */
 import { canonicalJson } from "./canonical-json.js";
-import type { FailingChains } from "./failing-chains.js";
+import type { FailingChains } from "./failing-step.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {

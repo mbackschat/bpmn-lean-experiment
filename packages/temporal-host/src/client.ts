@@ -27,7 +27,8 @@ import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
 import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import { inputUpdateId } from "./population-address.js";
-import { failingReason, readFailingChains, type FailingChains } from "./failing-chains.js";
+import { failingReason, readFailingChains } from "./failing-chains.js";
+import type { FailingChains } from "./failing-step.js";
 import { pendingSteps } from "./pending-steps.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
@@ -425,16 +426,18 @@ export class ProcessClient implements ProcessHost {
   async describe(workflowId: string): Promise<ProcessDescription | null> {
     try {
       const description = await this.handle(workflowId).describe();
+      const chain = !closedForGood[description.status.code] ? ChainState.Running
+        : description.status.name === "TERMINATED" ? ChainState.EndedOutside : ChainState.Ended;
       return {
         workflowId: description.workflowId,
         firstRunId: description.raw.workflowExecutionInfo?.firstRunId || description.runId,
         workflowType: description.type,
         taskQueue: description.taskQueue,
-        chain: !closedForGood[description.status.code] ? ChainState.Running
-          : description.status.name === "TERMINATED" ? ChainState.EndedOutside : ChainState.Ended,
+        chain,
         memo: (description.memo ?? null) as Readonly<Record<string, JsonValue>> | null,
         pending: pendingSteps(description.raw.pendingActivities),
-        failing: failingReason(description.searchAttributes),
+        // Only a completed task removes the server's mark, so a chain that was ended keeps it.
+        failing: chain === ChainState.Running ? failingReason(description.searchAttributes) : null,
       };
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return null;

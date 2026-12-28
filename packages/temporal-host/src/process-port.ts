@@ -3,7 +3,7 @@
  * realize them over Temporal and the memory host in process. It imports nothing from the Temporal SDK, so its users
  * type-check without the SDK.
  */
-import type { FailingChains, FailingReason } from "./failing-chains.js";
+import type { FailingChains, FailingReason } from "./failing-step.js";
 import type { CommandResult, HoldRelease, HostConfig, HostSnapshot, ReleaseReceipt } from "./host-contract.js";
 import type { PublicationPage } from "./publication.js";
 import type {

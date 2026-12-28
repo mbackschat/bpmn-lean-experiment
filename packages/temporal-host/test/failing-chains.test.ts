@@ -7,7 +7,9 @@ import { test } from "node:test";
 
 import type { Client } from "@temporalio/client";
 
-const { FailingReason, failingChainsShown, failingReason, readFailingChains } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as
+import { FailingReason, failingChainsShown, sendLimitEpochMs } from "@bpmn-lean/temporal-host/host";
+
+const { failingReason, readFailingChains } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as
   typeof import("../src/failing-chains.ts");
 
 const marked = (...problems: string[]) => ({ TemporalReportedProblems: problems });
@@ -19,22 +21,38 @@ const failure = (seconds: number) => ({ ...at(seconds), workflowTaskFailedEventA
 const completed = (seconds: number) => ({ ...at(seconds), workflowTaskCompletedEventAttributes: {} });
 const other = (seconds: number) => at(seconds);
 
-/** A server that lists `runs` and keeps `histories`, each from its last Event back. */
-function server(runs: readonly Readonly<{ workflowId: string; searchAttributes: Record<string, readonly string[]> }>[], histories: Readonly<Record<string, readonly object[]>>) {
-  const asked: { query: string | undefined; pages: number } = { query: undefined, pages: 0 };
+const slow = "slow";
+/** What a request does that gets no answer: gRPC ends it at the time its caller set, and past that `recordingRetries` sends none. */
+const unanswered = () => new Promise<never>((_, reject) => {
+  const late = () => { reject(new Error("deadline exceeded")); };
+  const leftMs = sendLimitEpochMs() - Date.now();
+  if (leftMs <= 0) late();
+  else setTimeout(late, leftMs);
+});
+
+/** A server that lists `runs` and keeps `histories`, each from its last Event back; a `slow` one it does not answer for. */
+function server(runs: readonly Readonly<{ workflowId: string; searchAttributes: Record<string, readonly string[]> }>[] | typeof slow,
+  histories: Readonly<Record<string, readonly object[] | typeof slow>>) {
+  const asked: { query: string | undefined; pages: number; open: number; atOnce: number } = { query: undefined, pages: 0, open: 0, atOnce: 0 };
   const client = {
     options: { namespace: "default" },
     workflow: {
       list: async function* ({ query }: { query: string }) {
         asked.query = query;
+        if (runs === slow) return await unanswered();
         yield* runs.map((run) => ({ runId: `${run.workflowId}-run`, memo: { of: run.workflowId }, ...run }));
       },
     },
     workflowService: {
       getWorkflowExecutionHistoryReverse: async ({ execution, maximumPageSize, nextPageToken }: { execution: { workflowId: string }; maximumPageSize: number; nextPageToken: Uint8Array | null }) => {
         asked.pages += 1;
+        asked.open += 1;
+        asked.atOnce = Math.max(asked.atOnce, asked.open);
+        await new Promise((resolve) => { setImmediate(resolve); });
         const events = histories[execution.workflowId];
-        if (events === undefined) throw new Error("the history cannot be read");
+        if (events === slow) await unanswered();
+        asked.open -= 1;
+        if (events === undefined || events === slow) throw new Error("the history cannot be read");
         const from = nextPageToken?.[0] ?? 0;
         const next = from + maximumPageSize;
         return { history: { events: events.slice(from, next) }, nextPageToken: next < events.length ? Uint8Array.of(next) : null };
@@ -81,8 +99,44 @@ test("an instance is told without a time where its history is long or cannot be 
 test("the instances told are bounded, and the bound is told", async () => {
   const runs = Array.from({ length: failingChainsShown + 1 }, (_, index) => ({ workflowId: `W${String(index)}`, searchAttributes: failed }));
   const histories = Object.fromEntries(runs.map(({ workflowId }) => [workflowId, [scheduled(1)]]));
-  const over = await readFailingChains(server(runs, histories).client, "q");
+  const { client, asked } = server(runs, histories);
+  const over = await readFailingChains(client, "q");
   assert.deepEqual([over.chains.length, over.more], [failingChainsShown, true]);
+  assert.deepEqual([asked.pages, asked.atOnce], [failingChainsShown, 5], "a few histories at a time");
   const within = await readFailingChains(server(runs.slice(1), histories).client, "q");
   assert.deepEqual([within.chains.length, within.more], [failingChainsShown, false]);
+});
+
+test("an instance that completed its last step went on since it was listed, and is not told", async () => {
+  const { client } = server([{ workflowId: "went on", searchAttributes: failed }, { workflowId: "stands", searchAttributes: failed }],
+    { "went on": [other(41), completed(40), other(39), scheduled(30)], stands: [failure(12), scheduled(10)] });
+  assert.deepEqual((await readFailingChains(client, "q")).chains.map(({ workflowId }) => workflowId), ["stands"]);
+});
+
+/** Lets `answer` come while the clock runs `seconds`, and says after how many it came. */
+async function within<T>(clock: { tick(ms: number): void }, seconds: number, answer: Promise<T>): Promise<readonly [T | string, number]> {
+  let came: T | string | undefined;
+  void answer.then((value) => { came = value; }, (error: unknown) => { came = String(error); });
+  for (let second = 0; second <= seconds; second += 1) {
+    for (let turn = 0; turn < 400 && came === undefined; turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
+    if (came !== undefined) return [came, second];
+    clock.tick(1_000);
+  }
+  throw new Error(`no answer within ${String(seconds)} seconds`);
+}
+
+test("histories that do not come cost their times and five seconds, however many they are", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const names = ["read", ...Array.from({ length: 20 }, (_, index) => `W${String(index)}`)];
+  const { client } = server(names.map((workflowId) => ({ workflowId, searchAttributes: failed })),
+    { read: [scheduled(1)], ...Object.fromEntries(names.slice(1).map((name) => [name, slow])) });
+  const [answer, seconds] = await within(t.mock.timers, 20, readFailingChains(client, "q"));
+  assert.equal(seconds, 5);
+  assert.ok(typeof answer !== "string");
+  assert.deepEqual(answer.chains.map(({ workflowId, sinceMs }) => [workflowId, sinceMs]), names.map((name) => [name, name === "read" ? 1_005 : null]));
+});
+
+test("a list that does not come fails after ten seconds and passes for no empty one", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  assert.deepEqual(await within(t.mock.timers, 20, readFailingChains(server(slow, {}).client, "q")), ["Error: deadline exceeded", 10]);
 });

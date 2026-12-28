@@ -1,8 +1,9 @@
 /**
  * The host's Workflows as a release would ship them that cannot replay some instances it finds, those a test names
- * `silent`, while it runs all others and the population's own Workflows.
+ * `silent`, while it runs all others and the population's own Workflows. Their first command is one the host never sends:
+ * SDK Core compares a command with its Event by kind and number alone, so a Timer would pass for the instance's own first one.
  */
-import { sleep, workflowInfo } from "@temporalio/workflow";
+import { sleep, upsertMemo, workflowInfo } from "@temporalio/workflow";
 
 import { runProcess as run, type ProcessResult, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
 
@@ -11,6 +12,9 @@ export {
 } from "@bpmn-lean/temporal-host/workflow";
 
 export async function runProcess(args: RunProcessArgs): Promise<ProcessResult> {
-  if (workflowInfo().workflowId.includes("-silent-")) await sleep("1 day");
+  if (workflowInfo().workflowId.includes("-silent-")) {
+    upsertMemo({ unreplayable: true });
+    await sleep("1 day");
+  }
   return run(args);
 }
