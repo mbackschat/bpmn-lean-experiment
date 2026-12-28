@@ -46,7 +46,16 @@ const schema = (element: ElementRecord | undefined, evidence: string): never => 
   throw new ReadRefusal(ReadRefusalCode.DecisionSchema, typeof element?.id === "string" ? element.id : null, evidence);
 };
 
-const textOf = (element: ElementRecord, key: string): string | null => (typeof element[key] === "string" ? element[key] : null);
+/** The one value of a property, `undefined` without any; `requireSingle` has refused a second child of one name. */
+const single = (element: ElementRecord, key: string): unknown => {
+  const value = element[key];
+  return Array.isArray(value) ? value[0] : value;
+};
+const textOf = (element: ElementRecord, key: string): string | null => {
+  const value = single(element, key);
+  return typeof value === "string" ? value : null;
+};
+const childOf = (element: ElementRecord, key: string): ElementRecord | undefined => asElement(single(element, key));
 const children = (element: ElementRecord, key: string): readonly ElementRecord[] => asElementArray(element[key]) ?? [];
 const idOf = (element: ElementRecord, what: string): string => textOf(element, "id") ?? schema(element, `${what} without an id`);
 
@@ -108,8 +117,23 @@ function requireForeign(parent: ElementRecord, element: ElementRecord): void {
     `${String(element.$type)} of ${String(namespace)}`);
 }
 
+/**
+ * moddle reads a repeated single child as its last one, without a warning. So the descriptor declares each as a list marked
+ * `atMostOne`, and a second one is refused here, as the XSD does.
+ */
+function requireSingle(element: ElementRecord): void {
+  for (const property of asElementArray(asElement(element.$descriptor)?.properties) ?? []) {
+    const name = localNameOf(String(property.name));
+    const values = element[name];
+    if (property.atMostOne === true && Array.isArray(values) && values.length > 1) {
+      schema(element, `${String(element.$type)} with ${values.length} ${name}, at most one is allowed`);
+    }
+  }
+}
+
 /** Every DMN element of the tree: nothing outside the descriptor but namespace declarations, the diagram and the editor's own. */
 function requireDeclared(ctx: ReadContext, element: ElementRecord): void {
+  requireSingle(element);
   for (const name of Object.keys(asElement(element.$attrs) ?? {})) {
     if (name === "xmlns" || name.startsWith("xmlns:")) continue;
     const namespace = namespaceOf(ctx, element, name);
@@ -133,11 +157,11 @@ function typeRef(value: string | null): KernelJson {
 
 /** What a column states beyond its name and type: a list of allowed values and, on an output, the value without a matching rule. */
 function requireReadColumn(ctx: ReadContext, column: ElementRecord): void {
-  const listed = column.inputValues !== undefined ? "inputValues" : column.outputValues !== undefined ? "outputValues" : null;
+  const listed = childOf(column, "inputValues") !== undefined ? "inputValues" : childOf(column, "outputValues") !== undefined ? "outputValues" : null;
   if (listed !== null && ctx.options.businessRuleTask !== "decisionTable") {
     throw new ReadRefusal(ReadRefusalCode.UnknownElement, textOf(column, "id"), `${listed}, a list of allowed values`);
   }
-  if (column.defaultOutputEntry !== undefined) {
+  if (childOf(column, "defaultOutputEntry") !== undefined) {
     throw new ReadRefusal(ReadRefusalCode.SourceDefaultOutputEntry, textOf(column, "id"),
       `output ${textOf(column, "id") ?? ""} states a default output for the case that no rule matches; CIB ignores it, so deleting it keeps CIB's result`);
   }
@@ -161,7 +185,7 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
     hitPolicy,
     aggregation,
     inputs: children(element, "input").map((input) => {
-      const expression = asElement(input.inputExpression) ?? schema(input, "an input without an inputExpression");
+      const expression = childOf(input, "inputExpression") ?? schema(input, "an input without an inputExpression");
       return {
         expression: inputExpression(textOf(expression, "text") ?? "", textOf(expression, "expressionLanguage")),
         typeRef: typeRef(textOf(expression, "typeRef")),
@@ -188,7 +212,7 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
  * not read for the decision, so it stays unread.
  */
 function literalDecision(decision: ElementRecord, expression: ElementRecord): KernelJson {
-  const variable = asElement(decision.variable);
+  const variable = childOf(decision, "variable");
   return ctor("literalExpression", { value: {
     variable: variable === undefined ? null : { name: textOf(variable, "name"), typeRef: typeRef(textOf(variable, "typeRef")) },
     language: textOf(expression, "expressionLanguage"),
@@ -201,8 +225,8 @@ function literalDecision(decision: ElementRecord, expression: ElementRecord): Ke
  * decision's `variable` only beside a literal expression, so beside a table it is refused as unread.
  */
 function logic(ctx: ReadContext, decision: ElementRecord): KernelJson {
-  const element = asElement(decision.decisionLogic);
-  if (element?.$type !== "dmn:LiteralExpression" && asElement(decision.variable) !== undefined) {
+  const element = childOf(decision, "decisionLogic");
+  if (element?.$type !== "dmn:LiteralExpression" && childOf(decision, "variable") !== undefined) {
     throw new ReadRefusal(ReadRefusalCode.UnknownElement, textOf(decision, "id"), "variable, which CIB reads only beside a literal expression");
   }
   switch (element?.$type) {
@@ -217,7 +241,7 @@ function logic(ctx: ReadContext, decision: ElementRecord): KernelJson {
 
 /** The decision an information requirement names, none when it names input data, which has no part in a table's result. */
 function requiredDecision(requirement: ElementRecord): string[] {
-  const [decision, input] = [asElement(requirement.requiredDecision), asElement(requirement.requiredInput)];
+  const [decision, input] = [childOf(requirement, "requiredDecision"), childOf(requirement, "requiredInput")];
   if ((decision === undefined) === (input === undefined)) schema(requirement, "an informationRequirement without exactly one requirement");
   return decision === undefined ? [] : [textOf(decision, "href") ?? ""];
 }
@@ -243,9 +267,9 @@ type DecisionFile = Readonly<{
 
 /** The first input or output of a decision's table that states a list of allowed values. */
 function listedColumn(element: ElementRecord): string | null {
-  const logic = asElement(element.decisionLogic) ?? {};
+  const logic = childOf(element, "decisionLogic") ?? {};
   const column = [...children(logic, "input"), ...children(logic, "output")]
-    .find((candidate) => candidate.inputValues !== undefined || candidate.outputValues !== undefined);
+    .find((candidate) => childOf(candidate, "inputValues") !== undefined || childOf(candidate, "outputValues") !== undefined);
   return column === undefined ? null : textOf(column, "id");
 }
 

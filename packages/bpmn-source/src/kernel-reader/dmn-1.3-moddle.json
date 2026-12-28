@@ -12,8 +12,8 @@
       "properties": [
         { "name": "id", "type": "String", "isAttr": true, "isId": true },
         { "name": "label", "type": "String", "isAttr": true },
-        { "name": "description", "type": "String" },
-        { "name": "extensionElements", "type": "ExtensionElements" }
+        { "name": "description", "type": "String", "isMany": true, "atMostOne": true },
+        { "name": "extensionElements", "type": "ExtensionElements", "isMany": true, "atMostOne": true }
       ]
     },
     {
@@ -52,17 +52,17 @@
       "name": "Decision",
       "superClass": ["DRGElement"],
       "properties": [
-        { "name": "variable", "type": "InformationItem" },
+        { "name": "variable", "type": "InformationItem", "isMany": true, "atMostOne": true },
         { "name": "informationRequirement", "type": "InformationRequirement", "isMany": true },
         { "name": "authorityRequirement", "type": "AuthorityRequirement", "isMany": true },
-        { "name": "decisionLogic", "type": "Expression" }
+        { "name": "decisionLogic", "type": "Expression", "isMany": true, "atMostOne": true }
       ]
     },
     {
       "name": "InputData",
       "superClass": ["DRGElement"],
       "properties": [
-        { "name": "variable", "type": "InformationItem" }
+        { "name": "variable", "type": "InformationItem", "isMany": true, "atMostOne": true }
       ]
     },
     {
@@ -70,8 +70,8 @@
       "superClass": ["DRGElement"],
       "properties": [
         { "name": "authorityRequirement", "type": "AuthorityRequirement", "isMany": true },
-        { "name": "type", "type": "String" },
-        { "name": "owner", "type": "DMNElementReference" },
+        { "name": "type", "type": "String", "isMany": true, "atMostOne": true },
+        { "name": "owner", "type": "DMNElementReference", "isMany": true, "atMostOne": true },
         { "name": "locationURI", "type": "String", "isAttr": true }
       ]
     },
@@ -84,7 +84,7 @@
       "name": "TextAnnotation",
       "superClass": ["Artifact"],
       "properties": [
-        { "name": "text", "type": "String" },
+        { "name": "text", "type": "String", "isMany": true, "atMostOne": true },
         { "name": "textFormat", "type": "String", "isAttr": true }
       ]
     },
@@ -92,8 +92,8 @@
       "name": "Association",
       "superClass": ["Artifact"],
       "properties": [
-        { "name": "sourceRef", "type": "DMNElementReference" },
-        { "name": "targetRef", "type": "DMNElementReference" },
+        { "name": "sourceRef", "type": "DMNElementReference", "isMany": true, "atMostOne": true },
+        { "name": "targetRef", "type": "DMNElementReference", "isMany": true, "atMostOne": true },
         { "name": "associationDirection", "type": "String", "isAttr": true }
       ]
     },
@@ -108,17 +108,17 @@
       "name": "InformationRequirement",
       "superClass": ["DMNElement"],
       "properties": [
-        { "name": "requiredDecision", "type": "DMNElementReference" },
-        { "name": "requiredInput", "type": "DMNElementReference" }
+        { "name": "requiredDecision", "type": "DMNElementReference", "isMany": true, "atMostOne": true },
+        { "name": "requiredInput", "type": "DMNElementReference", "isMany": true, "atMostOne": true }
       ]
     },
     {
       "name": "AuthorityRequirement",
       "superClass": ["DMNElement"],
       "properties": [
-        { "name": "requiredDecision", "type": "DMNElementReference" },
-        { "name": "requiredInput", "type": "DMNElementReference" },
-        { "name": "requiredAuthority", "type": "DMNElementReference" }
+        { "name": "requiredDecision", "type": "DMNElementReference", "isMany": true, "atMostOne": true },
+        { "name": "requiredInput", "type": "DMNElementReference", "isMany": true, "atMostOne": true },
+        { "name": "requiredAuthority", "type": "DMNElementReference", "isMany": true, "atMostOne": true }
       ]
     },
     {
@@ -140,7 +140,7 @@
       "superClass": ["Expression"],
       "properties": [
         { "name": "expressionLanguage", "type": "String", "isAttr": true },
-        { "name": "text", "type": "String" }
+        { "name": "text", "type": "String", "isMany": true, "atMostOne": true }
       ]
     },
     {
@@ -148,7 +148,7 @@
       "superClass": ["DMNElement"],
       "properties": [
         { "name": "expressionLanguage", "type": "String", "isAttr": true },
-        { "name": "text", "type": "String" }
+        { "name": "text", "type": "String", "isMany": true, "atMostOne": true }
       ]
     },
     {
@@ -174,23 +174,23 @@
     {
       "name": "RuleAnnotation",
       "properties": [
-        { "name": "text", "type": "String" }
+        { "name": "text", "type": "String", "isMany": true, "atMostOne": true }
       ]
     },
     {
       "name": "InputClause",
       "superClass": ["DMNElement"],
       "properties": [
-        { "name": "inputExpression", "type": "LiteralExpression" },
-        { "name": "inputValues", "type": "UnaryTests" }
+        { "name": "inputExpression", "type": "LiteralExpression", "isMany": true, "atMostOne": true },
+        { "name": "inputValues", "type": "UnaryTests", "isMany": true, "atMostOne": true }
       ]
     },
     {
       "name": "OutputClause",
       "superClass": ["DMNElement"],
       "properties": [
-        { "name": "outputValues", "type": "UnaryTests" },
-        { "name": "defaultOutputEntry", "type": "LiteralExpression" },
+        { "name": "outputValues", "type": "UnaryTests", "isMany": true, "atMostOne": true },
+        { "name": "defaultOutputEntry", "type": "LiteralExpression", "isMany": true, "atMostOne": true },
         { "name": "name", "type": "String", "isAttr": true },
         { "name": "typeRef", "type": "String", "isAttr": true }
       ]

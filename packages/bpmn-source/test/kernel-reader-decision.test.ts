@@ -342,6 +342,24 @@ test("two files with one definitions id are refused where each holds more than o
   assert.equal((await accepted([file("d", "e"), file("f", "g").replace(`id="Defs"`, `id="Others"`)])).resources.length, 2);
 });
 
+// moddle keeps the last of two single children without a warning; CIB's schema refuses the file.
+test("a single child that is there twice is refused, never read as its last one", async () => {
+  const table = `<decisionTable id="T2"><output id="O2" name="o" typeRef="string"/></decisionTable>`;
+  const ok = dmn(scoreTable(["-"]));
+  const requirement = `<informationRequirement id="IR"><requiredDecision href="#a"/><requiredDecision href="#b"/></informationRequirement>`;
+  for (const [text, what] of [
+    [ok.replace("<text>-</text>", "<text>&gt; 5</text><text>&lt; 1</text>"), "2 text"],
+    [ok.replace("</inputExpression>", `</inputExpression><inputExpression id="IE2" typeRef="integer"><text>other</text></inputExpression>`), "2 inputExpression"],
+    [ok.replace("</decision>", `${table}</decision>`), "2 decisionLogic"],
+    [ok.replace("</decision>", `<literalExpression id="L"><text>1</text></literalExpression></decision>`), "2 decisionLogic"],
+    [ok.replace("<decisionTable ", `${requirement}<decisionTable `), "2 requiredDecision"],
+  ] as const) {
+    const { code, evidence } = await refused(text);
+    assert.equal(code, ReadRefusalCode.DecisionSchema, text);
+    assert.match(evidence, new RegExp(`^rules-1\\.dmn: decision "d": .*${what}`, "u"));
+  }
+});
+
 test("what looks like a harmless neighbour and is none stays refused", async () => {
   const decision = `<decision id="d" name="D">`;
   const ok = dmn(scoreTable(["-"]));
