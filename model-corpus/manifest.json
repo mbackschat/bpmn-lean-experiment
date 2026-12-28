@@ -4146,14 +4146,11 @@
         "sha256": "da8ca354b4c56afff9962041fdeb3127529a8c2fe02b2f8714b60a6c2c74c929"
       },
       "profile": "cibseven-2.2.0",
-      "admission": {
-        "kind": "rejected",
-        "diagnosticDigest": "df43dabc8352e96b450840d3d7511febaa4f9d856880a81fbcc8b76030628059"
-      },
+      "admission": { "kind": "accepted" },
       "pipelineCaseId": null,
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact external model is rejected at admission and remains outside the distributable repository."
+        "reason": "The exact external model is admitted but remains outside the distributable repository, so no browser journey can ship it."
       }
     },
     {
@@ -4200,7 +4197,7 @@
       "profile": "cibseven-2.2.0",
       "admission": {
         "kind": "rejected",
-        "diagnosticDigest": "df43dabc8352e96b450840d3d7511febaa4f9d856880a81fbcc8b76030628059"
+        "diagnosticDigest": "75a49ba581a78f2bfffd8aad19e9729b9d55265bd4f07b6b481f72a84e176dc1"
       },
       "pipelineCaseId": null,
       "product2": {
@@ -4252,7 +4249,7 @@
       "profile": "cibseven-2.2.0",
       "admission": {
         "kind": "rejected",
-        "diagnosticDigest": "df43dabc8352e96b450840d3d7511febaa4f9d856880a81fbcc8b76030628059"
+        "diagnosticDigest": "75a49ba581a78f2bfffd8aad19e9729b9d55265bd4f07b6b481f72a84e176dc1"
       },
       "pipelineCaseId": null,
       "product2": {

@@ -360,6 +360,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/date-column-date.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/date-column-text.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/business-rule-hit-policies/double-column-negative-zero-output.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -1816,6 +1830,55 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/date-count-beyond-int.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0211"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/date-count-double.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0211"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/date-count-null.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0211"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/date-count-text.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0211"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/date-functions-unconverted.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0078"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/due-date-comma.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0092"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/literal-date-texts.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0092"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/human-task-field-expressions/priority-long.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -2044,6 +2107,20 @@
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/date-reload.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0211"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/date-through-call.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0211"
     ]
   },
   {
@@ -3650,6 +3727,27 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/script-task-javascript/date-made.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/date-read.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/date-unchanged.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/script-task-javascript/long-beyond-safe-read.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -4068,6 +4166,13 @@
     "firstDifference": "trace[8].openWaits.length",
     "owners": [
       "CIB-DEV-0006"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/timer-data-derived/date-object-unconverted.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0078"
     ]
   },
   {
