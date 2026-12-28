@@ -80,6 +80,7 @@ export {
 } from "./start-dispatch.js";
 export {
   EngineDefinitionStartIntegrityCode,
+  EngineDefinitionStartSelectionCode,
   EngineDefinitionStartStatus,
   describeBpmnDefinitionVersionStart,
   engineDirectStartProtocol,
