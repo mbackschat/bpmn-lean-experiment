@@ -45,7 +45,8 @@ import { parseJuel } from "./juel.js";
 import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } from "./wire.js";
 import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
 import { calledQName, readActivity } from "./work.js";
-import { readDecisionResource } from "./decision.js";
+import { readDecisionResources } from "./decision.js";
+import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
 import { readScriptResources } from "./script-resource.js";
 
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
@@ -143,28 +144,6 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
 const stringAttribute = (element: ElementRecord, key: string): string | null =>
   typeof element[key] === "string" ? element[key] : null;
 
-/**
- * The root declarations CIB refuses deploying although BPMN 2.0.2 allows each, whether or not an Event references it
- * (`BpmnParse.java:454-531`, `:584`): a Signal whose name an earlier named Signal with an identifier has, a Signal, Error
- * or Escalation without an identifier, a Signal without a name, a Message or Signal name no JUEL parse reads, which
- * `JuelExpressionManager#createExpression` rejects, and a second Collaboration.
- */
-/** The largest Java `int`, the bound of `Integer.parseInt`. */
-const javaIntMax = 2n ** 31n - 1n;
-
-/**
- * Whether CIB's `ParseUtil.parseHistoryTimeToLive` (`:37-74`) accepts `text` under `enforceHistoryTimeToLive`: `P<n>D`
- * or `n`, where `n` parses as a Java `int` of 0 or more (an optional sign, leading zeros allowed). Only ASCII digits and no
- * line terminator after `P<n>D` are read, so the further spellings CIB accepts through Unicode digits or Java's `$` are
- * refused as a declared kernel restriction.
- */
-function historyTimeToLiveAccepted(text: string): boolean {
-  const days = /^P([0-9]+)D$/u.exec(text)?.[1] ?? text;
-  if (!/^[+-]?[0-9]+$/u.test(days)) return false;
-  const value = BigInt(days.replace(/^\+/u, ""));
-  return value >= 0n && value <= javaIntMax;
-}
-
 /** A Process CIB deploys whose `camunda:historyTimeToLive` its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). */
 function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): void {
   for (const process of processes) {
@@ -173,6 +152,12 @@ function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<Eleme
   }
 }
 
+/**
+ * The root declarations CIB refuses deploying although BPMN 2.0.2 allows each, whether or not an Event references it
+ * (`BpmnParse.java:454-531`, `:584`): a Signal whose name an earlier named Signal with an identifier has, a Signal, Error
+ * or Escalation without an identifier, a Signal without a name, a Message or Signal name no JUEL parse reads, which
+ * `JuelExpressionManager#createExpression` rejects, and a second Collaboration.
+ */
 function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: ReadContext["noteDeploymentFact"]): void {
   const signalNames: string[] = [];
   let collaborations = 0;
@@ -337,12 +322,12 @@ function declaredItems(process: ElementRecord): string[] {
 const processDefinition = (key: string, namespace: string | null, versionTag: string | null): KernelJson =>
   ({ key, namespace, version: null, versionTag, deployment: null, tenant: null, sourceSha256: null });
 
-/** The DMN resources deployed with the source, in the order they are bound; the first one refused refuses the source. */
-async function readDecisionResources(source: KernelSource): Promise<KernelJson[]> {
-  const resources: KernelJson[] = [];
-  for (const decisions of source.decisions ?? []) resources.push(await readDecisionResource(decisions, source.limits));
-  return resources;
-}
+/** A notice for each Business Rule Task whose decision states a list of allowed values, which CIB does not check (`decision.ts`). */
+const valueListNotices = (ctx: ReadContext, listed: ReadonlyMap<string, string>): ReaderNotice[] =>
+  [...ctx.nodes.values()].flatMap(({ element }) => {
+    const clause = element.$type === "bpmn:BusinessRuleTask" ? listed.get(ctx.peekAttribute(element, "decisionRef") ?? "") : undefined;
+    return clause === undefined ? [] : [{ code: "reader.valueListIgnored" as const, element: requireId(element), detail: clause }];
+  });
 
 /**
  * Reads one BPMN source to the kernel IL; `options` are copied into the Program, and their relations select here only
@@ -386,6 +371,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     // After the classification, whose refusal of an Activity's Property says more than that of an association into it.
     requireAssociationEnds(ctx);
     diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
+    const decisions = await readDecisionResources(source, options, ctx.noteDeploymentFact);
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
@@ -398,7 +384,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       processes: calledProcesses,
       // Table 10.1 `isExecutable`; admission refuses a process not marked executable (`process.notExecutable`).
       executable: ctx.rootProcess.isExecutable === true,
-      decisionResources: await readDecisionResources(source),
+      decisionResources: decisions.resources,
       scriptResources: await readScriptResources(source, scriptResourceNames),
       retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
       declarations: processDeclarations(ctx, ctx.rootProcess),
@@ -408,7 +394,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program, notices: drawn.notices };
+    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed)] };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;

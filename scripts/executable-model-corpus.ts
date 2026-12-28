@@ -55,8 +55,13 @@ export type CorpusScenario = Readonly<{
   relativePath: string;
   kind: "scenario" | "populationScenario";
   profile: string;
-  /** Each bound BPMN source, in scenario order. */
-  sources: ReadonlyArray<Readonly<{ relativePath: string; sha256: string }>>;
+  /** Each bound BPMN source, in scenario order, with the overlay and the DMN files it is deployed with. */
+  sources: ReadonlyArray<Readonly<{
+    relativePath: string;
+    sha256: string;
+    sourceOverlay?: Readonly<{ sha256: string }> | null;
+    decisions?: ReadonlyArray<Readonly<{ sha256: string }>>;
+  }>>;
   /** The scenario's stimuli as written, for a single-instance scenario; empty for a population scenario. */
   stimuli: ReadonlyArray<unknown>;
   /** The CIB Seven release of the retained evidence beside the scenario, or `null` when none is retained. */

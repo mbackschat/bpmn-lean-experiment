@@ -308,7 +308,7 @@ structure Decision where
   logic : DecisionLogic
   requires : List String := []                   -- refused `decision.requirements`
   version : Option Nat := none                   -- the definition's version for its key; a population's to stamp
-  versionTag : Option String := none             -- `camunda:versionTag`; the reader refuses the attribute
+  versionTag : Option String := none             -- `camunda:versionTag`; binds nothing (`work.rule.binding`)
 structure DecisionResource where
   sourceSha256 : String
   namespace : String                             -- other than DMN 1.3 refused `decision.namespace`
@@ -336,11 +336,14 @@ structure DecisionResource where
 | `reader.unknownAttributeValue` (existing) | an unknown `mapDecisionResult`, which is a deployment error in CIB |
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
-| `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression |
+| `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression; a list of allowed values under a profile without decision tables; an element of a foreign namespace other than the diagram |
+| `source.defaultOutputEntry` | a default output, which CIB ignores (CIB-LIM-0216) |
+| `source.duplicateDefinitionsId` | two files with one definitions `id`, each with more than one decision |
+| `deployment.historyTimeToLive` (existing) | a decision's `camunda:historyTimeToLive` that CIB refuses deploying (CIB-LIM-0081) |
 | `process.definition.binding` | a DMN resource bound to a tenant, which the one-tenant population never stamps; a Business Rule Task selects within its caller's tenant (`CallerRef`, CIB-LIM-0033, R-N2) |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |
-| `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; information requirements |
+| `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; a requirement on another decision |
 | `decision.literalExpression` | a literal-expression decision, carried with its `variable`, language and text until a level admits it |
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
@@ -353,7 +356,7 @@ structure DecisionResource where
 | `decision.outputText` | a text output with a character beyond ASCII under `boolean` |
 | `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); one that is a number of more than 4,096 digits under `double` (CIB-LIM-0209) |
 | `decision.blankOutput` | a blank output entry |
-| `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
+| `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities in what the program carries, and a single child of any element that is there twice; definitions, an input, an output or a rule without an `id`, which the XSD allows and CIB refuses |
 | dynamic `decision-failed` | item 8 |
 | dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-digits`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-date`, a date literal admission refuses, met by a program it did not check; `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
 
@@ -365,9 +368,24 @@ The DMN parser is a project-authored moddle package descriptor for the subset's 
 
 - It is passed as an extra package in the `BpmnModdle` constructor's `packages` argument, and a resource is read with `fromXML(xml, "dmn:Definitions")`.
 - This adds no import of `moddle` and no `package.json` change.
-- The descriptor also declares `literalExpression`, a decision's `variable` and `informationRequirement`, so those reach their stable refusal codes.
+- The descriptor also declares `literalExpression`, a decision's `variable` and `informationRequirement`, so those reach their stable refusal codes. An information requirement on input data is no requirement on a decision and is not carried.
 
-Every other DMN element or attribute is a parser warning, and every parser warning blocks admission. CIB also validates against the DMN 1.3 XSD at deployment. Within the declared types, the reader checks the XSD's required attributes and cardinalities for those types, and refuses a violation as `decision.schema`. A failure of a type outside the subset is already a warning.
+A table editor writes more into a file than the table. What has no part in a result is read and not carried:
+
+| In the file | Why it has no part |
+|---|---|
+| `exporter`, `exporterVersion`, attributes in the Modeler's namespace | the tool that wrote the file, and its target |
+| `xsi:schemaLocation` on the definitions | where a validator finds the schema |
+| the diagram (`DMNDI`), attributes and extension elements of the editor's layout (`biodi`) | drawing |
+| names, `label`, `description`, `preferredOrientation`, `outputLabel`, `annotation`, `annotationEntry`, `textAnnotation`, `association` | captions and comments |
+| `inputData`, `knowledgeSource`, `authorityRequirement` | an input of the table names its variable itself; CIB follows a required decision only (`DefaultDmnTransform#getRequiredDmnDecisions`) |
+| `typeRef` on an output entry or on the table | the column's type converts the output |
+
+An empty attribute is read as an absent one, as CIB's DMN model reads it (`DomElementImpl.java:210-227`): a type, an expression language, an output name, a version tag, a time to live or an input variable (`camunda:inputVariable`, which is refused with any other value). The schema comes first, so an empty `id`, `hitPolicy` or `aggregation` is refused as `decision.schema`, and an empty `name` of a decision satisfies it. The text of a cell is no attribute: an empty output cell stays an empty cell.
+
+An extension is known by its namespace, never by its prefix. On a decision `camunda:historyTimeToLive` is checked by the rule of the process attribute ([CIB-LIM-0081](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0081--cib-refuses-deploying-a-process-whose-historytimetolive-its-parse-rejects)) and dropped, and `camunda:versionTag` is carried and binds nothing, since the binding by tag is refused. Lists of allowed values have a meaning in DMN and none in CIB: a profile that selects decision tables skips them with a notice, and refuses a default output ([CIB-LIM-0216](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0216--cib-evaluates-a-decision-table-without-its-lists-of-allowed-values-and-its-default-output)).
+
+Every other DMN element or attribute is a parser warning, and every parser warning blocks admission. CIB also validates against the DMN 1.3 XSD at deployment. In what the program carries, definitions, decisions with their requirements, tables, columns, rules and cells, the reader checks the XSD's required attributes and cardinalities and refuses a violation as `decision.schema`, a missing `id` that CIB needs included. What it skips is not checked, except that a single child may not be there twice: `inputData` without a name or an `association` without ends is admitted, where CIB refuses the file ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). A failure of a type outside the subset is already a warning. A refusal's evidence names the file, and the decision and the rule where it lies in one; a parser warning names the line.
 
 A scenario binds each DMN resource by its SHA-256 digest beside its BPMN source. That is a `contracts/schemas` change of the scenario document. The CIB runner must deploy every bound resource in the BPMN's deployment.
 
@@ -473,7 +491,7 @@ Classification: CIB's per-use binding is the relation. The kernel's assembly bin
 2. **A key missing at assembly.** The kernel refuses the whole model (`work.rule.decisionMissing`), also for runs that never reach the task. CIB deploys it, runs those runs, and rolls back only the command that reaches the missing key. This holds whether the key is deployed later or never.
 3. **A key undeployed or deleted after assembly.** The kernel still evaluates the assembled decision; CIB rolls back the reaching command.
 
-No witness separates the readings. Every retained witness deploys its BPMN and DMN resources together, and a two-version population cannot be admitted, because one program cannot carry two decisions of one key.
+The schedule `table-deployed-again-latest` of [decision-files](../../../scenarios/open-rows/decision-files/README.md) separates the readings: it deploys the key again while an instance waits, then starts an older version and a second process that shares the key. In CIB all three get the new table's answer (Verify run 52355247828), in the kernel the old one's.
 
 ### Mappings on a decision task
 

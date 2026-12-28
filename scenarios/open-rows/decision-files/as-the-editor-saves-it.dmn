@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/"
+             xmlns:di="http://www.omg.org/spec/DMN/20180521/DI/" xmlns:biodi="http://bpmn.io/schema/dmn/biodi/2.0"
+             xmlns:camunda="http://camunda.org/schema/1.0/dmn" xmlns:modeler="http://camunda.org/schema/modeler/1.0"
+             exporter="Camunda Modeler" exporterVersion="5.25.0" modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.21.0"
+             id="Definitions_Bonus" name="Bonus" namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="customerBonus" name="customerBonus" camunda:historyTimeToLive="P180D" camunda:versionTag="v1">
+    <informationRequirement id="Requirement_Class"><requiredInput href="#InputData_Class" /></informationRequirement>
+    <authorityRequirement id="Requirement_Policy"><requiredAuthority href="#KnowledgeSource_Policy" /></authorityRequirement>
+    <decisionTable id="DecisionTable_customerBonus" hitPolicy="FIRST" biodi:annotationsWidth="400">
+      <input id="Input_customerBonus" label="Customer class" biodi:width="192">
+        <inputExpression id="InputExpression_customerBonus" typeRef="string"><text>customerClass</text></inputExpression>
+      </input>
+      <output id="Output_customerBonus" label="Bonus" name="bonus" typeRef="integer" />
+      <rule id="Rule1_customerBonus">
+        <description>agreed with sales</description>
+        <inputEntry id="InputEntry1_customerBonus"><text>"gold"</text></inputEntry>
+        <outputEntry id="OutputEntry1_customerBonus"><text>5</text></outputEntry>
+      </rule>
+      <rule id="Rule2_customerBonus">
+        <inputEntry id="InputEntry2_customerBonus"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry2_customerBonus"><text>1</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <inputData id="InputData_Class" name="Customer class" />
+  <knowledgeSource id="KnowledgeSource_Policy" name="Bonus policy" />
+  <textAnnotation id="TextAnnotation_1"><text>Gold customers get more</text></textAnnotation>
+  <association id="Association_1"><sourceRef href="#customerBonus" /><targetRef href="#TextAnnotation_1" /></association>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_1">
+      <dmndi:DMNShape id="DMNShape_Bonus" dmnElementRef="customerBonus"><dc:Bounds height="80" width="180" x="160" y="100" /></dmndi:DMNShape>
+      <dmndi:DMNShape id="DMNShape_Class" dmnElementRef="InputData_Class"><dc:Bounds height="45" width="125" x="187" y="260" /></dmndi:DMNShape>
+      <dmndi:DMNShape id="DMNShape_Policy" dmnElementRef="KnowledgeSource_Policy"><dc:Bounds height="63" width="100" x="420" y="108" /></dmndi:DMNShape>
+      <dmndi:DMNEdge id="DMNEdge_Class" dmnElementRef="Requirement_Class"><di:waypoint x="250" y="260" /><di:waypoint x="250" y="180" /></dmndi:DMNEdge>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

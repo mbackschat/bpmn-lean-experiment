@@ -1,0 +1,137 @@
+{
+  "kind": "populationScenario",
+  "id": "decision-files-table-deployed-again-own-deployment",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "first",
+      "bpmn": {
+        "id": "decision-files-bonus-later-own-deployment-process",
+        "relativePath": "scenarios/open-rows/decision-files/bonus-later-own-deployment.bpmn",
+        "sha256": "73cc128321634abf1b4c8008e220a1c872f548f89a821090a5b77443b3c87c8b",
+        "sourceOverlay": null,
+        "decisions": [
+          {
+            "relativePath": "scenarios/open-rows/decision-files/first-table.dmn",
+            "sha256": "010ae9f65592964c3dcc79303b373a316b9be26b20f46e5739bb674e89a83244"
+          }
+        ]
+      }
+    },
+    {
+      "definitionRef": "second",
+      "bpmn": {
+        "id": "decision-files-bonus-later-own-deployment-process",
+        "relativePath": "scenarios/open-rows/decision-files/bonus-later-own-deployment.bpmn",
+        "sha256": "73cc128321634abf1b4c8008e220a1c872f548f89a821090a5b77443b3c87c8b",
+        "sourceOverlay": null,
+        "decisions": [
+          {
+            "relativePath": "scenarios/open-rows/decision-files/second-table.dmn",
+            "sha256": "50ef6eb4c772a9469b130d0c5d9a4ad51450efe0f79c1777684b2c64ef23031a"
+          }
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "deploy",
+      "definitionRef": "first",
+      "at": 0
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "first",
+      "instanceId": "Waiting_1",
+      "at": 10,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-Waiting_1",
+        "instanceId": "Waiting_1",
+        "variables": [
+          {
+            "name": "customerClass",
+            "value": {
+              "kind": "string",
+              "value": "gold"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "deploy",
+      "definitionRef": "second",
+      "at": 20
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "first",
+      "instanceId": "Waiting_1",
+      "at": 30,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "s02-register-Waiting_1",
+        "occurrence": {
+          "processInstanceId": "Waiting_1",
+          "elementId": "UserTask_Register",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "first",
+      "instanceId": "Older_1",
+      "at": 40,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s03-start-Older_1",
+        "instanceId": "Older_1",
+        "variables": [
+          {
+            "name": "customerClass",
+            "value": {
+              "kind": "string",
+              "value": "gold"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "first",
+      "instanceId": "Older_1",
+      "at": 50,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "s04-register-Older_1",
+        "occurrence": {
+          "processInstanceId": "Older_1",
+          "elementId": "UserTask_Register",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/DecisionEvaluationUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/CallableElementUtil.java"
+    ]
+  }
+}

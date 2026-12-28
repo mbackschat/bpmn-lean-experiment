@@ -23,10 +23,13 @@ export type KernelSource = Readonly<{
   profile: string;
   limits: Readonly<{ maxBytes: number; parserDeadlineMs: number }>;
   /** The DMN resources deployed with the source, which a Business Rule Task's `camunda:decisionRef` names. */
-  decisions?: ReadonlyArray<Readonly<{ bytes: Uint8Array; sha256: string }>>;
+  decisions?: ReadonlyArray<DecisionSource>;
   /** The deployment's other resources by their names in it, which a script names as `deployment://<name>`. */
   resources?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array; sha256: string }>>;
 }>;
+
+/** One DMN resource as a scenario or deployment binds it: its exact bytes, their SHA-256 and the file name a refusal gives. */
+export type DecisionSource = Readonly<{ name: string; bytes: Uint8Array; sha256: string }>;
 
 export type ParsedSource = Readonly<{
   sha256: string;

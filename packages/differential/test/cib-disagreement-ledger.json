@@ -1325,6 +1325,34 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/decision-files/default-output.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0216"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/decision-files/table-deployed-again-latest.population-cibseven-evidence.json",
+    "firstDifference": "result.processStates[0].variables[0].value.value",
+    "owners": [
+      "CIB-LIM-0015"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/decision-files/table-deployed-again-own-deployment.population-cibseven-evidence.json",
+    "firstDifference": "result.deployments[0].outcome.kind",
+    "owners": [
+      "CIB-LIM-0015"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/decision-files/time-to-live-process-namespace.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/delivery-targets/catch-read-local-and-triggered.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [

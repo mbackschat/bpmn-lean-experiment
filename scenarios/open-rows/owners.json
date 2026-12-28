@@ -190,6 +190,9 @@
   "cycle-compositions": [
     "PC-CF-06"
   ],
+  "decision-files": [
+    "PC-AUTO-07"
+  ],
   "delivery-invoice-journeys": [
     "PC-DELIVERY-01"
   ],

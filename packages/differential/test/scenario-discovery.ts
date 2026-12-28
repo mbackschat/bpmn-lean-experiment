@@ -231,7 +231,7 @@ async function boundOverlay(relativePath: string, source: SourceDefinition) {
 /** The DMN resources a source binds, read from their paths; the reader checks each one's digest. */
 async function boundDecisions(source: SourceDefinition) {
   return Promise.all((source.decisions ?? []).map(async (decision) =>
-    ({ bytes: await readFile(path.join(projectRoot, decision.relativePath)), sha256: decision.sha256 })));
+    ({ name: decision.relativePath, bytes: await readFile(path.join(projectRoot, decision.relativePath)), sha256: decision.sha256 })));
 }
 
 /**

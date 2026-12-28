@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { kernelProfileOptions, readKernelProgram, ReadRefusalCode } from "@bpmn-lean/bpmn-source";
 import type { KernelRead } from "@bpmn-lean/bpmn-source";
@@ -29,13 +30,34 @@ const scoreTable = (entries: string[], outputs: string[] = ["\"x\""], header = "
   ${entries.map((entry, index) => `<rule id="R${index}"><inputEntry id="E${index}"><text>${entry}</text></inputEntry>${
     outputs.map((output, at) => `<outputEntry id="OE${index}_${at}"><text>${output}</text></outputEntry>`).join("")}</rule>`).join("")}`;
 
-async function read(dmnText: string, tasks = ruleTask, sha256?: string): Promise<KernelRead> {
-  const bytes = new TextEncoder().encode(dmnText);
+/** The relations that select decision tables and the rule of a time to live. */
+const cibRelations = ["CIB-EXT-0032", "CIB-AGR-0034"];
+
+async function read(dmnText: string | readonly string[], tasks = ruleTask, sha256?: string, relations: readonly string[] = []): Promise<KernelRead> {
+  const texts = typeof dmnText === "string" ? [dmnText] : dmnText;
   return readKernelProgram({
     bytes: new TextEncoder().encode(bpmn(tasks)), overlay: null, profile: "any-profile",
     limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
-    decisions: [{ bytes, sha256: sha256 ?? createHash("sha256").update(bytes).digest("hex") }],
-  }, kernelProfileOptions([]));
+    decisions: texts.map((text, index) => {
+      const bytes = new TextEncoder().encode(text);
+      return { name: `rules-${index + 1}.dmn`, bytes, sha256: sha256 ?? createHash("sha256").update(bytes).digest("hex") };
+    }),
+  }, kernelProfileOptions(relations));
+}
+
+/** What a source selecting `cibRelations` is refused with. */
+async function refused(dmnText: string | readonly string[], relations: readonly string[] = cibRelations) {
+  const result = await read(dmnText, ruleTask, undefined, relations);
+  assert.equal(result.kind, "refused", JSON.stringify(result).slice(0, 300));
+  return result as Extract<KernelRead, { kind: "refused" }>;
+}
+
+/** The read program and notices under `cibRelations`. */
+async function accepted(dmnText: string | readonly string[], tasks = ruleTask) {
+  const result = await read(dmnText, tasks, undefined, cibRelations);
+  assert.equal(result.kind, "read", JSON.stringify(result).slice(0, 600));
+  const { program, notices } = result as Extract<KernelRead, { kind: "read" }>;
+  return { resources: (program as Json).decisionResources as Json[], notices, facts: (program as Json).deploymentFacts as Json[] };
 }
 
 async function resource(dmnText: string): Promise<Json> {
@@ -199,11 +221,11 @@ test("what the reader cannot read faithfully is refused with its stable code", a
   assert.equal(await refusal(ok, ruleTask, "0".repeat(64)), ReadRefusalCode.SourceIdentityMismatch);
   assert.equal(await refusal(ok.replace(`<decisionTable id="T">`, `<decisionTable id="T"><unknownElement/>`)), ReadRefusalCode.ParserWarning);
   assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`, `<decision id="d" name="D" extra="1">`)), ReadRefusalCode.ParserWarning);
-  assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`,
-    `<decision id="d" name="D" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:historyTimeToLive="1">`)), ReadRefusalCode.UnknownAttribute);
-  // A decision's version tag, which the IL carries (`Decision.versionTag`, R-38), is not read yet.
-  assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`,
-    `<decision id="d" name="D" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:versionTag="v1">`)), ReadRefusalCode.UnknownAttribute);
+  // Without the relations that give them a meaning, CIB's attributes of a decision are unknown.
+  for (const attribute of [`historyTimeToLive="1"`, `versionTag="v1"`]) {
+    assert.equal(await refusal(ok.replace(`<decision id="d" name="D">`,
+      `<decision id="d" name="D" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:${attribute}>`)), ReadRefusalCode.UnknownAttribute);
+  }
   assert.equal(await refusal(ok.replace(` name="D"`, "")), ReadRefusalCode.DecisionSchema);
   assert.equal(await refusal(ok.replace(`<decisionTable id="T">`, `<decisionTable id="T" hitPolicy="LAST">`)), ReadRefusalCode.DecisionSchema);
   assert.equal(await refusal(ok.replace(`<decisionTable id="T">`, `<decisionTable id="T" hitPolicy="COLLECT" aggregation="AVG">`)),
@@ -214,4 +236,229 @@ test("what the reader cannot read faithfully is refused with its stable code", a
   assert.equal(await refusal(ok.replace(`<inputEntry id="E0"><text>-</text></inputEntry>`, `<inputEntry id="E0"/>`)),
     ReadRefusalCode.DecisionSchema);
   assert.equal(await refusal(`<?xml version="1.0"?><other/>`), ReadRefusalCode.ParserFailure);
+});
+
+/** The one-table document as an editor saves it: its own attributes, layout, drawing, input data and comments around the same table. */
+const savedByEditor = `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="${dmn13}" xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/"
+  xmlns:di="http://www.omg.org/spec/DMN/20180521/DI/" xmlns:layout="http://bpmn.io/schema/dmn/biodi/2.0" xmlns:tool="http://camunda.org/schema/modeler/1.0"
+  xmlns:cib="http://camunda.org/schema/1.0/dmn" id="Defs" name="Decisions" namespace="urn:t" exporter="Camunda Modeler" exporterVersion="5.25.0"
+  tool:executionPlatform="Camunda Platform" tool:executionPlatformVersion="7.21.0">
+  <decision id="d" name="D" cib:historyTimeToLive="P180D" cib:versionTag="v1">
+    <extensionElements><layout:bounds x="1" y="2" width="3" height="4"/></extensionElements>
+    <informationRequirement id="IR"><requiredInput href="#Data"/></informationRequirement>
+    <authorityRequirement id="AR"><requiredAuthority href="#Source"/></authorityRequirement>
+    <decisionTable id="T" preferredOrientation="Rule-as-Row" outputLabel="Grade" layout:annotationsWidth="400">
+      <input id="I1" label="Score" layout:width="192"><inputExpression id="IE1" typeRef="integer"><text>score</text></inputExpression></input>
+      <output id="O1" label="Grade" name="grade" typeRef="string"/>
+      <annotation name="Why"/>
+      <rule id="R0"><description>note</description><inputEntry id="E0"><text>-</text></inputEntry>
+        <outputEntry id="OE0" typeRef="string"><text>"x"</text></outputEntry><annotationEntry><text>why</text></annotationEntry></rule>
+    </decisionTable>
+  </decision>
+  <inputData id="Data" name="Score"><variable id="DV" name="score" typeRef="integer"/></inputData>
+  <knowledgeSource id="Source" name="Policy" locationURI="urn:policy"><authorityRequirement id="AR2"><requiredInput href="#Data"/></authorityRequirement>
+    <type>text</type><owner href="#d"/></knowledgeSource>
+  <textAnnotation id="Note"><text>why</text></textAnnotation>
+  <association id="Line"><sourceRef href="#Note"/><targetRef href="#d"/></association>
+  <dmndi:DMNDI><dmndi:DMNDiagram id="Diagram"><dmndi:DMNShape id="S" dmnElementRef="d"><dc:Bounds height="80" width="180" x="160" y="100"/></dmndi:DMNShape>
+    <dmndi:DMNEdge id="Edge" dmnElementRef="IR"><di:waypoint x="1" y="2"/></dmndi:DMNEdge></dmndi:DMNDiagram></dmndi:DMNDI>
+</definitions>`;
+
+test("a file as an editor saves it reads as its table alone, its version tag carried", async () => {
+  const saved = await accepted(savedByEditor);
+  const reduced = await accepted(dmn(scoreTable(["-"])));
+  assert.deepEqual(saved.resources[0]!.decisions, [{ ...reduced.resources[0]!.decisions[0], versionTag: "v1" }]);
+  assert.deepEqual(saved.notices, []);
+});
+
+test("the schema's own place on the definitions is skipped, anywhere else and under another name refused", async () => {
+  const instance = "http://www.w3.org/2001/XMLSchema-instance";
+  const location = `s:schemaLocation="${dmn13} DMN13.xsd"`;
+  const table = scoreTable(["-"]);
+  for (const prefix of ["s", "xsi"]) {
+    const placed = dmn(table, ` xmlns:${prefix}="${instance}" ${location.replace("s:", `${prefix}:`)}`);
+    assert.deepEqual((await accepted(placed)).resources[0]?.decisions, (await accepted(dmn(table))).resources[0]?.decisions, prefix);
+  }
+  for (const text of [dmn(table, ` ${location.replace("s:", "xsi:")}`), dmn(table, ` xmlns:s="urn:other" ${location}`),
+    dmn(table, ` xmlns:xsi="urn:other" ${location.replace("s:", "xsi:")}`), dmn(table, ` xmlns:s="${instance}" s:nil="true"`),
+    dmn(table, ` xmlns:s="${instance}"`).replace(`<decision id="d"`, `<decision id="d" ${location}`)]) {
+    assert.equal((await refused(text)).code, ReadRefusalCode.UnknownAttribute, text);
+  }
+});
+
+test("an editor's attributes are known by their namespace, never by their prefix", async () => {
+  const stranger = await refused(savedByEditor.replace("http://camunda.org/schema/modeler/1.0", "urn:other"));
+  assert.equal(stranger.code, ReadRefusalCode.UnknownAttribute);
+  const prefixed = (attribute: string, namespace: string) =>
+    dmn(scoreTable(["-"])).replace(`<decision id="d" name="D">`, `<decision id="d" name="D" xmlns:camunda="${namespace}" camunda:${attribute}>`);
+  assert.equal((await refused(prefixed(`historyTimeToLive="5"`, "http://camunda.org/schema/1.0/bpmn"))).code, ReadRefusalCode.UnknownAttribute);
+  assert.equal((await refused(prefixed(`other="5"`, "http://camunda.org/schema/1.0/dmn"))).code, ReadRefusalCode.UnknownAttribute);
+  assert.equal((await refused(savedByEditor.replaceAll("https://www.omg.org/spec/DMN/20191111/DMNDI/", "urn:drawing"))).code, ReadRefusalCode.UnknownElement);
+  const extension = await refused(savedByEditor.replace("<layout:bounds ", "<layout:bounds xmlns:layout=\"urn:other\" "));
+  assert.equal(extension.code, ReadRefusalCode.UnknownExtension);
+});
+
+test("a history time to live is checked on every decision of the file, one no task names included", async () => {
+  const table = dmn(scoreTable(["-"])).replace("</definitions>", `<decision id="unused" name="U" xmlns:c="http://camunda.org/schema/1.0/dmn" c:historyTimeToLive="VALUE">
+    <decisionTable id="T2"><output id="O2" name="o" typeRef="string"/><rule id="R9"><outputEntry id="OE9"><text>"x"</text></outputEntry></rule></decisionTable></decision></definitions>`);
+  for (const value of ["P5D", "5", "+5", "0"]) assert.deepEqual((await accepted(table.replace("VALUE", value))).facts, [], value);
+  // The fact a Process's value records, which admission refuses (`deployment.historyTimeToLive`).
+  for (const value of ["-1", "P5d", "P-1D"]) {
+    assert.deepEqual((await accepted(table.replace("VALUE", value))).facts, [{ kind: "historyTimeToLiveInvalid", element: "unused" }], value);
+  }
+});
+
+const listed = (list: string, column = "input") => column === "input"
+  ? dmn(scoreTable(["-"])).replace("</inputExpression></input>", `</inputExpression>${list}</input>`)
+  : dmn(scoreTable(["-"])).replace(`<output id="O1" name="grade" typeRef="string"/>`, `<output id="O1" name="grade" typeRef="string">${list}</output>`);
+const inputValues = `<inputValues id="IV"><text>"gold","silver"</text></inputValues>`;
+const outputValues = `<outputValues id="OV"><text>"x","y"</text></outputValues>`;
+
+test("a list of allowed values is skipped with one notice for each task and decision where decision tables are selected, and refused elsewhere", async () => {
+  const plain = await accepted(dmn(scoreTable(["-"])));
+  const second = ruleTask.replace(`id="R"`, `id="R2"`);
+  const both = listed(inputValues).replace(`typeRef="string"/>`, `typeRef="string">${outputValues}</output>`);
+  const read_ = await accepted(both, `${ruleTask}${second}`);
+  assert.deepEqual(read_.resources[0]!.decisions, plain.resources[0]!.decisions);
+  assert.deepEqual(read_.notices, ["R", "R2"].map((element) => ({ code: "reader.valueListIgnored", element, detail: "I1" })));
+  assert.deepEqual((await accepted(listed(outputValues, "output"))).notices, [{ code: "reader.valueListIgnored", element: "R", detail: "O1" }]);
+  // A decision no task names is never evaluated.
+  assert.deepEqual((await accepted(listed(inputValues), ruleTask.replace(`decisionRef="d"`, `decisionRef="other"`))).notices, []);
+  for (const text of [listed(inputValues), listed(outputValues, "output")]) {
+    const { code, evidence } = await refused(text, ["CIB-AGR-0034"]);
+    assert.equal(code, ReadRefusalCode.UnknownElement);
+    assert.match(evidence, /^rules-1\.dmn: decision "d": /u);
+  }
+});
+
+test("a default output is refused with its own code, which says that CIB ignores it", async () => {
+  const { code, element, evidence } = await refused(listed(`<defaultOutputEntry id="DO"><text>"z"</text></defaultOutputEntry>`, "output"));
+  assert.deepEqual([code, element], ["source.defaultOutputEntry", "O1"]);
+  assert.match(evidence, /^rules-1\.dmn: decision "d": .*CIB ignores it/u);
+});
+
+test("definitions, an input, an output and a rule need an id, as in CIB", async () => {
+  const ok = dmn(scoreTable(["-"]));
+  for (const id of ["Defs", "I1", "O1", "R0"]) {
+    const { code, evidence } = await refused(ok.replace(` id="${id}"`, ""));
+    assert.equal(code, ReadRefusalCode.DecisionSchema, id);
+    assert.match(evidence, id === "R0" ? /^rules-1\.dmn: decision "d": rule 1: / : /^rules-1\.dmn: /u);
+  }
+});
+
+test("an empty id is no id, and a column without one is named by its position", async () => {
+  const ok = dmn(scoreTable(["-"]));
+  for (const id of ["Defs", "d", "I1", "O1", "R0"]) {
+    assert.ok(ok.includes(`id="${id}"`), id);
+    assert.equal((await refused(ok.replace(`id="${id}"`, `id=""`))).code, ReadRefusalCode.DecisionSchema, id);
+  }
+  const second = `</input><input><inputExpression id="IE2" typeRef="integer"><text>x</text></inputExpression></input>`;
+  assert.equal((await refused(ok.replace("</input>", second))).evidence, `rules-1.dmn: decision "d": input 2 without an id`);
+  assert.equal((await refused(ok.replace(`<output id="O1" `, "<output "))).evidence, `rules-1.dmn: decision "d": output 1 without an id`);
+});
+
+// CIB's model reads an empty attribute as an absent one (`DomElementImpl.getAttribute`); CIB deployed `time-to-live-empty`.
+test("an empty attribute is read as an absent one", async () => {
+  const ok = dmn(scoreTable(["-"])).replace("<definitions ", `<definitions xmlns:c="http://camunda.org/schema/1.0/dmn" `);
+  const answer = async (text: string) => {
+    const result = await read(text, ruleTask, undefined, cibRelations);
+    if (result.kind === "refused") return result.code;
+    const { decisionResources: [{ sourceSha256: _own, ...resource }], deploymentFacts } = result.program as Json;
+    return { resource, deploymentFacts };
+  };
+  const typed = ` typeRef="integer"><text>score</text>`;
+  const output = `<output id="O1" name="grade" typeRef="string"/>`;
+  const different: string[] = [];
+  for (const [place, empty, absent] of [
+    [`<decision id="d" name="D">`, `<decision id="d" name="D" c:historyTimeToLive="">`, `<decision id="d" name="D">`],
+    [`<decision id="d" name="D">`, `<decision id="d" name="D" c:versionTag="">`, `<decision id="d" name="D">`],
+    [`<input id="I1" `, `<input id="I1" c:inputVariable="" `, `<input id="I1" `],
+    ["<definitions ", `<definitions expressionLanguage="" `, "<definitions "],
+    [typed, ` expressionLanguage=""${typed}`, typed],
+    [typed, ` typeRef=""><text>score</text>`, "><text>score</text>"],
+    [output, `<output id="O1" name="grade" typeRef=""/>`, `<output id="O1" name="grade"/>`],
+    [output, `<output id="O1" name="" typeRef="string"/>`, `<output id="O1" typeRef="string"/>`],
+    ["<inputEntry ", `<inputEntry expressionLanguage="" `, "<inputEntry "],
+    ["<outputEntry ", `<outputEntry expressionLanguage="" `, "<outputEntry "],
+  ] as const) {
+    assert.ok(ok.includes(place), place);
+    if (!isDeepStrictEqual(await answer(ok.replace(place, empty)), await answer(ok.replace(place, absent)))) different.push(empty);
+  }
+  assert.deepEqual(different, []);
+});
+
+test("an empty attribute the schema refuses stays refused, and one it only wants to be there is enough", async () => {
+  const ok = dmn(scoreTable(["-"]));
+  for (const attribute of [`hitPolicy=""`, `hitPolicy="COLLECT" aggregation=""`]) {
+    assert.equal((await refused(ok.replace(`<decisionTable id="T">`, `<decisionTable id="T" ${attribute}>`))).code, ReadRefusalCode.DecisionSchema, attribute);
+  }
+  assert.deepEqual((await accepted(ok.replace(`name="D"`, `name=""`))).facts, []);
+  const reference = `<informationRequirement id="IR"><requiredDecision href=""/></informationRequirement>`;
+  const [read] = (await accepted(ok.replace("<decisionTable ", `${reference}<decisionTable `))).resources;
+  assert.deepEqual((read!.decisions as Json[])[0]!.requires, [""], "which admission refuses as every required decision");
+  const inputVariable = await refused(ok.replace(`<input id="I1" `, `<input id="I1" xmlns:c="http://camunda.org/schema/1.0/dmn" c:inputVariable="x" `));
+  assert.equal(inputVariable.code, ReadRefusalCode.UnknownAttribute);
+});
+
+test("two files with one definitions id are refused where each holds more than one decision", async () => {
+  const file = (...ids: string[]) => dmn("").replace(/<decision [^]*<\/decision>/u, ids.map((id) => `<decision id="${id}" name="D"><decisionTable id="T_${id}">
+    <output id="O_${id}" name="o" typeRef="string"/></decisionTable></decision>`).join(""));
+  const { code, evidence } = await refused([file("d", "e"), file("f", "g")]);
+  assert.equal(code, "source.duplicateDefinitionsId");
+  assert.match(evidence, /rules-1\.dmn.*rules-2\.dmn/u);
+  assert.equal((await accepted([file("d"), file("f")])).resources.length, 2);
+  assert.equal((await accepted([file("d", "e"), file("f")])).resources.length, 2);
+  assert.equal((await accepted([file("d", "e"), file("f", "g").replace(`id="Defs"`, `id="Others"`)])).resources.length, 2);
+});
+
+// moddle keeps the last of two single children without a warning; CIB's schema refuses the file.
+test("a single child that is there twice is refused, never read as its last one", async () => {
+  const table = `<decisionTable id="T2"><output id="O2" name="o" typeRef="string"/></decisionTable>`;
+  const ok = dmn(scoreTable(["-"]));
+  const requirement = `<informationRequirement id="IR"><requiredDecision href="#a"/><requiredDecision href="#b"/></informationRequirement>`;
+  for (const [text, what] of [
+    [ok.replace("<text>-</text>", "<text>&gt; 5</text><text>&lt; 1</text>"), "2 text"],
+    [ok.replace("</inputExpression>", `</inputExpression><inputExpression id="IE2" typeRef="integer"><text>other</text></inputExpression>`), "2 inputExpression"],
+    [ok.replace("</decision>", `${table}</decision>`), "2 decisionLogic"],
+    [ok.replace("</decision>", `<literalExpression id="L"><text>1</text></literalExpression></decision>`), "2 decisionLogic"],
+    [ok.replace("<decisionTable ", `${requirement}<decisionTable `), "2 requiredDecision"],
+  ] as const) {
+    const { code, evidence } = await refused(text);
+    assert.equal(code, ReadRefusalCode.DecisionSchema, text);
+    assert.match(evidence, new RegExp(`^rules-1\\.dmn: decision "d": .*${what}`, "u"));
+  }
+});
+
+test("what looks like a harmless neighbour and is none stays refused", async () => {
+  const decision = `<decision id="d" name="D">`;
+  const ok = dmn(scoreTable(["-"]));
+  const required = await accepted(ok.replace(decision, `${decision}<informationRequirement id="A"><requiredInput href="#i"/></informationRequirement>
+    <informationRequirement id="B"><requiredDecision href="#e"/></informationRequirement>`));
+  // Admission refuses the program for it (`decision.requirements`).
+  assert.deepEqual(required.resources[0]!.decisions[0].requires, ["#e"]);
+  for (const requirement of ["", `<requiredInput href="#i"/><requiredDecision href="#e"/>`]) {
+    assert.equal((await refused(ok.replace(decision, `${decision}<informationRequirement id="A">${requirement}</informationRequirement>`))).code,
+      ReadRefusalCode.DecisionSchema);
+  }
+  const beside = (element: string) => ok.replace("  <decision ", `${element}<decision `);
+  for (const text of [
+    beside(`<businessKnowledgeModel id="BKM" name="B"/>`),
+    beside(`<import name="I" namespace="urn:i" importType="urn:t"/>`),
+    beside(`<itemDefinition id="Item" name="I"><typeRef>string</typeRef></itemDefinition>`),
+    beside(`<decisionService id="S" name="S"/>`),
+    ok.replace(decision, `${decision}<knowledgeRequirement id="K"><requiredKnowledge href="#BKM"/></knowledgeRequirement>`),
+  ]) {
+    const { code, evidence } = await refused(text);
+    assert.equal(code, ReadRefusalCode.ParserWarning);
+    assert.match(evidence, /^rules-1\.dmn: [^]*line: [0-9]+/u);
+  }
+  // Carried for admission to refuse: another language (`decision.expressionLanguage`, `decision.feel`) and an empty output (`decision.blankOutput`).
+  assert.equal((await accepted(ok.replace(` id="Defs"`, ` id="Defs" expressionLanguage="juel"`))).resources[0]!.expressionLanguage, "juel");
+  assert.deepEqual((await accepted(dmn(scoreTable(["-"], [""])))).resources[0]!.decisions[0].logic.table.value.rules[0].outputs, ["blank"]);
+});
+
+test("a refusal inside a rule names the file, the decision and the rule", async () => {
+  const { evidence } = await refused(dmn(scoreTable(["-", "-"])).replace(`<inputEntry id="E1"><text>-</text></inputEntry>`, `<inputEntry id="E1"/>`));
+  assert.match(evidence, /^rules-1\.dmn: decision "d": rule 2 \(R1\): /u);
 });
