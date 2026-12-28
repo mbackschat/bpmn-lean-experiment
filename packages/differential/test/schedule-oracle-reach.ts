@@ -239,19 +239,21 @@ export const runReach: Observer = ({ program, from, outcome, choices }) => {
 /** One run that met a place, at the greatest choice of those that did: the picks that replay it. */
 export type Witness = Readonly<{ element: string | null; choice: number | null; picks: readonly number[] }>;
 
-/** What the runs of one input reach: how many ran, how many of them tell nothing and why, and a witness of each place. */
-export type Reach = Readonly<{ runs: number; unavailable: ReadonlyMap<string, number>; reached: ReadonlyMap<Reached, Witness> }>;
+/** What the runs of one input reach: how many ran, how many of them tell nothing and why, a witness of each place, and the places some run met without its choice being known. */
+export type Reach = Readonly<{ runs: number; unavailable: ReadonlyMap<string, number>; reached: ReadonlyMap<Reached, Witness>; unknown: ReadonlySet<Reached> }>;
 
 /** Gathers the reach of one input's runs. */
 export class ReachTally implements Reach {
   runs = 0;
   readonly unavailable = new Map<string, number>();
   readonly reached = new Map<Reached, Witness>();
+  readonly unknown = new Set<Reached>();
 
   add(run: RunReach, picks: readonly number[]): void {
     this.runs += 1;
     if (!run.available) { this.unavailable.set(run.why, (this.unavailable.get(run.why) ?? 0) + 1); return; }
     for (const { event, element, choice } of run.reached) {
+      if (choice === null) this.unknown.add(event);
       const known = this.reached.get(event);
       if (known === undefined || (choice ?? 0) > (known.choice ?? 0)) this.reached.set(event, { element, choice, picks });
     }
