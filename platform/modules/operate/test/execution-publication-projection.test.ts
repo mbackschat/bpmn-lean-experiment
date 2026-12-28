@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   ExecutionPublicationIntegrityError,
+  ExecutionPublicationProjectionStatus,
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
 } from "@bpmn-lean/platform-operate";
@@ -128,4 +129,28 @@ test("treats an exact overlap as a no-op and a changed overlap as integrity fail
     ),
     /overlapping publication batch changed/u,
   );
+});
+
+test("a page asked for before the retained head was reached adds nothing, and must agree with it", () => {
+  const head = [firstPage(3), secondPage()].reduce(applyExecutionPublicationPage, createEmptyExecutionPublicationProjection(identity));
+  assert.deepEqual(applyExecutionPublicationPage(head, firstPage()), head);
+  const behind = applyExecutionPublicationPage(createEmptyExecutionPublicationProjection(identity), firstPage(3));
+  assert.deepEqual(applyExecutionPublicationPage(behind, firstPage()), behind, "the producer's head stays the later one");
+  const changed = { ...firstPage(), batches: [{ ...firstPage().batches[0]!, commandId: "changed-command" }] };
+  assert.throws(() => applyExecutionPublicationPage(head, changed as unknown as ExecutionPublicationPage), /overlapping publication batch changed/u);
+});
+
+test("a late page that adds nothing takes no mark back, and one asked for from the retained head does", () => {
+  const head = [firstPage(3), secondPage()].reduce(applyExecutionPublicationPage, createEmptyExecutionPublicationProjection(identity));
+  const { Gap, EndedOutside, Healthy, Unavailable } = ExecutionPublicationProjectionStatus;
+  for (const status of [Gap, EndedOutside, Unavailable]) {
+    const marked = { ...head, status };
+    assert.deepEqual(applyExecutionPublicationPage(marked, firstPage()), marked, status);
+    assert.equal(applyExecutionPublicationPage(marked, headOnlyPage(3, true)).status, Healthy, status);
+  }
+});
+
+test("a producer that is behind the head it was asked from is an integrity failure", () => {
+  const behind = applyExecutionPublicationPage(createEmptyExecutionPublicationProjection(identity), firstPage(3));
+  assert.throws(() => applyExecutionPublicationPage(behind, headOnlyPage(2, true)), /not monotonic/u);
 });

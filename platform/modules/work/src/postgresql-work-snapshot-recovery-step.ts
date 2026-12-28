@@ -24,6 +24,7 @@ import type {
   PreparedWorkSnapshotTask,
   PreparedWorkSnapshotWork,
 } from "./postgresql-work-snapshot-storage.js";
+import type { KnownInstanceEnds } from "./work-contracts.js";
 import { projectEngineOpenWorkTask } from "./work-task-projection.js";
 
 export const PostgresqlWorkSnapshotStepKind = {
@@ -71,6 +72,7 @@ type WorkObservationGateway = Readonly<{
 export type PostgresqlWorkSnapshotRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   gateway: WorkObservationGateway;
+  ends: KnownInstanceEnds;
   catalogs: HumanTaskCatalogReader;
   maxTasks: number;
 }>;
@@ -132,7 +134,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
     }
     switch (observation.status) {
       case "unknown":
-        return unanswered(prepared, UnreadCause.Unknown, null);
+        return await this.#withoutTheEngine(prepared, attempt);
       case "unavailable":
         return unanswered(prepared, UnreadCause.Unanswered, null);
       case "closed":
@@ -150,6 +152,22 @@ export class PostgresqlWorkSnapshotRecoveryStep {
       default:
         return this.#unreadable(prepared, new TypeError("the engine answered with an unknown status"));
     }
+  }
+
+  /** An end known without the engine settles the item, but not as an answer of the engine, which gave none. */
+  async #withoutTheEngine(
+    prepared: PreparedWorkSnapshotItem,
+    attempt: Pick<RecoveryHandlerContext, "deadlineEpochMs">,
+  ): Promise<PostgresqlWorkSnapshotStepResult> {
+    const { processInstanceId } = prepared.currentRegistration.instance;
+    try {
+      if (!await answerWithinAttempt(async () => await this.#options.ends.hasKnownEnd(processInstanceId), attempt)) {
+        return unanswered(prepared, UnreadCause.Unknown, null);
+      }
+    } catch (error: unknown) {
+      return unanswered(prepared, UnreadCause.Unknown, { error });
+    }
+    return complete(prepared, WorkSnapshotObservationKind.RetainedClosed, noWork, this.#options.maxTasks, null);
   }
 
   #unreadable(prepared: PreparedWorkSnapshotItem, error: unknown): PostgresqlWorkSnapshotStepResult {

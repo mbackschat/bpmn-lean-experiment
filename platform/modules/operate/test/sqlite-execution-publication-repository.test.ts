@@ -13,7 +13,7 @@ import {
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import { ProcessStop, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 
 import {
   current,
@@ -150,6 +150,33 @@ test("suppresses every read after a durable gap or unavailable classification", 
   });
 });
 
+test("closes the registration with the stored end of its instance, and with nothing less", async () => {
+  const stopped = { ...headOnlyPage(2, false), current: { ...current(2), stopped: ProcessStop.StoppedByEngine } };
+  const { EndedOutside, Gap, Unavailable } = ExecutionPublicationProjectionStatus;
+  await withRepositories(async (databaseFile, publications, registered) => {
+    await publications.applyPage(registered, firstPage());
+    for (const status of [Unavailable, EndedOutside, Gap] as const) {
+      await publications.mark(registered, status);
+      assert.equal(observationOf(databaseFile), "active", status);
+    }
+    await assert.rejects(publications.applyPage(registered, { ...stopped, batches: failedPage().batches }));
+    assert.equal(observationOf(databaseFile), "active", "a refused page");
+    await publications.applyPage(registered, stopped);
+    assert.equal(observationOf(databaseFile), "closed");
+  });
+  await withRepositories(async (databaseFile, publications, registered) => {
+    await publications.applyPage(registered, firstPage(3));
+    await publications.applyPage(registered, failedPage());
+    assert.equal(observationOf(databaseFile), "closed", "it ended by BPMN");
+  });
+  await withRepositories(async (databaseFile, publications, registered) => {
+    await publications.replaceFromPages(registered, [firstPage()]);
+    assert.equal(observationOf(databaseFile), "active");
+    await publications.replaceFromPages(registered, [firstPage(3), failedPage()]);
+    assert.equal(observationOf(databaseFile), "closed", "a rebuild");
+  });
+});
+
 test("appends and marks without deleting accepted publication rows", async () => {
   await withRepositories(async (databaseFile, publications, registered) => {
     await publications.applyPage(registered, firstPage());
@@ -186,6 +213,15 @@ test("fails closed when a retained record changes independently from its batch",
     );
   });
 });
+
+function observationOf(databaseFile: string): unknown {
+  const database = new DatabaseSync(databaseFile, { readOnly: true });
+  try {
+    return database.prepare("SELECT observation FROM process_instances").get()?.observation;
+  } finally {
+    database.close();
+  }
+}
 
 async function withRepositories(
   run: (

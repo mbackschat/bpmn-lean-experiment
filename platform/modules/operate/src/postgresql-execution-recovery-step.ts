@@ -20,6 +20,7 @@ import {
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
+  isFinal,
   markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
@@ -28,7 +29,11 @@ import {
 } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
-import { applyPreparedExecutionPublicationMark, applyPreparedExecutionPublicationPage } from "./postgresql-execution-recovery-storage.js";
+import {
+  applyPreparedExecutionPublicationEnd,
+  applyPreparedExecutionPublicationMark,
+  applyPreparedExecutionPublicationPage,
+} from "./postgresql-execution-recovery-storage.js";
 import {
   completeWithoutDatabaseChange,
   fail,
@@ -149,7 +154,8 @@ export class PostgresqlExecutionRecoveryStep {
           null,
         );
       case ExecutionPublicationResultKind.NotFound:
-        // Temporal deletes an instance some time after its end, which an ended one is known to have had.
+        // Temporal deletes an instance some time after its end, which is known of an ended one and of one retained to its end.
+        if (image !== null && isFinal(image)) return finished(registration, image);
         if (image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
@@ -166,11 +172,24 @@ export class PostgresqlExecutionRecoveryStep {
   }
 }
 
+/**
+ * The engine can tell no more of an instance retained to its end. Its registration may be open still, because the engine
+ * tells of an end only while it knows the instance, so the retained end closes it and with that ends the asking.
+ */
+function finished(registration: OperateProcessRegistration, image: ExecutionPublicationProjectionImage): PostgresqlOperateRecoveryStepResult {
+  return {
+    kind: PostgresqlOperateRecoveryStepKind.Complete,
+    cause: null,
+    apply: async (session) => { await applyPreparedExecutionPublicationEnd(session, registration, image); },
+  };
+}
+
 /** Marks, once, that the instance was ended outside the engine and can be read no more. */
 function prepareEndedOutside(
   registration: OperateProcessRegistration,
   image: ExecutionPublicationProjectionImage | null,
 ): PostgresqlOperateRecoveryStepResult {
+  if (image !== null && isFinal(image)) return finished(registration, image);
   const prior = image ?? createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration(registration));
   const marked = markedExecutionPublication(prior, ExecutionPublicationProjectionStatus.EndedOutside);
   return marked.status === prior.status

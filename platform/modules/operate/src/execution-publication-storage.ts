@@ -71,6 +71,26 @@ export async function lockProjectedInstance(session: PostgresqlSession, processI
   });
 }
 
+/**
+ * Closes the registration of an instance retained to its end (`isFinal`), under the caller's `lockProjectedInstance`. That
+ * lock is all it needs. The incident snapshot takes its own rows before the registration, so none of them is touched here.
+ */
+export async function closeFinishedRegistration(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.operate_process_instances
+      SET observation = 'closed'
+      WHERE process_instance_id = $1 AND observation <> 'closed'
+    `,
+    values: [encodeByteText(processInstanceId)],
+  });
+}
+
+/** Whether both name one registration. What was observed of it may change between them: no page or mark depends on that. */
+export function sameRegistration(left: OperateProcessRegistration, right: OperateProcessRegistration): boolean {
+  return sameCanonicalValue(left, { ...right, observation: left.observation });
+}
+
 /** Whether whoever wrote `image` saw the instance whole: up to its producer's head, with the state committed there. */
 function isWhole(image: ExecutionPublicationProjectionImage): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy &&

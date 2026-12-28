@@ -38,10 +38,12 @@ export function registerUnreadWorkSnapshotContract(label: string, create: () => 
     const { runtime, pass } = await create();
     const answers = new Map<string, unknown>();
     const asked: string[] = [];
+    const ended = new Set<string>();
     const candidates = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const step = new PostgresqlWorkSnapshotRecoveryStep({
       runtime,
       maxTasks: 10,
+      ends: { hasKnownEnd: async (id) => ended.has(id) },
       catalogs: { readHumanTaskCatalog: async () => null },
       gateway: {
         observeOpenWork: async ({ hostingProcessInstanceId: id }) => {
@@ -55,7 +57,7 @@ export function registerUnreadWorkSnapshotContract(label: string, create: () => 
       await candidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, limit, refreshAfterMs);
     const prepare = async (key: Uint8Array) => await step.prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
     return {
-      runtime, answers, list, prepare, pass,
+      runtime, answers, ended, list, prepare, pass,
       start: async (id: string, answer: unknown = readNothing) => {
         await new PostgresqlWorkRepository(runtime).recordConfirmedProcessInstance(publicationOf(id));
         answers.set(id, answer);
@@ -148,6 +150,26 @@ export function registerUnreadWorkSnapshotContract(label: string, create: () => 
     await p.turn();
     await p.turn();
     assert.deepEqual(await p.unread(), [["lost", "unknown"]]);
+  });
+
+  test(`${label}: an instance the engine does not know leaves the list once its end is known, which is no answer of the engine`, async () => {
+    const p = await platform();
+    await p.start("lost", { status: "unknown" });
+    await p.start("silent", silent);
+    p.ended.add("silent");
+    await p.turn();
+    await p.pass(unansweredTasksGraceMs + 1);
+    p.ended.add("lost");
+    assert.deepEqual(await p.turn(), ["lost", "silent"]);
+    assert.equal((await new PostgresqlWorkRepository(p.runtime).getProcessRegistration("lost"))?.observation, "closed");
+    await assert.rejects(p.read(), WorkSnapshotUnavailableError, "the engine answered for nobody");
+
+    await p.start("good");
+    await p.turn();
+    await p.turn();
+    assert.deepEqual(await p.unread(), [["silent", "unanswered"]], "the end is asked for only where the engine does not know the instance");
+    await p.pass(maxAgeMs + 1);
+    assert.deepEqual(await p.turn(), ["good", "silent"], "nobody asks for it again");
   });
 
   test(`${label}: a start does not wait again for an instance already unread, whose answer completes the present list`, async () => {

@@ -11,19 +11,22 @@ import type {
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
+  isFinal,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import {
+  closeFinishedRegistration,
   lockProjectedInstance,
   readStoredExecutionPublication,
   sameCanonicalValue,
+  sameRegistration,
   writeAppliedExecutionPublication,
   writeExecutionPublicationHeader,
 } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
-/** Applies one prepared suffix inside the caller's existing lease-fenced transaction. Nothing else but a mark writes executions. */
+/** Applies one prepared suffix inside the caller's existing lease-fenced transaction. Nothing else but a mark writes executions. The end closes the registration. */
 export async function applyPreparedExecutionPublicationPage(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
@@ -34,7 +37,19 @@ export async function applyPreparedExecutionPublicationPage(
   const prior = expectedImage ?? createEmptyExecutionPublicationProjection(
     projectionIdentityFromRegistration(expectedRegistration),
   );
-  await writeAppliedExecutionPublication(session, prior, applyExecutionPublicationPage(prior, page));
+  const next = applyExecutionPublicationPage(prior, page);
+  await writeAppliedExecutionPublication(session, prior, next);
+  if (isFinal(next)) await closeFinishedRegistration(session, next.identity.processInstanceId);
+}
+
+/** Closes the registration of the retained image, which holds all of an instance that is over (`isFinal`). */
+export async function applyPreparedExecutionPublicationEnd(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  finalImage: ExecutionPublicationProjectionImage,
+): Promise<void> {
+  await requirePreparedExecution(session, expectedRegistration, finalImage);
+  await closeFinishedRegistration(session, finalImage.identity.processInstanceId);
 }
 
 /** Writes the prepared classification `marked` of the retained image, as `applyPreparedExecutionPublicationPage` writes a page. */
@@ -59,7 +74,7 @@ async function requirePreparedExecution(
   const stored = await readStoredExecutionPublication(session, processInstanceId);
   if (
     stored === null ||
-    !sameCanonicalValue(stored.registration, expectedRegistration) ||
+    !sameRegistration(stored.registration, expectedRegistration) ||
     !sameCanonicalValue(stored.image, expectedImage)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
