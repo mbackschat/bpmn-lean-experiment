@@ -101,7 +101,7 @@ test("direct start suppresses success when recording the exact identity fails", 
 
   await assert.rejects(
     service.start(
-      { processId: definition.processId, version: definition.version },
+      { processId: definition.processId, version: definition.version, startId: "start" },
       { initialVariables: [] },
     ),
     /recording failed/u,
@@ -230,6 +230,7 @@ test("non-confirmed producer states never record an instance", async () => {
     {
       processId: definition.processId,
       version: definition.version,
+      startId: "start",
     },
     { initialVariables: [] },
   );

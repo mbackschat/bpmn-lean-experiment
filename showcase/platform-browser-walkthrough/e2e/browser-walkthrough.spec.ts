@@ -27,7 +27,7 @@ const expenseProfile = "bpmn-2.0.2";
 const retryProfile = "cibseven-2.2.0";
 const cancellationProfile =
   "cibseven-2.2.0";
-const instanceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const instanceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 test("captures the ordered text-first platform walkthrough landmarks", async ({ page }) => {
   const captured: string[] = [];
@@ -276,7 +276,7 @@ enum StartView {
 
 async function startSelectedDefinition(page: Page, version: number, view: StartView): Promise<string> {
   const [response] = await Promise.all([
-    page.waitForResponse((candidate) => candidate.request().method() === "POST" && candidate.url().endsWith("/start")),
+    page.waitForResponse((candidate) => candidate.request().method() === "PUT" && /\/starts\/[^/]+$/u.test(candidate.url())),
     page.getByRole("button", { name: `Start version ${version}`, exact: true }).click(),
   ]);
   expect(response.ok(), await response.text()).toBe(true);

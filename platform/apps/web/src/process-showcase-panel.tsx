@@ -9,7 +9,7 @@ import type { ProcessShowcaseEntry } from "../../../../model-corpus/rc-showcases
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
-import { lookBeforeDeployingAgain, sentWithoutIdentity } from "./submission-refusal.ts";
+import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./submission-refusal.ts";
 import styles from "./process-showcase-panel.module.css";
 
 export type ProcessShowcasePanelProps = Readonly<{
@@ -73,7 +73,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
     setPending(true);
     setError([]);
     try {
-      const result = await sentWithoutIdentity(lookBeforeDeployingAgain, api.deploy({
+      const result = await adviseUnlessRefused(lookBeforeDeployingAgain, false, api.deploy({
         bytes: new TextEncoder().encode(model.xml),
         sourceId: model.sourcePath.split("/").at(-1)!,
         semanticProfile: model.profile,

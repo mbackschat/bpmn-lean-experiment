@@ -627,7 +627,7 @@ async function engineStartFixture(
     processes: runtime.host.processes,
     population: runtime.host.population,
     stored,
-    reference: { processId: stored.processId, version: stored.version },
+    reference: { processId: stored.processId, version: stored.version, startId: "start" },
     service: (
       processes: EngineProcesses,
       processInstanceId: () => string,
@@ -848,7 +848,7 @@ function definitionRepository(): DefinitionRepository {
 }
 
 function reference() {
-  return { processId: definition.processId, version: definition.version };
+  return { processId: definition.processId, version: definition.version, startId: "start" };
 }
 
 class CrashAfterDirectReservationRepository

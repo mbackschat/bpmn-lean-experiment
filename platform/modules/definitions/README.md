@@ -1,6 +1,6 @@
 # Definitions module
 
-`@bpmn-lean/platform-definitions` owns Product 2 definition deployment, exact-version source and diagram retrieval, direct start, one-shot Timer Start scheduling, Message Start publication, definition-scoped correlated Message publication, and durable confirmed-start delivery to downstream modules.
+`@bpmn-lean/platform-definitions` owns Product 2 definition deployment, exact-version source and diagram retrieval, direct start under an identity of the caller's, one-shot Timer Start scheduling, Message Start publication, definition-scoped correlated Message publication, and durable confirmed-start delivery to downstream modules.
 
 ## What you can do
 

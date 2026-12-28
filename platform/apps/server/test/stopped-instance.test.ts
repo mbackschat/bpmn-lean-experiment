@@ -87,7 +87,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
       engine: (answers) => { retained = answers; },
       send,
       start: async () => {
-        const started = await send("POST", definitionVersionStartPath(processId, 1), JSON.stringify({ initialVariables: [] }));
+        const started = await send("PUT", definitionVersionStartPath(processId, 1, crypto.randomUUID()), JSON.stringify({ initialVariables: [] }));
         assert.equal(started.status, 201, JSON.stringify(started.body));
         return (started.body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
       },

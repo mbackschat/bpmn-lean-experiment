@@ -26,12 +26,19 @@ export function definitionVersionPresentationPath(
   return `${definitionVersionPath(processId, version)}/presentation`;
 }
 
-/** Public command endpoint that starts one exact definition version. */
+/** Public endpoint of one start of one exact definition version, under the identity `startId` that its caller chose. */
 export function definitionVersionStartPath(
   processId: string,
   version: number,
+  startId: string,
 ): string {
-  return `${definitionVersionPath(processId, version)}/start`;
+  if (startId.length === 0) {
+    throw new TypeError("startId must not be empty");
+  }
+  if (!startId.isWellFormed()) {
+    throw new TypeError("startId must contain well-formed Unicode");
+  }
+  return `${definitionVersionPath(processId, version)}/starts/${encodeURIComponent(startId)}`;
 }
 
 function definitionProcessPath(processId: string): string {

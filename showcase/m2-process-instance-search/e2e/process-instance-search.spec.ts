@@ -257,8 +257,8 @@ async function startDefinition(
   request: APIRequestContext,
   definition: DeployedDefinitionVersion,
 ): Promise<PublicProcessInstanceIdentity> {
-  const response = await request.post(new URL(
-    definitionVersionStartPath(definition.processId, definition.version),
+  const response = await request.put(new URL(
+    definitionVersionStartPath(definition.processId, definition.version, crypto.randomUUID()),
     apiOrigin,
   ).toString(), {
     headers: { accept: "application/json", "content-type": "application/json" },

@@ -38,6 +38,7 @@ import {
   engineDeploymentRuntimeOptions,
   definitionScheduleHostId,
   messageStartPublicationCommandId,
+  definitionStartProcessInstanceId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -232,7 +233,7 @@ function composeSharedPlatformServer(
     engine.gateway,
     artifacts,
     definitions,
-    randomUUID,
+    definitionStartProcessInstanceId,
     confirmedInstances,
   );
   const presentationService = new DefinitionPresentationService({

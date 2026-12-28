@@ -125,14 +125,14 @@ test("returns 404 for an unknown exact version without entering engine start", a
 test("rejects query, missing or wrong media type, and malformed claimed length before service entry", async () => {
   const cases = [
     { request: startRequest({ initialVariables: [] }, `${startUrl()}?unexpected=1`), status: 400 },
-    { request: new Request(startUrl(), { method: "POST" }), status: 415 },
+    { request: new Request(startUrl(), { method: "PUT" }), status: 415 },
     new Request(startUrl(), {
-      method: "POST",
+      method: "PUT",
       headers: { "content-type": "text/plain" },
       body: '{"initialVariables":[]}',
     }),
     { request: new Request(startUrl(), {
-      method: "POST",
+      method: "PUT",
       headers: { "content-type": "application/json", "content-length": "invalid" },
       body: '{"initialVariables":[]}',
     }), status: 400 },
@@ -158,7 +158,7 @@ test("rejects malformed chunked JSON and recursively invalid commands before ser
     },
   });
   const init = {
-    method: "POST",
+    method: "PUT",
     headers: { "content-type": "application/json" },
     body: stream,
     duplex: "half",
@@ -182,7 +182,7 @@ test("refuses raw noncanonical start integers before typed command decoding", as
   for (const token of ["-9007199254740992", "1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993"]) {
     const fixture = createFixture();
     const response = await fixture.routes.handle(new Request(startUrl(), {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "PUT", headers: { "content-type": "application/json" },
       body: `{"initialVariables":[{"name":"input","value":{"kind":"integer","value":${token}}}]}`,
     }));
     assert.equal(response?.status, 400, token);
@@ -193,7 +193,7 @@ test("refuses raw noncanonical start integers before typed command decoding", as
   // even at a position whose typed decoder would reject any number (contracts README, exact scalar boundary).
   const positioned = createFixture();
   const refused = await positioned.routes.handle(new Request(startUrl(), {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "PUT", headers: { "content-type": "application/json" },
     body: '{"initialVariables":[{"name":"input","value":{"kind":"string","value":1.5}}]}',
   }));
   assert.equal(refused?.status, 400);
@@ -221,7 +221,7 @@ test("requires a nonempty start-command body", async () => {
     },
   });
   const init = {
-    method: "POST",
+    method: "PUT",
     headers: { "content-type": "application/json", "content-length": "0" },
     body: stream,
     duplex: "half",
@@ -233,23 +233,25 @@ test("requires a nonempty start-command body", async () => {
   assert.equal(fixture.startCalls, 0);
 });
 
-test("returns Allow POST for every wrong method on the recognized start path", async () => {
-  for (const method of ["GET", "PUT", "DELETE"] as const) {
+test("returns Allow PUT for every wrong method on the recognized start path", async () => {
+  for (const method of ["GET", "POST", "DELETE"] as const) {
     const fixture = createFixture();
     const response = await fixture.routes.handle(new Request(startUrl(), { method }));
     assert.equal(response?.status, 405, method);
-    assert.equal(response?.headers.get("allow"), "POST", method);
+    assert.equal(response?.headers.get("allow"), "PUT", method);
     assert.equal(fixture.repositoryGets, 0, method);
   }
 });
 
 test("rejects malformed references and leaves unknown paths unclaimed", async () => {
   const invalidUrls = [
-    "http://platform.test/api/v1/definitions//versions/1/start",
-    "http://platform.test/api/v1/definitions/%FF/versions/1/start",
-    "http://platform.test/api/v1/definitions/Process/versions/0/start",
-    "http://platform.test/api/v1/definitions/Process/versions/1.5/start",
-    "http://platform.test/api/v1/definitions/Process/versions/9007199254740992/start",
+    "http://platform.test/api/v1/definitions//versions/1/starts/once",
+    "http://platform.test/api/v1/definitions/%FF/versions/1/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/0/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/1.5/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/9007199254740992/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/1/starts/",
+    "http://platform.test/api/v1/definitions/Process/versions/1/starts/%FF",
   ];
   for (const url of invalidUrls) {
     const fixture = createFixture();
@@ -261,7 +263,7 @@ test("rejects malformed references and leaves unknown paths unclaimed", async ()
   assert.equal(
     await fixture.routes.handle(new Request(
       "http://platform.test/api/v1/definitions/Process/versions/1/run",
-      { method: "POST" },
+      { method: "PUT" },
     )),
     null,
   );
@@ -297,8 +299,8 @@ test("reports the caught start failure with the start route's route, method and 
   });
   assert.deepEqual(recorded.reports, [{
     route: "DefinitionHttpRoutes",
-    method: "POST",
-    path: "/api/v1/definitions/Process%2FOne/versions/1/start",
+    method: "PUT",
+    path: "/api/v1/definitions/Process%2FOne/versions/1/starts/once",
     error: prepareFailure,
   }]);
 });
@@ -467,7 +469,7 @@ function createFixture(
 }
 
 function startUrl(): string {
-  return "http://platform.test/api/v1/definitions/Process%2FOne/versions/1/start";
+  return "http://platform.test/api/v1/definitions/Process%2FOne/versions/1/starts/once";
 }
 
 function startRequest(
@@ -475,7 +477,7 @@ function startRequest(
   url = startUrl(),
 ): Request {
   return new Request(url, {
-    method: "POST",
+    method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(command),
   });

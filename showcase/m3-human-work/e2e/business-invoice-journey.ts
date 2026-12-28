@@ -8,7 +8,7 @@ import {
   decodeDefinitionDeployResult,
   decodeExecutionPublicationExport,
   decodeProcessInstanceStartResult,
-  definitionVersionStartPath,
+  definitionVersionsPath,
   executionPublicationExportPath,
   publicationIdentityForPublicProcessInstance,
   workTaskPath,
@@ -152,10 +152,10 @@ async function deployAndStart(page: Page, journey: InvoiceJourney): Promise<Publ
   expect(deployed.definition.source.sha256).toBe(modelDigest);
   expect(deployed.definition.sourceOverlay).toEqual({ id: "invoice-handlers", sha256: overlayDigest });
   await expect(page.getByText("Admitted and deployed", { exact: true })).toBeVisible();
-  const startPath = definitionVersionStartPath(deployed.definition.processId, deployed.definition.version);
+  const startsPath = `${definitionVersionsPath(deployed.definition.processId)}/${deployed.definition.version}/starts/`;
   let startRequests = 0;
   page.on("request", (request) => {
-    if (request.method() === "POST" && new URL(request.url()).pathname === startPath) startRequests += 1;
+    if (request.method() === "PUT" && new URL(request.url()).pathname.startsWith(startsPath)) startRequests += 1;
   });
   for (const [index, [name, value]] of journey.initialVariables.entries()) {
     await page.getByRole("button", { name: "Add input", exact: true }).click();
@@ -169,7 +169,7 @@ async function deployAndStart(page: Page, journey: InvoiceJourney): Promise<Publ
     await input.getByLabel("String value", { exact: true }).fill(value);
   }
   const startResponse = page.waitForResponse((response) =>
-    response.request().method() === "POST" && new URL(response.url()).pathname === startPath
+    response.request().method() === "PUT" && new URL(response.url()).pathname.startsWith(startsPath)
   );
   await page.getByRole("button", { name: `Start version ${deployed.definition.version}`, exact: true }).click();
   const started = decodeProcessInstanceStartResult(await (await startResponse).json());

@@ -1,0 +1,130 @@
+/** The composed local server over an engine in this process that can stop answering, as one whose Worker is gone. */
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer, request as sendNodeRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
+import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { createPlatformServer } from "@bpmn-lean/platform-server";
+import type { PlatformServerRuntime } from "@bpmn-lean/platform-server";
+
+export const repositoryFile = (path: string) => new URL(`../../../../../${path}`, import.meta.url);
+
+export type Answer = Readonly<{ status: number | undefined; body: unknown }>;
+export type Sent = readonly [method: string, path: string, body?: string | Uint8Array, contentType?: string];
+export type SilenceableServer = Readonly<{
+  engine: ReturnType<typeof silenceable>;
+  failures: ReturnType<typeof recordingInternalFailures>;
+  send: (...sent: Sent) => Promise<Answer>;
+  deploy: (sourceId: string, profile: string, source: string | Uint8Array) => Promise<DeployedDefinitionVersion>;
+  /** Closes the server; `restart` opens another one over the same data and the same engine. */
+  close: () => Promise<void>;
+  restart: () => Promise<void>;
+}>;
+
+export const deploying = (sourceId: string, profile: string, source: string | Uint8Array): Sent =>
+  ["POST", `/api/v1/definitions?sourceId=${sourceId}&semanticProfile=${profile}`, source, "application/bpmn+xml"];
+
+/** Runs `use` over a server that gives every request `answerLimitMs` for its answer. */
+export async function withSilenceableServer(answerLimitMs: number, use: (server: SilenceableServer) => Promise<void>): Promise<void> {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-silent-engine-"));
+  const engine = silenceable();
+  const failures = recordingInternalFailures();
+  const profiles = { "cibseven-2.2.0": await relationships("cibseven-2.2.0"), "bpmn-2.0.2": await relationships("bpmn-2.0.2") };
+  let port = 0;
+  let runtime: PlatformServerRuntime | null = null;
+  const close = async (): Promise<void> => {
+    const open = runtime;
+    runtime = null;
+    await open?.close();
+  };
+  const restart = async (): Promise<void> => {
+    await close();
+    port = await allocatePort();
+    runtime = await createPlatformServer({
+      host: "127.0.0.1", port, publicOrigin: `http://127.0.0.1:${port}`, dataDirectory, maxSourceBytes: 1024 * 1024, parserDeadlineMs: 1_000,
+      temporalAddress: "127.0.0.1:7233", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "bpmn-semantic", temporalConnectTimeoutMs: 5_000,
+      engineDeployment: {
+        profiles, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000,
+      },
+      fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
+    }, { engineHostRuntime: engine.runtime, reportInternalFailure: failures.reporter, answerLimitMs });
+    await runtime.listen();
+  };
+  const send = (...sent: Sent) => request(port, ...sent);
+  try {
+    await restart();
+    await use({
+      engine, failures, send, close, restart,
+      deploy: async (...input) => {
+        const { status, body } = await send(...deploying(...input));
+        assert.equal(status, 201, JSON.stringify(body));
+        return (body as Readonly<{ definition: DeployedDefinitionVersion }>).definition;
+      },
+    });
+  } finally {
+    engine.answerAgain();
+    await close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+}
+
+/** One request on a connection of its own, which ends with it: a closing server waits out an idle one that `fetch` keeps. */
+function request(port: number, method: string, path: string, body?: string | Uint8Array, contentType = "application/json"): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const sent = sendNodeRequest({ host: "127.0.0.1", port, method, path, agent: false, timeout: 5_000, headers: body === undefined ? {} : { "content-type": contentType } }, (incoming) => {
+      let text = "";
+      incoming.setEncoding("utf8").on("data", (part: string) => { text += part; }).on("error", reject);
+      incoming.on("end", () => { resolve({ status: incoming.statusCode, body: JSON.parse(text) as unknown }); });
+    });
+    sent.on("timeout", () => { sent.destroy(new Error(`${path} got no answer`)); }).on("error", reject).end(body);
+  });
+}
+
+/** What the engine is asked while it is silent waits until it answers again. */
+function silenceable() {
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
+  let silent: Readonly<{ asked: (name: string) => boolean; answered: Promise<void>; answer: () => void }> | null = null;
+  let unanswered = 0;
+  const wrap = <Host extends object>(host: Host): Host => new Proxy(host, {
+    get: (target, name) => {
+      const value: unknown = Reflect.get(target, name);
+      if (typeof value !== "function") return value;
+      return (...given: unknown[]): unknown => {
+        if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
+        unanswered += 1;
+        return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
+      };
+    },
+  });
+  const { processes, schedules, population } = memory.host;
+  return {
+    runtime: { ...memory, host: { ...memory.host, processes: wrap(processes), schedules: wrap(schedules), population: wrap(population) } },
+    /** From now on nothing that `asked` names is answered, by default nothing at all. */
+    fallSilent: (asked: (name: string) => boolean = () => true) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      silent = { asked, answered: promise, answer: resolve };
+    },
+    answerAgain: () => {
+      silent?.answer();
+      silent = null;
+    },
+    unanswered: () => unanswered,
+  };
+}
+
+async function relationships(profile: string): Promise<readonly string[]> {
+  return (JSON.parse(await readFile(repositoryFile(`profiles/${profile}/profile.json`), "utf8")) as Readonly<{ bpmn: Readonly<{ relationships: string[] }> }>).bpmn.relationships;
+}
+
+async function allocatePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+  return address.port;
+}

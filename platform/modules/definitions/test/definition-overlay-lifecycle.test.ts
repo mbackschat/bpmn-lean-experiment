@@ -54,7 +54,7 @@ async function fixture() {
   const confirmed = new InMemoryConfirmedProcessInstanceRepository();
   const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
   const deployment = new DefinitionDeploymentService(compiler, artifacts, repository);
-  const start = new DefinitionStartService(starter, artifacts, repository, () => "instance", publication);
+  const start = new DefinitionStartService(starter, artifacts, repository, ({ startId }) => startId, publication);
   return { root, repository, content, writes, artifacts, compiler, starter, confirmed, publication, deployment, start, calls };
 }
 
@@ -97,14 +97,14 @@ test("compiler source, profile and overlay divergence refuse before artifact or 
 test("exact-version prepare and dispatch reconstruct retained overlay; missing and corrupt bytes never dispatch", async () => {
   await withFixture(async (value) => {
     await value.deployment.deploy(request());
-    const result = await value.start.start({ processId: "Process", version: 1 }, { initialVariables: [] });
+    const result = await value.start.start({ processId: "Process", version: 1, startId: "start" }, { initialVariables: [] });
     assert.equal(result.status, "started");
     assert.deepEqual(result.status === "started" && result.instance.definition.sourceOverlay, identity);
     assert.deepEqual(value.calls[0]?.sourceOverlay, { ...identity, bytes: overlayBytes });
     value.content.delete(identity.sha256);
-    await assert.rejects(value.start.start({ processId: "Process", version: 1 }, { initialVariables: [] }));
+    await assert.rejects(value.start.start({ processId: "Process", version: 1, startId: "other" }, { initialVariables: [] }));
     value.content.set(identity.sha256, new TextEncoder().encode("corrupted"));
-    await assert.rejects(value.start.start({ processId: "Process", version: 1 }, { initialVariables: [] }));
+    await assert.rejects(value.start.start({ processId: "Process", version: 1, startId: "other" }, { initialVariables: [] }));
     assert.equal(value.calls.length, 1);
   });
 });

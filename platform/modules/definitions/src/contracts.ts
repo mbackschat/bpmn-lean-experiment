@@ -126,6 +126,7 @@ export const DefinitionVersionStartStatus = {
   Started: "started",
   Rejected: "rejected",
   NotFound: "notFound",
+  Conflict: "conflict",
 } as const;
 
 export type DefinitionVersionStartStatus =
@@ -143,6 +144,8 @@ export type DefinitionProcessInstanceIdentity = Readonly<{
 
 export type StartedDefinitionVersionStart = Readonly<{
   status: typeof DefinitionVersionStartStatus.Started;
+  /** Whether this request sent the start, not an earlier one of the same identity. */
+  created: boolean;
   instance: DefinitionProcessInstanceIdentity;
 }>;
 
@@ -157,10 +160,17 @@ export type MissingDefinitionVersionStart = Readonly<{
   reference: DefinitionReference;
 }>;
 
+/** The identity already names a start with other values. */
+export type ConflictingDefinitionVersionStart = Readonly<{
+  status: typeof DefinitionVersionStartStatus.Conflict;
+  reference: DefinitionReference;
+}>;
+
 export type DefinitionVersionStartResult =
   | StartedDefinitionVersionStart
   | RejectedDefinitionVersionStart
-  | MissingDefinitionVersionStart;
+  | MissingDefinitionVersionStart
+  | ConflictingDefinitionVersionStart;
 
 /** Exact-byte capability consumed by the definitions business workflow. */
 export interface ExactArtifactStore {

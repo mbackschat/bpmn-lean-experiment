@@ -419,6 +419,10 @@ export {
   type DefinitionSchedulePublicReference,
 } from "./definition-schedule-address.js";
 export {
+  definitionStartProcessInstanceId,
+  type DefinitionStartPublicReference,
+} from "./definition-start-address.js";
+export {
   BpmnDefinitionScheduleGateway,
   DefinitionScheduleHostPhase,
   type DefinitionScheduleHost,

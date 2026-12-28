@@ -61,8 +61,8 @@ export async function proveRestartPreservesWork(host: RestartProofHost): Promise
   const version = integer(definition["version"], "version");
   host.log(`RESTART_PROOF deployed processId=${processId} version=${String(version)}`);
 
-  const started = record(await call(host, "POST",
-    `/api/v1/definitions/${encodeURIComponent(processId)}/versions/${String(version)}/start`,
+  const started = record(await call(host, "PUT",
+    `/api/v1/definitions/${encodeURIComponent(processId)}/versions/${String(version)}/starts/${encodeURIComponent(`restart-proof-${host.token}`)}`,
     { contentType: "application/json", body: '{"initialVariables":[]}' }, [201]), "start result");
   if (started["status"] !== "started") throw new Error(`the proof model was not started: ${JSON.stringify(started)}`);
   const processInstanceId = text(record(started["instance"], "started instance")["processInstanceId"], "processInstanceId");

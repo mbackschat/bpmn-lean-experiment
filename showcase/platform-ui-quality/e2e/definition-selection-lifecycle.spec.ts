@@ -196,7 +196,7 @@ test("start results stay with the exact version that was started", async ({ page
   await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
   const pending = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
-  await page.route("**/versions/7/start", async (route) => {
+  await page.route("**/versions/7/starts/*", async (route) => {
     requested.resolve();
     await pending.promise;
     await route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "instance-version-7", definition } } });
@@ -207,7 +207,7 @@ test("start results stay with the exact version that was started", async ({ page
   await page.getByRole("button", { name: "Start version 7" }).click();
   await requested.promise;
   await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("8");
-  const response = page.waitForResponse("**/versions/7/start");
+  const response = page.waitForResponse("**/versions/7/starts/*");
   pending.resolve();
   await response;
   await page.waitForLoadState("networkidle");
@@ -293,7 +293,7 @@ for (const destination of Object.values(GuidedStartDestination)) {
     const pending = Promise.withResolvers<void>();
     const requested = Promise.withResolvers<void>();
     let starts = 0;
-    await page.route("**/Prepared_Showcase/versions/3/start", async (route) => {
+    await page.route("**/Prepared_Showcase/versions/3/starts/*", async (route) => {
       starts++;
       requested.resolve();
       await pending.promise;
@@ -334,7 +334,7 @@ for (const destination of Object.values(GuidedStartDestination)) {
           break;
       }
       const selectedUrl = page.url();
-      const response = page.waitForResponse("**/Prepared_Showcase/versions/3/start");
+      const response = page.waitForResponse("**/Prepared_Showcase/versions/3/starts/*");
       pending.resolve();
       await response;
       await page.waitForLoadState("networkidle");

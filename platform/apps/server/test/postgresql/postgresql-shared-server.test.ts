@@ -163,20 +163,17 @@ if (connectionString === undefined) {
         evidence.sourceSha256,
       );
 
-      const started = await requestJson(
-        secondOrigin,
-        `/api/v1/definitions/${deployed.processId}/versions/1/start`,
-        201,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: '{"initialVariables":[]}',
-        },
-      ) as Readonly<{
+      const startPath = `/api/v1/definitions/${deployed.processId}/versions/1/starts/once`;
+      const startRequest = { method: "PUT", headers: { "content-type": "application/json" }, body: '{"initialVariables":[]}' };
+      const started = await requestJson(secondOrigin, startPath, 201, startRequest) as Readonly<{
         status: string;
         instance: Readonly<{ processInstanceId: string }>;
       }>;
       assert.equal(started.status, "started");
+      assert.deepEqual(await requestJson(firstOrigin, startPath, 200, startRequest), started);
+      await requestJson(firstOrigin, startPath, 409, {
+        ...startRequest, body: '{"initialVariables":[{"name":"note","value":{"kind":"string","value":"other"}}]}',
+      });
       await completeStructuredWorkSnapshot(
         preparation,
         started.instance.processInstanceId,

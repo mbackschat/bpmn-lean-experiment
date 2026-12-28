@@ -24,6 +24,7 @@ import {
   createBpmnEngineGatewayRuntime,
   engineDeploymentRuntimeOptions,
   messageStartPublicationCommandId,
+  definitionStartProcessInstanceId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
   sendingBefore,
@@ -246,7 +247,7 @@ function createDomainRecoveryBindings(
     engine.gateway,
     artifacts,
     definitions,
-    randomUUID,
+    definitionStartProcessInstanceId,
     confirmedPublications,
   ).directStartRecoveryHost();
   const incidentActions = new PostgresqlIncidentActionRepository(database);

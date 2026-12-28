@@ -77,6 +77,17 @@ export function decodeProcessId(rawSegment: string): string {
   return processId;
 }
 
+export function decodeStartId(rawSegment: string): string {
+  let startId: string;
+  try {
+    startId = decodeURIComponent(rawSegment);
+  } catch {
+    throw invalidRequest("The start identity is malformed.");
+  }
+  requireWellFormedNonempty(startId, "startId");
+  return startId;
+}
+
 export function parsePositiveVersion(rawVersion: string): number {
   if (!contentLength.test(rawVersion)) {
     throw invalidRequest("The definition version must be a positive safe integer.");

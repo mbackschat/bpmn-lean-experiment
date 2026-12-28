@@ -27,13 +27,13 @@ test("diagram leads to explicit start and its exact instance without a search @r
     definition,
   } as const;
   const versionsPath = `/api/v1/definitions/${encodeURIComponent(definition.processId)}/versions`;
-  const startPath = `${versionsPath}/${definition.version}/start`;
+  const startsPath = `${versionsPath}/${definition.version}/starts/`;
   await page.route("**/api/v1/definitions", (route) =>
     route.fulfill({ json: { definitions: [definition] } }));
   await page.route(`**${versionsPath}`, (route) =>
     route.fulfill({ json: { processId: definition.processId, versions: [definition] } }));
-  await page.route(`**${startPath}`, (route) => {
-    expect(route.request().method()).toBe("POST");
+  await page.route(`**${startsPath}*`, (route) => {
+    expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({ initialVariables: [] });
     return route.fulfill({ status: 201, json: { status: "started", instance } });
   });
@@ -44,7 +44,7 @@ test("diagram leads to explicit start and its exact instance without a search @r
     const path = new URL(request.url()).pathname;
     if (path.endsWith("/execution")) executionRequests.push(path);
     if (path === "/api/v1/process-instances") searchRequests.push(path);
-    if (path.endsWith("/start")) startRequests.push(path);
+    if (path.startsWith(startsPath)) startRequests.push(path);
   });
 
   await page.goto("/");

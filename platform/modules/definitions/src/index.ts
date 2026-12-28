@@ -37,7 +37,7 @@ export type {
 } from "./contracts.js";
 export { DefinitionDeploymentService } from "./definition-deployment-service.js";
 export { DefinitionStartService } from "./definition-start-service.js";
-export type { ProcessInstanceIdGenerator } from "./definition-start-service.js";
+export type { DefinitionStartReference, StartedProcessInstanceId } from "./definition-start-service.js";
 export {
   DefinitionCorrelatedMessageIntegrityError,
   DefinitionCorrelatedMessagePublishStatus,
