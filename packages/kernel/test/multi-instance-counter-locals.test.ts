@@ -141,3 +141,42 @@ test("a Call's input copying a counter by source hands the called instance a Jav
     ["seenCount", { tag: "int", value: 2, carrier: "integer" }], ["seenCount", { tag: "int", value: 2, carrier: "integer" }],
   ]);
 });
+
+/** Each command's outcome and code after `start`: `loopCounter` is an outer variable of its own there. */
+function commanded(json: Json, ...commands: Json[]): unknown[] {
+  const stimuli = [{ ...start, variables: [...start["variables"] as Json[], { name: "loopCounter", value: { kind: "string", value: "outer" } }] },
+    ...commands.map((command, index) => ({ kind: "command", commandId: `c${String(index)}`, ...command }))];
+  const { trace } = runScenario(json, { kind: "scenario", id: "mi", profile: "p", stimuli }) as { trace: Json[] };
+  return trace.filter((entry) => entry["kind"] === "command").slice(1).map((entry) => entry["code"] ?? entry["outcome"]);
+}
+const at = (elementId: string, activation: number): Json => ({ occurrence: { processInstanceId: "I", elementId, activation } });
+const setting = (...names: string[]): Json => ({ action: { kind: "setVariables", values: names.toSorted().map((name) => ({ name, value: { kind: "integer", value: 0 } })) } });
+/** CIB's rule for a name found nowhere, beside its counters. */
+const open: Json = { ...cib, undeclaredWrite: "atInstanceRoot" };
+const removing = (...names: string[]): Json => ({ action: { kind: "removeVariables", names } });
+
+test("a variable command never changes a counter the loop holds, whatever its value and whatever else it names", () => {
+  // A parallel body takes an activation of its own before its instances.
+  for (const [mode, instance] of [["parallel", 2], ["sequential", 1]] as const) {
+    const json = program(mode, open);
+    // From an instance the search finds its own `loopCounter`, and the counts in the loop's body.
+    for (const name of ["loopCounter", "nrOfInstances", "nrOfActiveInstances", "nrOfCompletedInstances"]) {
+      for (const action of [setting(name), setting("item", name), removing(name), removing("item", name)]) {
+        assert.deepEqual(commanded(json, { ...at("T", instance), ...action }), ["variable-loop-counter"], `${mode} ${JSON.stringify(action)}`);
+      }
+    }
+    assert.deepEqual(commanded(json, { ...at("T", instance), ...setting("item", "fresh") }, { ...at("T", instance), ...removing("item") }), ["committed", "committed"]);
+  }
+});
+
+test("a counter's name is an ordinary variable of a command that finds it outside every loop", () => {
+  const whole = { processInstanceId: "I" };
+  assert.deepEqual(commanded(program("parallel", open), { ...whole, ...setting("loopCounter", "nrOfInstances") }, { ...whole, ...removing("loopCounter") }),
+    ["committed", "committed"]);
+  const plain = task(activity("T", userWork()))(base());
+  const cibPlain = withOptions(plain, open);
+  assert.deepEqual(commanded(wired(cibPlain) as Json, { ...at("T", 1), ...setting("loopCounter", "nrOfInstances") }, { ...at("T", 1), ...removing("loopCounter") }),
+    ["committed", "committed"]);
+  // Where the loop holds no counter, the name found from an instance is the outer variable's.
+  assert.deepEqual(commanded(program("parallel", { ...cib, evaluator: "simpleBoolean", multiInstanceCounters: "none", multiInstanceInputFailure: "hold", multiInstanceCount: "integer" }), { ...at("T", 2), ...removing("loopCounter") }), ["committed"]);
+});

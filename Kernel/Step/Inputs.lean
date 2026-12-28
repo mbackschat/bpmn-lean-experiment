@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.State.Variables
 public import Kernel.Step.Begin
 
 /-! # Step: inputs
@@ -118,6 +119,16 @@ def instanceScope? (state : State) (id : String) : Option ScopeOccurrenceId :=
   if id == state.instanceId then some State.root
   else (state.scopes.find? fun scope => scope.calledInstance.any fun name => name.text == id).map (·.id)
 
+/-- Whether a write or removal of `name` that begins at `scope` lands on a counter a loop holds (CIB-INT-0018): in the
+scope occurrence of its body or of one of its instances. The frame decides, not the name: found anywhere else, the name is
+an ordinary variable's. -/
+def reachesLoopCounter (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (name : String) : Bool :=
+  let holder (frame : ScopeOccurrenceId) : Option OccurrenceId := (state.scopeOf? frame).bind (·.occurrence)
+  let lands := (ctx.program.itemScope? name).bind (state.declaring? scope) <|> state.owner? scope name
+  ctx.program.options.multiInstanceCounters == .cibLocals && multiInstanceCounterNames.contains name && lands.any fun frame =>
+    instanceRunning holder state.slots.multiInstanceMap frame ||
+      ((holder frame).bind fun body => state.slots.multiInstanceMap[body]?).any (·.scope == frame)
+
 /-- Run `onActivity` on the Activity an open item belongs to. -/
 def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPayload → Outcome) : Outcome :=
   match (ctx.program.element? item.element).bind (·.activity?) with
@@ -131,7 +142,9 @@ one addressed to a process instance, the root or a called one, starts at that in
 (`instanceScope?`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are
 one there. A local one addressed to an occurrence is refused until H3 (`variable-local`), which writes the occurrence's
 own scope occurrence (`State.localScope?`), refused for good where the occurrence owns none
-(`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
+(`variable-local-without-scope`, CIB-LIM-0099); one that would change a loop's counter is refused whole
+(`variable-loop-counter`, `reachesLoopCounter`), which an instance's never does, since no loop holds a counter at its top
+level. A User Task's raised Error or Escalation is
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
 for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification or a migration names a
@@ -162,7 +175,7 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     match item? ctx state ref (·.userTask) with
     | none => .error (.rejected "unknown-user-task")
     | some item => act item
-  let variables (isLocal : Bool) (act : ScopeOccurrenceId → Signal) : Outcome :=
+  let variables (isLocal : Bool) (names : List String) (act : ScopeOccurrenceId → Signal) : Outcome :=
     match input.subject with
     | .processInstance id =>
       match instanceScope? state id with
@@ -179,6 +192,9 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
           else
             -- dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
             .error (.unsupported "variable-local-without-scope")
+        else if names.any (reachesLoopCounter ctx state (state.ownScope occurrence.id occurrence.scope)) then
+          -- dynamic-only(extension CIB-LIM-0020): an input, which no admission sees; the engine maintains a loop's counters
+          .error (.unsupported "variable-loop-counter")
         else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
   -- The job an operator's job operation names: a continuation's, a Timer's or an effect's (`WaitView.jobSuspension?`).
   let job (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
@@ -216,8 +232,9 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     else if cancellable then hooks.cancelIncidentProcess ctx state
     else .error (.rejected "incident-process-cancellation-unavailable")
   | .setVariables values isLocal =>
-    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values { rule := .outward, source := .command }
-  | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names .command
+    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal (values.map (·.1)) fun scope =>
+      .write scope values { rule := .outward, source := .command }
+  | .removeVariables names isLocal => variables isLocal names fun scope => .remove scope names .command
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
   | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's

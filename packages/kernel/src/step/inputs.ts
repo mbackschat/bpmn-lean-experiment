@@ -8,17 +8,18 @@
 import {
   untypedNull,
   assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programElement, programInitiatorOf, programPublicId, utf8ByteSize,
-  type Value, ValueTag,
+  MultiInstanceCounters, multiInstanceCounterNames, programItemScope, type Value, ValueTag,
 } from "../il/types.js";
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
-  continuationBody, instanceOf, instanceText, localScope, occurrenceOf, ownScope, root, scopeList,
-  semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
+  continuationBody, instanceOf, instanceRunning, instanceText, localScope, lookupRun, occurrenceOf, ownScope, root, scopeList, scopeOf,
+  semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceId, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, periodMs, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
+import { declaring, owner } from "../state/variables.js";
 import { offerBegun } from "./begin.js";
 /**
  * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,
@@ -41,6 +42,22 @@ function instanceScope(state: State, id: string): ScopeOccurrenceId | null {
 }
 
 /**
+ * Lean's `reachesLoopCounter`: whether a write or removal of `name` that begins at `scope` lands on a counter a loop holds
+ * (CIB-INT-0018): in the scope occurrence of its body or of one of its instances. The frame decides, not the name: found
+ * anywhere else, the name is an ordinary variable's.
+ */
+function reachesLoopCounter(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: string): boolean {
+  if (ctx.program.options.multiInstanceCounters !== MultiInstanceCounters.CibLocals || !multiInstanceCounterNames.includes(name)) return false;
+  const holder = (frame: ScopeOccurrenceId): OccurrenceId | null => scopeOf(state, frame)?.occurrence ?? null;
+  const item = programItemScope(ctx.program, name);
+  const lands = (item === null ? null : declaring(state, scope, item)) ?? owner(state, scope, name);
+  if (lands === null) return false;
+  const body = holder(lands);
+  return instanceRunning(holder, state.slots.multiInstances, lands) ||
+    (body !== null && lookupRun(state.slots.multiInstances, body)?.scope === lands);
+}
+
+/**
  * Lean's `command`: a command's transition. Every action but a variable command, a suspension and a modification names an
  * occurrence (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
  * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); one
@@ -48,8 +65,9 @@ function instanceScope(state: State, id: string): ScopeOccurrenceId | null {
  * (`instanceScope`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are one
  * there. A local one addressed to an occurrence is refused until H3 (`variable-local`), which writes the occurrence's
  * own scope occurrence (`localScope`), refused for good where the occurrence owns none
- * (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
- * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
+ * (`variable-local-without-scope`, CIB-LIM-0099); one that would change a loop's counter is refused whole
+ * (`variable-loop-counter`, `reachesLoopCounter`), which an instance's never does, since no loop holds a counter at its top
+ * level. A User Task's raised Error or Escalation is refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
  * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
  * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification or a migration names a process instance
  * (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
@@ -81,7 +99,7 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     const item = itemOf(ctx, state, ref, (view) => view.userTask);
     return item === null ? failed(FailureTag.Rejected, "unknown-user-task") : act(item);
   });
-  const variables = (isLocal: boolean, act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
+  const variables = (isLocal: boolean, names: readonly string[], act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
     if (subject.tag === CommandSubjectTag.ProcessInstance) {
       const scope = instanceScope(state, subject.processInstanceId);
       return scope === null ? failed(FailureTag.Rejected, "unknown-process-instance") : committed(enqueue(state, act(scope)));
@@ -94,7 +112,10 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       // dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
       return failed(FailureTag.Unsupported, "variable-local-without-scope");
     }
-    return committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
+    const scope = ownScope(state, occurrence.id, occurrence.scope);
+    // dynamic-only(extension CIB-LIM-0020): an input, which no admission sees; the engine maintains a loop's counters
+    if (names.some((name) => reachesLoopCounter(ctx, state, scope, name))) return failed(FailureTag.Unsupported, "variable-loop-counter");
+    return committed(enqueue(state, act(scope)));
   };
   // The job an operator's job operation names: a continuation's, a Timer's or an effect's (`jobSuspension`).
   const job = (act: (item: OpenItem) => Outcome): Outcome => atOccurrence((ref) => {
@@ -143,11 +164,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       });
     case CommandActionTag.SetVariables:
       return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value),
-        () => variables(action.isLocal, (scope) => ({
+        () => variables(action.isLocal, action.values.map(([name]) => name), (scope) => ({
           tag: SignalTag.Write, scope, writes: action.values, writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Command } },
         })));
     case CommandActionTag.RemoveVariables:
-      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names, source: { tag: WriteSourceTag.Command } }));
+      return variables(action.isLocal, action.names, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names, source: { tag: WriteSourceTag.Command } }));
     case CommandActionTag.RaiseError:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
       return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-error"));
