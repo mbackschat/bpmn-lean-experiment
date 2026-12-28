@@ -400,10 +400,11 @@ if (baseUrl === undefined) {
     const metrics = async () => {
       const read = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(exact.instance.definition);
       if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) return read.kind;
-      return read.read.value.snapshot.flowNodes.map(({ elementId, running, completed }) => [elementId, running, completed]);
+      const { population: { notYetCounted: unread }, flowNodes } = read.read.value.snapshot;
+      return [...(unread === 0 ? [] : [unread]), ...flowNodes.map(({ elementId, running, completed }) => [elementId, running, completed])];
     };
     await observeExecution(runtime, exact, firstPage());
-    assert.deepEqual(await metrics(), [], "nothing is known of its steps");
+    assert.deepEqual(await metrics(), [1], "nothing is known of its steps");
     await observeOccurrence(runtime, exact, occurrenceFirstPage());
     const before = [["StartEvent_1", 0, 1], ["Task_1", 1, 0]];
     assert.deepEqual(await metrics(), before);

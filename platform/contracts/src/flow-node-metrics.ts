@@ -38,7 +38,7 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
     withoutSteps: number;
     /**
      * How many of the instances were started a short time ago and add no steps, because these were never read yet. They
-     * are not among the `stopped` ones, since nobody knows. While it is not 0, every count in `flowNodes` is incomplete.
+     * are not among the `stopped` ones, also where they have stopped by then. While it is not 0, every count in `flowNodes` is incomplete.
      */
     notYetCounted: number;
   };

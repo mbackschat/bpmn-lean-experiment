@@ -389,35 +389,35 @@ if (baseUrl === undefined) {
     const counted = async () => {
       const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(definition);
       if (answer.kind !== "available" || answer.read.value.kind !== "available") return answer.kind;
-      const { population: { stopped, withoutSteps }, flowNodes } = answer.read.value.snapshot;
-      return [stopped.endedOutsideEngine, withoutSteps, flowNodes.length];
+      const { population: { stopped, withoutSteps, notYetCounted }, flowNodes } = answer.read.value.snapshot;
+      return [stopped.endedOutsideEngine, withoutSteps, notYetCounted, flowNodes.length];
     };
     const candidates = async (family: OperatePostgresqlRecoveryFamily) =>
       textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10));
 
     assert.equal(await attempt(execution), true, "nothing was stored of it");
-    assert.deepEqual(await counted(), [1, 1, 0]);
+    assert.deepEqual(await counted(), [1, 1, 0, 0]);
     assert.equal(await attempt(execution), false);
     assert.equal(await observationOf(exact), "active", "nobody read its last state");
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.CommittedExecution), [processInstanceId]);
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
 
     await observeExecution(runtime, exact, firstPage());
-    assert.deepEqual(await counted(), [0, 0, 0], "it can be read again, and its steps were not yet");
+    assert.deepEqual(await counted(), [0, 0, 1, 0], "it can be read again, and its steps were not yet");
     await observeOccurrence(runtime, exact, occurrenceFirstPage());
-    assert.deepEqual(await counted(), [0, 0, 2]);
+    assert.deepEqual(await counted(), [0, 0, 0, 2]);
 
     assert.equal(await attempt(execution), true);
-    assert.deepEqual(await counted(), [1, 0, 2]);
+    assert.deepEqual(await counted(), [1, 0, 0, 2]);
     await closeRegistration(runtime, exact);
-    assert.deepEqual(await counted(), [1, 0, 2], "closed or not");
+    assert.deepEqual(await counted(), [1, 0, 0, 2], "closed or not");
     const retained = await readExecution(runtime, processInstanceId);
     assert.deepEqual([retained?.status, retained?.current], [ExecutionPublicationProjectionStatus.EndedOutside, current(2)]);
 
     await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "endedOutsideEngine" } });
     assert.equal(await attempt(occurrences), false, "its steps reach the state in which it stopped, so they are whole");
     assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.Healthy);
-    assert.deepEqual(await counted(), [1, 0, 2]);
+    assert.deepEqual(await counted(), [1, 0, 0, 2]);
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
 
     await observeExecution(runtime, exact, { ...secondPage(), current: { ...current(3), stopped: "endedOutsideEngine" } });
@@ -430,7 +430,7 @@ if (baseUrl === undefined) {
         FROM bpmn_platform.operate_step_population_totals AS total CROSS JOIN bpmn_platform.operate_process_instances AS registration
       `,
     })).rows, [{ held: 1, bare: 1, counted: true }], "the mark itself counts it");
-    assert.deepEqual(await counted(), [1, 1, 0], "its steps do not reach the state in which it stopped");
+    assert.deepEqual(await counted(), [1, 1, 0, 0], "its steps do not reach the state in which it stopped");
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), [processInstanceId]);
   });
 
