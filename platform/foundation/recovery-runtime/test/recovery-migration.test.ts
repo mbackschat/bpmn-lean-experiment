@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 test("binds the name of each migration to its exact bytes", async () => {
   const directory = fileURLToPath(new URL("../migrations", import.meta.url));
   const names = (await readdir(directory)).toSorted();
-  assert.deepEqual(names, await Promise.all(["0006_recovery-leases", "0022_snapshot-failures-read-again", "0026_snapshot-failures-told-as-unread"].map(async (label) => {
+  const labels = ["0006_recovery-leases", "0022_snapshot-failures-read-again", "0026_snapshot-failures-told-as-unread", "0031_snapshot-closed-count"];
+  assert.deepEqual(names, await Promise.all(labels.map(async (label) => {
     const name = names.find((candidate) => candidate.startsWith(`${label}__`)) ?? assert.fail(label);
     const digest = createHash("sha256").update(await readFile(`${directory}/${name}`)).digest("hex");
     return `${label}__${digest}.sql`;
