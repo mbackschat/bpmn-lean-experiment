@@ -1,7 +1,7 @@
 /**
  * A variable command addressed to a process instance instead of an occurrence, and the command forms carried in the shape
- * and refused until their stage: a local variable command (CIB's `setVariablesLocal`), and a User Task's raised Error or
- * Escalation (CIB's `TaskService.handleBpmnError`/`handleEscalation`), each until H3; suspending or activating an
+ * and refused: a local variable command at an occurrence (CIB's `setVariablesLocal`, CIB-LIM-0214), a User Task's raised
+ * Error or Escalation until H3 (CIB's `TaskService.handleBpmnError`/`handleEscalation`); suspending or activating an
  * instance or a job until the owner scopes suspension; modifying an instance until its instructions run; and an operator's
  * job and incident operations (R-32), the forms that stay limits refused under their CIB-LIM. Each runs through lean-paired.ts, so the Lean kernel answers it
  * too. `Start → T → End`, `T` a User Task, under the standards profile of `base()`.
@@ -102,7 +102,7 @@ test("a variable command names a standing instance and, under the standards read
     [["committed", null], ["rejected", "command-subject-instance"]]);
 });
 
-test("a local variable command targets the occurrence's own scope occurrence: unsupported until H3, and for good without one", () => {
+test("a local variable command at an occurrence is unsupported, with a scope occurrence of its own and without one", () => {
   for (const action of [{ kind: "setVariables", values, local: true }, { kind: "removeVariables", names: ["x"], local: true }]) {
     assert.deepEqual(outcomes(mappedTask, command(action)), [["committed", null], ["unsupported", "variable-local"]]);
     assert.deepEqual(outcomes(plainTask, command(action)), [["committed", null], ["unsupported", "variable-local-without-scope"]]);
