@@ -81,3 +81,14 @@ test("a module's statements are read by their first word, and types, keys and me
   assert.deepEqual([...names.declared.keys()], ["", "one", "two", "three", "Five"]);
   assert.deepEqual(names.declared.get("")!.map(({ text }) => text), ["start", "(", ")", ";"]);
 });
+
+test("what a Workflow reaches holds no import( by which it could load the admission past this guard, and any other code may", () => {
+  const loading = 'const check = await import("@bpmn-lean/kernel/admission");\n';
+  assert.deepEqual(findings({ "packages/temporal-host/src/workflows.ts":
+    `import { port } from "./kernel-port.js";\nexport async function runProcess(program: unknown) {\n  ${loading}  return port.step(check.admit(program));\n}\n` }),
+  ["G4 packages/temporal-host/src/workflows.ts: a Workflow reaches an import( that this guard cannot follow: runProcess"]);
+  assert.deepEqual(findings({ "packages/temporal-host/src/kernel-port.ts":
+    `import { decode, runStep } from "@bpmn-lean/kernel";\nasync function later() {\n  ${loading}  return check;\n}\nexport const port = {\n  decode, step: runStep, later,\n};\n` }),
+  ["G4 packages/temporal-host/src/kernel-port.ts: a Workflow reaches an import( that this guard cannot follow: runProcess > port > later"]);
+  assert.deepEqual(findings({ "packages/temporal-host/src/worker.ts": 'export const thread = new URL(import.meta.url);\nexport const load = () => import("./testing.js");\n' }), []);
+});

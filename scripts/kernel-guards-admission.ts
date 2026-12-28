@@ -7,8 +7,12 @@
  *
  * The clause follows declarations, not modules: the kernel's run layer holds the step a Workflow calls and the scenario
  * runner, which admits, in one module. A declaration reaches every name it mentions, through imports, re-exports and
- * namespaces, so a call through an object, as `port.admit`, is seen where the object is built. It knows the admission by
- * the kernel's layers alone, so a feature adds nothing here.
+ * namespaces, so a call through an object, as `port.admit`, is seen where the object is built. An `import(` names a module
+ * where no declaration does, so what a Workflow reaches may hold none.
+ *
+ * It knows the admission by the kernel's layers alone, so a feature adds nothing here, and the Workflows by the one module
+ * their bundle is made of (`workflows.ts`). So it does not see the admission's walks once somebody moves them to another
+ * layer, nor a Workflow of another module.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -189,7 +193,12 @@ export function admissionReachFindings(root = projectRoot): string[] {
     return layer === Layer.Admission || layer === Layer.AdmissionRegistry;
   };
   const findings: string[] = [];
-  const follow = (what: string, starts: readonly string[], refused: (file: string, name: string) => boolean): void => {
+  const wayTo = (reached: Reached): string => {
+    const way: string[] = [];
+    for (let at: Reached | null = reached; at !== null; at = at.by) way.unshift(at.name === "" ? path.posix.basename(at.file) : at.name);
+    return way.join(" > ");
+  };
+  const follow = (what: string, starts: readonly string[], refused: (file: string, name: string) => boolean, importing: (reached: Reached) => void = () => undefined): void => {
     const seen = new Set<string>();
     const queue: Reached[] = [];
     const visit = (file: string, name: string, by: Reached | null): void => {
@@ -198,18 +207,19 @@ export function admissionReachFindings(root = projectRoot): string[] {
       seen.add(key);
       const reached = { file, name, by };
       if (!refused(file, name)) { queue.push(reached); return; }
-      const way: string[] = [];
-      for (let at: Reached | null = reached; at !== null; at = at.by) way.unshift(at.name === "" ? path.posix.basename(at.file) : at.name);
-      findings.push(`G4 ${by?.file ?? file}: ${what} reaches the kernel's admission: ${way.join(" > ")}`);
+      findings.push(`G4 ${by?.file ?? file}: ${what} reaches the kernel's admission: ${wayTo(reached)}`);
     };
     for (const file of starts) for (const [at, name] of declarations(file, "*")) visit(at, name, null);
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      for (const [name, member] of mentioned(moduleOf(next.file).declared.get(next.name) ?? [])) {
+      const tokens = moduleOf(next.file).declared.get(next.name) ?? [];
+      if (tokens.some((token, at) => isWord(token, "import") && tokens[at + 1]?.text === "(" && tokens[at - 1]?.text !== ".")) importing(next);
+      for (const [name, member] of mentioned(tokens)) {
         for (const [file, declaration] of read(next.file, name, member)) visit(file, declaration, next);
       }
     }
   };
-  follow("a Workflow", [workflowEntry], (file, name) => name !== "" && admissionLayer(file));
+  follow("a Workflow", [workflowEntry], (file, name) => name !== "" && admissionLayer(file),
+    (reached) => { findings.push(`G4 ${reached.file}: a Workflow reaches an import( that this guard cannot follow: ${wayTo(reached)}`); });
   const relative = (file: string): string => path.relative(root, file).split(path.sep).join("/");
   const entries = [...packages.values()].flatMap((ofOne) => [...ofOne]);
   const forTests = new Set(entries.filter(([entry]) => testEntries.has(entry)).map(([, file]) => file));
