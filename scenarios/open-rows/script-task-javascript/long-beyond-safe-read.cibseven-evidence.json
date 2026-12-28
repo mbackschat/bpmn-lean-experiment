@@ -1,0 +1,163 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "script-task-javascript-long-beyond-safe-read",
+    "sha256": "56a355aa89652ea0510641935c4ab2ca7ba500fcf47872b328114fe83b03988a"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Inspect",
+            "name": "Inspect results"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      }
+    ],
+    "mappingExecutions": [
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Kind",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Written",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_Next",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "start",
+        "handler": "script:ScriptTask_SameAsNeighbour",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Inspect",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Inspect results",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "kind",
+                  "value": {
+                    "kind": "string",
+                    "value": "number"
+                  }
+                },
+                {
+                  "name": "next",
+                  "value": {
+                    "kind": "string",
+                    "value": "9007199254740992"
+                  }
+                },
+                {
+                  "name": "sameAsNeighbour",
+                  "value": {
+                    "kind": "string",
+                    "value": "true"
+                  }
+                },
+                {
+                  "name": "written",
+                  "value": {
+                    "kind": "string",
+                    "value": "9007199254740993"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
