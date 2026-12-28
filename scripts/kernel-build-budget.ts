@@ -342,6 +342,7 @@ function cleanBuild(lean: Lean, label: string, bound: number, factor: number): F
   const build = lean(kernelTargets);
   const host = build.cpuSeconds === null ? "" : `, CPU ${build.cpuSeconds.toFixed(1)} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`;
   console.log(`${label} clean build: ${timing(build.seconds, factor)}, ${moduleTimes(build.output).length} modules${host}`);
+  for (const { module, seconds } of moduleTimes(build.output)) console.log(`MODULE ${seconds} ${module}`);
   if (build.status !== 0) return [`G15 ${label}: clean build failed\n${build.output}`];
   const deferred = recordCleanBuild(build.seconds * factor);
   return buildFindings(`${label} clean build`, build.seconds, deferred ? Number.POSITIVE_INFINITY : bound, moduleTimes(build.output), factor);
