@@ -35,9 +35,12 @@ export function decodeProcessInstanceStartResult(
 }
 
 function decodeStartedResult(value: object): StartedProcessInstanceResult {
-  requireExactKeys(value, "process instance start result", ["instance", "status"]);
+  requireExactKeys(value, "process instance start result", ["contentCompared", "instance", "status"]);
+  const contentCompared = readOwn(value, "contentCompared");
+  if (typeof contentCompared !== "boolean") throw new TypeError("process instance start result.contentCompared must be a boolean");
   return {
     status: ProcessInstanceStartStatus.Started,
+    contentCompared,
     instance: decodePublicProcessInstanceIdentity(readOwn(value, "instance")),
   };
 }

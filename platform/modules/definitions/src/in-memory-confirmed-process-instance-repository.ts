@@ -22,6 +22,7 @@ import {
   snapshotDirectIntent,
   snapshotStartCommandBytes,
   snapshotRecord,
+  takenOver,
 } from "./confirmed-process-instance-values.js";
 
 /** Focused-test repository with the same closed transitions as the SQLite owner. */
@@ -105,6 +106,18 @@ export class InMemoryConfirmedProcessInstanceRepository
     };
     this.#records.set(processInstanceId, updated);
     return snapshotRecord(updated);
+  }
+
+  async takeOver(
+    judged: ConfirmedProcessInstanceRecord,
+    held: DirectProcessInstanceReservation,
+  ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const taking = takenOver(judged, held);
+    const { processInstanceId } = judged.instance;
+    const existing = this.#records.get(processInstanceId);
+    if (existing === undefined || !sameConfirmedRecord(existing, judged)) return null;
+    this.#records.set(processInstanceId, taking);
+    return snapshotRecord(taking);
   }
 
   async acknowledge(

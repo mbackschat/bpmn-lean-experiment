@@ -7,6 +7,7 @@ import {
   EngineStartReadinessStatus,
   compileDefinitionForDeployment,
   createEngineHostRuntime,
+  engineProcessWorkflowId,
   describeBpmnDefinitionVersionStart,
   prepareBpmnDefinitionVersionStart,
   readyBpmnDefinitionVersionStart,
@@ -46,9 +47,11 @@ import {
   requireNonempty,
   resolveProfile,
   storedProfile,
+  withHolder,
   type DefinitionIdentity,
   type GatewayContext,
   type GatewayLimits,
+  type HeldDefinition,
   type ProfileRelations,
 } from "./gateway-context.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
@@ -69,7 +72,7 @@ export type DefinitionStartIntent = EngineIntent;
 export type DefinitionDeploymentScope = EngineDeploymentScope;
 export type DefinitionDiagnostic = EngineDiagnostic;
 export type DefinitionNotice = EngineDefinitionNotice;
-export type { DefinitionIdentity, EngineHostRuntime, ProfileRelations };
+export type { DefinitionIdentity, EngineHostRuntime, HeldDefinition, ProfileRelations };
 
 /** The refusal of a definition whose profile the deployment's catalog does not hold. */
 export const unknownProfileCode = "platform.profileUnknown";
@@ -109,7 +112,11 @@ export const DefinitionStartReadinessStatus = EngineStartReadinessStatus;
 /** Whether a stored start can be sent now, or why not, before anything of it is sent (`EngineStartReadiness`). */
 export type DefinitionStartReadiness<Answer = DefinitionStartResult> = EngineStartReadiness<Answer>;
 
-export type DefinitionStartDescriptionResult = Readonly<{ status: EngineStartDescriptionStatus }>;
+export type DefinitionStartDescriptionResult = Readonly<{
+  status: EngineStartDescriptionStatus;
+  /** Told with `divergent` alone, when the start that holds the address retained its definition. */
+  held?: HeldDefinition;
+}>;
 
 export type DefinitionCompilationRequest = Readonly<{
   bytes: Uint8Array;
@@ -150,9 +157,13 @@ export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
 /** The code of an undecided registration whose population another version of the project made. */
 export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
-/** The codes of the starts that end with a registration's arrival, and with another deployment of the document. */
+/**
+ * The codes of the starts that end with a registration's arrival, and with another deployment of the document, and of the sent
+ * start whose address another one holds.
+ */
 export {
   engineDefinitionNotDeployedCode as definitionUnregisteredCode, engineProgramChangedCode as definitionProgramChangedCode,
+  engineStartAddressTakenCode as definitionStartAddressTakenCode,
 } from "@bpmn-lean/engine-api";
 
 /**
@@ -273,13 +284,9 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
   async describeDefinitionVersionStart(
     request: DefinitionVersionStartDescriptionRequest,
   ): Promise<DefinitionStartDescriptionResult> {
-    return {
-      status: await describeBpmnDefinitionVersionStart({
-        host: this.#context.host,
-        processInstanceId: request.processInstanceId,
-        expectedIntent: request.expectedIntent,
-      }),
-    };
+    const { host } = this.#context;
+    const status = await describeBpmnDefinitionVersionStart({ host, processInstanceId: request.processInstanceId, expectedIntent: request.expectedIntent });
+    return await withHolder(host, status, engineProcessWorkflowId(host.population.population, request.processInstanceId));
   }
 
   #engineRequest(request: DefinitionVersionStartRequest): EngineDefinitionStartRequest {

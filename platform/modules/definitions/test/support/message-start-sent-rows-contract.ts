@@ -73,7 +73,7 @@ export async function recoverThroughWorker(
   }
 }
 
-const { Reserved, Starting, Accepted, Indeterminate, IntegrityFailure } = MessageStartPublicationState;
+const { Reserved, Starting, Accepted, Indeterminate, IntegrityFailure, AddressTaken } = MessageStartPublicationState;
 const publicationId = "publication";
 
 const identities: MessageStartPublicationIdentityPolicy = {
@@ -115,6 +115,11 @@ class ScriptedHost implements MessageStartPublicationHost {
     this.calls.push("describe");
     return await this.answers.describe?.(request) ?? { status: this.description };
   };
+}
+
+/** A process whose catalog holds the definition under every number. */
+function anyVersion({ reader, store }: Fixture): MessageStartRowReader {
+  return reader({ definitions: { get: async ({ version }) => ({ ...store.definition, version }) } });
 }
 
 function refusedStart(
@@ -188,6 +193,49 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
       });
     }
   }
+
+  for (const [step, judge] of [["a request", "put"], ["recovery", "recover"]] as const) {
+    scenario(`${step} that sends a start whose address another one holds ends it as that, and the holder takes its place`, async (fixture) => {
+      const { definitions, definition } = fixture.store;
+      const { version: heldVersion } = await definitions.allocateNext(definition);
+      await fixture.leaveIn(Reserved);
+      fixture.host.answers.start = async () => ({ status: "addressTaken" });
+      fixture.host.description = "divergent";
+      const sent = fixture[judge]();
+      await (judge === "put" ? assert.rejects(sent, MessageStartPublicationConflictError) : sent.catch(() => undefined));
+      assert.equal(await fixture.state(), AddressTaken);
+      assert.equal(await fixture.get(), null);
+      fixture.host.calls.length = 0;
+      await fixture.recover();
+      fixture.host.description = "matching";
+      const held = await fixture.put(anyVersion(fixture), heldVersion) as Readonly<{ created: boolean; publication: Readonly<{ definition: Readonly<{ version: number }> }> }>;
+      assert.deepEqual([held.created, held.publication.definition.version, await fixture.state()], [false, heldVersion, Accepted]);
+      await assert.rejects(fixture.put(), MessageStartPublicationConflictError);
+      assert.deepEqual(fixture.host.calls, ["prepare", "describe"]);
+    });
+  }
+
+  scenario("no start is sent to an address that was seen with another one, also after the engine forgot that one", async (fixture) => {
+    await fixture.leaveIn(AddressTaken);
+    fixture.host.calls.length = 0;
+    fixture.host.description = "missing";
+    for (const version of [0, 1]) {
+      await assert.rejects(fixture.put(anyVersion(fixture), fixture.store.definition.version + version), { name: "MessageStartPublicationConflictError", held: "gone" });
+    }
+    fixture.host.description = "unavailable";
+    await assert.rejects(fixture.put(), { name: "MessageStartPublicationDeliveryUnavailableError" });
+    assert.deepEqual([await fixture.state(), fixture.host.calls.includes("start")], [AddressTaken, false]);
+  });
+
+  scenario("a failed row says what the engine tells of its address, and conflicts only then", async (fixture) => {
+    await fixture.leaveIn(IntegrityFailure);
+    fixture.host.description = "missing";
+    await assert.rejects(fixture.put(), MessageStartPublicationIntegrityError);
+    assert.equal(await fixture.state(), IntegrityFailure);
+    fixture.host.description = "divergent";
+    await assert.rejects(fixture.put(), MessageStartPublicationConflictError);
+    assert.equal(await fixture.state(), AddressTaken);
+  });
 
   for (const late of ["notCommitted", "divergent", "missing"] as const) {
     scenario(`a late ${late} description does not end the start another process saw accepted`, async (fixture) => {
@@ -361,9 +409,11 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
 
     scenario(`another request for a valid row left ${state} conflicts and changes nothing`, async (fixture) => {
       await fixture.leaveIn(state);
-      await assert.rejects(fixture.put(fixture.reader(), fixture.store.definition.version + 1), MessageStartPublicationConflictError);
+      fixture.host.description = "missing";
+      await assert.rejects(fixture.put(anyVersion(fixture), fixture.store.definition.version + 1), MessageStartPublicationConflictError);
       assert.equal(await fixture.state(), state);
-      assert.deepEqual(fixture.host.calls, []);
+      // Only a start that is not accepted may have been stored in the place of the one the engine holds.
+      assert.deepEqual(fixture.host.calls, state === Accepted ? [] : ["prepare", "describe"]);
     });
   }
 

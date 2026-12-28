@@ -108,6 +108,9 @@ export class ConfirmedProcessInstancePublicationService {
           case "started":
             record = await this.#transitionToConfirmed(record);
             break;
+          case "addressTaken":
+            record = await this.#convergeDefinitiveState(record, ConfirmedProcessInstanceState.AddressTaken);
+            break;
           case "rejected":
           case "integrityFailure":
             await this.#transitionToIntegrity(record);
@@ -140,6 +143,8 @@ export class ConfirmedProcessInstancePublicationService {
           record.instance.processInstanceId,
           "the durable direct start is already integrityFailure",
         );
+      case ConfirmedProcessInstanceState.AddressTaken:
+        throw addressTaken(record);
       case ConfirmedProcessInstanceState.Reserved:
       case ConfirmedProcessInstanceState.Starting:
       case ConfirmedProcessInstanceState.Indeterminate:
@@ -147,6 +152,24 @@ export class ConfirmedProcessInstancePublicationService {
       default:
         return assertNever(record.state);
     }
+  }
+
+  /**
+   * Puts the start `held`, which the engine confirmed at the address of `judged`, in the place of that one, and delivers it; `null`
+   * when the row is no longer `judged`.
+   */
+  async takeOver(
+    judged: ConfirmedProcessInstanceRecord,
+    held: DirectProcessInstanceReservation,
+  ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const taken = await this.#repository.takeOver(judged, snapshotDirectReservation(held));
+    if (taken !== null) await this.#deliver(taken);
+    return taken;
+  }
+
+  /** Ends a failed start as one whose address another start holds, unless its row moved meanwhile. */
+  async endAsAddressTaken(judged: ConfirmedProcessInstanceRecord): Promise<void> {
+    await this.#repository.compareAndSetState(judged, ConfirmedProcessInstanceState.AddressTaken);
   }
 
   /** Re-reads and delivers one exact confirmed registration when still pending. */
@@ -280,11 +303,8 @@ export class ConfirmedProcessInstancePublicationService {
           "the retained start did not commit",
         );
       case "divergent":
-        await this.#transitionToIntegrity(record);
-        throw new ConfirmedProcessInstanceIntegrityError(
-          record.instance.processInstanceId,
-          "the host retains a divergent start",
-        );
+        await this.#convergeDefinitiveState(record, ConfirmedProcessInstanceState.AddressTaken);
+        throw addressTaken(record);
       default:
         return assertNever(description.status);
     }
@@ -318,7 +338,8 @@ export class ConfirmedProcessInstancePublicationService {
     initial: ConfirmedProcessInstanceRecord,
     target:
       | typeof ConfirmedProcessInstanceState.Confirmed
-      | typeof ConfirmedProcessInstanceState.IntegrityFailure,
+      | typeof ConfirmedProcessInstanceState.IntegrityFailure
+      | typeof ConfirmedProcessInstanceState.AddressTaken,
   ): Promise<ConfirmedProcessInstanceRecord> {
     let current = initial;
     for (;;) {
@@ -336,6 +357,7 @@ export class ConfirmedProcessInstancePublicationService {
         case ConfirmedProcessInstanceState.Reserved:
         case ConfirmedProcessInstanceState.Confirmed:
         case ConfirmedProcessInstanceState.IntegrityFailure:
+        case ConfirmedProcessInstanceState.AddressTaken:
           throw new ConfirmedProcessInstanceIntegrityError(
             current.instance.processInstanceId,
             `the outcome ${target} meets the durable state ${current.state}`,
@@ -392,6 +414,10 @@ export class ConfirmedProcessInstancePublicationService {
     }
     return record;
   }
+}
+
+function addressTaken({ instance }: ConfirmedProcessInstanceRecord): ConfirmedProcessInstanceIntegrityError {
+  return new ConfirmedProcessInstanceIntegrityError(instance.processInstanceId, "the engine holds another start at its address");
 }
 
 function snapshotPublication(

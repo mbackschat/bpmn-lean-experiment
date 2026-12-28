@@ -149,7 +149,8 @@ export function DefinitionStartPanel({
   );
 }
 
-function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult | null }>) {
+/** What became of the start; an instance whose own start data the platform does not know is told as such. */
+export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult | null }>) {
   if (result === null) {
     return null;
   }
@@ -162,6 +163,7 @@ function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult |
             {result.instance.definition.processId}, version {result.instance.definition.version}
           </span>
           <code data-testid="started-instance-id">{result.instance.processInstanceId}</code>
+          {result.contentCompared ? null : <p>This start had already begun the instance. The platform no longer knows the start data of that request, so check the variables of the instance.</p>}
         </div>
       );
     case ProcessInstanceStartStatus.Rejected:

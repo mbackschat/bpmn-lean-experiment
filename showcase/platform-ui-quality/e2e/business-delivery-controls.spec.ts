@@ -228,7 +228,7 @@ test("String drafts survive permitted navigation and a failed Start without edit
       await pending.promise;
       await route.fulfill({ status: 503, json: { error: { code: "internalFailure", message: "Start unavailable. Try again." } } });
     } else {
-      await route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "literal-input-instance", definition } } });
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "literal-input-instance", definition } } });
     }
   });
   await openDefinitions(page);

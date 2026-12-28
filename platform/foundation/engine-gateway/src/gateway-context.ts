@@ -2,6 +2,7 @@
  * What every gateway collaborator shares: the source limits, the engine host of the deployment, and the profile
  * catalog that turns a stored profile identifier into the relation identifiers the engine compiles with.
  */
+import { EngineStartDescriptionStatus, engineStartAddressHolder } from "@bpmn-lean/engine-api";
 import type {
   EngineBinding,
   EngineDefinitionIdentity,
@@ -61,6 +62,17 @@ export type DefinitionIdentity = Readonly<{
 
 export function platformIdentity(identity: EngineDefinitionIdentity): DefinitionIdentity {
   return { processId: identity.ref.definitionKey, semanticProfile: identity.profile, sourceOverlay: identity.sourceOverlay };
+}
+
+/** The definition version of a start that holds an address, by its number and its file. */
+export type HeldDefinition = DefinitionIdentity & Readonly<{ version: number | null; sourceSha256: string }>;
+
+/** The description of a start with, where another one holds `workflowId`, the definition that one runs. */
+export async function withHolder(host: EngineHost, status: EngineStartDescriptionStatus, workflowId: string):
+  Promise<Readonly<{ status: EngineStartDescriptionStatus; held?: HeldDefinition }>> {
+  const held = status === EngineStartDescriptionStatus.Divergent ? await engineStartAddressHolder(host, workflowId) : null;
+  return held === null ? { status }
+    : { status, held: { ...platformIdentity(held), version: held.ref.version, sourceSha256: held.ref.sha256 } };
 }
 
 /** Product 2's record of the exact source bytes the engine compiled. */

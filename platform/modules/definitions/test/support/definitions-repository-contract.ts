@@ -315,6 +315,20 @@ export function registerDefinitionsRepositoryContract(
       const known = ["confirmed 😀", "reserved", byMessage.identity.processInstanceId, "by schedule"];
       assert.deepEqual([...await confirmed.recordedInstances(["nobody", ...known])].sort(), [...known].sort());
       assert.equal((await confirmed.recordedInstances([])).size, 0);
+
+      // A failed start began no instance, whatever runs at its address.
+      const direct = await confirmed.get("reserved");
+      const publication = await messages.get("publication-a");
+      assert.ok(direct !== null && publication !== null);
+      const sent = [await confirmed.compareAndSetState(direct, "starting"), await messages.compareAndSet(publication, "starting")] as const;
+      assert.ok(sent[0] !== null && sent[1] !== null);
+      await confirmed.compareAndSetState(sent[0], "addressTaken");
+      await messages.compareAndSet(sent[1], "integrityFailure");
+      assert.deepEqual([...await confirmed.recordedInstances(known)].sort(), ["by schedule", "confirmed 😀"]);
+      const failed = await messages.get("publication-a");
+      assert.ok(failed !== null);
+      await messages.compareAndSet(failed, "addressTaken");
+      assert.deepEqual([...await confirmed.recordedInstances(known)].sort(), ["by schedule", "confirmed 😀"]);
     });
   });
 

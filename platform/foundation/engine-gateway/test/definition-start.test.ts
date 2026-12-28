@@ -53,6 +53,11 @@ test("a prepared start yields a serialized locator, starts once, and recovery fi
   assert.equal(retried.status, DefinitionStartStatus.Started);
   assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: prepared.intent }),
     { status: DefinitionStartDescriptionStatus.Matching });
+  const { sourceId, expectedSha256 } = await request();
+  assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: { ...prepared.intent, intentSha256: "0".repeat(64) } }), {
+    status: DefinitionStartDescriptionStatus.Divergent,
+    held: { processId: "Process_SequentialUserTask", semanticProfile: standardProfile, sourceOverlay: null, version: 1, sourceSha256: expectedSha256 },
+  }, `the start that holds the address runs ${sourceId}`);
 });
 
 test("a stored start is undecided at an engine that does not hold its version", async () => {

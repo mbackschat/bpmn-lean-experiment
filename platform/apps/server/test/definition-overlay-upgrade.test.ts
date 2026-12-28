@@ -38,6 +38,8 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
     await work.recordConfirmedProcessInstance({ instance: publicInstance, locator: "opaque" }); work.close();
 
     const oldDefinitions = new DatabaseSync(definitionsFile);
+    const { sql } = oldDefinitions.prepare("SELECT sql FROM sqlite_schema WHERE name = 'confirmed_process_instances'").get() as { sql: string };
+    oldDefinitions.exec(`ALTER TABLE confirmed_process_instances RENAME TO present; ${sql.replace(", 'addressTaken'", "")}; INSERT INTO confirmed_process_instances SELECT * FROM present; DROP TABLE present`);
     oldDefinitions.exec("ALTER TABLE definition_versions DROP COLUMN source_overlay_id; ALTER TABLE definition_versions DROP COLUMN source_overlay_sha256; UPDATE confirmed_process_instances SET public_instance_json = json_remove(public_instance_json, '$.definition.sourceOverlay'); PRAGMA user_version = 4");
     const priorPrivate = oldDefinitions.prepare("SELECT direct_intent_json, direct_start_command FROM confirmed_process_instances ORDER BY process_instance_id").all(); oldDefinitions.close();
     const oldWork = new DatabaseSync(workFile);

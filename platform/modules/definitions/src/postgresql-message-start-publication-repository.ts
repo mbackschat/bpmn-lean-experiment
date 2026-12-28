@@ -17,7 +17,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
-import { requireOwnPublication } from "./message-start-publication-values.js";
+import { requireOwnPublication, requireTakeOver } from "./message-start-publication-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodePostgresqlText,
@@ -43,36 +43,7 @@ export class PostgresqlMessageStartPublicationRepository
   ): Promise<MessageStartPublicationReservation> {
     const exact = snapshotRecord(record);
     try {
-      const result = await this.#runtime.query({
-        text: `
-          INSERT INTO bpmn_platform.message_start_publications (
-            publication_id, process_id, version, source_kind, source_id,
-            source_sha256, source_byte_length, source_declared_encoding,
-            source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
-            message_start_event_id, message_interface_id,
-            message_interface_operation_id, message_id, process_instance_id,
-            command_id, workflow_id, intent_protocol, intent_sha256, state
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 'reserved')
-          ON CONFLICT (publication_id) DO NOTHING
-          RETURNING *
-        `,
-        values: [
-          encodePostgresqlText(exact.publicationId),
-          encodePostgresqlText(exact.definition.processId),
-          exact.definition.version,
-          ...metadataSqlValues(exact.definition),
-          encodePostgresqlText(exact.messageStart.startEventId),
-          encodePostgresqlText(exact.messageStart.channel.interfaceId),
-          encodePostgresqlText(exact.messageStart.channel.interfaceOperationId),
-          encodePostgresqlText(exact.messageStart.channel.messageId),
-          encodePostgresqlText(exact.identity.processInstanceId),
-          encodePostgresqlText(exact.identity.commandId),
-          encodePostgresqlText(exact.identity.workflowId),
-          encodePostgresqlText(exact.intent.protocol),
-          exact.intent.intentSha256,
-        ],
-      });
-      const inserted = result.rows[0];
+      const inserted = await insertRecord(this.#runtime, exact, MessageStartPublicationState.Reserved);
       if (inserted !== undefined) {
         return { inserted: true, record: requireOwnPublication(exact.publicationId, decodeRecord(inserted)) };
       }
@@ -128,6 +99,61 @@ export class PostgresqlMessageStartPublicationRepository
       return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
     });
   }
+
+  async takeOver(
+    judged: MessageStartPublicationRecord,
+    held: NewMessageStartPublicationRecord,
+  ): Promise<MessageStartPublicationRecord | null> {
+    requireTakeOver(judged, held);
+    const exact = snapshotRecord(held);
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, judged.publicationId, true), judged)) return null;
+      await session.query({
+        text: "DELETE FROM bpmn_platform.message_start_publications WHERE publication_id = $1",
+        values: [encodePostgresqlText(judged.publicationId)],
+      });
+      const row = await insertRecord(session, exact, MessageStartPublicationState.Accepted);
+      return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
+    });
+  }
+}
+
+async function insertRecord(
+  session: Pick<PostgresqlSession, "query">,
+  record: NewMessageStartPublicationRecord,
+  state: MessageStartPublicationState,
+): Promise<PostgresqlRow | undefined> {
+  const result = await session.query({
+    text: `
+      INSERT INTO bpmn_platform.message_start_publications (
+        publication_id, process_id, version, source_kind, source_id,
+        source_sha256, source_byte_length, source_declared_encoding,
+        source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
+        message_start_event_id, message_interface_id,
+        message_interface_operation_id, message_id, process_instance_id,
+        command_id, workflow_id, intent_protocol, intent_sha256, state
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      ON CONFLICT (publication_id) DO NOTHING
+      RETURNING *
+    `,
+    values: [
+      encodePostgresqlText(record.publicationId),
+      encodePostgresqlText(record.definition.processId),
+      record.definition.version,
+      ...metadataSqlValues(record.definition),
+      encodePostgresqlText(record.messageStart.startEventId),
+      encodePostgresqlText(record.messageStart.channel.interfaceId),
+      encodePostgresqlText(record.messageStart.channel.interfaceOperationId),
+      encodePostgresqlText(record.messageStart.channel.messageId),
+      encodePostgresqlText(record.identity.processInstanceId),
+      encodePostgresqlText(record.identity.commandId),
+      encodePostgresqlText(record.identity.workflowId),
+      encodePostgresqlText(record.intent.protocol),
+      record.intent.intentSha256,
+      state,
+    ],
+  });
+  return result.rows[0];
 }
 
 async function getRecord(
@@ -222,7 +248,7 @@ function requireLegalTransition(
   next: MessageStartPublicationState,
 ): void {
   const legal = next === MessageStartPublicationState.IntegrityFailure
-    ? current !== MessageStartPublicationState.IntegrityFailure
+    ? current !== MessageStartPublicationState.IntegrityFailure && current !== MessageStartPublicationState.AddressTaken
     : legalNextStates(current).includes(next);
   if (!legal) {
     throw new MessageStartPublicationIntegrityError(
@@ -241,11 +267,14 @@ function legalNextStates(
       return [
         MessageStartPublicationState.Accepted,
         MessageStartPublicationState.Indeterminate,
+        MessageStartPublicationState.AddressTaken,
       ];
     case MessageStartPublicationState.Indeterminate:
-      return [MessageStartPublicationState.Accepted];
-    case MessageStartPublicationState.Accepted:
+      return [MessageStartPublicationState.Accepted, MessageStartPublicationState.AddressTaken];
     case MessageStartPublicationState.IntegrityFailure:
+      return [MessageStartPublicationState.AddressTaken];
+    case MessageStartPublicationState.Accepted:
+    case MessageStartPublicationState.AddressTaken:
       return [];
     default:
       return assertNever(state);

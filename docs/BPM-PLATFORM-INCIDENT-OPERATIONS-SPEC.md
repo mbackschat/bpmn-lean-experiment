@@ -426,7 +426,7 @@ type PublicInstanceSearch = DeepReadonly<{
 }>;
 ```
 
-An instance counts as recorded when a start in whatever state, a Timer start or a Message start here has its identity. Of each other one the engine is asked whether its start went through, since a start that never came through is no instance. One that Temporal has removed is told no longer.
+An instance counts as recorded when a direct start, a Timer start or a Message start here has its identity. A direct start or a Message start that failed is no record, since it began no instance: another start holds [its address](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored), or none does. Of each other one the engine is asked whether its start went through, since a start that never came through is no instance. One that Temporal has removed is told no longer.
 
 | What the page says of a version | What to do |
 |---|---|

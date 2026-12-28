@@ -146,6 +146,8 @@ export type StartedDefinitionVersionStart = Readonly<{
   status: typeof DefinitionVersionStartStatus.Started;
   /** Whether this request sent the start, not an earlier one of the same identity. */
   created: boolean;
+  /** `false` where an instance began under this identity and its values were not kept, so that none could be compared. */
+  contentCompared: boolean;
   instance: DefinitionProcessInstanceIdentity;
 }>;
 
@@ -161,8 +163,20 @@ export type MissingDefinitionVersionStart = Readonly<{
 }>;
 
 /** The identity already names a start with other values. */
+/** What is known of the other start that holds the address of a refused one. */
+export const HeldStartAddress = {
+  OtherValues: "otherValues",
+  /** It began under the same version number while that number held another file, as before a database was restored. */
+  OtherFile: "otherFile",
+  /** The engine once held it there and keeps it no longer. */
+  Gone: "gone",
+} as const;
+
+export type HeldStartAddress = typeof HeldStartAddress[keyof typeof HeldStartAddress];
+
 export type ConflictingDefinitionVersionStart = Readonly<{
   status: typeof DefinitionVersionStartStatus.Conflict;
+  held: HeldStartAddress;
   reference: DefinitionReference;
 }>;
 

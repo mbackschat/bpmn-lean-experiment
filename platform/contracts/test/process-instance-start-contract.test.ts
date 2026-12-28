@@ -35,6 +35,7 @@ const definition = {
 test("decodes a started instance while reconstructing its complete public identity", () => {
   const input = {
     status: ProcessInstanceStartStatus.Started,
+    contentCompared: false,
     instance: {
       processInstanceId: "order-instance-42",
       definition,
@@ -82,6 +83,7 @@ test("rejects private Temporal and semantic fields that a naive cast would accep
   const privateValues = [
     {
       status: "started",
+      contentCompared: true,
       instance: {
         processInstanceId: "order-instance-42",
         definition,
@@ -90,6 +92,7 @@ test("rejects private Temporal and semantic fields that a naive cast would accep
     },
     {
       status: "started",
+      contentCompared: true,
       instance: {
         processInstanceId: "order-instance-42",
         definition,
@@ -110,6 +113,7 @@ test("rejects malformed nested definition versions and source digests", () => {
   assert.throws(
     () => decodeProcessInstanceStartResult({
       status: "started",
+      contentCompared: true,
       instance: {
         processInstanceId: "order-instance-42",
         definition: { ...definition, version: "2" },
@@ -133,8 +137,17 @@ test("rejects malformed nested definition versions and source digests", () => {
 test("rejects missing, extra, and malformed public identity fields", () => {
   const malformedValues = [
     {
+      value: { status: "started", instance: { processInstanceId: "instance", definition } },
+      message: /must contain exactly its public fields/u,
+    },
+    {
+      value: { status: "started", contentCompared: "yes", instance: { processInstanceId: "instance", definition } },
+      message: /contentCompared must be a boolean/u,
+    },
+    {
       value: {
         status: "started",
+        contentCompared: true,
         instance: { definition },
       },
       message: /instance must contain exactly its public fields/u,
@@ -142,6 +155,7 @@ test("rejects missing, extra, and malformed public identity fields", () => {
     {
       value: {
         status: "started",
+        contentCompared: true,
         instance: { processInstanceId: "", definition },
       },
       message: /processInstanceId must not be empty/u,
@@ -149,6 +163,7 @@ test("rejects missing, extra, and malformed public identity fields", () => {
     {
       value: {
         status: "started",
+        contentCompared: true,
         instance: { processInstanceId: "\uD800", definition },
       },
       message: /processInstanceId must contain well-formed Unicode/u,
@@ -156,6 +171,7 @@ test("rejects missing, extra, and malformed public identity fields", () => {
     {
       value: {
         status: "started",
+        contentCompared: true,
         instance: { processInstanceId: "instance", definition, taskId: "private" },
       },
       message: /instance must contain exactly its public fields/u,

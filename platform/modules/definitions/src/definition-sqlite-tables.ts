@@ -135,10 +135,15 @@ export const messageStartPublicationsTableSql = `
         AND intent_sha256 NOT GLOB '*[^0-9a-f]*'
       ),
       state TEXT NOT NULL CHECK (state IN (
-        'reserved', 'starting', 'accepted', 'indeterminate', 'integrityFailure'
+        'reserved', 'starting', 'accepted', 'indeterminate', 'integrityFailure', 'addressTaken'
       ))
     ) STRICT
   `;
+
+/** The same table before a start could end as one whose address another start holds. */
+export function withoutAddressTaken(currentSql: string): string {
+  return currentSql.replace(", 'addressTaken'", "");
+}
 
 export const definitionSqliteTables = [
   { name: "definition_versions", sql: definitionVersionsTableSql },
@@ -148,5 +153,5 @@ export const definitionSqliteTables = [
 
 /** Prior admission contained no overlay columns; all other table meaning is identical. */
 export function priorDefinitionSqliteTableSql(currentSql: string): string {
-  return currentSql.replace(definitionSourceOverlaySqliteColumnsSql + ",", "");
+  return withoutAddressTaken(currentSql).replace(definitionSourceOverlaySqliteColumnsSql + ",", "");
 }

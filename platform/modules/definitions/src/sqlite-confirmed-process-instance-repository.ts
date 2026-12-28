@@ -34,6 +34,7 @@ import {
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
+  takenOver,
 } from "./confirmed-process-instance-values.js";
 import {
   confirmedProcessInstancesTableSql,
@@ -68,14 +69,14 @@ export class SqliteConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has any record of: a start in whatever state, or an identity that a schedule or a
-   * Message start keeps for the instance it begins.
+   * Which of `processInstanceIds` the platform has any record of: a start that may have begun the instance, or an identity that a
+   * schedule or a Message start keeps for the instance it begins. A failed start is none, since it began no instance.
    */
   async recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> {
     const recorded = this.#database.prepare(`
-      SELECT 1 WHERE EXISTS (SELECT 1 FROM confirmed_process_instances WHERE process_instance_id = ?1)
+      SELECT 1 WHERE EXISTS (SELECT 1 FROM confirmed_process_instances WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken'))
         OR EXISTS (SELECT 1 FROM definition_schedules WHERE process_instance_id = ?1)
-        OR EXISTS (SELECT 1 FROM message_start_publications WHERE process_instance_id = ?1)
+        OR EXISTS (SELECT 1 FROM message_start_publications WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken'))
     `);
     return new Set(processInstanceIds.filter((processInstanceId) => recorded.get(processInstanceId) !== undefined));
   }
@@ -149,6 +150,25 @@ export class SqliteConfirmedProcessInstanceRepository
         RETURNING *
       `).get(next, pending, pending, processInstanceId);
       return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
+    });
+  }
+
+  async takeOver(
+    judged: ConfirmedProcessInstanceRecord,
+    held: DirectProcessInstanceReservation,
+  ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const taking = takenOver(judged, held);
+    const { processInstanceId } = judged.instance;
+    return immediately(this.#database, () => {
+      const current = this.#get(processInstanceId);
+      if (current === null || !sameConfirmedRecord(current, judged)) return null;
+      this.#database.prepare(`
+        UPDATE confirmed_process_instances
+        SET public_instance_json = ?, work_locator = ?, direct_intent_json = ?, direct_start_command = ?,
+          state = 'confirmed', operate_pending = 1, work_pending = 1
+        WHERE process_instance_id = ?
+      `).run(encodePublicInstance(taking.instance), taking.locator, encodeDirectIntent(taking.intent), taking.startCommandBytes, processInstanceId);
+      return this.#get(processInstanceId);
     });
   }
 

@@ -53,7 +53,7 @@ class FakePlatform {
     if (method === "GET" && url.pathname === "/api/v1/definitions") return json(200, { definitions: [definition] });
     if (method === "PUT" && url.pathname.startsWith("/api/v1/definitions/Process_UserTaskMetadata/versions/1/starts/")) {
       this.#instance = "I-1";
-      return json(201, { status: "started", instance: { processInstanceId: "I-1", definition } });
+      return json(201, { status: "started", contentCompared: true, instance: { processInstanceId: "I-1", definition } });
     }
     if (method === "GET" && url.pathname === "/api/v1/work-tasks") {
       if (this.projectionLag > 0) {

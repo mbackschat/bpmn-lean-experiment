@@ -33,6 +33,7 @@ import {
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
+  takenOver,
 } from "./confirmed-process-instance-values.js";
 import {
   encodePostgresqlText,
@@ -52,17 +53,19 @@ export class PostgresqlConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has any record of: a start in whatever state, or an identity that a schedule or a
-   * Message start keeps for the instance it begins.
+   * Which of `processInstanceIds` the platform has any record of: a start that may have begun the instance, or an identity that a
+   * schedule or a Message start keeps for the instance it begins. A failed start is none, since it began no instance.
    */
   async recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> {
     if (processInstanceIds.length === 0) return new Set();
     const { rows } = await this.#runtime.query({
       text: `
         SELECT asked.process_instance_id FROM unnest($1::bytea[]) AS asked (process_instance_id)
-        WHERE EXISTS (SELECT 1 FROM bpmn_platform.confirmed_process_instances AS one WHERE one.process_instance_id = asked.process_instance_id)
+        WHERE EXISTS (SELECT 1 FROM bpmn_platform.confirmed_process_instances AS one
+            WHERE one.process_instance_id = asked.process_instance_id AND one.state NOT IN ('integrityFailure', 'addressTaken'))
           OR EXISTS (SELECT 1 FROM bpmn_platform.definition_schedules AS one WHERE one.process_instance_id = asked.process_instance_id)
-          OR EXISTS (SELECT 1 FROM bpmn_platform.message_start_publications AS one WHERE one.process_instance_id = asked.process_instance_id)
+          OR EXISTS (SELECT 1 FROM bpmn_platform.message_start_publications AS one
+            WHERE one.process_instance_id = asked.process_instance_id AND one.state NOT IN ('integrityFailure', 'addressTaken'))
       `,
       values: [processInstanceIds.map(encodePostgresqlText)],
     });
@@ -139,6 +142,35 @@ export class PostgresqlConfirmedProcessInstanceRepository
           RETURNING *
         `,
         values: [next, encodePostgresqlText(processInstanceId)],
+      });
+      return decodeOptionalRow(processInstanceId, result.rows[0]);
+    });
+  }
+
+  async takeOver(
+    judged: ConfirmedProcessInstanceRecord,
+    held: DirectProcessInstanceReservation,
+  ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const taking = takenOver(judged, held);
+    const { processInstanceId } = judged.instance;
+    return await this.#runtime.transaction(async (session) => {
+      const current = await getRecord(session, processInstanceId, true);
+      if (current === null || !sameConfirmedRecord(current, judged)) return null;
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.confirmed_process_instances
+          SET public_instance_json = $1, work_locator = $2, direct_intent_json = $3, direct_start_command = $4,
+            state = 'confirmed', operate_pending = true, work_pending = true
+          WHERE process_instance_id = $5
+          RETURNING *
+        `,
+        values: [
+          encodePublicInstance(taking.instance),
+          encodePostgresqlText(taking.locator),
+          encodeDirectIntent(taking.intent),
+          taking.startCommandBytes === null ? null : Buffer.from(taking.startCommandBytes),
+          encodePostgresqlText(processInstanceId),
+        ],
       });
       return decodeOptionalRow(processInstanceId, result.rows[0]);
     });

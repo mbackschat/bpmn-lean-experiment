@@ -89,7 +89,7 @@ for (const modelId of ["request-review-with-form", "external-service-recording",
     await page.route("**/versions/3/starts/*", (route) => {
       starts++;
       expect(route.request().postDataJSON()).toEqual(model.showcase!.start);
-      return route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "prepared-instance", definition } } });
+      return route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "prepared-instance", definition } } });
     });
     await page.goto(`/#/definitions?view=showcases&model=${model.id}`);
     await page.getByRole("button", { name: "Prepare this showcase" }).click();

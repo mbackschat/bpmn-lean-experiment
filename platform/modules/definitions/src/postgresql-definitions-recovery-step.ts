@@ -36,7 +36,7 @@ export type PostgresqlDefinitionsRecoveryFailureCode =
     keyof typeof PostgresqlDefinitionsRecoveryFailureCode
   ];
 
-/** Why a start is given up whose row keeps the state `integrityFailure`: the engine refused it, or holds another one in its place. */
+/** Why a start is given up whose row ends as `integrityFailure`, since the engine refused it, or as `addressTaken`, since the engine holds another one in its place. */
 export const startGivenUp = { reason: "startIntegrityFailure" } as const satisfies RecoveryGivenUp;
 
 export const PostgresqlDefinitionsRecoveryFailureEvidence = {
