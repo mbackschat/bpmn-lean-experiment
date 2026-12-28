@@ -19,6 +19,7 @@ import {
 import { MessageStartPublicationApiClient } from "./message-start-publication-api.ts";
 import { ProcessShowcasePanel } from "./process-showcase-panel.tsx";
 import { LatestRequest } from "./latest-request.ts";
+import { lookBeforeDeployingAgain, sentWithoutIdentity } from "./submission-refusal.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./definition-workspace.module.css";
 
@@ -160,7 +161,8 @@ export function DeferredDefinitionWorkspace({
     setError(null);
     setDeployment(null);
     try {
-      const result = await api.deploy(await readDefinitionDeploymentInput(form));
+      const input = await readDefinitionDeploymentInput(form);
+      const result = await sentWithoutIdentity(lookBeforeDeployingAgain, api.deploy(input));
       if (!requests.current.isCurrent(generation)) return false;
       setDeployment(result);
       switch (result.status) {
