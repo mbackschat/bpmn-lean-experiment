@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ScriptLongBeyondSafe" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-long-beyond-safe">
+  <process id="Process_ScriptLongBeyondSafe" name="Script Tasks that read a Long beyond 2^53" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="large">${9007199254740993}</camunda:inputParameter>
+          <camunda:inputParameter name="kind">unset</camunda:inputParameter>
+          <camunda:inputParameter name="written">unset</camunda:inputParameter>
+          <camunda:inputParameter name="next">unset</camunda:inputParameter>
+          <camunda:inputParameter name="sameAsNeighbour">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Kind" sourceRef="StartEvent_Hold" targetRef="ScriptTask_Kind" />
+      <scriptTask id="ScriptTask_Kind" name="Name the kind the script sees" scriptFormat="javascript" camunda:resultVariable="kind">
+        <script>(function () { try { return typeof large; } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Kind_Written" sourceRef="ScriptTask_Kind" targetRef="ScriptTask_Written" />
+      <scriptTask id="ScriptTask_Written" name="Write the number as text" scriptFormat="javascript" camunda:resultVariable="written">
+        <script>(function () { try { return String(large); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Written_Next" sourceRef="ScriptTask_Written" targetRef="ScriptTask_Next" />
+      <scriptTask id="ScriptTask_Next" name="Add one" scriptFormat="javascript" camunda:resultVariable="next">
+        <script>(function () { try { return String(large + 1); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Next_SameAsNeighbour" sourceRef="ScriptTask_Next" targetRef="ScriptTask_SameAsNeighbour" />
+      <scriptTask id="ScriptTask_SameAsNeighbour" name="Compare with the even neighbour" scriptFormat="javascript" camunda:resultVariable="sameAsNeighbour">
+        <script>(function () { try { return String(large === 9007199254740992); } catch (error) { return 'threw ' + error.name; } })()</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_SameAsNeighbour_Inspect" sourceRef="ScriptTask_SameAsNeighbour" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="kind">${kind}</camunda:inputParameter>
+            <camunda:inputParameter name="written">${written}</camunda:inputParameter>
+            <camunda:inputParameter name="next">${next}</camunda:inputParameter>
+            <camunda:inputParameter name="sameAsNeighbour">${sameAsNeighbour}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

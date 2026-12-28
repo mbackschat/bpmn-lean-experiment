@@ -402,6 +402,17 @@ The `form-*` witnesses on [forms.dmn](../../../scenarios/open-rows/business-rule
 | `form-escaped-quote`, `form-escaped-backslash` | the `\"` and `\\` String escapes |
 | `form-boolean-output-true`, `form-boolean-and-null-output` | `true`, `false` and `null` output literals |
 
+The `long-column-*` and `double-column-*` witnesses ask CIB what an input and an output column of type `long` or `double` mean, which admission refuses (`decision.typeRef`):
+
+| Witness | Separates |
+|---|---|
+| `long-column-integer`, `long-column-text`, `long-column-double`, `long-column-decimal` | the inputs that become a `Long`, and the class of the output |
+| `long-column-double-fraction`, `long-column-decimal-near-whole`, `long-column-fraction-output` | a fraction, a fraction that rounding to a Double removes, and an output with one |
+| `long-column-large-text`, `long-column-large-integer`, `long-column-large-double`, `long-column-text-beyond-long` | the numbers beyond 2^53 and the end of `Long` |
+| `double-column-tenth`, `double-column-sum`, `double-column-integer`, `double-column-decimal` | equality of a Double with a number literal |
+| `double-column-spaced-text`, `double-column-exponent-text`, `double-column-nan-text`, `double-column-nan` | the texts `Double.parseDouble` takes, and a NaN |
+| `double-column-negative-zero-output`, `double-column-any-outputs` | the output −0.0, and ANY over equal Doubles |
+
 Every admitted form appears in at least one witness. A form the plan does not witness is refused by a code above.
 
 CIB evidence needs the runner to deploy each scenario's bound `*.dmn` and to realize a Business Rule Task. No runner dependency is needed, because the DMN engine and `feel-scala` ship with CIB.
