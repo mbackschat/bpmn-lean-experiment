@@ -356,7 +356,7 @@ The store takes the first engine it meets. While the engine has registered no ve
 
 **Read the line `engineRecorded` of [the log](#the-lines-of-the-log) before the first deployment**: a wrong address that has an engine of its own looks right, and only a person knows better.
 
-In shared mode the recovery Workers look every ten minutes; in local mode the server looks at its start. In both modes each request of the page looks by itself, so a corrected address shows at once. A look that got no answer changes nothing that is stored.
+In shared mode the recovery Workers look every ten minutes; in local mode the server looks at its start and with each round of its [search for instances](#how-the-search-goes-on). In both modes each request of the page looks by itself, so a corrected address shows at once. A look that got no answer changes nothing that is stored.
 
 | What the page says | What to do |
 |---|---|
@@ -438,11 +438,10 @@ Instances that a Timer start or a signal of the engine began have no record here
 
 How far the search came stands in the same database. A restored database therefore goes on from its own older time and finds what began since; a database without that time, as after the update that brings the search, searches everything that Temporal still keeps.
 
-- In shared mode the recovery Workers begin a round every ten minutes. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now. One round a day looks back two days, twice the time between two of them, so that a list or a clock that is up to a day behind hides nothing.
+- A round begins every ten minutes, in shared mode by the recovery Workers and in local mode by the server, which begins one at its start too. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now. One round a day looks back two days, twice the time between two of them, so that a list or a clock that is up to a day behind hides nothing.
 - An instance that began less than ten minutes before its round is asked for with the next round, and told only then. So neither a start whose record is just being written nor an instance that the engine began by itself is an alarm.
 - An instance whose start cannot be told, as while no engine Worker runs it, is asked again in every round. It holds back neither the round nor the time.
 - `looking` is true while an older instance was found and not asked for yet, until the first round came through, after a round without an answer or at another engine, and when no round came through for 30 minutes, as right after a restore or while no recovery Worker runs.
-- **In local mode the server searches once, at its start.** What it could not ask then, and what began in the ten minutes before, waits for the next start.
 
 **The time belongs to one engine.** Each step of the search looks before and after its request whether Temporal shows [the engine this store belongs to](#the-engine-of-this-environment), and changes nothing if it does not. When the store follows another engine, which it does only before the first registered version or after the [correction by hand](#an-engine-recorded-by-mistake), the search begins anew and forgets what it found at the one before.
 

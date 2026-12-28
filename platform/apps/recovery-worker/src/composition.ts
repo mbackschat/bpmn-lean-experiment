@@ -302,7 +302,6 @@ function createDomainRecoveryBindings(
     population: enginePopulation,
     recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
     version: async (processId, version) => await definitions.get({ processId, version }),
-    repeats: true,
   });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,

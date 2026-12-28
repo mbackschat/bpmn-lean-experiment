@@ -164,6 +164,7 @@ export {
 export { PostgresqlEnginePopulationRepository } from "./postgresql-engine-population-repository.js";
 export { SqliteEnginePopulationRepository } from "./sqlite-engine-population-repository.js";
 export {
+  instanceSearchEveryMs,
   InstanceSearchService,
   type InstanceSearchChange,
   type InstanceSearchEngine,

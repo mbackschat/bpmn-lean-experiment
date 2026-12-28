@@ -17,7 +17,7 @@ const dailyMs = 86_400_000;
  */
 const dailyBackMs = 2 * dailyMs;
 
-/** After this time without a completed round the search is behind, as after the store was restored or while no recovery Worker runs. */
+/** After this time without a completed round the search is behind, as after the store was restored or while nobody searches. */
 const behindMs = 3 * instanceSearchEveryMs;
 
 /** How many instances one step asks for, and how many at a time. */
@@ -107,8 +107,6 @@ type InstanceSearchServiceOptions = Readonly<{
   recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>>;
   /** The version of this process and number, `null` where there is none. */
   version(processId: string, version: number): Promise<DeployedDefinitionVersion | null>;
-  /** Whether rounds follow one another, or only one is made at the start. */
-  repeats: boolean;
 }>;
 
 /** What came of one step: whether another one is due at once, and what kept the engine from answering. */
@@ -148,16 +146,16 @@ export class InstanceSearchService {
 
   /** What the page of the operators tells. */
   async tell(): Promise<PublicInstanceSearch> {
-    const { repository, repeats, version } = this.options;
+    const { repository, version } = this.options;
     const { state, nowEpochMs } = await repository.read();
-    const { searchedToEpochMs, away, round, foreign, restsUntilEpochMs } = state ?? nothingSearched;
+    const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state ?? nothingSearched;
     // One that began just now is due a round after this, so what the engine begins by itself is asked before it is missed here.
     const { unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
     return {
-      looking: away || (behind && (repeats || round !== null)) || unasked > leftOut,
+      looking: away || behind || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(searchedToEpochMs).toISOString(),
       versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;

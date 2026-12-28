@@ -519,7 +519,6 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
       population: dependencies.enginePopulation,
       recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
       version: async (processId, version) => await definitions.get({ processId, version }),
-      repeats: true,
     }),
     reportInternalFailure,
   });

@@ -22,7 +22,7 @@ const direct = (processInstanceId: string, startedAtEpochMs: number, version = 4
   ({ processInstanceId, startedAtEpochMs, definition: orderVersion(version), deploymentId: null });
 
 /** A search over a store in memory at day 100, whose engine holds `at.held` in pages of `pageSize` and answers starts by `at.starts`, committed unless named. */
-function platform({ repeats = true, pageSize = 500 } = {}) {
+function platform({ pageSize = 500 } = {}) {
   const at = {
     now: 100 * day, run: "run-1", look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(),
     starts: new Map<string, Start>(), versions: new Map<number, string>(), listed: [] as (number | null)[], asked: [] as string[],
@@ -32,7 +32,7 @@ function platform({ repeats = true, pageSize = 500 } = {}) {
   const repository = new SqliteInstanceSearchRepository(":memory:", () => at.now);
   const error = new Error("unavailable");
   const service = new InstanceSearchService({
-    repository, repeats,
+    repository,
     population: { look: async () => ({ look: at.look, known: { ...knownEngine, firstRunId: at.run }, failure: at.look === "unanswered" ? { error } : null }) },
     engine: {
       instancesSince: async (since, page) => {
@@ -241,15 +241,6 @@ test("a definition or a deployment of another form is counted as foreign", async
   at.held = [{ ...direct("odd", at.now - day), definition: { ref: {} } }, { ...direct("fraction", at.now - day), definition: null, deploymentId: 1.5 }];
   await round();
   assert.deepEqual([(await told()).foreign, at.asked], [2, []]);
-});
-
-test("where one round is made at the start an old time is no sign that something is missing", async () => {
-  const { at, round, told, repository, state } = platform({ repeats: false });
-  await round();
-  at.now += 30 * day;
-  assert.equal((await told()).looking, false);
-  await repository.write((await repository.read()).revision, { state: { ...(await state())!, round: { beganAtEpochMs: at.now, fromEpochMs: 0, page: "2", foreign: 0 } } });
-  assert.equal((await told()).looking, true);
 });
 
 test("local mode's store keeps whole changes of one writer at a time, over a restart", async () => {
