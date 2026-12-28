@@ -1,0 +1,12 @@
+.note {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  margin: 0;
+  border-radius: var(--ui-radius-control);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  background: var(--ui-color-accent-soft);
+  color: var(--ui-color-accent-hover);
+  pointer-events: none;
+}

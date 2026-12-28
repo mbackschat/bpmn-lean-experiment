@@ -16,6 +16,7 @@ import type { BpmnDiagramViewer } from "./bpmn-viewer.ts";
 import type { DefinitionApiClient } from "./definitions-api";
 import { downloadDefinitionPresentation } from "./definition-presentation-download";
 import type { FlowNodeMetricBadge } from "./flow-node-metric-overlay.ts";
+import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./definition-diagram.module.css";
 
 export type DefinitionDiagramHighlight =
@@ -57,6 +58,8 @@ function DefinitionDiagramContent({
   const generation = useRef(0);
   const [presentation, setPresentation] =
     useState<ResolvedBpmnDiagramPresentation | null>(null);
+  // The key above holds one version, and a later reading of the same version is no reason to draw it again.
+  const [drawn] = useState(definition);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(true);
@@ -101,15 +104,12 @@ function DefinitionDiagramContent({
     const activeGeneration = generation.current + 1;
     generation.current = activeGeneration;
     setRendering(true);
-    setDownloadError(null);
-    setRenderError(null);
-    setPresentation(null);
     setRenderedGeneration(0);
     onMissingElementIds?.([]);
     viewer.current?.clearMetricBadges();
     void (async () => {
       try {
-        const resolved = await api.getPresentation(definition);
+        const resolved = await api.getPresentation(drawn);
         if (generation.current !== activeGeneration) {
           return;
         }
@@ -143,6 +143,7 @@ function DefinitionDiagramContent({
             case undefined:
               break;
           }
+          setRenderError(null);
           setRenderedGeneration(activeGeneration);
         }
       } catch (error: unknown) {
@@ -163,7 +164,7 @@ function DefinitionDiagramContent({
     };
   }, [
     api,
-    definition,
+    drawn,
     highlightedElementId,
     highlightedElementIds,
     markerKind,
@@ -205,7 +206,9 @@ function DefinitionDiagramContent({
         </div>
         <code>{definition.source.sha256.slice(0, 12)}…</code>
       </div>
-      {rendering ? <p className={styles.status} role="status">Rendering diagram…</p> : null}
+      {!rendering ? null
+        : presentation === null ? <p className={styles.status} role="status">Rendering diagram…</p>
+          : <RefreshNote>Rendering diagram…</RefreshNote>}
       {presentation === null ? null : (
         <>
           <p className={styles.status}>{presentationLabel(presentation)}</p>

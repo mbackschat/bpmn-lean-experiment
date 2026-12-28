@@ -9,6 +9,7 @@
 }
 
 .workspace {
+  position: relative;
   container-type: inline-size;
   display: grid;
   gap: var(--ui-space-4);

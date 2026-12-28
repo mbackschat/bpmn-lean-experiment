@@ -19,6 +19,7 @@ import type { InstanceSearchView } from "./instance-search.tsx";
 import { HistoryLossesSection, asksForAction, mayLoseSteps, useHistoryLosses } from "./history-losses.tsx";
 import type { HistoryLossesView } from "./history-losses.tsx";
 import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
+import { RefreshNote } from "./refresh-note.tsx";
 import type { HeldStepReleases } from "./held-steps.tsx";
 import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
 import { LatestRequest } from "./latest-request.ts";
@@ -51,6 +52,7 @@ export function IncidentsPanel({
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
+  const [shown, setShown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const requests = useRef(new LatestRequest());
@@ -75,6 +77,7 @@ export function IncidentsPanel({
   const { view: search, load: loadSearch } = useInstanceSearch(api);
 
   const show = useCallback((snapshot: PublicIncidentSnapshot) => {
+    setShown(true);
     setIncidents(snapshot.incidents);
     setUnsupported(snapshot.unsupportedIncidents ?? []);
     setHeld(snapshot.heldSteps ?? []);
@@ -86,7 +89,6 @@ export function IncidentsPanel({
   const loadCollection = useCallback(async (focusHeading = false): Promise<PublicIncidentSnapshot | null> => {
     const generation = requests.current.begin();
     setLoading(true);
-    setError(null);
     void loadFailing();
     void loadLosses();
     void loadEngine();
@@ -95,6 +97,7 @@ export function IncidentsPanel({
       const snapshot = await api.listIncidents();
       if (!requests.current.isCurrent(generation)) return null;
       show(snapshot);
+      setError(null);
       if (focusHeading && active.current) queueFocus(heading.current);
       return snapshot;
     } catch (cause: unknown) {
@@ -255,7 +258,7 @@ export function IncidentsPanel({
   return (
     <IncidentsOverview
       incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} failing={failing} losses={losses} engine={engine} search={search}
-      loading={loading} error={error} announcement={announcement} heading={heading} releases={releases}
+      loading={loading} shown={shown} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
         if (navigation === undefined) void openIncident(incident);
@@ -284,6 +287,8 @@ type IncidentsOverviewProps = Readonly<{
   engine: EnginePopulationView;
   search: InstanceSearchView;
   loading: boolean;
+  /** Whether a snapshot stands on the page, which another reading leaves in its place. */
+  shown: boolean;
   error: string | null;
   announcement: string | null;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -295,7 +300,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, failing, losses, engine, search, loading, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  incidents, unsupported, held, untaken, unread, failing, losses, engine, search, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -310,10 +315,12 @@ export function IncidentsOverview({
         </div>
       </div>
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
-      {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
+      {!loading ? null
+        : shown ? <RefreshNote>Loading current incidents…</RefreshNote>
+          : <p role="status" className={styles.status}>Loading current incidents…</p>}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !asksForAction(losses) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
+      {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !asksForAction(losses) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}

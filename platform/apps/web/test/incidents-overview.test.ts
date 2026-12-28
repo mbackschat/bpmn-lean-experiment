@@ -23,7 +23,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, loading: false, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -73,6 +73,16 @@ test("another engine than the known one is told before everything it makes doubt
   assert.ok(0 < failed! && failed! < same!);
   assert.equal(render({ engine: { look: "absent", hasRegisteredVersion: false, known: null } }).includes("No current incidents."), false);
   assert.equal(render({ engine: { look: "unanswered", hasRegisteredVersion: false, known: null } }).includes("No current incidents."), true);
+});
+
+test("reading the page again adds only the note that takes no room", () => {
+  const note = /<p class="[^"]*_note_[^"]*" role="status">Loading current incidents…<\/p>/u;
+  for (const incidents of [[incident], []]) {
+    const again = render({ incidents, failing, loading: true, shown: true });
+    assert.match(again, note);
+    assert.equal(again.replace(note, ""), render({ incidents, failing, loading: false, shown: true }));
+  }
+  assert.doesNotMatch(render({ loading: true, shown: false }), note);
 });
 
 /** Builds the page without the detail of one incident, whose diagram needs a browser. */

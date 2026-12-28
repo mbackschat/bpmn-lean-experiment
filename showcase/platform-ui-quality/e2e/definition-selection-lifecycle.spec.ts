@@ -175,6 +175,16 @@ test("same exact definition selection preserves an in-flight return refresh", as
   } finally { pending.resolve(); }
 });
 
+test("opening the definitions reads and draws the diagram of the selected version once", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  let presentations = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/presentation")) presentations += 1; });
+  await openDefinitions(page);
+  await expect(page.locator('[data-ui="definition-diagram-surface"]')).toHaveAttribute("data-diagram-status", "ready");
+  await page.waitForLoadState("networkidle");
+  expect(presentations).toBe(1);
+});
+
 test("same exact definition selection preserves settled version choices", async ({ page }) => {
   await installPublicApiFixtures(page);
   await openDefinitions(page);

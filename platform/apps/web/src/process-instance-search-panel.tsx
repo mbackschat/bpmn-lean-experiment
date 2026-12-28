@@ -86,10 +86,10 @@ export function ProcessInstanceSearchPanel({
   const runSearch = useCallback(async (request: ProcessInstanceSearchRequest): Promise<void> => {
     const generation = collectionRequests.current.begin();
     setBusy("search");
-    setError(null);
     try {
       const page = await api.search(request);
       if (!collectionRequests.current.isCurrent(generation)) return;
+      setError(null);
       setInstances(page.instances);
       setActiveRequest(request);
       setNextCursor(page.nextCursor);
@@ -270,7 +270,6 @@ export function ProcessInstanceSearchPanel({
     }
     const generation = collectionRequests.current.begin();
     setBusy("more");
-    setError(null);
     try {
       const accumulatedIds = new Set(
         instances.map(({ processInstanceId: id }) => id),
@@ -281,6 +280,7 @@ export function ProcessInstanceSearchPanel({
         accumulatedIds,
       );
       if (!collectionRequests.current.isCurrent(generation)) return;
+      setError(null);
       setInstances((current) => [...current, ...page.instances]);
       setNextCursor(page.nextCursor);
     } catch (cause: unknown) {

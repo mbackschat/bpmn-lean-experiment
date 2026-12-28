@@ -22,6 +22,7 @@ import type { MessageStartPublicationApiClient } from "./message-start-publicati
 import { MessageStartPublicationPanel } from "./message-start-publication-panel";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
+import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./definition-workspace.module.css";
 
 export type DefinitionWorkspaceProps = Readonly<{
@@ -153,7 +154,9 @@ export function DefinitionWorkspace({
         </form>
       </ModalDialog>
       {error === null || deployOpen ? null : <p className={styles.error} role="alert">{error}</p>}
-      {loading ? <p className={styles.loading} role="status">Refreshing definitions…</p> : null}
+      {!loading ? null
+        : selected === null ? <p className={styles.loading} role="status">Refreshing definitions…</p>
+          : <RefreshNote>Refreshing definitions…</RefreshNote>}
       {deployOpen ? null : <DeploymentResult result={deployment} />}
       {selected === null ? (
         <section className={styles.empty}>
