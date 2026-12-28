@@ -309,7 +309,7 @@ test("rejects malformed/query/body route input and leaves unknown paths unclaime
   );
   assert.equal(
     await fixture.routes.handle(new Request(
-      "http://platform.test/api/v1/definitions/Process/versions/2/start",
+      "http://platform.test/api/v1/definitions/Process/versions/2/starts/id",
     )),
     null,
   );

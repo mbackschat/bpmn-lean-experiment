@@ -207,8 +207,10 @@ export class DefinitionApiClient {
     return presentation;
   }
 
+  /** Starts `definition` under the identity `startId`; the same request again answers with the same instance. */
   async start(
     definition: DeployedDefinitionVersion,
+    startId: string,
     command: DefinitionVersionStartCommand,
   ): Promise<ProcessInstanceStartResult> {
     const expected = snapshotExactDefinition(definition);
@@ -216,15 +218,16 @@ export class DefinitionApiClient {
     const response = await this.#fetch(this.#url(definitionVersionStartPath(
       expected.processId,
       expected.version,
+      startId,
     )), {
-      method: "POST",
+      method: "PUT",
       headers: {
         accept: "application/json",
         "content-type": "application/json",
       },
       body: Uint8Array.from(commandBytes).buffer,
     });
-    if (response.status !== 201 && response.status !== 422) {
+    if (response.status !== 200 && response.status !== 201 && response.status !== 422) {
       return await this.#throwApiError(response);
     }
     const result = decodeResponse(
@@ -233,8 +236,7 @@ export class DefinitionApiClient {
       "process-instance start response",
     );
     if (
-      (response.status === 201 && result.status !== ProcessInstanceStartStatus.Started) ||
-      (response.status === 422 && result.status !== ProcessInstanceStartStatus.Rejected)
+      (response.status === 422) !== (result.status === ProcessInstanceStartStatus.Rejected)
     ) {
       throw new DefinitionProtocolError(
         "process-instance start HTTP status does not match its result status",

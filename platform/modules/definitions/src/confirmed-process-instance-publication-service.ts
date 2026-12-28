@@ -163,6 +163,11 @@ export class ConfirmedProcessInstancePublicationService {
     }
   }
 
+  /** The start or publication stored under `processInstanceId`, whatever its state. */
+  async find(processInstanceId: string): Promise<ConfirmedProcessInstanceRecord | null> {
+    return await this.#repository.get(processInstanceId);
+  }
+
   /** Reports only an exact durable confirmation, never host-derived evidence. */
   async isConfirmed(processInstanceId: string): Promise<boolean> {
     return (await this.#repository.get(processInstanceId))?.state ===

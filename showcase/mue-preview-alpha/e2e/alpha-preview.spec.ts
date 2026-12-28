@@ -133,8 +133,8 @@ async function startExactDefinition(page: Page): Promise<PublicProcessInstanceId
     "contract, invoice, receipt",
   );
   const responsePromise = page.waitForResponse((response) =>
-    response.request().method() === "POST" &&
-    new URL(response.url()).pathname.endsWith("/start")
+    response.request().method() === "PUT" &&
+    /\/starts\/[^/]+$/u.test(new URL(response.url()).pathname)
   );
   await page.getByRole("button", { name: /Start version \d+/u }).click();
   const result = decodeProcessInstanceStartResult(await (await responsePromise).json());

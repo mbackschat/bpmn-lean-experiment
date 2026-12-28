@@ -9,7 +9,7 @@ import { createStderrInternalFailureReporter } from "@bpmn-lean/platform-server"
 const report = {
   route: "DefinitionHttpRoutes",
   method: "POST",
-  path: "/api/v1/definitions/Process_1/versions/1/start",
+  path: "/api/v1/definitions/Process_1/versions/1/starts/once",
 } as const;
 
 test("writes exactly one JSON line per report with the error's class, codes and throw sites", () => {

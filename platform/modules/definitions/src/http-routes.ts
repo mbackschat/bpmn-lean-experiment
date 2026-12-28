@@ -41,6 +41,7 @@ import {
 import type { DefinitionStartService } from "./definition-start-service.js";
 import {
   decodeProcessId,
+  decodeStartId,
   HttpRequestFailure,
   parseDeploymentQuery,
   parsePositiveVersion,
@@ -50,7 +51,7 @@ const definitionsPath = "/api/v1/definitions";
 const versionsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions$/u;
 const sourceRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/source$/u;
 const presentationRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/presentation$/u;
-const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/start$/u;
+const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/starts\/([^/]*)$/u;
 
 const DefinitionRouteKind = {
   Collection: "collection",
@@ -80,6 +81,7 @@ type DefinitionRoute =
       kind: typeof DefinitionRouteKind.Start;
       rawProcessId: string;
       rawVersion: string;
+      rawStartId: string;
     }>;
 
 export type DefinitionHttpRoutesOptions = Readonly<{
@@ -185,12 +187,13 @@ export class DefinitionHttpRoutes {
           url,
         );
       case DefinitionRouteKind.Start:
-        if (request.method !== "POST") {
-          return methodNotAllowed("POST");
+        if (request.method !== "PUT") {
+          return methodNotAllowed("PUT");
         }
         return await this.#start(
           route.rawProcessId,
           route.rawVersion,
+          route.rawStartId,
           request,
           url,
         );
@@ -287,6 +290,7 @@ export class DefinitionHttpRoutes {
   async #start(
     rawProcessId: string,
     rawVersion: string,
+    rawStartId: string,
     request: Request,
     url: URL,
   ): Promise<Response> {
@@ -296,12 +300,13 @@ export class DefinitionHttpRoutes {
       {
         processId: decodeProcessId(rawProcessId),
         version: parsePositiveVersion(rawVersion),
+        startId: decodeStartId(rawStartId),
       },
       command,
     );
     switch (result.status) {
       case DefinitionVersionStartStatus.Started:
-        return jsonResponse(201, toPublicStartResult(result));
+        return jsonResponse(result.created ? 201 : 200, toPublicStartResult(result));
       case DefinitionVersionStartStatus.Rejected:
         return jsonResponse(422, toPublicStartResult(result));
       case DefinitionVersionStartStatus.NotFound:
@@ -309,6 +314,12 @@ export class DefinitionHttpRoutes {
           404,
           PublicApiErrorCode.NotFound,
           "The definition version was not found.",
+        );
+      case DefinitionVersionStartStatus.Conflict:
+        return errorResponse(
+          409,
+          PublicApiErrorCode.Conflict,
+          "The start identity already names a start with other values.",
         );
       default:
         return assertNever(result);
@@ -345,6 +356,7 @@ function matchRoute(pathname: string): DefinitionRoute | null {
       kind: DefinitionRouteKind.Start,
       rawProcessId: startMatch[1] ?? "",
       rawVersion: startMatch[2] ?? "",
+      rawStartId: startMatch[3] ?? "",
     };
   }
   const sourceMatch = sourceRoute.exec(pathname);
@@ -376,7 +388,7 @@ function matchRoute(pathname: string): DefinitionRoute | null {
 function toPublicStartResult(
   result: Exclude<
     DefinitionVersionStartResult,
-    { status: typeof DefinitionVersionStartStatus.NotFound }
+    { status: typeof DefinitionVersionStartStatus.NotFound | typeof DefinitionVersionStartStatus.Conflict }
   >,
 ): ProcessInstanceStartResult {
   switch (result.status) {

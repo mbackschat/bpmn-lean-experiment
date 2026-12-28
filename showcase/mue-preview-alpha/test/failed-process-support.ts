@@ -55,7 +55,7 @@ export async function startCompensation(
   definition: DeployedDefinitionVersion,
   failed: boolean,
 ): Promise<PublicProcessInstanceIdentity> {
-  const response = await request.post(definitionVersionStartPath(definition.processId, definition.version), {
+  const response = await request.put(definitionVersionStartPath(definition.processId, definition.version, crypto.randomUUID()), {
     data: { initialVariables: [{ name: "Property_TravelDetails", value: {
       kind: "string", value: failed ? failedTravelDetails : "Confirmed itinerary TRAVEL-4711",
     } }] },

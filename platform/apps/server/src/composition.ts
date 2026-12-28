@@ -50,6 +50,7 @@ import {
   engineDeploymentRuntimeOptions,
   definitionScheduleHostId,
   messageStartPublicationCommandId,
+  definitionStartProcessInstanceId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -355,7 +356,7 @@ async function createLocalPlatformServer(
       engineRuntime.gateway,
       artifacts,
       repository,
-      randomUUID,
+      definitionStartProcessInstanceId,
       confirmedInstances,
     );
     const presentationService = new DefinitionPresentationService({

@@ -324,7 +324,7 @@ test("lists and claims the readable tasks beside one Product 2 cannot present, w
           </bpmn:process>
         </bpmn:definitions>`, "application/bpmn+xml");
       assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
-      const started = await send("POST", definitionVersionStartPath(processId, 1), JSON.stringify({ initialVariables: [] }));
+      const started = await send("PUT", definitionVersionStartPath(processId, 1, "start"), JSON.stringify({ initialVariables: [] }));
       assert.equal(started.status, 201, JSON.stringify(started.body));
       return (started.body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
     };
@@ -435,7 +435,7 @@ test("a restarted server decides a completion whose answer was lost before anyon
     });
     assert.equal(deploy.status, 201, await deploy.clone().text());
     const { definition } = await deploy.json() as Readonly<{ definition: Readonly<{ processId: string; version: number }> }>;
-    const started = await request("POST", definitionVersionStartPath(definition.processId, definition.version), { initialVariables: [] });
+    const started = await request("PUT", definitionVersionStartPath(definition.processId, definition.version, "start"), { initialVariables: [] });
     assert.equal(started.status, 201, JSON.stringify(started.body));
     const listed = await request("GET", workTasksPath());
     assert.equal(listed.status, 200, JSON.stringify(listed.body));
@@ -620,7 +620,7 @@ test("stored starts and a pending version that cannot be read are reported once 
     const { processId } = await deploy(metadataSourcePath);
     const started: string[] = [];
     for (let start = 0; start < 5; start += 1) {
-      started.push((await request("POST", definitionVersionStartPath(processId, 1), { initialVariables: [] })).instance.processInstanceId);
+      started.push((await request("PUT", definitionVersionStartPath(processId, 1, `start-${started.length}`), { initialVariables: [] })).instance.processInstanceId);
     }
     const [unreadable = "", unreadableConfirmed = "", reserved = "", undelivered = "", unknownToOperate = ""] = started.toSorted();
     const timer = await deploy(timerStartSourcePath);

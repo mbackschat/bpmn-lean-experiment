@@ -219,7 +219,9 @@ test("String drafts survive permitted navigation and a failed Start without edit
   const pending = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
   const commands: unknown[] = [];
-  await page.route("**/versions/7/start", async (route) => {
+  const startIds: string[] = [];
+  await page.route("**/versions/7/starts/*", async (route) => {
+    startIds.push(new URL(route.request().url()).pathname);
     commands.push(route.request().postDataJSON());
     if (commands.length === 1) {
       requested.resolve();
@@ -298,4 +300,7 @@ test("String drafts survive permitted navigation and a failed Start without edit
   await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
   await expect.poll(() => commands.length).toBe(3);
   expect(commands[2]).toEqual({ initialVariables: [] });
+  // The repeat of the failed start is the same start; the one after its answer is another.
+  expect(startIds[1]).toBe(startIds[0]);
+  expect(startIds[2]).not.toBe(startIds[0]);
 });

@@ -30,6 +30,7 @@ import type {
   DefinitionRepository,
   DefinitionVersionStartResult,
   ExactArtifactStore,
+  StartedDefinitionVersionStart,
 } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
@@ -39,41 +40,52 @@ import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
+  ConfirmedProcessInstanceRecord,
   DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
   DirectProcessInstanceReadiness,
+  DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstancePublicationService,
 } from "./confirmed-process-instance-publication-service.js";
+import { sameStartCommandBytes } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
-export type ProcessInstanceIdGenerator = () => string;
+/** One start of one definition version, under the identity its caller chose. */
+export type DefinitionStartReference = DefinitionReference & Readonly<{ startId: string }>;
+
+/** Names the instance of a start: the same one for every repeat, and another for every other start. */
+export type StartedProcessInstanceId = (reference: DefinitionStartReference) => string;
 
 /** Starts one exact stored definition version through the narrowed engine boundary. */
 export class DefinitionStartService {
   readonly #starter: DefinitionVersionStarter;
   readonly #artifacts: ExactArtifactStore;
   readonly #repository: DefinitionRepository;
-  readonly #processInstanceIdGenerator: ProcessInstanceIdGenerator;
+  readonly #processInstanceId: StartedProcessInstanceId;
   readonly #confirmedInstances: ConfirmedProcessInstancePublicationService;
 
   constructor(
     starter: DefinitionVersionStarter,
     artifacts: ExactArtifactStore,
     repository: DefinitionRepository,
-    processInstanceIdGenerator: ProcessInstanceIdGenerator,
+    processInstanceId: StartedProcessInstanceId,
     confirmedInstances: ConfirmedProcessInstancePublicationService,
   ) {
     this.#starter = starter;
     this.#artifacts = artifacts;
     this.#repository = repository;
-    this.#processInstanceIdGenerator = processInstanceIdGenerator;
+    this.#processInstanceId = processInstanceId;
     this.#confirmedInstances = confirmedInstances;
   }
 
+  /**
+   * Starts one instance for `reference`, however often it is asked. A repeat is answered from the stored start and sends
+   * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since.
+   */
   async start(
-    reference: DefinitionReference,
+    reference: DefinitionStartReference,
     command: DefinitionVersionStartCommand,
   ): Promise<DefinitionVersionStartResult> {
     const startCommandBytes = serializeDefinitionVersionStartCommand(command);
@@ -81,6 +93,8 @@ export class DefinitionStartService {
       startCommandBytes,
     );
     const selectedReference = cloneReference(reference);
+    const processInstanceId = this.#processInstanceId({ ...selectedReference, startId: reference.startId });
+    requireProcessInstanceId(processInstanceId);
     const stored = await this.#repository.get(selectedReference);
     if (stored === null) {
       return {
@@ -95,10 +109,10 @@ export class DefinitionStartService {
     ) {
       throw new DefinitionStartIntegrityError(selectedReference);
     }
+    const held = await this.#confirmedInstances.find(processInstanceId);
+    if (held !== null) return await this.#repeat(held, startCommandBytes, selectedReference);
     const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
 
-    const processInstanceId = this.#processInstanceIdGenerator();
-    requireProcessInstanceId(processInstanceId);
     const request = {
       bytes: Uint8Array.from(bytes),
       sourceId: definition.source.id,
@@ -146,41 +160,23 @@ export class DefinitionStartService {
           processInstanceId,
           definition: toPublicDefinition(definition),
         };
-        let record;
-        // The publication lifecycle answers a thrown dispatch with a description; when that leaves the start
-        // unresolved, the thrown engine failure is the only account of why, so it travels as the error's cause.
-        let dispatchFailure: unknown;
         try {
-          record = await this.#confirmedInstances.startDirect(
-            {
-              instance,
-              locator: prepared.locator,
-              intent: prepared.intent,
-              startCommandBytes: Uint8Array.from(startCommandBytes),
-            },
-            withDispatchFailure({
-              ready: async () => directReadiness(readiness, processInstanceId, definition, selectedReference),
-              describe: this.#describe,
-            }, (error) => {
-              dispatchFailure = error;
-            }),
-          );
+          return await this.#send({
+            instance,
+            locator: prepared.locator,
+            intent: prepared.intent,
+            startCommandBytes: Uint8Array.from(startCommandBytes),
+          }, {
+            ready: async () => directReadiness(readiness, processInstanceId, definition, selectedReference),
+            describe: this.#describe,
+          }, selectedReference);
         } catch (error: unknown) {
-          if (error instanceof ConfirmedProcessInstanceIntegrityError) {
-            throw new DefinitionStartIntegrityError(selectedReference, { cause: error });
-          }
-          throw error;
+          if (!(error instanceof DefinitionStartIntegrityError)) throw error;
+          // Another request may have stored a start of this identity after this one looked.
+          const stored = await this.#confirmedInstances.find(processInstanceId);
+          if (stored === null || sameStartCommandBytes(stored.startCommandBytes, startCommandBytes)) throw error;
+          return { status: DefinitionVersionStartStatus.Conflict, reference: selectedReference };
         }
-        if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
-          throw new DefinitionStartIntegrityError(
-            selectedReference,
-            dispatchFailure === undefined ? undefined : { cause: dispatchFailure },
-          );
-        }
-        return {
-          status: DefinitionVersionStartStatus.Started,
-          instance: structuredClone(record.instance),
-        };
       }
       case EngineDefinitionStartStatus.Rejected:
         return {
@@ -193,6 +189,63 @@ export class DefinitionStartService {
       default:
         return assertNever(prepared);
     }
+  }
+
+  async #repeat(
+    held: ConfirmedProcessInstanceRecord,
+    startCommandBytes: Uint8Array,
+    reference: DefinitionReference,
+  ): Promise<DefinitionVersionStartResult> {
+    const { instance, locator, intent } = held;
+    if (
+      intent === null || held.startCommandBytes === null ||
+      instance.definition.processId !== reference.processId || instance.definition.version !== reference.version
+    ) {
+      throw new DefinitionStartIntegrityError(reference);
+    }
+    if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) {
+      return { status: DefinitionVersionStartStatus.Conflict, reference };
+    }
+    return await this.#send(
+      { instance, locator, intent, startCommandBytes: held.startCommandBytes },
+      this.directStartRecoveryHost(),
+      reference,
+    );
+  }
+
+  /** Brings a start to its confirmation through its stored row; one that stays undecided throws. */
+  async #send(
+    reservation: DirectProcessInstanceReservation,
+    host: DirectProcessInstanceHost,
+    reference: DefinitionReference,
+  ): Promise<StartedDefinitionVersionStart> {
+    let record;
+    let created = false;
+    // The publication lifecycle answers a thrown dispatch with a description; when that leaves the start
+    // unresolved, the thrown engine failure is the only account of why, so it travels as the error's cause.
+    let dispatchFailure: unknown;
+    try {
+      record = await this.#confirmedInstances.startDirect(reservation, observedDispatch(host, {
+        sending: () => { created = true; },
+        failed: (error) => { dispatchFailure = error; },
+      }));
+    } catch (error: unknown) {
+      if (error instanceof ConfirmedProcessInstanceIntegrityError) {
+        throw new DefinitionStartIntegrityError(reference, { cause: error });
+      }
+      throw error;
+    }
+    if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
+      throw new DefinitionStartIntegrityError(
+        reference,
+        dispatchFailure === undefined ? undefined : { cause: dispatchFailure },
+      );
+    }
+    return {
+      status: DefinitionVersionStartStatus.Started,
+      created,
+      instance: structuredClone(record.instance),
+    };
   }
 
   /** Dispatches safe reserved starts and describes only already-dispatched starts; one that stays open is reported. */
@@ -367,7 +420,7 @@ function requireProcessInstanceId(processInstanceId: string): void {
     !processInstanceId.isWellFormed()
   ) {
     throw new TypeError(
-      "processInstanceId generator must return nonempty well-formed Unicode",
+      "a start's processInstanceId must be nonempty well-formed Unicode",
     );
   }
 }
@@ -383,10 +436,10 @@ function assertNever(value: never): never {
   throw new TypeError(`Unsupported definition start result: ${String(value)}`);
 }
 
-/** The host with every thrown start passed to `observe` before it propagates unchanged. */
-function withDispatchFailure(
+/** The host telling when it sends the start, and with which failure that ended, which still propagates unchanged. */
+function observedDispatch(
   host: DirectProcessInstanceHost,
-  observe: (error: unknown) => void,
+  observe: Readonly<{ sending: () => void; failed: (error: unknown) => void }>,
 ): DirectProcessInstanceHost {
   return {
     ready: async (reservation) => {
@@ -395,10 +448,11 @@ function withDispatchFailure(
       return {
         status: "ready",
         start: async () => {
+          observe.sending();
           try {
             return await readiness.start();
           } catch (error: unknown) {
-            observe(error);
+            observe.failed(error);
             throw error;
           }
         },

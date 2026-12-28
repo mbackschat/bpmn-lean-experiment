@@ -102,7 +102,7 @@ const direct = {
       reserve: async (processId, settings) => {
         const id = `start of ${processId}`;
         rows.dies = true;
-        await assert.rejects(service(settings, id).start({ processId, version: 1 }, { initialVariables: [] }), new RegExp(crash, "u"));
+        await assert.rejects(service(settings, id).start({ processId, version: 1, startId: "start" }, { initialVariables: [] }), new RegExp(crash, "u"));
         rows.dies = false;
         return id;
       },

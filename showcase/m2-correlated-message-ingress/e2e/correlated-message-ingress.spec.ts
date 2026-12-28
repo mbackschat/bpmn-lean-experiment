@@ -207,8 +207,8 @@ async function startExactDefinition(
 ): Promise<PublicProcessInstanceIdentity> {
   await expect(page.getByRole("heading", { name: "Ready to start", exact: true })).toBeVisible();
   const responsePromise = page.waitForResponse((response) =>
-    response.request().method() === "POST" &&
-    new URL(response.url()).pathname.endsWith("/start")
+    response.request().method() === "PUT" &&
+    /\/starts\/[^/]+$/u.test(new URL(response.url()).pathname)
   );
   await page.getByRole("button", { name: /Start version 1/u }).click();
   const response = await responsePromise;

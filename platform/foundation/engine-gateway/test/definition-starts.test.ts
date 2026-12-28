@@ -16,6 +16,7 @@ import {
   DefinitionScheduleHostPhase,
   DefinitionStartReadinessStatus,
   definitionScheduleHostId,
+  definitionStartProcessInstanceId,
   messageStartPublicationCommandId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
@@ -183,4 +184,24 @@ test("publication and Schedule addresses are deterministic and domain-separated"
   assert.equal(definitionScheduleHostId(reference), definitionScheduleHostId({ ...reference }));
   assert.notEqual(definitionScheduleHostId(reference), definitionScheduleHostId({ ...reference, version: 2 }));
   assert.throws(() => messageStartPublicationProcessInstanceId(""), TypeError);
+});
+
+test("a start's instance is named by its whole identity, apart from every other producer's and short whatever the identity's length", () => {
+  const start = { processId: "P", version: 1, startId: "s" };
+  const named = definitionStartProcessInstanceId(start);
+  assert.equal(definitionStartProcessInstanceId({ ...start }), named);
+  assert.match(named, /^bpmn-platform-start-instance-sha256:[0-9a-f]{64}$/u);
+  const others = [
+    { ...start, processId: "Q" }, { ...start, version: 11 }, { ...start, startId: "t" },
+    // The same characters, divided otherwise between the three.
+    { processId: "P,1", version: 1, startId: "s" }, { processId: "P", version: 1, startId: "1,s" },
+    { processId: 'P",1,"s', version: 1, startId: "s" }, { processId: "P", version: 1, startId: 's",1,"s' },
+    { processId: 'P",1,"1', version: 1, startId: "s" }, { processId: "P", version: 1, startId: '1",1,"s' },
+  ].map(definitionStartProcessInstanceId);
+  assert.equal(new Set([named, ...others]).size, others.length + 1);
+  for (const id of [named, "s"]) assert.notEqual(messageStartPublicationProcessInstanceId(id), named);
+  assert.equal(definitionStartProcessInstanceId({ processId: "P".repeat(100_000), version: 1, startId: "s".repeat(100_000) }).length, named.length);
+  for (const wrong of [{ processId: "" }, { startId: "" }, { startId: "\ud800" }, { version: 0 }]) {
+    assert.throws(() => definitionStartProcessInstanceId({ ...start, ...wrong }), TypeError);
+  }
 });

@@ -208,8 +208,8 @@ test("constructs versioned public definition routes and encodes process identifi
     "/api/v1/definitions/order%2Fprocess%20alpha/versions/2/source",
   );
   assert.equal(
-    definitionVersionStartPath("order/process alpha", 2),
-    "/api/v1/definitions/order%2Fprocess%20alpha/versions/2/start",
+    definitionVersionStartPath("order/process alpha", 2, "start/one"),
+    "/api/v1/definitions/order%2Fprocess%20alpha/versions/2/starts/start%2Fone",
   );
 });
 
@@ -220,9 +220,11 @@ test("rejects empty process identifiers and unsafe definition versions", () => {
     /processId must contain well-formed Unicode/u,
   );
   assert.throws(() => definitionVersionSourcePath("process", 0), /positive safe integer/u);
-  assert.throws(() => definitionVersionStartPath("process", 1.5), /positive safe integer/u);
+  assert.throws(() => definitionVersionStartPath("process", 1.5, "start"), /positive safe integer/u);
+  assert.throws(() => definitionVersionStartPath("process", 1, ""), /startId must not be empty/u);
+  assert.throws(() => definitionVersionStartPath("process", 1, "\ud800"), /startId must contain well-formed Unicode/u);
   assert.throws(
-    () => definitionVersionStartPath("process", Number.MAX_SAFE_INTEGER + 1),
+    () => definitionVersionStartPath("process", Number.MAX_SAFE_INTEGER + 1, "start"),
     /positive safe integer/u,
   );
 });

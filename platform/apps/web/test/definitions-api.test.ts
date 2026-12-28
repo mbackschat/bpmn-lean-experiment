@@ -282,7 +282,7 @@ test("starts the selected exact version and rejects response identity drift", as
     }],
   };
 
-  const pending = client.start(definition, command);
+  const pending = client.start(definition, "start/one", command);
   Object.assign(definition, { processId: "Process_Mutated", version: 99 });
   Object.assign(definition.source, { sha256: "f".repeat(64) });
   command.initialVariables[0]!.value.value[0] = "mutated";
@@ -297,9 +297,9 @@ test("starts the selected exact version and rejects response identity drift", as
   });
   assert.equal(
     capturedUrl,
-    "https://platform.test/api/v1/definitions/Process_Upload/versions/2/start",
+    "https://platform.test/api/v1/definitions/Process_Upload/versions/2/starts/start%2Fone",
   );
-  assert.equal(capturedInit?.method, "POST");
+  assert.equal(capturedInit?.method, "PUT");
   assert.equal(new Headers(capturedInit?.headers).get("accept"), "application/json");
   assert.equal(new Headers(capturedInit?.headers).get("content-type"), "application/json");
   assert.equal(
@@ -318,7 +318,7 @@ test("starts the selected exact version and rejects response identity drift", as
     }),
   );
   await assert.rejects(
-    driftedClient.start(expectedDefinition, { initialVariables: [] }),
+    driftedClient.start(expectedDefinition, "start/one", { initialVariables: [] }),
     (error: unknown) =>
       error instanceof DefinitionProtocolError && /requested definition identity/u.test(error.message),
   );
@@ -340,7 +340,7 @@ test("starts the selected exact version and rejects response identity drift", as
     }),
   );
   await assert.rejects(
-    capabilityDriftClient.start(expectedDefinition, { initialVariables: [] }),
+    capabilityDriftClient.start(expectedDefinition, "start/one", { initialVariables: [] }),
     (error: unknown) =>
       error instanceof DefinitionProtocolError && /requested definition identity/u.test(error.message),
   );
@@ -383,7 +383,7 @@ test("starts the selected exact version and rejects response identity drift", as
     }),
   );
   await assert.rejects(
-    messageOperationDriftClient.start(messageDefinition, { initialVariables: [] }),
+    messageOperationDriftClient.start(messageDefinition, "start/one", { initialVariables: [] }),
     (error: unknown) =>
       error instanceof DefinitionProtocolError && /requested definition identity/u.test(error.message),
   );
@@ -405,11 +405,18 @@ test("accepts closed start rejection and rejects private or status-inconsistent 
     async () => jsonResponse(422, rejection),
   );
   assert.deepEqual(
-    await rejectedClient.start(definition, { initialVariables: [] }),
+    await rejectedClient.start(definition, "start/one", { initialVariables: [] }),
     rejection,
   );
 
+  const repeated = { status: ProcessInstanceStartStatus.Started, instance: { processInstanceId: "instance/start-001", definition } };
+  assert.deepEqual(
+    await new DefinitionApiClient("https://platform.test/", async () => jsonResponse(200, repeated)).start(definition, "start/one", { initialVariables: [] }),
+    repeated,
+  );
+
   for (const [status, value] of [
+    [200, rejection],
     [201, rejection],
     [422, {
       status: ProcessInstanceStartStatus.Started,
@@ -429,7 +436,7 @@ test("accepts closed start rejection and rejects private or status-inconsistent 
       async () => jsonResponse(status, value),
     );
     await assert.rejects(
-      client.start(definition, { initialVariables: [] }),
+      client.start(definition, "start/one", { initialVariables: [] }),
       DefinitionProtocolError,
     );
   }
@@ -448,7 +455,7 @@ test("binds Start to the retained overlay digest even when its literal ID agrees
       definition: { ...definition, sourceOverlay: { ...definition.sourceOverlay, sha256: "b".repeat(64) } },
     },
   }));
-  await assert.rejects(client.start(definition, { initialVariables: [] }), DefinitionProtocolError);
+  await assert.rejects(client.start(definition, "start/one", { initialVariables: [] }), DefinitionProtocolError);
 });
 
 test("rejects private response fields and preserves closed public API errors", async () => {

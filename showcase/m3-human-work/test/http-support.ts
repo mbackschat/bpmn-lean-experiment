@@ -80,9 +80,9 @@ export async function startDefinition(
   definition: DeployedDefinitionVersion,
 ): Promise<CapturedJson<StartedProcessInstanceResult>> {
   const captured = await requestJson(
-    new URL(definitionVersionStartPath(definition.processId, definition.version), origin),
+    new URL(definitionVersionStartPath(definition.processId, definition.version, crypto.randomUUID()), origin),
     {
-      method: "POST",
+      method: "PUT",
       headers: { accept: "application/json", "content-type": "application/json" },
       body: '{"initialVariables":[]}',
     },

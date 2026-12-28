@@ -51,7 +51,7 @@ class FakePlatform {
     const task = { processInstanceId: "I-1", elementId: "UserTask_Approve", activation: 1 };
     if (method === "POST" && url.pathname === "/api/v1/definitions") return json(201, { status: "deployed", definition, notices: [] });
     if (method === "GET" && url.pathname === "/api/v1/definitions") return json(200, { definitions: [definition] });
-    if (method === "POST" && url.pathname === "/api/v1/definitions/Process_UserTaskMetadata/versions/1/start") {
+    if (method === "PUT" && url.pathname.startsWith("/api/v1/definitions/Process_UserTaskMetadata/versions/1/starts/")) {
       this.#instance = "I-1";
       return json(201, { status: "started", instance: { processInstanceId: "I-1", definition } });
     }
