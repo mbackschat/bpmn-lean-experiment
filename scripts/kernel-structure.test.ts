@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -76,6 +76,26 @@ test("the feature file limit rejects a fourth file of one feature, counts a sub-
     "feature work: 4 files, above three (Kernel/Feature/Work.lean, Kernel/Feature/Work/Call.lean, Kernel/Feature/Work/Effects.lean, Kernel/Feature/Work/UserTask.lean)",
   ]);
   assert.notDeepEqual(featureFileFindings([]), []);
+});
+
+/** The definitions that make a signal by `made`, each as `file:definition`; `definition` matches a definition's name. */
+const makers = (modules: readonly Module[], made: RegExp, definition: RegExp): string[] =>
+  modules.filter(({ layer }) => layer !== Layer.Laws && layer !== Layer.Proofs).flatMap(({ file }) => {
+    const text = readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
+    return [...text.matchAll(made)].map(({ index }) => `${file}:${[...text.slice(0, index).matchAll(definition)].at(-1)?.[1]}`);
+  }).sort();
+
+/**
+ * The order check reads where a compensation handler stands from the elements that may begin one: throws, Cancel Ends and what
+ * an Error exit compensates (`Reading.compensates`, `standsIn` in `admission/flow/closure.ts`). A fourth sender would begin handlers
+ * at places it does not know.
+ */
+test("a compensation is begun by a throw, a caught Cancel and an Error exit alone", () => {
+  assert.deepEqual(makers(leanModules(), /(?:[([]|:= |, |Signal)\.compensate (?=\S)/gu, /^(?:@\[[^\]]*\] )?def (?:\w+\.)*(\w+)/gmu), [
+    "Kernel/Feature/Propagation.lean:leaveOccurrence", "Kernel/Feature/Propagation/Throws.lean:throwCompensation", "Kernel/State/Removal.lean:failExit"]);
+  assert.deepEqual(makers(typeScriptModules(), /tag: SignalTag\.Compensate(?!;)/gu, /^(?:export )?(?:function|const) (\w+)/gmu), [
+    "packages/kernel/src/feature/propagation.ts:leaveOccurrence", "packages/kernel/src/feature/propagation/throws.ts:throwCompensation",
+    "packages/kernel/src/state/removal.ts:failExit"]);
 });
 
 test("no profile identifier appears in the kernel, a boundary package, the differential tests, the CIB runner or the platform but under a cited mark", () => {

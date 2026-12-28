@@ -7,7 +7,7 @@
  * `packages/differential/test/schedule-oracle-catchers.test.ts` that each refused model races.
  */
 import {
-  activity, base, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, mapping, scope, start, throwing, throws, userWork, variable,
+  activity, base, boundary, catchEvent, compensationTrigger, end, escalationTrigger, eventSubProcess, flow, gateway, hears, mapping, scope, start, throwing, throws, userWork, variable,
   wired, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -136,6 +136,30 @@ const heardByNobodyAndDone: OccurrenceWitness = {
 };
 
 /**
+ * `V` may begin at `Q` in `O`, or at `Q2` once `O` has completed, so `H` stands around only some of its runs. The Escalation of
+ * `T` is caught at `O`, in a run that `H` does hold, and the check walks on behind `H` all the same (`holdsUnit` stops at the
+ * first handler): refused though it has one result.
+ */
+const undoes = (id: string, parent: string, inner: Json[]): Json[] =>
+  [scope(id, eventSubProcess(compensationTrigger, true), {}, {}, parent), start(`${id}s`, compensationTrigger, [], id), ...inner, end(`${id}e`, "none", id)];
+const [writesX, writesXFlows] = writer("W", "x", "W", "V");
+const throwsAround: OccurrenceWitness = {
+  name: "an Escalation from a handler that throws in and behind the Scope of its catcher may begin",
+  program: wired({
+    ...base(), variables: ["x"],
+    elements: [start("S"), scope("H", "embedded", {}, { compensationHandlers: ["VH"] }), gateway("G", { exclusive: { candidates: ["G_Y"], default: "G_X" } }), user("Y"), end("Ye"), user("X"), throwing("Q4", compensateAll), end("E"),
+      start("Hs", null, [], "H"), end("He", "none", "H"), end("Be", "none", "H"), ...undoes("VH", "H", [throwing("Q3", compensateAll, "VH")]),
+      scope("O", "embedded", {}, { compensationHandlers: ["VO"], boundaries: [boundary("Bs", escalationTrigger({ code: "Esc" }), { interrupting: false })] }, "H"),
+      start("Os", null, [], "O"), throwing("Q", compensateAll, "O"), end("Oe", "none", "O"), ...undoes("VO", "O", [throwing("Q2", compensateAll, "VO")]),
+      scope("P", "embedded", {}, compensable, "O"), start("Ps", null, [], "P"), user("A", "P"), end("Pe", "none", "P"),
+      ...undoes("V", "P", [user("VU", "V"), throwing("T", { escalation: { payload: { code: "Esc" } } }, "V"), ...writesX, user("VX", "V")])],
+    flows: [...along("S>H H>G G>X Y>Ye X>Q4 Q4>E Hs>O O>He Bs>Be Os>P P>Q Q>Oe Ps>A A>Pe VHs>Q3 Q3>VHe VOs>Q2 Q2>VOe Vs>VU VU>T T>W W>VX VX>Ve"),
+      flow("G_Y", "G", "Y", isPresent("x")), ...writesXFlows],
+  }),
+  stimuli: [begun, done("A"), done("VU"), done("VX"), done("Y")], refused: race, races: false,
+};
+
+/**
  * `Go` completes both occurrences of `P`, and each path throws behind `P`, where the records of both lie: one throw finds
  * both, or each its own. `compensation.implicit` refuses the model before the order check is asked, which refuses it as well
  * (`meetsSibling`) and must, once a Sub-Process without a handler may hand its records on: `Account.twin` is the law that holds it to that.
@@ -153,4 +177,4 @@ const behindHolder: OccurrenceWitness = {
 };
 
 export const handlerPlaceWitnesses: readonly OccurrenceWitness[] =
-  [interrupted, completing, contesting, releasing, releasingInside, joining, holding, behindHolder, throwInside, heardByNobody, heardByNobodyAndDone];
+  [interrupted, completing, contesting, releasing, releasingInside, joining, holding, throwsAround, behindHolder, throwInside, heardByNobody, heardByNobodyAndDone];
