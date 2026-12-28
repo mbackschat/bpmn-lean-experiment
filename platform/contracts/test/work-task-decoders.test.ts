@@ -378,6 +378,7 @@ test("Work errors accept the exact extended code set and reject private fields",
     "formValidationFailed",
     "formValueIncompatible",
     "workSnapshotUnavailable",
+    "listCeilingExceeded",
   ]);
   for (const code of WorkApiErrorCodes) {
     if (code === "formValidationFailed") continue;

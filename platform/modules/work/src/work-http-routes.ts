@@ -11,6 +11,7 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
+  listCeilingMessage,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -26,6 +27,7 @@ import type {
   PublicApiErrorResponse,
   FormValidationIssue,
   InternalFailureReporter,
+  ListCeiling,
   PublicTaskDetail,
   PublicWorkTaskId,
   WorkAuditPage,
@@ -136,7 +138,7 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return snapshotUnavailable();
+        return error.ceiling === null ? snapshotUnavailable() : ceilingExceeded(error.ceiling);
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
@@ -387,6 +389,10 @@ function forbidden(): Response {
 
 function snapshotUnavailable(): Response {
   return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, "The current Work snapshot is unavailable.");
+}
+
+function ceilingExceeded(ceiling: ListCeiling): Response {
+  return errorResponse(503, PublicApiErrorCode.ListCeilingExceeded, listCeilingMessage(ceiling, "installation"));
 }
 
 function internalFailure(): Response {

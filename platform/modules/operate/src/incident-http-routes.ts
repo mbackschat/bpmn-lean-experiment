@@ -8,6 +8,7 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  listCeilingMessage,
   matchIncidentActionPath,
   matchIncidentAuditPath,
   matchIncidentDetailPath,
@@ -21,6 +22,7 @@ import type {
   IncidentActionRequest,
   IncidentAuditPage,
   InternalFailureReporter,
+  ListCeiling,
   NormalizedIncidentAuditRequest,
   PublicApiErrorCatalogCode,
   PublicApiErrorResponse,
@@ -132,7 +134,7 @@ export class IncidentHttpRoutes {
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
       if (error instanceof IncidentSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return snapshotUnavailable();
+        return error.ceiling === null ? snapshotUnavailable() : ceilingExceeded(error.ceiling);
       }
       return this.#internalFailure(request, error);
     }
@@ -387,6 +389,10 @@ function snapshotUnavailable(): Response {
     PublicApiErrorCode.IncidentSnapshotUnavailable,
     IncidentSnapshotUnavailableMessage,
   );
+}
+
+function ceilingExceeded(ceiling: ListCeiling): Response {
+  return errorResponse(503, PublicApiErrorCode.ListCeilingExceeded, listCeilingMessage(ceiling, "version"));
 }
 
 function internalFailure(): Response {

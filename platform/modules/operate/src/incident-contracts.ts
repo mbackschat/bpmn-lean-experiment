@@ -5,6 +5,7 @@ import type {
   IncidentAuditEvent,
   IncidentAuditEventSeed,
   IncidentAuditOutcome,
+  ListCeiling,
   PublicCancelIncidentProcessInteraction,
   PublicCancelInstanceInteraction,
   PublicEffectIncident,
@@ -224,9 +225,15 @@ export type IncidentMutationResult =
   | Readonly<{ kind: "result"; result: IncidentActionResult }>
   | Readonly<{ kind: "forbidden" | "conflict" }>;
 
-/** `cause` is set only when a caught failure made the snapshot unavailable, which the HTTP boundary then reports. */
+/** The most open instances and the most entries of the incident list, in both storage modes. */
+export const incidentListLimits = { openInstances: 100, entries: 1_000 } as const;
+
+/**
+ * `cause` is set only when a caught failure was met, which the HTTP boundary then reports, and `ceiling` only when the list
+ * holds too much, so that the engine's state is not why there is none.
+ */
 export class IncidentSnapshotUnavailableError extends Error {
-  constructor(cause?: unknown) {
+  constructor(cause?: unknown, readonly ceiling: ListCeiling | null = null) {
     super("The current incident snapshot is unavailable.", { cause });
     this.name = "IncidentSnapshotUnavailableError";
   }

@@ -17,15 +17,12 @@ import type {
   IncidentSnapshot,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
+import { incidentListLimits, IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { ProcessInstanceRepository } from "./contracts.js";
 import {
   requirePositiveSafeInteger,
   snapshotObservationResult,
 } from "./incident-values.js";
-
-const defaultMaxRegistrations = 100;
-const defaultMaxIncidents = 1_000;
 
 export type IncidentAggregationServiceOptions = Readonly<{
   repository: ProcessInstanceRepository;
@@ -51,7 +48,7 @@ export class IncidentAggregationService {
     this.#repository = options.repository;
     this.#gateway = options.gateway;
     this.#open = new OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>({
-      limit: requirePositiveSafeInteger(options.maxRegistrations ?? defaultMaxRegistrations, "maxRegistrations"),
+      limit: requirePositiveSafeInteger(options.maxRegistrations ?? incidentListLimits.openInstances, "maxRegistrations"),
       key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
       observe: async (registration) => await this.#observe(registration),
@@ -59,7 +56,7 @@ export class IncidentAggregationService {
       reportFailure: (registration, cause) => options.reportUnread(unreadableIncidents(registration, cause)),
     });
     this.#maxIncidents = requirePositiveSafeInteger(
-      options.maxIncidents ?? defaultMaxIncidents,
+      options.maxIncidents ?? incidentListLimits.entries,
       "maxIncidents",
     );
   }
@@ -76,7 +73,10 @@ export class IncidentAggregationService {
   async currentSnapshot(): Promise<IncidentSnapshot> {
     const read = await this.#open.read();
     if (!read.complete) {
-      throw new IncidentSnapshotUnavailableError(read.failure && unreadableIncidents(read.failure.registration, read.failure.cause));
+      throw new IncidentSnapshotUnavailableError(
+        read.failure && unreadableIncidents(read.failure.registration, read.failure.cause),
+        read.exceededLimit === undefined ? null : { counted: "openInstances", limit: read.exceededLimit },
+      );
     }
     const incidents: CurrentIncident[] = [];
     const unsupported: PublicUnsupportedIncident[] = [];
@@ -92,7 +92,9 @@ export class IncidentAggregationService {
       for (const entry of observed.unsupportedIncidents) unsupported.push({ hostingInstance: structuredClone(instance), entry });
       for (const heldStep of observed.heldSteps) held.push({ hostingInstance: structuredClone(instance), heldStep });
     }
-    if (incidents.length + unsupported.length + held.length > this.#maxIncidents) throw new IncidentSnapshotUnavailableError();
+    if (incidents.length + unsupported.length + held.length > this.#maxIncidents) {
+      throw new IncidentSnapshotUnavailableError(undefined, { counted: "entries", limit: this.#maxIncidents });
+    }
     incidents.sort(comparePublicIncidents);
     const unsupportedIncidents = publicUnsupportedEntries(unsupported);
     const heldSteps = publicHeldSteps(held);

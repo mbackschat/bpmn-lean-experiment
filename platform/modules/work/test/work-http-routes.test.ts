@@ -175,6 +175,22 @@ test("answers a type error of the work as an internal failure and only one of th
   assert.equal((await createRoutes({}).handle(broken))?.status, 400);
 });
 
+test("answers a list above its ceiling with a code and words of its own", async () => {
+  for (const [ceiling, counted] of [
+    [{ counted: "openInstances", limit: 250 }, "250 Process instances"],
+    [{ counted: "entries", limit: 2_500 }, "2,500 entries"],
+  ] as const) {
+    const routes = createRoutes({ listTasks: async () => { throw new WorkSnapshotUnavailableError(undefined, ceiling); } });
+    const response = await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
+    assert.equal(response?.status, 503);
+    assert.deepEqual(await response?.json(), { error: {
+      code: "listCeilingExceeded",
+      message: `More than ${counted} are open, which is more than this list can hold. ` +
+        "This is a limit of this installation, not a failure. The list comes back once there are fewer.",
+    } });
+  }
+});
+
 test("reports an unavailable snapshot only when a caught failure caused it", async () => {
   const caused = new WorkSnapshotUnavailableError(new TypeError("stored snapshot is not canonical"));
   for (const [failure, reported] of [[new WorkSnapshotUnavailableError(), []], [caused, [caused]]] as const) {

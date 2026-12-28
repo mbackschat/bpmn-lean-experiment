@@ -149,7 +149,7 @@ Changing the subscriber alone cannot repair registrations whose existing Operate
 
 Operate classifies each registration privately as active, closed, or indeterminate. Initial confirmed registration is active. `observed`, including an empty incident set, records active; an instance that ended by BPMN or stopped without a BPMN end records closed and contributes no incident; unknown or unavailable records indeterminate, which decides nothing, keeps the registration counted as one that is not closed, and makes the list incomplete. A later successful observation may recover indeterminate to active or closed. Process-instance search remains identity-only and byte-identical.
 
-Every incident list request queries every nonclosed registration. Separate positive configuration ceilings bound registrations and incidents, defaulting to 100 and 1,000. An exceeded ceiling, or an engine that answers for no instance, yields `incidentSnapshotUnavailable`; a local list returns no cached incident. Operate persists no incident row as current semantic authority.
+Every incident list request queries every nonclosed registration. Two ceilings bound the list in both storage modes: 100 open registrations and 1,000 entries (incidents, notices and held steps together). No setting changes them. An exceeded ceiling yields `listCeilingExceeded`, and an engine that answers for no instance yields `incidentSnapshotUnavailable`; a local list returns no cached incident. Operate persists no incident row as current semantic authority.
 
 ### Instances a list could not read
 
@@ -177,6 +177,14 @@ The work list and the incident list count every registration that is not known t
 A local list learns of an end only by asking the engine. Above the ceiling it therefore asks the registrations in turn whether they have ended, in each request as many as the ceiling allows and going on where the last request stopped, and it answers as soon as enough have ended. An instance that does not answer ends the questions of that request, so that a silent engine costs one wait. The turn is kept in memory and begins at the front after a restart.
 
 A shared list counts at the moment of its one reading statement: the registrations that are not closed then, and the entries and notices of those. An instance that ended after the generation was built is neither delivered nor counted, so a list one registration above its ceiling returns with the first confirmed end and without a new generation. The reading fails, with a report, when an open registration stands as closed in the generation or [is missing from it](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-without-an-item), or when a closed item of the generation holds an entry or a notice.
+
+### What a list above its ceiling says
+
+A list above a ceiling is answered with 503 `listCeilingExceeded` and not as unavailable, so that nobody takes the limit for an engine that is down. The message names what there is too much of, open Process instances or entries, and the number of the ceiling, and says that this is a limit and no failure. The incident list calls it a limit of this version. The work list calls it a limit of this installation, because its ceilings are the settings `PLATFORM_MAX_WORK_PROCESSES` and `PLATFORM_MAX_WORK_TASKS`. The pages show the message as it is.
+
+Only the engine tells that an instance has ended. While it answers for none, the number of open instances is not known, so the list is unavailable and names no ceiling. For a local list that is a request in which no instance answered, and none did in the request before: one silent instance can end the questions of a request at once, so without the earlier answer the message would change with every other request. For a shared list it is the permitted age without any answer; a generation that is too old or lacks a start does not count as silence, because a round over so many instances often is too old for that very reason. The ceiling of the entries is told only from a complete generation within the permitted age.
+
+A failure met on the way, such as an answer nobody can read, is reported to the operator of the server as before.
 
 ### Incidents Product 2 cannot present
 
@@ -451,9 +459,9 @@ The public routes are:
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
-The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
+The single public error catalog gains `incidentSnapshotUnavailable` and `listCeilingExceeded`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
 ```ts
 type IncidentListApiErrorCode =
@@ -461,6 +469,7 @@ type IncidentListApiErrorCode =
   | "methodNotAllowed"
   | "forbidden"
   | "incidentSnapshotUnavailable"
+  | "listCeilingExceeded"
   | "internalFailure";
 
 type IncidentDetailApiErrorCode =
@@ -475,6 +484,7 @@ type IncidentActionApiErrorCode =
   | "conflict"
   | "forbidden"
   | "incidentSnapshotUnavailable"
+  | "listCeilingExceeded"
   | "internalFailure";
 
 type IncidentAuditApiErrorCode =
@@ -494,7 +504,7 @@ The Incidents tab opens on the responsive collection. A row contains Process ID,
 
 The top-level Audit tab is a paged platform-event collection, not an incident-state view. It shows Recorded at, actor, hosting Process instance, complete incident occurrence, action kind, and outcome; it offers the exact audit request filters, loading, empty, error, and next-page states. Its copy states that rows record platform actions and do not prove that an incident is currently open. Applying filters moves focus to the results heading or empty/error status. Paging appends in insertion order and moves focus to the first newly appended row; if no row is added, focus moves to the collection status. It reuses the shared responsive collection/card contract with no horizontal scrolling at the two governed desktop widths.
 
-Retry is the primary action. Cancel uses the shared destructive button and an explicit React Aria confirmation dialog stating that the instance and every instance it called end for good, that work under way outside is not told and its answer dropped, that Signals already thrown are still delivered, and that nothing is compensated or rolled back while stored data stays. Opening the dialog initially focuses its non-destructive `Keep Process running` action; Escape or dismissal returns focus to Cancel. Confirming Cancel or submitting Retry synchronously mints and retains one action ID and exact request before transport. Pending and indeterminate retries resubmit that same action ID and request. A later new user intent mints a new ID only after the earlier action reached a terminal result or was refused, and the interaction is still freshly published. An action is refused when its first submission is answered with 400, 403, 405, 409, 413 or 415, or with 503 `incidentSnapshotUnavailable`: this submission has then sent nothing new, although 403 and 409 can name an ID that is already bound. A second submission while the first is on its way shares its answer. Every other error, and every error answer to a repeat, leaves the action uncertain, because it does not prove what became of an earlier submission.
+Retry is the primary action. Cancel uses the shared destructive button and an explicit React Aria confirmation dialog stating that the instance and every instance it called end for good, that work under way outside is not told and its answer dropped, that Signals already thrown are still delivered, and that nothing is compensated or rolled back while stored data stays. Opening the dialog initially focuses its non-destructive `Keep Process running` action; Escape or dismissal returns focus to Cancel. Confirming Cancel or submitting Retry synchronously mints and retains one action ID and exact request before transport. Pending and indeterminate retries resubmit that same action ID and request. A later new user intent mints a new ID only after the earlier action reached a terminal result or was refused, and the interaction is still freshly published. An action is refused when its first submission is answered with 400, 403, 405, 409, 413 or 415, or with 503 `incidentSnapshotUnavailable` or `listCeilingExceeded`: this submission has then sent nothing new, although 403 and 409 can name an ID that is already bound. A second submission while the first is on its way shares its answer. Every other error, and every error answer to a repeat, leaves the action uncertain, because it does not prove what became of an earlier submission.
 
 Pending and indeterminate state stays in detail and focuses its explicit status region. That region stands above the tabs, with the exact resubmission of an uncertain action, so that no tab hides either. An ordinary semantic rejection stays in detail and focuses its status only while a fresh snapshot still publishes that exact incident; otherwise it uses the retained-action disposition below. A `processClosed` rejection replaces the current detail with a focused persistent retained-action status explicitly labelled rejected and no longer current, removes current-interaction controls, and offers return to the incident collection. A refused action releases the detail and shows at once the server's reason and what the operator can do; new actions stay withheld, and the current interactions are shown as being checked, until the incident has been read afresh, as after an ordinary rejection. A committed Retry or Cancel returns to the incident collection heading, announces the exact action and committed result, refreshes the current snapshot, and leaves no stale detail labelled current.
 

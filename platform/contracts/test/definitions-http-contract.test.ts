@@ -246,6 +246,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "flowNodeMetricsUnavailable",
     "operatorAuditUnavailable",
     "correlationUnavailable",
+    "listCeilingExceeded",
   ]);
 });
 
@@ -268,6 +269,7 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.FlowNodeMetricsUnavailable,
     PublicApiErrorCode.OperatorAuditUnavailable,
     PublicApiErrorCode.CorrelationUnavailable,
+    PublicApiErrorCode.ListCeilingExceeded,
   ];
   for (const route of legacyRoutes) {
     for (const code of laterRouteCodes) {

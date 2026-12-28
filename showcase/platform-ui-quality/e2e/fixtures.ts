@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import { listCeilingMessage } from "../../../platform/contracts/src/list-ceiling.ts";
+
 export enum FixtureWorkState {
   Normal = "normal",
   Empty = "empty",
@@ -10,7 +12,10 @@ export enum FixtureWorkState {
   EmptyAfterDetail = "emptyAfterDetail",
   Unsupported = "unsupported",
   Incomplete = "incomplete",
+  AboveCeiling = "aboveCeiling",
 }
+
+export const workCeilingMessage = listCeilingMessage({ counted: "openInstances", limit: 100 }, "installation");
 
 export enum FixtureTaskDetailState {
   Compatible = "compatible",
@@ -100,6 +105,9 @@ export async function installPublicApiFixtures(
             message: "The current Work snapshot is unavailable.",
           },
         }, 503);
+      }
+      if (work === FixtureWorkState.AboveCeiling) {
+        return json(route, { error: { code: "listCeilingExceeded", message: workCeilingMessage } }, 503);
       }
       if (
         work === FixtureWorkState.Empty ||

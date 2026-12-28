@@ -309,6 +309,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     "methodNotAllowed",
     "forbidden",
     "incidentSnapshotUnavailable",
+    "listCeilingExceeded",
     "internalFailure",
   ]);
   assert.deepEqual(IncidentDetailApiErrorCodes, [
@@ -323,6 +324,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     "conflict",
     "forbidden",
     "incidentSnapshotUnavailable",
+    "listCeilingExceeded",
     "internalFailure",
   ]);
   assert.deepEqual(IncidentAuditApiErrorCodes, [

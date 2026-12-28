@@ -40,6 +40,7 @@ const ordinaryWorkErrorCodes = [
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.FormValueIncompatible,
   PublicApiErrorCode.WorkSnapshotUnavailable,
+  PublicApiErrorCode.ListCeilingExceeded,
 ] as const;
 
 const formValidationIssueCodes = new Set<string>(

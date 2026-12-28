@@ -164,6 +164,8 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
       return "Ask someone who may operate this incident.";
     case "incidentSnapshotUnavailable":
       return "The incidents cannot be read completely now: try again in a moment.";
+    case "listCeilingExceeded":
+      return "An incident can be acted on again once the list is back. Until then, Cancel Process on the page of a Process instance still works.";
     default:
       return "Reload the page before you choose an action again.";
   }

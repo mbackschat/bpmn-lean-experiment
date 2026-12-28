@@ -31,6 +31,7 @@ import {
   decodeWorkSnapshotCandidateKey,
 } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
+import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -192,7 +193,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(read.value.tasks.map(({ registration }) => registration.instance.processInstanceId), ["open-1", "open-2"]);
     await assert.rejects(
       new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 1 }).read(),
-      WorkSnapshotUnavailableError,
+      exceeding({ counted: "openInstances", limit: 1 }),
     );
   });
 
@@ -207,10 +208,20 @@ if (baseUrl === undefined) {
     const read = async () => await new PostgresqlWorkSnapshotReader({
       runtime, maxAgeMs: 60_000, maxProcesses: 100, maxTasks: 100,
     }).read();
-    await assert.rejects(read(), WorkSnapshotUnavailableError);
+    const exceeded = exceeding({ counted: "openInstances", limit: 100 });
+    await assert.rejects(read(), exceeded);
+    const answeredEarlier = async (difference: string) => {
+      await runtime.query({ text: `UPDATE bpmn_platform.work_snapshot_generation_items SET observed_at = observed_at ${difference}` });
+    };
+    await answeredEarlier("- interval '1 day'");
+    await assert.rejects(read(), exceeding(null), "an engine silent for so long tells nobody how many have ended");
+    await answeredEarlier("+ interval '1 day'");
     await repository.recordObservation("host-050", "closed");
     assert.deepEqual((await read()).value.tasks.map(({ registration }) => registration.instance.processInstanceId),
       ids.filter((id) => id !== "host-050"));
+    // A start leaves the generation behind the registrations, and the list is above its ceiling all the same.
+    await repository.recordConfirmedProcessInstance(publication("host-101"));
+    await assert.rejects(read(), exceeded);
   });
 
   test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
@@ -718,4 +729,13 @@ function createRuntime(connectionString: string): PostgresqlRuntime {
     lockTimeoutMs: 2_000,
     idleInTransactionSessionTimeoutMs: 5_000,
   });
+}
+
+/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
+function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError);
+    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
+    return true;
+  };
 }

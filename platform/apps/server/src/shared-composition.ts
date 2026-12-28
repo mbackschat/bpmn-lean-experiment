@@ -60,6 +60,7 @@ import {
   OperatorAuditExportService,
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
+  incidentListLimits,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentMutationAggregation,
@@ -122,9 +123,7 @@ import {
 } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
-const maximumIncidentProcesses = 100;
 const maximumIncidentsPerProcess = 1_000;
-const maximumIncidents = 1_000;
 
 const backgroundAuditDelivery = Object.freeze({
   reconcileAll: async (): Promise<void> => undefined,
@@ -275,9 +274,9 @@ function composeSharedPlatformServer(
   const incidentReader = new PostgresqlIncidentSnapshotReader({
     runtime: database,
     maxAgeMs: projectionMaxAgeMs,
-    maxProcesses: maximumIncidentProcesses,
+    maxProcesses: incidentListLimits.openInstances,
     maxIncidentsPerProcess: maximumIncidentsPerProcess,
-    maxIncidents: maximumIncidents,
+    maxIncidents: incidentListLimits.entries,
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotService(incidentReader);
   const incidentOutbox = new IncidentActionAuditOutboxService(
