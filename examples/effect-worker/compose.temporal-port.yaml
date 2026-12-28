@@ -1,0 +1,5 @@
+# Beside the repository's own compose.yaml: lets a process on this computer reach the evaluation distribution's Temporal.
+services:
+  temporal:
+    ports:
+      - "127.0.0.1:7233:7233"

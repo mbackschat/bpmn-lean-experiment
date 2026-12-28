@@ -633,7 +633,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   }
 
   // The Activity ID is the SDK's own: an effect's key embeds its instance identity, which a caller's start may make longer
-  // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`activities.ts`).
+  // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`effect-activities.ts`).
   const activityOptions: ActivityOptions = { startToCloseTimeout: config.effectStartToCloseMs, retry: transportRetry };
 
   const { taskQueue: engineQueue } = workflowInfo();

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { HandlerRequest } from "../src/activities.ts";
+import type { HandlerRequest } from "../src/handler-contract.ts";
 import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";

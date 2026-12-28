@@ -8,12 +8,12 @@ import { test } from "node:test";
 import { ApplicationFailure, CompleteAsyncError, Context, activityInfo, heartbeat } from "@temporalio/activity";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
-import type { EffectHandler } from "../src/activities.ts";
+import type { EffectHandler } from "../src/handler-contract.ts";
 import type { EffectResult } from "../src/port.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { createEffectActivities } = await load("activities") as typeof import("../src/activities.ts");
-const { handlerErrorBudget } = await load("handler-errors") as typeof import("../src/handler-errors.ts");
+const { createEffectActivities } = await load("effect-activities") as typeof import("../src/effect-activities.ts");
+const { handlerErrorBudget } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
 
 const success = { kind: "success", outputs: [] } as unknown as EffectResult;
 const request = { key: "k", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, protocol: "p", operation: "o", arguments: [], failures: 0 };
@@ -66,6 +66,43 @@ test("a handler keeps its own heartbeats beside the count: it reads back what it
   const outcomes = await attempts(run, 5);
   assert.deepEqual(read, [undefined, undefined, undefined, undefined, { row: 1 }, { row: 1 }, { row: 2 }, { row: 2 }, undefined, undefined]);
   assert.deepEqual([outcomes.length, outcomes[4]], [5, "technicalFailure"]);
+});
+
+test("a handler heartbeats, goes on and learns of its end by what it is given, and a library that asks Temporal finds the same", async () => {
+  const read: unknown[] = [];
+  let calls = 0;
+  const run = activity(async (_request, { heartbeat: tell, heartbeatDetails, cancellationSignal }) => {
+    calls += 1;
+    read.push([heartbeatDetails, activityInfo().heartbeatDetails, Context.current().cancellationSignal === cancellationSignal]);
+    if (calls === 1) tell({ row: 1 });
+    if (calls === 2) heartbeat({ row: 2 });
+    if (calls === 3) {
+      tell({ row: 3 });
+      // The Worker is lost: this heartbeat is the last that anybody hears of the attempt.
+      return new Promise<never>(() => undefined);
+    }
+    throw new Error("again");
+  });
+  const before = await attempts(run, 2);
+  void run.attempt();
+  await new Promise((resolve) => setImmediate(resolve));
+  const after = await attempts(run, 3);
+  assert.deepEqual(read, [undefined, ...[1, 2, 3, 3, 3].map((row) => ({ row }))].map((details) => [details, details, true]));
+  assert.deepEqual([...before, ...after].map((outcome) => outcome instanceof Error), [true, true, true, true, false]);
+  assert.equal(after[2], "technicalFailure", "neither way takes an error back");
+});
+
+test("the signal a handler is given aborts when its attempt is over", async () => {
+  const seen: boolean[] = [];
+  const run = activity(async (_request, { cancellationSignal }) => {
+    seen.push(cancellationSignal.aborted);
+    await new Promise((resolve) => { cancellationSignal.addEventListener("abort", resolve); });
+    seen.push(cancellationSignal.aborted);
+    return success;
+  });
+  await run.attempt((environment) => { environment.cancel("TIMED_OUT"); });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(seen, [false, true]);
 });
 
 test("the handler's context is the Activity's own but for its details and its heartbeat", async () => {

@@ -263,8 +263,11 @@ test("evaluation readiness and fresh setup share one explicitly selected Namespa
     readFile(publishedLauncherPath, "utf8"), readFile(workflowPath, "utf8"),
   ]);
   for (const service of ["bpmn-worker", "platform-api", "platform-recovery-worker"]) {
-    assert.match(serviceBlock(compose, service), /(?:BPMN|PLATFORM)_TEMPORAL_NAMESPACE: \$\{BPMN_EVALUATION_NAMESPACE:-default\}/u);
+    assert.match(serviceBlock(compose, service), /(?:BPMN|PLATFORM)_TEMPORAL_NAMESPACE: \$\{BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation\}/u);
   }
+  assert.match(launcher, /^BPMN_EVALUATION_NAMESPACE=\$\{BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation\}$/mu);
+  // The development server makes this one by itself, as the health check before any setup relies on, and fresh setup refuses it.
+  assert.match(serviceBlock(compose, "temporal"), /"describe", .*"--namespace", "default"/u);
   assert.match(serviceBlock(compose, "bpmn-worker"), /8080\/readyz/u);
   assert.match(runtimeStage(dockerfile, "bpmn-worker"), /ENTRYPOINT \["node", "dist\/evaluation-worker-main\.js"\]\nCMD \[\]/u);
   assert.match(launcher, /bpmn-lean-evaluation-published/u);
@@ -275,8 +278,13 @@ test("evaluation readiness and fresh setup share one explicitly selected Namespa
   const command = `bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms ${String(showcaseEngineDeployment().effectStartToCloseMs)}`;
   assert.match(prepare, new RegExp(String.raw`compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never ${command}\n\s+compose up --no-build --pull never --wait`, "u"));
   assert.doesNotMatch(start, /initialize-fresh-namespace/u);
-  assert.match(workflow, /BPMN_EVALUATION_NAMESPACE: bpmn-evaluation/u);
-  assert.match(workflow, new RegExp(String.raw`docker compose run --rm --no-deps ${command}\n`, "u"));
+  // The hosted job runs what the README prints, on the Namespace a newcomer gets.
+  assert.doesNotMatch(workflow, /BPMN_EVALUATION_NAMESPACE/u);
+  const extraction = /^ {10}(?<line>commands="\$\(awk .*README\.md\)")\n {10}bash -euxc "\$\{commands:\?[^}]+\}"$/mu.exec(workflow)?.groups?.["line"];
+  assert.ok(extraction !== undefined, "the workflow takes its commands from the README");
+  const printed = spawnSync("bash", ["-c", `${extraction}; printf '%s' "$commands"`], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
+  assert.deepEqual(printed.stdout.split("\n"), ["docker compose build", "docker compose up --no-build --wait temporal",
+    `docker compose run --rm --no-deps ${command}`, "docker compose up --no-build --wait"], printed.stderr);
 });
 
 const walkthroughPath = new URL("../docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md", import.meta.url);

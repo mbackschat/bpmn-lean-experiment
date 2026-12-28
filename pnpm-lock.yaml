@@ -195,6 +195,12 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  examples/effect-worker:
+    dependencies:
+      '@bpmn-lean/effect-handlers':
+        specifier: workspace:*
+        version: link:../../packages/effect-handlers
+
   packages/bpmn-source:
     dependencies:
       bpmn-moddle:
@@ -215,6 +221,12 @@ importers:
       '@bpmn-lean/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@bpmn-lean/temporal-host':
+        specifier: workspace:*
+        version: link:../temporal-host
+
+  packages/effect-handlers:
+    dependencies:
       '@bpmn-lean/temporal-host':
         specifier: workspace:*
         version: link:../temporal-host

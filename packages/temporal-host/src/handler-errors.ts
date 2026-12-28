@@ -15,11 +15,9 @@ import { ApplicationFailure, CompleteAsyncError, Context, asyncLocalStorage } fr
 
 import { jsonText } from "./canonical-json.js";
 import { chainCapacity, utf8Bytes } from "./capacity.js";
+import { handlerErrorBudget } from "./handler-contract.js";
 import { isCount, isRecord } from "./population-attempt.js";
 import { EffectResultKind, type EffectResult } from "./port.js";
-
-/** How many errors of its handler end one run of an effect. A trial value of 2026-12-28, which no measurement chose. */
-export const handlerErrorBudget = 5;
 
 /** What the attempts of one run hand on: the errors so far and the handler's own last heartbeat, absent where it had no details. */
 interface Carried {
@@ -55,7 +53,9 @@ function heartbeatDetails(details: unknown): Pick<Carried, "details"> {
 }
 
 /**
- * What `handle` answers for this attempt, or the technical failure its last permitted error is. An earlier error fails the
+ * What `handle` answers for this attempt, or the technical failure its last permitted error is. `handle` is given the attempt's
+ * context as without the count, and the SDK's own functions find the same one in it: a library that heartbeats and resumes through
+ * Temporal would else read the count's record as its own details. An earlier error fails the
  * attempt as it is. One the handler marked as not retryable does so for good, whatever the count, and one thrown once the
  * attempt is cancelled is not counted, since a stopping Worker or the end of the attempt's time may be its cause.
  *
@@ -63,7 +63,7 @@ function heartbeatDetails(details: unknown): Pick<Carried, "details"> {
  * then end unseen by this count, and its answer would reach Event History before anything looked at it. So it is refused for
  * good, and the step is held.
  */
-export async function withinErrorBudget(handle: () => Promise<EffectResult>): Promise<EffectResult> {
+export async function withinErrorBudget(handle: (context: Context) => Promise<EffectResult>): Promise<EffectResult> {
   const context = Context.current();
   let state = carried(context.info.heartbeatDetails);
   // The handler heartbeats and reads its details as without the count, which its own heartbeat would else replace.
@@ -75,10 +75,10 @@ export async function withinErrorBudget(handle: () => Promise<EffectResult>): Pr
     } },
   }) as Context;
   try {
-    return await asyncLocalStorage.run(handlers, async () => handle());
+    return await asyncLocalStorage.run(handlers, async () => handle(handlers));
   } catch (error) {
     if (error instanceof CompleteAsyncError) {
-      throw ApplicationFailure.nonRetryable("a handler must return its answer: its Activity cannot be completed from outside", error.name);
+      throw ApplicationFailure.nonRetryable("a handler must return its answer: its Activity is not to be completed from outside", error.name);
     }
     if (context.cancellationSignal.aborted || (error instanceof ApplicationFailure && error.nonRetryable === true)) throw error;
     // Kept as well, for a heartbeat the handler still sends after it threw.

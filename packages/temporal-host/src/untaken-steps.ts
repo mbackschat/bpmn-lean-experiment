@@ -10,7 +10,8 @@
  */
 import { scriptProtocol } from "@bpmn-lean/kernel";
 
-import { handlerQueue, type HandlerKey } from "./handler-queue.js";
+import type { HandlerKey } from "./handler-contract.js";
+import { handlerQueue } from "./handler-queue.js";
 import { sameOccurrence } from "./held-steps.js";
 import type { HostSnapshot } from "./host-contract.js";
 import { WorkKind, hostWork, type EffectRun } from "./host-machine.js";

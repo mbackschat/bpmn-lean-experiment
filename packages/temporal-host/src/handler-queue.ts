@@ -8,12 +8,7 @@
  */
 import { canonicalJson } from "./canonical-json.js";
 import { canonicalBytes, chainCapacity } from "./capacity.js";
-
-/** What names a handler, exactly as the program's binding states it. */
-export interface HandlerKey {
-  readonly protocol: string;
-  readonly operation: string;
-}
+import type { HandlerKey } from "./handler-contract.js";
 
 const mark = "bpmn-lean-effect";
 const waitingMark = "bpmn-lean-waiting";

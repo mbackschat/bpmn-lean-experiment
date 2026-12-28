@@ -56,7 +56,7 @@ function request(operation: string, failures = 0, elementId = "Task") {
   };
 }
 
-const context = { idempotencyKey: "k" };
+const context = { idempotencyKey: "k", cancellationSignal: new AbortController().signal, heartbeatDetails: undefined, heartbeat: (): void => undefined };
 
 test("a complete environment is the configuration, and other variables are not read", () => {
   const config = loadEvaluationWorkerConfig({ ...environment, PATH: "/bin", BPMN_EVALUATION_NAMESPACE: "ignored" });

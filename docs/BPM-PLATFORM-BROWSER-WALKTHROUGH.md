@@ -147,7 +147,6 @@ Initialize a separate source evaluation project once:
 ```sh
 ./scripts/pnpm.sh install --frozen-lockfile
 export COMPOSE_PROJECT_NAME=bpmn-lean-evaluation-native
-export BPMN_EVALUATION_NAMESPACE=bpmn-evaluation
 docker compose build
 docker compose up --no-build --wait temporal
 docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms 30000
@@ -156,7 +155,7 @@ docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --reten
 
 Open [http://localhost:3000](http://localhost:3000). The shell should show Work, Definitions, Operations, and About, plus `Signed in as demo-user`.
 
-Keep those two environment values for every lifecycle command. PostgreSQL and Temporal state survive an ordinary stop; restart with `evaluation:start` alone. The BPMN Worker is ready only while it polls and its Namespace answers; the platform starts after that. Fresh initialization registers the Namespace and creates the engine's population once and refuses an existing Namespace, so it is never a restart or migration operation. If it breaks off after it registered the Namespace, and for a second engine or a new Task Queue in the same Namespace, create the population by itself: `docker compose run --rm --no-deps bpmn-worker create-population --effect-start-to-close-ms 30000`, with `-e BPMN_TEMPORAL_TASK_QUEUE=<name>` for a Task Queue other than the configured one.
+Keep that project name for every lifecycle command. PostgreSQL and Temporal state survive an ordinary stop; restart with `evaluation:start` alone. The BPMN Worker is ready only while it polls and its Namespace answers; the platform starts after that. Fresh initialization registers the Namespace and creates the engine's population once and refuses an existing Namespace, so it is never a restart or migration operation. If it breaks off after it registered the Namespace, and for a second engine or a new Task Queue in the same Namespace, create the population by itself: `docker compose run --rm --no-deps bpmn-worker create-population --effect-start-to-close-ms 30000`, with `-e BPMN_TEMPORAL_TASK_QUEUE=<name>` for a Task Queue other than the configured one.
 
 A new version of the project begins with fresh volumes: reset and initialize a stack that an earlier version prepared as shown below, since no version reads another's stored state yet. The population of such a stack does not go on under the new version. Stop every Worker of the earlier version first, never let Workers of two versions poll one Task Queue, and never start the new version on a Task Queue that holds an earlier population: its Workflow Tasks fail there, visibly in Temporal, and an Activity that the new Worker took over from it may leave it an answer the earlier version cannot read.
 

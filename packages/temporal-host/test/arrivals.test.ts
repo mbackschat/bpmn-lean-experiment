@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import { ApplicationFailure } from "@temporalio/activity";
 
-import type { HandlerRequest } from "../src/activities.ts";
+import type { HandlerRequest } from "../src/handler-contract.ts";
 import type { CommandResult, HoldRelease, HostConfig, HostSnapshot, ProcessResult } from "../src/host-contract.ts";
 import type { ReleaseAnswer } from "../src/process-port.ts";
 import type { EffectResult, JsonValue, OccurrenceId } from "../src/port.ts";
