@@ -176,6 +176,16 @@ test("a Double under integer: a whole one within int is that Integer, any other 
   }
 });
 
+// Admission refuses both types, so only an ungated run reaches them.
+test("a finite Double under an unread type is unsupported by its kind, any other scalar by the type", () => {
+  for (const typeRef of ["date", { foreign: { name: "money" } }]) {
+    const program = ruleProgram({}, [resource([decision("d", oneOutput([input("score", typeRef)], [rule("any", [any], [lit.str("x")])]))])]);
+    const outcome = (value: Json) => startedUngated(program, { score: value });
+    assert.deepEqual(outcome(dbl(3)), unsupported("decision-input-kind"), JSON.stringify(typeRef));
+    assert.deepEqual(outcome(n(3)), unsupported("decision-type-ref"), JSON.stringify(typeRef));
+  }
+});
+
 // feel-scala reads the input expression before any conversion and gives null for either (`DefaultValueMapper.scala:69`).
 test("a NaN and an infinity are null under every type", () => {
   for (const typeRef of ["string", "integer", "boolean", "double", "long"]) {

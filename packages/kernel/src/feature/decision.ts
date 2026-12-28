@@ -124,9 +124,30 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
     // admission refuses a `date` typeRef until a level converts to it (`decision.typeRef`)
     case TypeRefTag.Date:
     case TypeRefTag.Foreign:
-      return failed(FailureTag.Unsupported, "decision-type-ref");
+      return underUnreadType(value);
   }
   return assertNever(ref);
+}
+
+/** A value under a type no level reads yet: a Double is refused by its kind, as Lean's arms do, any other by the type. */
+function underUnreadType(value: Value): Result<Value> {
+  switch (value.tag) {
+    case ValueTag.Double:
+      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data
+      return failed(FailureTag.Unsupported, "decision-input-kind");
+    case ValueTag.Null:
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.String:
+    case ValueTag.StringList:
+    case ValueTag.List:
+    case ValueTag.Map:
+    case ValueTag.Date:
+    case ValueTag.Opaque:
+      return failed(FailureTag.Unsupported, "decision-type-ref");
+  }
+  return assertNever(value);
 }
 
 /** Every converted value is a Java `Integer`: `IntegerDataTypeTransformer` gives `Variables.integerValue` (`:32-39`). */
