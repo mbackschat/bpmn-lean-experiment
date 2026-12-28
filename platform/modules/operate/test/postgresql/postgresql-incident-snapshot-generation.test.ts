@@ -284,7 +284,7 @@ if (baseUrl === undefined) {
     await runtime.transaction(prepared.apply);
   }
 
-  test("a complete H becomes unavailable after H+1 or nonclosed registration drift", async () => {
+  test("a complete H tells H+1 as not read yet by one query, and becomes unavailable after nonclosed registration drift", async () => {
     await resetOperateDatabase(runtime);
     const repository = new PostgresqlProcessInstanceRepository(runtime);
     await repository.recordConfirmed(processPublication("generation-H"));
@@ -292,8 +292,13 @@ if (baseUrl === undefined) {
     await reader(runtime).read();
     await repository.recordConfirmed(processPublication("generation-H-plus-1"));
     const counted = countingRuntime(runtime);
-    await assert.rejects(reader(counted.runtime).read(), IncidentSnapshotUnavailableError);
+    const { value, freshness } = await reader(counted.runtime).read();
     assert.equal(counted.queries(), 1);
+    assert.deepEqual(value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["generation-H"]);
+    assert.deepEqual(value.unread?.instances, [{
+      hostingInstance: processPublication("generation-H-plus-1").instance, cause: "notReadYet", sinceEpochMs: freshness?.observedAfterEpochMs,
+    }]);
+    await assert.rejects(reader(runtime, { processes: 1 }).read(), exceeding({ counted: "openInstances", limit: 1 }));
 
     await resetOperateDatabase(runtime);
     await repository.recordConfirmed(processPublication("observation-drift"));

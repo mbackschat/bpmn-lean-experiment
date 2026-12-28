@@ -19,13 +19,15 @@ function unread(processInstanceId: string, cause: UnreadCause, sinceEpochMs: num
 
 const note = publicUnreadInstances([
   unread("b", UnreadCause.Unreadable, 9), unread("a", UnreadCause.Unanswered, 7), unread("c", UnreadCause.Unanswered, 3),
+  unread("d", UnreadCause.NotReadYet, 5),
 ]);
 
 test("the note of a list counts each cause from its earliest failed reading and names the instances in order", () => {
   assert.deepEqual(note?.causes, [
+    { cause: "notReadYet", processInstances: 1, sinceEpochMs: 5 },
     { cause: "unanswered", processInstances: 2, sinceEpochMs: 3 }, { cause: "unreadable", processInstances: 1, sinceEpochMs: 9 },
   ]);
-  assert.deepEqual(note?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["a", "b", "c"]);
+  assert.deepEqual(note?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["a", "b", "c", "d"]);
   assert.equal(publicUnreadInstances([]), null);
 });
 

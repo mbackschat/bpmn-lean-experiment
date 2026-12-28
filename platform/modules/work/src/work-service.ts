@@ -43,10 +43,11 @@ import {
 
 /**
  * `cause` is set only when a caught failure was met, which the HTTP boundary then reports, and `ceiling` only when the list
- * holds too much, so that the engine's state is not why there is none.
+ * holds too much, so that the engine's state is not why there is none. `awaited` says that a task was looked for that the
+ * next reading of the list may bring.
  */
 export class WorkSnapshotUnavailableError extends Error {
-  constructor(cause?: unknown, readonly ceiling: ListCeiling | null = null) {
+  constructor(cause?: unknown, readonly ceiling: ListCeiling | null = null, readonly awaited = false) {
     super("complete Work snapshot is unavailable", { cause });
     this.name = "WorkSnapshotUnavailableError";
   }

@@ -1,3 +1,4 @@
+import { UnreadCause } from "@bpmn-lean/platform-contracts";
 import type {
   ProjectionRead,
   PublicWorkTaskId,
@@ -35,7 +36,9 @@ export class PostgresqlWorkSnapshotService {
     const { tasks, unread } = (await this.#options.reader.read()).value;
     const matches = tasks.filter(({ task }) => sameTaskId(task.id, taskId));
     // The task may belong to an instance that is missing from the list, so its absence is not known.
-    if (matches.length > 1 || (matches.length === 0 && unread.length !== 0)) throw new WorkSnapshotUnavailableError();
+    if (matches.length > 1 || (matches.length === 0 && unread.length !== 0)) {
+      throw new WorkSnapshotUnavailableError(undefined, null, matches.length === 0 && unread.some(({ cause }) => cause === UnreadCause.NotReadYet));
+    }
     return matches.length === 0 ? null : structuredClone(matches[0]!);
   }
 }

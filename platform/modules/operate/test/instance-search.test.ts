@@ -142,26 +142,24 @@ test("nothing is taken up where the engine is another one after the question tha
   assert.deepEqual([at.asked, at.taken], [["elsewhere"], []]);
 });
 
-test("many are taken up in portions, and after each of them the page and the task list are told how many wait", async () => {
-  const { at, service, step, told } = platform();
+test("many are taken up in portions, and the page says that the search goes on until all are through", async () => {
+  const { at, step, told } = platform();
   at.versions = held;
   at.held = Array.from({ length: 250 }, (_, index) => direct(`lost-${String(index)}`, at.now - day));
   await step();
-  assert.equal(await service.leftToTakeUp(), 250);
   for (const done of [100, 200, 250]) {
     assert.equal((await step()).again, done < 250);
     assert.equal(at.taken.length, done);
-    assert.deepEqual([(await told()).looking, await service.leftToTakeUp()], [done < 250, 250 - done]);
+    assert.equal((await told()).looking, done < 250);
   }
 });
 
-test("those that wait are counted whatever number of versions they run, and those of a missing version are not", async () => {
-  const { at, service, round, told } = platform();
+test("the page names 50 versions at most, and says that there are more", async () => {
+  const { at, round, told } = platform();
   at.held = Array.from({ length: 60 }, (_, index) => direct(`lost-${String(index)}`, at.now - day, index + 1));
   await round();
-  assert.equal(await service.leftToTakeUp(), 0);
-  at.versions = new Map(at.held.map((_, index) => [index + 1, "5f".repeat(32)]));
-  assert.deepEqual([(await told()).versions.length, await service.leftToTakeUp()], [50, 60]);
+  const { versions, moreVersions } = await told();
+  assert.deepEqual([versions.length, moreVersions], [50, true]);
 });
 
 test("one that Temporal removed after a part of it was recorded is recorded whole, as ended, and another is dropped", async () => {

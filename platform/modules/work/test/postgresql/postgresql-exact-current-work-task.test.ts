@@ -37,7 +37,7 @@ import {
 } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 import { WorkAuditOutboxService } from "@bpmn-lean/platform-work";
-import { WorkMutationService } from "@bpmn-lean/platform-work";
+import { WorkMutationService, WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
 import { WorkTaskDetailService } from "@bpmn-lean/platform-work";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -173,13 +173,22 @@ if (baseUrl === undefined) {
       inputVariableNames: [],
     }]);
 
+    // An instance registered since is missing from the list from here on, and nothing below may depend on that.
+    await repository.recordConfirmedProcessInstance(publication("new-host"));
+    await assert.rejects(exact.findVisibleTask(openTask("new-host").id), (error: unknown) => {
+      assert.ok(error instanceof WorkSnapshotUnavailableError);
+      assert.deepEqual([error.awaited, error.ceiling, error.cause], [true, null, undefined]);
+      return true;
+    });
+
     const outbox = new WorkAuditOutboxService(repository, {
       record: async () => 1,
     });
     let eventOrdinal = 0;
+    const details = new WorkTaskDetailService({ work: exact, gateway });
     const mutations = new WorkMutationService({
       work: exact,
-      details: new WorkTaskDetailService({ work: exact, gateway }),
+      details,
       actors,
       repository,
       gateway,
@@ -251,6 +260,11 @@ if (baseUrl === undefined) {
     assert.deepEqual(await mutations.completeTask("complete-1", completionRequest), completed);
     assert.equal(detailCalls.length, readsAfterCompletion);
     assert.equal(completionCalls, 1);
+
+    const otherTask = openTask("other-host");
+    assert.equal((await mutations.claimTask(otherTask.id, { actionId: "claim-2", expectedGeneration: 0 })).kind, "claimed");
+    assert.equal((await details.getTaskDetail(otherTask.id))?.workTask.task.id.processInstanceId, "other-host");
+    assert.equal((await mutations.releaseTask(otherTask.id, { actionId: "release-2", generation: 1 })).kind, "released");
   });
 }
 
