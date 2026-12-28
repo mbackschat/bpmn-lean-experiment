@@ -184,7 +184,7 @@ test("a deployment request answers once, conflicts with other content, and super
   });
   let keys = keys0;
   const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
-  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, []]] };
+  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, 0, []]] };
   // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
   let records: import("../src/population-keys.ts").DeploymentRequestRecord[] = [];
   const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population-registration.ts").DeploymentCandidate, atMs: number) => {
@@ -218,8 +218,9 @@ test("a Timer start firing that would add an entry past the ledger's capacity is
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "command" }), timerStartCheck: () => null, projectedRegistry: () => null,
     summaryKey: () => "K", timerStartIndex: () => 0, nextTimerOccurrence: () => null });
-  // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
-  const timers: import("../src/population-timers.ts").TimerLedger = [[1, 0, null, Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1)]];
+  // The starts of other deployments fill the ledger; the firing would add an entry for its own.
+  const timers: import("../src/population-timers.ts").TimerLedger =
+    Array.from({ length: populationCapacity.timerOccurrences }, (_, index) => [index + 2, 0, 60_000, 0, []]);
   const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1], timers }, "fire", "timerStart", {}, "d");
   assert.ok(ticket !== null);
   const [reading, read] = advance(kernel, state, 60_000);

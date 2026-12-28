@@ -182,7 +182,7 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  * measured only when the ingress would continue as new during it, and holds that rollover until it settles when it
  * does not fit. Two growths happen while the item is in flight and are absorbed by that entry's bytes beyond its
  * identifiers, which `answerReserve` leaves free: a Timer start's ledger growth when the start answers, at most a new
- * start's watermark or one listed occurrence, and the ordinal's digit growth when the item is taken (a `timerStart`
+ * start's entry with one range behind a gap, and the ordinal's digit growth when the item is taken (a `timerStart`
  * command carries the occurrence's fields in its entry),
  * and likewise the digit growth of a deployment ordinal a refused started deployment consumes (`startedDeployment`).
  */

@@ -1,7 +1,8 @@
 /**
- * The population ingress's Timer start occurrence ledger as watermarks: what it answers consumed equals the set of
- * consumed occurrences the kernel's population runner keeps (`TimerOccurrence` list), whatever order the occurrences of
- * a start are consumed in, while an in-order schedule keeps one entry per start however long it runs.
+ * The population ingress's Timer start occurrence ledger as ranges. While a start has at most eight gaps, what it
+ * answers consumed equals the set of consumed occurrences the kernel's population runner keeps (`TimerOccurrence` list),
+ * whatever order the occurrences are consumed in; with more gaps it refuses more than the kernel, and in no order does
+ * it let an occurrence start twice.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -34,62 +35,121 @@ function shuffled<T>(items: readonly T[], seed: number): T[] {
   return out;
 }
 
-test("the watermark ledger answers consumed exactly for the occurrences consumed, in any order, over 300 seeded trials", () => {
-  for (let seed = 1; seed <= 300; seed += 1) {
-    const starts = [0, 1];
-    const instants = Array.from({ length: 40 }, (_, index) => (index + 1) * 3_600_000);
-    // A trial consumes a random subset of two starts' occurrences of two deployments, in a random order.
-    const fired = shuffled(starts.flatMap((start) => [1, 2].flatMap((deploymentId) =>
-      shuffled(instants, seed * 7 + deploymentId).slice(0, 10 + (seed % 25)).map((dueMs) => ({ deploymentId, start, dueMs })))), seed);
-    let held = ledger.emptyTimerLedger;
-    const kernelSet: typeof fired = [];
-    for (const occurrence of fired) {
-      assert.equal(ledger.timerConsumed(held, occurrence.deploymentId, occurrence.start, occurrence.dueMs), false, `seed ${String(seed)}`);
-      held = ledger.consumeTimer(held, occurrence.deploymentId, occurrence.start, occurrence.dueMs, hourly);
-      kernelSet.push(occurrence);
-      for (const deploymentId of [1, 2]) {
-        for (const start of starts) {
-          for (const dueMs of instants) {
-            const kernel = kernelSet.some((spent) => spent.deploymentId === deploymentId && spent.start === start && spent.dueMs === dueMs);
-            assert.equal(ledger.timerConsumed(held, deploymentId, start, dueMs), kernel,
-              `seed ${String(seed)}: ${String(deploymentId)} ${String(start)} ${String(dueMs)}`);
-          }
-        }
-      }
+const hourMs = 3_600_000;
+const { OccurrenceStanding, timerGapsPerStart } = ledger;
+const instants = Array.from({ length: 40 }, (_, index) => (index + 1) * hourMs);
+
+/** The gaps the consumed occurrences `spent` of one start leave: the consumed runs that do not begin at its first instant. */
+const gapsOf = (spent: ReadonlySet<number>): number => instants.filter((dueMs, index) => index > 0 && spent.has(dueMs) && !spent.has(instants[index - 1]!)).length;
+
+/**
+ * Consumes a random subset of the occurrences of two starts of two deployments in a random order, each only if the
+ * ledger lets it start and `takes` accepts what its start has then consumed, and calls `check` after each.
+ */
+function trial(seed: number, takes: (spent: ReadonlySet<number>) => boolean,
+  check: (standing: (dueMs: number) => string, spent: ReadonlySet<number>, entries: number) => void): void {
+  const starts = [[1, 0], [1, 1], [2, 0], [2, 1]] as const;
+  const spent = starts.map(() => new Set<number>());
+  const fired = shuffled(starts.flatMap((_, index) =>
+    shuffled(instants, seed * 7 + index).slice(0, 10 + (seed % 25)).map((dueMs) => ({ index, dueMs }))), seed);
+  let held = ledger.emptyTimerLedger;
+  for (const { index, dueMs } of fired) {
+    const [deploymentId, start] = starts[index]!;
+    const after = new Set([...spent[index]!, dueMs]);
+    if (!takes(after) || ledger.occurrenceStanding(held, deploymentId, start, dueMs) !== OccurrenceStanding.Unconsumed) continue;
+    held = ledger.consumeTimer(held, deploymentId, start, dueMs, hourly);
+    spent[index] = after;
+    for (const [each, [heldDeployment, heldStart]] of starts.entries()) {
+      check((at) => ledger.occurrenceStanding(held, heldDeployment, heldStart, at), spent[each]!, ledger.timerLedgerEntries(held));
     }
   }
+}
+
+test("with at most eight gaps the ledger answers consumed exactly for the occurrences consumed, in any order, over 300 seeded trials", () => {
+  for (let seed = 1; seed <= 300; seed += 1) {
+    trial(seed, (spent) => gapsOf(spent) <= timerGapsPerStart, (standing, spent) => {
+      assert.deepEqual(instants.map(standing), instants.map((dueMs) => spent.has(dueMs) ? OccurrenceStanding.Consumed : OccurrenceStanding.Unconsumed),
+        `seed ${String(seed)}`);
+    });
+  }
+});
+
+test("no occurrence that started is ever free to start again, in any order and with any gaps, over 300 seeded trials", () => {
+  let closed = 0;
+  for (let seed = 1; seed <= 300; seed += 1) {
+    trial(seed, () => true, (standing, spent, entries) => {
+      const answers = instants.map(standing);
+      closed += answers.filter((answer) => answer === OccurrenceStanding.Closed).length;
+      instants.forEach((dueMs, index) => {
+        if (spent.has(dueMs)) assert.notEqual(answers[index], OccurrenceStanding.Unconsumed, `seed ${String(seed)}: ${String(dueMs)} started`);
+        else assert.notEqual(answers[index], OccurrenceStanding.Consumed, `seed ${String(seed)}: ${String(dueMs)} did not start`);
+      });
+      // Only dates before all that may still start are closed.
+      assert.ok(answers.lastIndexOf(OccurrenceStanding.Closed) < instants.length - timerGapsPerStart);
+      assert.ok(answers.slice(0, answers.lastIndexOf(OccurrenceStanding.Closed) + 1).every((answer) => answer === OccurrenceStanding.Closed));
+      assert.ok(entries <= 4 * (1 + timerGapsPerStart), `seed ${String(seed)}: ${String(entries)} entries`);
+    });
+  }
+  assert.ok(closed > 0, "no trial closed a gap");
+});
+
+test("the ninth gap closes the oldest one alone", () => {
+  let held = ledger.emptyTimerLedger;
+  const every = (index: number) => ledger.occurrenceStanding(held, 1, 0, index * hourMs);
+  for (let index = 1; index <= 17; index += 2) held = ledger.consumeTimer(held, 1, 0, index * hourMs, hourly);
+  assert.deepEqual([1, 2, 3].map(every), [OccurrenceStanding.Consumed, OccurrenceStanding.Unconsumed, OccurrenceStanding.Consumed]);
+  held = ledger.consumeTimer(held, 1, 0, 19 * hourMs, hourly);
+  assert.deepEqual([1, 2, 3, 4, 5].map(every), [OccurrenceStanding.Closed, OccurrenceStanding.Closed, OccurrenceStanding.Closed,
+    OccurrenceStanding.Unconsumed, OccurrenceStanding.Consumed]);
+  assert.equal(ledger.timerLedgerEntries(held), 1 + timerGapsPerStart);
+  // A date before the oldest open gap that starts late joins the range before it, which stays closed.
+  held = ledger.consumeTimer(held, 1, 0, 4 * hourMs, hourly);
+  assert.deepEqual([4, 5, 6].map(every), [OccurrenceStanding.Closed, OccurrenceStanding.Closed, OccurrenceStanding.Unconsumed]);
+});
+
+// A walk from the first date, or over a gap, would make a start's cost grow with its age.
+test("consuming a date asks for at most two next dates, a million dates after the start and behind a gap of a million", () => {
+  let asked = 0;
+  const counted = (after: number | null): number | null => { asked += 1; return hourly(after); };
+  let held: import("../src/population-timers.ts").TimerLedger = [[1, 0, 1_000_000 * hourMs, 0, []]];
+  for (const index of [1_000_001, 2_000_002, 2_000_000, 2_000_001]) {
+    asked = 0;
+    held = ledger.consumeTimer(held, 1, 0, index * hourMs, counted);
+    assert.ok(asked <= 2, `date ${String(index)}: ${String(asked)} next dates`);
+  }
+  assert.deepEqual(held, [[1, 0, 1_000_001 * hourMs, 0, [[2_000_000 * hourMs, 2_000_002 * hourMs]]]]);
 });
 
 test("an hourly start fired in order 5,000 times keeps one ledger entry and answers each firing consumed again", () => {
   let held = ledger.emptyTimerLedger;
-  for (let index = 1; index <= 5_000; index += 1) held = ledger.consumeTimer(held, 1, 0, index * 3_600_000, hourly);
+  for (let index = 1; index <= 5_000; index += 1) held = ledger.consumeTimer(held, 1, 0, index * hourMs, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 1);
-  for (const index of [1, 2_500, 5_000]) assert.equal(ledger.timerConsumed(held, 1, 0, index * 3_600_000), true);
-  assert.equal(ledger.timerConsumed(held, 1, 0, 5_001 * 3_600_000), false);
+  for (const index of [1, 2_500, 5_000]) assert.equal(ledger.occurrenceStanding(held, 1, 0, index * hourMs), OccurrenceStanding.Consumed);
+  assert.equal(ledger.occurrenceStanding(held, 1, 0, 5_001 * hourMs), OccurrenceStanding.Unconsumed);
 });
 
-test("a late occurrence closes the gap it left, and the prefix absorbs every occurrence consumed past it", () => {
+test("a late occurrence fills the gap it left, and the ranges beside it become one", () => {
   let held = ledger.emptyTimerLedger;
-  for (const index of [1, 3, 4, 6]) held = ledger.consumeTimer(held, 1, 0, index * 3_600_000, hourly);
-  assert.equal(ledger.timerLedgerEntries(held), 4, "the prefix and three occurrences past it");
-  held = ledger.consumeTimer(held, 1, 0, 2 * 3_600_000, hourly);
-  assert.equal(ledger.timerLedgerEntries(held), 2, "the prefix absorbed 2, 3 and 4; 6 waits for 5");
-  held = ledger.consumeTimer(held, 1, 0, 5 * 3_600_000, hourly);
+  for (const index of [1, 3, 4, 6]) held = ledger.consumeTimer(held, 1, 0, index * hourMs, hourly);
+  assert.equal(ledger.timerLedgerEntries(held), 3, "the start, 3 to 4 and 6");
+  held = ledger.consumeTimer(held, 1, 0, 2 * hourMs, hourly);
+  assert.equal(ledger.timerLedgerEntries(held), 2, "the start, up to 4 now, and 6 behind 5");
+  held = ledger.consumeTimer(held, 1, 0, 5 * hourMs, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 1);
 });
 
-test("a bounded cycle's last occurrence ends its prefix, and nothing past it is ever consumed", () => {
+test("a bounded cycle's last occurrence ends its range, and nothing past it is ever consumed", () => {
   let held = ledger.emptyTimerLedger;
-  for (const index of [1, 2, 3]) held = ledger.consumeTimer(held, 1, 0, index * 3_600_000, bounded(3));
+  for (const index of [1, 2, 3]) held = ledger.consumeTimer(held, 1, 0, index * hourMs, bounded(3));
   assert.equal(ledger.timerLedgerEntries(held), 1);
-  assert.equal(ledger.timerConsumed(held, 1, 0, 3 * 3_600_000), true);
+  assert.equal(ledger.occurrenceStanding(held, 1, 0, 3 * hourMs), OccurrenceStanding.Consumed);
 });
 
 test("the entries a consumption would add count before it commits, and a superseded deployment's starts leave the ledger", () => {
   let held = ledger.emptyTimerLedger;
-  held = ledger.consumeTimer(held, 1, 0, 2 * 3_600_000, hourly);
-  held = ledger.consumeTimer(held, 2, 0, 3_600_000, hourly);
-  assert.equal(ledger.timerLedgerEntries(held), 3, "deployment 1: an empty prefix and 2; deployment 2: its prefix");
-  assert.equal(ledger.timerLedgerEntries(ledger.consumeTimer(held, 1, 0, 3_600_000, hourly)), 2);
+  held = ledger.consumeTimer(held, 1, 0, 2 * hourMs, hourly);
+  held = ledger.consumeTimer(held, 2, 0, hourMs, hourly);
+  assert.equal(ledger.timerLedgerEntries(held), 3, "deployment 1: its start and 2 behind 1; deployment 2: its start");
+  assert.equal(ledger.timerLedgerEntries(ledger.consumeTimer(held, 1, 0, hourMs, hourly)), 2);
   assert.equal(ledger.timerLedgerEntries(ledger.withoutDeployments(held, new Set([1]))), 1);
 });
