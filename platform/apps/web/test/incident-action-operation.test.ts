@@ -280,7 +280,7 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   );
   assert.equal(
     message("listCeilingExceeded"),
-    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. An incident can be acted on again once the list is back.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. An incident can be acted on again once the list is back. Until then, Cancel Process on the page of a Process instance still works.",
   );
   assert.equal(
     message("invalidRequest"),

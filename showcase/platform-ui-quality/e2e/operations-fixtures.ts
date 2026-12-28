@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import { listCeilingMessage } from "../../../platform/contracts/src/list-ceiling.ts";
+
 import {
   installPublicApiFixtures,
 } from "./fixtures.ts";
@@ -19,7 +21,7 @@ export enum FixtureIncidentCollectionState {
   AboveCeiling = "aboveCeiling",
 }
 
-export const incidentCeilingMessage = "More than 100 Process instances are open, which is more than this list can hold. This is a limit of this version, not a failure. The list comes back once there are fewer.";
+export const incidentCeilingMessage = listCeilingMessage({ counted: "openInstances", limit: 100 }, "version");
 
 export enum FixtureIncidentActionState {
   Stable = "stable",

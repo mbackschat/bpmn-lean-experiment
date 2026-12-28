@@ -33,6 +33,7 @@ export type OpenRegistrationsOptions<Registration, Observation extends Readonly<
  * The readings of the open instances and the ones that could not be read; or no list at all, with the first failure of this
  * read: because there are more open instances than `exceededLimit`, or because the engine answered for none it was asked for.
  * Without an answer nobody knows how many of them have ended, so that is told as the engine's silence and not as the limit.
+ * One silent instance can end a read above the ceiling before anyone answered, so an answer to the read before counts too.
  */
 export type OpenRegistrationsRead<Registration, Observation> =
   | Readonly<{
@@ -51,12 +52,13 @@ export type OpenRegistrationsRead<Registration, Observation> =
  * on where the last read stopped. It asks no more of them than a complete list may cover, and no further one once an
  * instance does not answer, so that a silent engine costs a read one wait and not one for each instance.
  *
- * The turn and the time since when an instance is unread live in memory: a restart delays a recovery and begins the time
- * anew, and loses nothing else.
+ * The turn, whether the last read was answered, and the time since when an instance is unread live in memory: a restart
+ * delays a recovery, can make the first read above the ceiling name no limit, begins the time anew, and loses nothing else.
  */
 export class OpenRegistrations<Registration, Observation extends Readonly<{ status: string }>> {
   readonly #options: OpenRegistrationsOptions<Registration, Observation>;
   #last: Registration | undefined;
+  #answered = false;
   #marks: ReadonlyMap<string, Readonly<{ cause: UnreadCause; sinceEpochMs: number }>> = new Map();
 
   constructor(options: OpenRegistrationsOptions<Registration, Observation>) {
@@ -64,11 +66,17 @@ export class OpenRegistrations<Registration, Observation extends Readonly<{ stat
   }
 
   async read(): Promise<OpenRegistrationsRead<Registration, Observation>> {
+    const answeredBefore = this.#answered;
     const open = await this.#withinCeiling();
-    if ("registrations" in open) return await this.#readAll(open.registrations);
+    if ("registrations" in open) {
+      const read = await this.#readAll(open.registrations);
+      this.#answered = read.complete;
+      return read;
+    }
+    this.#answered = open.answered;
     return {
       complete: false,
-      ...open.answered ? { exceededLimit: this.#options.limit } : {},
+      ...open.answered || answeredBefore ? { exceededLimit: this.#options.limit } : {},
       ...open.failure === undefined ? {} : { failure: open.failure },
     };
   }

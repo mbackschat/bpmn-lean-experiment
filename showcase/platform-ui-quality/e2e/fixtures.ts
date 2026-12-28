@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import { listCeilingMessage } from "../../../platform/contracts/src/list-ceiling.ts";
+
 export enum FixtureWorkState {
   Normal = "normal",
   Empty = "empty",
@@ -13,7 +15,7 @@ export enum FixtureWorkState {
   AboveCeiling = "aboveCeiling",
 }
 
-export const workCeilingMessage = "More than 100 Process instances are open, which is more than this list can hold. This is a limit of this installation, not a failure. The list comes back once there are fewer.";
+export const workCeilingMessage = listCeilingMessage({ counted: "openInstances", limit: 100 }, "installation");
 
 export enum FixtureTaskDetailState {
   Compatible = "compatible",
