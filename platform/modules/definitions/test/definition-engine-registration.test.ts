@@ -98,7 +98,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
       case "unproducible":
         return { status: DefinitionRegistrationStatus.Unproducible, failure: { code: "definitionCompilationRejected", evidence: "start.condition" } };
       case "undecide":
-        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "sourceTooLarge", evidence: "refused" } };
+        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "source.tooLarge", evidence: "refused" } };
       case "otherVersion":
         return { status: DefinitionRegistrationStatus.Undecided, failure: { code: definitionRegistrationOtherVersionCode, evidence: "refused" } };
       case "unknownProfile":
