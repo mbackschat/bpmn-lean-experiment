@@ -372,6 +372,25 @@ theorem fits_dated {kind : OpenKind} {at_ : Nat} (fits : Laws.State.FiredFits (.
   | effect detail => exact (Laws.State.effect_unfired detail _ fits).elim
   | incident detail => exact (Laws.State.incident_unfired detail _ fits).elim
 
+/-- The work a wait asks its host for is its own item's: a Timer's or a job's names the run its item stands before, and only
+while its incident is closed, and an effect's is the item's detail. A host that starts, holds or releases work by `closing`
+therefore never acts for a run that is over, nor for one only a command may allow. -/
+theorem closing_own (kind : OpenKind) :
+    (∀ firing, kind.view.closing = .timer firing →
+      ∃ detail, kind = .timer detail ∧ detail.incidentOpen = false ∧ detail.firing = firing) ∧
+    (∀ firing, kind.view.closing = .job firing →
+      ∃ detail, kind = .job detail ∧ detail.incidentOpen = false ∧ detail.firing = firing) ∧
+    ∀ detail, kind.view.closing = .effect detail → kind = .effect detail := by
+  cases kind with
+  | userTask detail => simp [Laws.State.userTask_closing]
+  | message detail => simp [Laws.State.message_closing]
+  | signal detail => simp [Laws.State.signal_closing]
+  | conditional detail => simp [Laws.State.conditional_closing]
+  | effect detail => simp [Laws.State.effect_closing]
+  | incident detail => simp [Laws.State.incident_closing]
+  | timer detail => cases open_ : detail.incidentOpen <;> simp [Laws.State.timer_closing, open_]
+  | job detail => cases open_ : detail.incidentOpen <;> simp [Laws.State.job_closing, open_]
+
 /-- The item a Timer input fires (`Step.step`'s `.timerFire`, `Step.timerItem?`) is open and waits for a Timer's fire:
 one its deadline names is a Timer (`dated_subscribed`'s cases), one its job or Timer names a job or a Timer. -/
 theorem timerFire_fits {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} {item : OpenItem} (at_ : Nat)
