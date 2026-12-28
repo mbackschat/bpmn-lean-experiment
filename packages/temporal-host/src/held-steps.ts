@@ -9,9 +9,9 @@
  * free by every admission (`holdReserveBytes`). The view follows from the state alone, so the next Run finds the same places;
  * a digest of the keys fails the Workflow Task if it ever does not, and nothing is lost.
  */
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, digestOf } from "./capacity.js";
-import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type Halt, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
-import { ArrivalKind, assertNever, arrivalCommandId, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
+import { canonicalBytes, chainCapacity, digestOf } from "./capacity.js";
+import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
+import { ArrivalKind, assertNever, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
 import { canonicalJson } from "./canonical-json.js";
 import { EffectResultKind, type HostView, type JsonValue, type WaitView } from "./port.js";
 
@@ -43,9 +43,8 @@ export function arrivalCause(arrival: InputArrival, capacity: boolean): HoldCaus
   return assertNever(arrival);
 }
 
-/** `holds` with one more for the attempt that `work` names, or the halt of an instance that was given every number there is. */
-export function withHold(holds: Holds, { id }: Pick<WaitView, "id">, { kind, key, dueMs }: HostWork, cause: HoldCause, atMs: number): Holds | Halt {
-  if (holds.issued >= chainCapacity.holds) return { commandId: arrivalCommandId({ key }), outcome: "unsupported", code: capacityCode(CapacityBound.Holds) };
+/** `holds` with one more for the attempt that `work` names. */
+export function withHold(holds: Holds, { id }: Pick<WaitView, "id">, { kind, key, dueMs }: HostWork, cause: HoldCause, atMs: number): Holds {
   const number = holds.issued + 1;
   return { issued: number, open: [...holds.open, { number, atMs, ...cause, occurrence: id, work: { kind, key, dueMs } }] };
 }
@@ -142,8 +141,8 @@ const widest = <T extends string>(names: Readonly<Record<string, T>>): T =>
   Object.values(names).reduce((longest, name) => canonicalBytes(name) > canonicalBytes(longest) ? name : longest);
 /** The latest instant a Date holds. */
 const latestMs = 8_640_000_000_000_000;
-const widestFrame = canonicalBytes({ issued: chainCapacity.holds, keys: "00000000", open: [] } satisfies CarriedHolds);
-const widestRow = canonicalBytes([chainCapacity.pendingActivities + chainCapacity.pendingTimers - 1, chainCapacity.holds, latestMs,
+const widestFrame = canonicalBytes({ issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [] } satisfies CarriedHolds);
+const widestRow = canonicalBytes([chainCapacity.pendingActivities + chainCapacity.pendingTimers - 1, Number.MAX_SAFE_INTEGER, latestMs,
   widest(HoldReason), widest(HoldReceived)] satisfies CarriedHolds["open"][number]) + 1;
 
 /** The bytes the carried holds take at most when each of `works`, the work a state asks its host for, is held. */

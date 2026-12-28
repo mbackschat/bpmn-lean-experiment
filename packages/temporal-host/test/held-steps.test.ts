@@ -22,8 +22,7 @@ const cause = { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answ
 /** `view` with each of its work held at 5, in the order of its waits. */
 const heldIn = (view: HostView, from: Holds = held.noHolds): Holds => view.openWaits.reduce((holds, wait) => {
   const work = hostWork(wait);
-  const next = work === null ? holds : held.withHold(holds, wait, work, cause, 5);
-  return "open" in next ? next : assert.fail("the numbers ran out");
+  return work === null ? holds : held.withHold(holds, wait, work, cause, 5);
 }, from);
 
 test("the next Run is handed each hold by the place of its work, and reads the same holds from the same state", () => {
@@ -81,12 +80,6 @@ test("an admission keeps 68 bytes for each step the host itself ends, none for a
   const kept = (scheduling: string) => views.map((view) => room(views[0]!, scheduling) - room(view, scheduling));
   assert.deepEqual(kept("durable"), [0, 0, 68, 136]);
   assert.deepEqual(kept("external"), [0, 0, 0, 0]);
-});
-
-test("an instance that was given every number halts instead of using one twice", () => {
-  const [wait] = effectFailedRunDue.openWaits;
-  const next = held.withHold({ issued: Number.MAX_SAFE_INTEGER, open: [] }, wait!, hostWork(wait!)!, cause, 5);
-  assert.deepEqual(next, { commandId: `host:${hostWork(wait!)!.key}`, outcome: "unsupported", code: "host.capacity.holds" });
 });
 
 test("a Run ends only with no Activity under way, no arrival waiting and an instance that goes on", () => {
