@@ -24,7 +24,8 @@ test("an instance keeps its version's table through its Runs while a new version
   });
   try {
     const worker = await createHostWorker({ connection: environment.nativeConnection, taskQueue, scriptTimeoutMs: 1_000, effects: [] });
-    await worker.runUntil(async () => {
+    const running = worker.run();
+    try {
       await setUpEnginePopulation(environment.client, taskQueue);
       const runtime = createEngineHostRuntime({
         address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
@@ -39,7 +40,10 @@ test("an instance keeps its version's table through its Runs while a new version
       } finally {
         await runtime.close();
       }
-    });
+    } finally {
+      worker.shutdown();
+      await running;
+    }
   } finally {
     await environment.teardown();
   }
