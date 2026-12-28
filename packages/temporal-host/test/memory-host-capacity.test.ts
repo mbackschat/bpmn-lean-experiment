@@ -257,7 +257,7 @@ test("handler key: an effect whose protocol and operation take exactly 720 bytes
   }
 });
 
-test("effect result: a result of exactly 64 KiB is applied, one byte more halts the chain without applying it", async () => {
+test("effect result: a result of exactly 64 KiB is applied, one byte more holds the step without applying it", async () => {
   const program = await fx.cibProgram(fx.sizingModel(1, [], 0));
   const before = async () => {
     const host = fresh();
@@ -273,14 +273,14 @@ test("effect result: a result of exactly 64 KiB is applied, one byte more halts 
   assert.equal((await fitting.arrive(workflowId, sized(0))).outcome, "committed");
   const over = await before();
   const unchanged = await observed(over) as unknown as Readonly<{ state: JsonValue; page: JsonValue; view: { view: JsonValue } }>;
-  const halted = await over.arrive(workflowId, sized(1));
-  assert.deepEqual([halted.outcome, halted.code], ["unsupported", "host.capacity.effectResult"]);
-  const after = await observed(over) as unknown as Readonly<{ state: JsonValue; page: JsonValue; view: { view: JsonValue; halt: { code: string } } }>;
+  const held = await over.arrive(workflowId, sized(1));
+  assert.deepEqual([held.outcome, held.code], ["held", "answerTooLarge"]);
+  const after = await observed(over) as unknown as Readonly<{ state: JsonValue; page: JsonValue; view: { view: JsonValue } }>;
   assert.equal(firstDisagreement([after.state, after.page, after.view.view], [unchanged.state, unchanged.page, unchanged.view.view]), null);
-  assert.equal(after.view.halt.code, "host.capacity.effectResult");
-  assert.deepEqual(await over.command(workflowId, fx.completeTask("final", "Final", 1)),
-    { outcome: "rejected", code: "workflow-closed", revision: null }, "a halted chain takes no input");
-  assert.deepEqual([(await over.describe(workflowId))?.chain, (await over.hostView(workflowId)).owed], [ChainState.Ended, null]);
+  const { firstRunId, holds: [step], halt } = await over.hostView(workflowId);
+  assert.deepEqual([halt, (await over.describe(workflowId))?.chain], [null, ChainState.Running]);
+  await over.release(workflowId, { life: firstRunId, number: step!.number, occurrence: step!.occurrence, commandId: "release" }, null);
+  assert.equal((await over.arrive(workflowId, sized(0))).outcome, "committed", "its next attempt may answer less");
 });
 
 test("caller stimulus, start stimulus and program: each exactly at its bound is taken, one byte more refused", async () => {
@@ -551,18 +551,21 @@ test("a caller's Timer firing whose Signal throw the deferred hand-offs leave no
   assert.equal((await handOff(host, "ticker", held + 1)).outcome, "committed", "the settled hand-offs left the emitter's row");
 });
 
-test("the host's own Timer firing whose Signal throw the deferred hand-offs leave no room for halts the emitter at its own row", async () => {
-  const { host } = await handoffHost("arriving");
+test("the host's own Timer firing whose Signal throw the deferred hand-offs leave no room for is held, and commits when released once room appears", async () => {
+  const { host, population } = await handoffHost("arriving");
   const { held, refused } = await handOffUntilRefused(host, "arriving", 400);
-  assert.deepEqual([refused.outcome, refused.code], ["unsupported", "host.capacity.continuation"]);
+  assert.deepEqual([refused.outcome, refused.code], ["held", "limitReached"]);
   assert.ok(held > 10, `the emitter held ${String(held)} deferred hand-offs`);
-  const halted = await host.hostView(workflowId);
-  assert.deepEqual(halted.halt, { commandId: `host:timer:${JSON.stringify([longIdentity, "Tick", held + 1, 5_000 + (held + 1) * 1_000])}`,
-    outcome: "unsupported", code: "host.capacity.continuation" }, "the arrival halted the emitter");
-  assert.equal(halted.owed?.signals, held, "it owes every Signal the ingress deferred");
-  assert.equal((await host.describe(workflowId))?.chain, ChainState.Running, "its chain runs on for them");
-  assert.equal((await handOff(host, "arriving", held + 1)).code, "workflow-closed", "and takes no input");
-  assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
+  const { firstRunId, holds, halt, owed } = await host.hostView(workflowId);
+  assert.deepEqual([holds.map(({ number, received, occurrence }) => [number, received, occurrence.activation]), halt, owed], [[[1, "none", held + 1]], null, null]);
+  const release = async (number: number) => host.release(workflowId, { life: firstRunId, number, occurrence: holds[0]!.occurrence, commandId: `release ${String(number)}` }, null);
+  assert.equal((await release(1)).kind, "released");
+  assert.deepEqual((await host.hostView(workflowId)).holds.map(({ number }) => number), [2], "without room its next attempt is held again");
+  await fx.freeHandoffRoom(population);
+  assert.equal((await release(2)).kind, "released");
+  const after = await host.hostView(workflowId);
+  assert.deepEqual([after.holds, after.halt], [[], null]);
+  assert.ok(!after.view!.openWaits.some(({ id }) => id.activation === held + 1), "the Timer fired");
 });
 
 /** The numbers of the *Fill* tasks of `fillable`. */

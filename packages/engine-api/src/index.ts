@@ -182,6 +182,8 @@ export {
 } from "./open-waits.js";
 export {
   type EngineCommandResult,
+  type EngineHeldStep,
+  type EngineHoldId,
   type EngineOpenWait,
   type EngineStateObservation,
 } from "./process-observation.js";
@@ -203,7 +205,10 @@ export {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   observeEngineProcessIncidents,
+  releaseEngineHold,
   submitEngineIncidentOperation,
+  type EngineHoldReleaseRequest,
+  type EngineHoldReleaseResult,
   type EngineIncidentId,
   type EngineIncidentObservationRequest,
   type EngineIncidentObservationResult,

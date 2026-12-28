@@ -5,9 +5,11 @@
  * It realizes only what a client observes: start verdicts under a Workflow ID used once, Update verdicts (a rejection
  * carries no revision, as a refused Update never enters history), queries, populations run by the same driver as the
  * population ingress Workflow (`population-memory.ts`) over the host's own chains, and the retained description. It
- * judges every candidate against the same capacity bounds (`chain-candidate.ts`) and halts a chain as the Workflow does
- * when a registration is refused or a host arrival whose wait is open does not commit. A host arrival is built as the
- * Workflow builds it (`arrivalInput`), so it commits or halts under the host's own command identifier. An arrival names no
+ * judges every candidate against the same capacity bounds (`chain-candidate.ts`), halts a chain as the Workflow does when a
+ * registration is refused, and holds the step of a host arrival whose wait is open and which does not commit
+ * (`held-steps.ts`). A host arrival is built as the Workflow builds it (`arrivalInput`), so it commits under the host's own
+ * command identifier. The release of a held step judges a Timer's firing at once, as the Workflow does; an effect's makes
+ * its run one that is under way again, whose answer the test brings by `arrive`. An arrival names no
  * run of its work, as a host that runs none has none under way: it is taken for the run now open, so the late answer of an
  * earlier run, which the Workflow drops, cannot be told here. A population runs its driver at the host clock as soon as a command or
  * a chain's committed input gives it work, so a thrown Signal reaches its receivers before the input's caller resumes,
@@ -26,11 +28,12 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {
+  HoldReason,
+  HoldReceived,
   Scheduling,
   workflowType,
-  malformedEffectResult,
   type CommandResult,
-  type Halt,
+  type HoldRelease,
   type HostConfig,
   type HostSnapshot,
   owedSignals,
@@ -39,13 +42,17 @@ import {
   workflowUnknown,
 } from "./host-contract.js";
 import {
-  ArrivalKind, applyInput, arrivalCommandId, arrivalInput, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, hostWork, readOrRefusal,
+  ArrivalKind, applyInput, arrivalCommandId, arrivalInput, awaited, clockStimulus, decodeRouted, effectKey, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, hostWork, readOrRefusal,
   timerKey, WorkKind, type InputArrival, type ReadOrRefused,
 } from "./host-machine.js";
+import {
+  arrivalCause, changesHeld, heldStepChanged, heldSteps, malformedRelease, noHolds, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, withHold, withoutHold,
+  type HoldCause, type Holds,
+} from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { kernelPort, readEffectResult } from "./kernel-port.js";
 import { endsByItself, unlessNotTaken } from "./not-taken.js";
-import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
+import { inputUpdateId, populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
   CommandAnswer,
   DeploymentAnswer,
@@ -68,7 +75,7 @@ export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChai
 export { populationPort } from "./population-port.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
-import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
+import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type ReleaseAnswer, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -81,7 +88,8 @@ interface Chain<P, S> {
   readonly memo: Readonly<Record<string, JsonValue>> | null;
   instance: { readonly state: S; readonly view: HostView } | null;
   log: PublicationLog;
-  halt: Halt | null;
+  /** The steps that rest until a person releases them. */
+  holds: Holds;
   /** The callers' inputs that committed under a content's name, which the Workflow remembers the same way. */
   inputs: readonly RecordedInput[];
   /** What the chain's last commit left it to carry, whole; its population knows which of the emits are settled since (`#held`). */
@@ -109,8 +117,9 @@ export interface MemoryProcessHost extends ProcessHost {
    * What the host's own work brings, at the host clock: of a `timerFire` stimulus the Timer of `occurrence` due at
    * `logicalTimeMs`, of an `effectResult` the `outcome` of the run of `occurrence` that is open now. Nothing else of the
    * stimulus is read, its command identifier included, since the host names its arrivals itself (`arrivalCommandId`). One
-   * whose wait is gone is answered unread and changes nothing; any other that does not commit halts the instance, an
-   * outcome the kernel cannot read included. A stimulus that names no such work, or states a time of its own, is the
+   * whose wait is gone is answered unread and changes nothing; any other that does not commit holds its step, an outcome
+   * the kernel cannot read included, and is answered as `held` with the hold's reason. A stimulus that names no such work,
+   * or that of a held step, which is not under way until its release, or states a time of its own, is the
    * test's mistake and throws, as does any for a chain under external scheduling, which has no such arrivals: its caller
    * submits `timerFire` and `effectResult`.
    */
@@ -168,7 +177,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       memo: request.memo ?? null,
       instance: null,
       log: openLog(initialCursor),
-      halt: null,
+      holds: noHolds,
       inputs: [],
       carry: noCarry,
     };
@@ -200,36 +209,40 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
     if (chain.instance === null || !this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
     if (chain.config.scheduling !== Scheduling.Durable) throw new TypeError("only a chain under durable scheduling has host arrivals");
-    const { state, view } = chain.instance;
-    const { kind, key, wait, outcome } = arrivalOf(view, stimulus);
+    const { kind, key, wait, outcome } = arrivalOf(chain.instance.view, stimulus);
     // Told before the outcome is read, as the Workflow drops such an arrival unread; the kernel names it by the same codes.
     if (wait === null) {
       return { outcome: "rejected", code: kind === ArrivalKind.Timer ? "unknown-timer" : "unknown-effect", revision: null };
     }
-    const halted = (halt: Halt): CommandResult => {
-      chain.halt = halt;
-      const scope = chain.population;
-      if (scope !== null) {
-        const population = this.#population(scope.population, chain.config).driver;
-        population.withdraw(workflowId, scope.deploymentId, state);
-        population.run(this.now());
-      }
-      return { outcome: halt.outcome, code: halt.code, revision: chain.log.cursor.revision };
-    };
-    const commandId = arrivalCommandId({ key });
-    let arrival: InputArrival;
-    if (kind === ArrivalKind.Timer) arrival = { kind, key, timer: wait.id, deadlineMs: hostWork(wait)!.dueMs! };
-    else {
-      if (canonicalBytes(outcome) > chainCapacity.effectResultBytes) {
-        return halted({ commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) });
-      }
-      const answer = readEffectResult(outcome);
-      if ("refusal" in answer) return halted(hostFailureHalt(key, `${malformedEffectResult}: ${answer.refusal}`));
-      arrival = { kind, key, effect: wait.id, result: answer.result };
+    if (chain.holds.open.some(({ work }) => work.key === key)) throw new TypeError("the work of a held step is not under way until its release");
+    if (kind === ArrivalKind.Timer) return this.#settle(workflowId, chain, { kind, key, timer: wait.id, deadlineMs: hostWork(wait)!.dueMs! }, wait);
+    if (canonicalBytes(outcome) > chainCapacity.effectResultBytes) {
+      return this.#hold(chain, wait, { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer });
     }
-    const judged = this.#take(workflowId, chain, { commandId, input: arrivalInput(this.port, arrival, wait, hostInstant(this.port, state, this.now())) });
-    return judged.committed ? { outcome: "committed", code: null, revision: judged.log.cursor.revision }
-      : halted({ commandId, outcome: judged.outcome, code: judged.code });
+    const answer = readEffectResult(outcome);
+    if ("refusal" in answer) return this.#hold(chain, wait, { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer });
+    return this.#settle(workflowId, chain, { kind, key, effect: wait.id, result: answer.result }, wait);
+  }
+
+  async release(workflowId: string, release: HoldRelease): Promise<ReleaseAnswer> {
+    const chain = this.#chains.get(workflowId);
+    if (chain === undefined) return { kind: "refused", code: this.#taken(workflowId) ? workflowClosed : workflowUnknown };
+    const updateId = inputUpdateId("releaseHold", release as unknown as JsonValue);
+    const { commandId } = release;
+    const first = answeredInput(chain.inputs, updateId);
+    if (first !== null) return rememberedReceipt(first, commandId);
+    if (chain.instance === null || !this.#open(workflowId, chain)) return { kind: "refused", code: workflowClosed };
+    if (canonicalBytes(release) > chainCapacity.stimulusBytes) return { kind: "refused", code: capacityCode(CapacityBound.Stimulus) };
+    if (!readsAsRelease(release)) return { kind: "refused", code: malformedRelease };
+    const permitted = releasedWork(chain.holds, chain.instance.view, workflowId, release);
+    if (permitted === null) return { kind: "over", commandId };
+    const { work, wait } = permitted;
+    chain.holds = withoutHold(chain.holds, release.number);
+    const revision = work.kind === WorkKind.Timer
+      ? this.#settle(workflowId, chain, { kind: ArrivalKind.Timer, key: work.key, timer: wait.id, deadlineMs: work.dueMs }, wait).revision!
+      : chain.log.cursor.revision;
+    chain.inputs = remembered(chain.inputs, updateId, revision);
+    return { kind: "released", commandId, revision };
   }
 
   population(name: string, config: HostConfig): PopulationHost {
@@ -318,10 +331,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   async hostView(workflowId: string): Promise<HostSnapshot> {
     const chain = this.#chain(workflowId);
     const code = this.#halt(workflowId, chain);
-    const halt = chain.halt ?? (code === null ? null : { commandId: "host:population", outcome: "unsupported", code });
+    const halt = code === null ? null : { commandId: "host:population", outcome: "unsupported", code };
+    const open = this.#open(workflowId, chain);
     // One start holds a Workflow ID here for good, so the ID names the life, and the population answers within the start.
     return pagedAnswer({ firstRunId: workflowId, startAnswered: chain.instance !== null, revision: chain.log.cursor.revision, view: chain.instance === null ? null : snapshotView(chain.instance.view), halt,
-      owed: chain.instance === null || this.#open(workflowId, chain) ? null : owedSignals(this.#held(workflowId, chain)), holds: [] });
+      owed: chain.instance === null || open ? null : owedSignals(this.#held(workflowId, chain)), holds: open ? heldSteps(chain.holds) : [] });
   }
 
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationPage> {
@@ -358,9 +372,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return chain.population === null ? [] : this.#populations.get(chain.population.population)?.driver.held(workflowId) ?? [];
   }
 
-  /** The code the chain halted with: a refused host arrival, or a registration its population refused. */
+  /** The code the chain halted with, that of a registration its population refused. */
   #halt(workflowId: string, chain: Chain<P, S>): string | null {
-    if (chain.halt !== null) return chain.halt.code;
     const scope = chain.population;
     return scope === null ? null : this.#populations.get(scope.population)?.driver.halts.get(workflowId) ?? null;
   }
@@ -413,7 +426,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           memo: populationStartMemo({
             population: name, deploymentId: entry.deploymentId, processInstanceId: this.populationPort.instanceIdOf(entry.state),
           }),
-          instance: null, log: openLog(initialCursor), halt: null, inputs: [], carry: noCarry,
+          instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry,
         };
         const judged = this.#judge(workflowId, chain, origin, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return judged.code;
@@ -454,6 +467,23 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     chain.instance = { state: judged.state, view: judged.view };
     chain.log = judged.log;
     chain.carry = judged.carry;
+    chain.holds = stillHeld(chain.holds, judged.view);
+  }
+
+  /** Applies `arrival`, whose wait is open, or holds its step. */
+  #settle(workflowId: string, chain: Chain<P, S>, arrival: InputArrival, wait: WaitView): CommandResult {
+    const input = arrivalInput(this.port, arrival, wait, hostInstant(this.port, chain.instance?.state ?? null, this.now()));
+    const judged = this.#take(workflowId, chain, { commandId: arrivalCommandId(arrival), input }, false);
+    return judged.committed ? { outcome: "committed", code: null, revision: judged.log.cursor.revision }
+      : this.#hold(chain, wait, arrivalCause(arrival, judged.capacity));
+  }
+
+  /** Holds the step whose work `wait` asks for. The numbers do not run out here, where a test makes each hold. */
+  #hold(chain: Chain<P, S>, wait: WaitView, cause: HoldCause): CommandResult {
+    const next = withHold(chain.holds, wait, hostWork(wait)!, cause, this.now());
+    if (!("open" in next)) throw new RangeError(next.code);
+    chain.holds = next;
+    return { outcome: "held", code: cause.reason, revision: chain.log.cursor.revision };
   }
 
   /** `stimulus` as the input `route` takes, under durable scheduling at the host's instant. */
@@ -468,18 +498,22 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   #apply(workflowId: string, chain: Chain<P, S>, stimulus: JsonValue, route: Route): CommandResult {
     const decoded = this.#decoded(chain, stimulus, route);
     if ("refused" in decoded) return { outcome: "rejected", code: decoded.refused, revision: null };
-    const judged = this.#take(workflowId, chain, decoded.read);
+    const judged = this.#take(workflowId, chain, decoded.read, true);
     if (judged.committed) return { outcome: "committed", code: null, revision: judged.log.cursor.revision };
     if (judged.capacity) return { outcome: "rejected", code: judged.code, revision: null };
     return { outcome: judged.outcome, code: judged.code, revision: judged.rejected ? null : chain.log.cursor.revision };
   }
 
-  /** One of the chain's own inputs through the kernel and its bounds; under a population, what it committed goes there. */
-  #take(workflowId: string, chain: Chain<P, S>, { commandId, input }: DecodedStimulus<I>): Judged<S> {
+  /**
+   * One of the chain's own inputs through the kernel and its bounds; under a population, what it committed goes there. A
+   * caller's that would change the attempt of a held step is refused, whatever it is.
+   */
+  #take(workflowId: string, chain: Chain<P, S>, { commandId, input }: DecodedStimulus<I>, callers: boolean): Judged<S> {
     const applied = applyInput(this.port, chain.program, chain.instance?.state ?? null, input);
     if (!applied.committed) return { ...applied, capacity: false };
     const judged = this.#judge(workflowId, chain, { kind: InputOrigin.Chain }, commandId, applied.state, applied.view);
     if (!judged.committed) return judged;
+    if (callers && changesHeld(chain.holds, judged.view)) return heldStepChanged;
     this.#commit(chain, judged);
     const scope = chain.population;
     if (scope !== null) {

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { HandlerRequest } from "../src/activities.ts";
-import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot, ReleaseReceipt } from "../src/host-contract.ts";
+import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { failingJob, flows, model, readyPresent, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
@@ -34,7 +34,7 @@ const refusalOf = (error: unknown): string => String((error as { readonly cause?
 
 async function chain(program: JsonValue, slow: (nth: number) => EffectResult | Promise<EffectResult>,
   registerPopulation: (() => Promise<{ readonly kind: "current" }>) | null = null) {
-  const held = { behind: 0, rolls: false, first: "" };
+  const held = { behind: 0, rolls: false, first: null as RegExp | null };
   const calls: { readonly key: string; readonly at: number }[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
@@ -44,7 +44,8 @@ async function chain(program: JsonValue, slow: (nth: number) => EffectResult | P
       return Promise.resolve(slow(calls.length));
     } }), ...(registerPopulation === null ? {} : { registerPopulation }) },
     scheduler: { ...inOrder, suggests: () => held.rolls, pick: (open) => {
-      const preferred = held.first === "" ? -1 : open.findIndex(({ label }) => label.startsWith(held.first));
+      const { first } = held;
+      const preferred = first === null ? -1 : open.findIndex(({ label }) => first.test(label));
       return preferred < 0 ? inOrder.pick(open) : preferred;
     } },
     clock: () => temporal.now - held.behind,
@@ -73,7 +74,7 @@ async function chain(program: JsonValue, slow: (nth: number) => EffectResult | P
     /** Releases `step` as the person `commandId` does; the same twice is one Update sent again. `over` replaces what it names. */
     release: (step: HeldStep, commandId = "release", over: Partial<HoldRelease> = {}) => send(() => {
       const release: HoldRelease = { life: temporal.run("W")!.info.firstExecutionRunId, number: step.number, occurrence: step.occurrence, commandId, ...over };
-      return temporal.client().workflow.getHandle("W").executeUpdate<ReleaseReceipt, [HoldRelease]>("releaseHold", { args: [release], updateId: `input-sha256:${commandId}` });
+      return client.release("W", release, null);
     }),
     /** The key of the work `step` asks for. */
     keyOf: (step: HeldStep): string => hostWork(snapshot().view!.openWaits.find(({ id }) => id.elementId === step.occurrence.elementId)!)!.key,
@@ -113,11 +114,12 @@ test("a hold crosses into the next Run, where a release that came before its fir
   run.complete("U");
   assert.ok(await run.temporal.settle(() => run.runs() === 2, { patient: false }), "a hold does not keep the Run");
   run.held.rolls = false;
-  run.held.first = "releaseHold";
+  // The client asks which Run is current before it sends the release.
+  run.held.first = /describe W|releaseHold/u;
   const sent = run.release(step);
   assert.ok(await run.temporal.settle(() => run.temporal.run("W")!.updates.size === 1, { patient: false }));
   assert.equal(run.temporal.run("W")!.begun, false, "the release waits for the Run's first task");
-  run.held.first = "";
+  run.held.first = null;
   const at = run.temporal.now;
   await run.quiet();
   assert.equal(sent.answer?.kind, "released");
@@ -232,7 +234,7 @@ test("a release that names another life, number or step changes nothing, and one
   }
   const none = run.release(step, "none", { number: "1" as unknown as number });
   await run.quiet();
-  assert.deepEqual(none.answer, { refused: "malformed-release" });
+  assert.deepEqual(none.answer, { kind: "refused", code: "malformed-release" });
   assert.deepEqual([run.holds(), run.schedules(key), run.calls.length], [[step], [1], 2]);
 });
 

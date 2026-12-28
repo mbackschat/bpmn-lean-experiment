@@ -4,6 +4,8 @@
  * so its declarations type-check without the SDK's; `client` adds the SDK realizations.
  */
 export {
+  HoldReason,
+  HoldReceived,
   ResultKind,
   RunKind,
   Scheduling,
@@ -12,9 +14,12 @@ export {
   workflowUnknown,
   type CommandResult,
   type Halt,
+  type HeldStep,
+  type HoldRelease,
   type HostConfig,
   type HostSnapshot,
   type ProcessResult,
+  type ReleaseReceipt,
   type RunProcessArgs,
 } from "./host-contract.js";
 export { canonicalJson } from "./canonical-json.js";
@@ -40,7 +45,7 @@ export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from 
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export {
-  ChainState, EndedUnreadableError, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type StartRequest,
+  ChainState, EndedUnreadableError, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type ReleaseAnswer, type StartRequest,
 } from "./process-port.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {

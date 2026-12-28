@@ -447,8 +447,8 @@ test("the largest carry an admission allows, with the longest halt, failed deliv
     assert.equal(((await widest.update<Told<ReachOutcome>>("populationDeliver", { deliveryId, delivery: oversized })).answered as Told<ReachOutcome>).outcome.kind, "failed");
   }
   assert.deepEqual((await widest.command(last(fits + 1))).answered, { outcome: "rejected", code: "host.capacity.continuation", revision: null });
-  // A control character takes six bytes in JSON, so these 16 KiB are 96 KiB of the argument.
-  const after = await rolled(widest, fits, "\u0001".repeat(chainCapacity.effectFailureBytes));
+  // A control character takes six bytes in JSON, so these are 96 KiB of the argument.
+  const after = await rolled(widest, fits, "\u0001".repeat(16_384));
   const size = canonicalBytes(after);
   assert.ok(size <= chainCapacity.continuationBytes, `${String(size)} bytes`);
   assert.ok(size > chainCapacity.continuationBytes - 1_024, `${String(size)} bytes use the room there is`);

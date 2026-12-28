@@ -60,7 +60,6 @@ export const chainCapacity = {
   /** An effect's protocol and operation together, as they stand in the name of its handler's Task Queue (`handler-queue.ts`). */
   handlerKeyBytes: 720,
   effectResultBytes: 64 * KiB,
-  effectFailureBytes: 16 * KiB,
   /** The whole Continue-As-New argument of a process chain or of the population ingress. */
   continuationBytes: 448 * KiB,
 } as const;
@@ -78,7 +77,6 @@ export enum CapacityBound {
   HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
-  EffectFailure = "effectFailure",
   Continuation = "continuation",
   Holds = "holds",
   History = "history",
@@ -118,7 +116,6 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
-  [CapacityBound.EffectFailure]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
   [CapacityBound.Holds]: null,
   [CapacityBound.History]: Refuser.Chain,
@@ -247,14 +244,6 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
  */
 export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents" | "historyBytes">): CapacityBound | null {
   return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
-}
-
-/**
- * The code a non-retryable Activity failure halts the chain with: its message, or `effectFailure` when the message
- * exceeds the failure projection's bound, so no unbounded cause reaches the result.
- */
-export function failureProjection(message: string): string {
-  return utf8Bytes(message) > chainCapacity.effectFailureBytes ? capacityCode(CapacityBound.EffectFailure) : message;
 }
 
 /** One page of a Query answer's canonical JSON text. */

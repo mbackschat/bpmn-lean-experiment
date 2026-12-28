@@ -21,8 +21,7 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
-import { failureProjection } from "./capacity.js";
-import { Scheduling, type Halt, type HeldStep } from "./host-contract.js";
+import { Scheduling, type HeldStep } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest {
@@ -315,11 +314,6 @@ export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputA
 /** The command identifier of a host-generated input, stable under replay. */
 export function arrivalCommandId(arrival: Pick<Arrival, "key">): string {
   return `host:${arrival.key}`;
-}
-
-/** The halt that the work `key` leaves when it failed for good, as `message` says: a failure of the host, which the kernel never saw. */
-export function hostFailureHalt(key: string, message: string): Halt {
-  return { commandId: arrivalCommandId({ key }), outcome: "hostFailure", code: failureProjection(message) };
 }
 
 /**

@@ -50,6 +50,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     start: (...given: Parameters<typeof processes.start>) => processes.start(...given),
     command: (...given: Parameters<typeof processes.command>) => processes.command(...given),
     deliver: (...given: Parameters<typeof processes.deliver>) => processes.deliver(...given),
+    release: (...given: Parameters<typeof processes.release>) => processes.release(...given),
     observation: (id: string) => processes.observation(id),
     hostView: (id: string) => processes.hostView(id),
     publication: async (...given: Parameters<typeof processes.publication>) => {

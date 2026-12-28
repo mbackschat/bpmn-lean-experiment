@@ -86,6 +86,7 @@ export function heldStart(host: TestHost): Readonly<{
     },
     command: (...given) => host.processes.command(...given),
     deliver: (...given) => host.processes.deliver(...given),
+    release: (...given) => host.processes.release(...given),
     observation: (workflowId) => host.processes.observation(workflowId),
     hostView: async (workflowId) => {
       const snapshot = await host.processes.hostView(workflowId);

@@ -302,6 +302,8 @@ export class TemporalStandIn {
   now: number;
   /** Every Run by Workflow ID, the current one last. */
   readonly executions = new Map<string, Run[]>();
+  /** What the Workflows logged. */
+  readonly logged: { readonly message: string; readonly attributes: Readonly<Record<string, unknown>> }[] = [];
   /** The labels of the moves made, in order, and what they brought about. */
   readonly history: string[] = [];
   private readonly moves: (Move & { readonly make: () => void | Promise<void> })[] = [];
@@ -953,6 +955,9 @@ export class TemporalStandIn {
 }
 
 // What a Workflow context provides, as far as the host uses it.
+export const log = {
+  warn: (message: string, attributes: Readonly<Record<string, unknown>> = {}): void => { inWorkflow().temporal.logged.push({ message, attributes }); },
+};
 export const workflowInfo = (): RunInfo => ({ ...inWorkflow().run.info });
 export const setHandler = (definition: Definition, handler: Handler, options?: Readonly<{ validator?: Handler }>): void => {
   const { temporal, run } = inWorkflow();

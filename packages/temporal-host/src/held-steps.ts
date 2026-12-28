@@ -10,9 +10,8 @@
  * a digest of the keys fails the Workflow Task if it ever does not, and nothing is lost.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, digestOf } from "./capacity.js";
-import { HoldReason, HoldReceived, type CarriedHolds, type Halt, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
-import { answeredInput, type RecordedInput } from "./input-ledger.js";
-import { ArrivalKind, assertNever, arrivalCommandId, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
+import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type Halt, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
+import { ArrivalKind, assertNever, arrivalCommandId, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
 import { canonicalJson } from "./canonical-json.js";
 import { EffectResultKind, type HostView, type JsonValue, type WaitView } from "./port.js";
 
@@ -67,8 +66,8 @@ export function stillHeld(holds: Holds, view: HostView): Holds {
   return open.length === holds.open.length ? holds : { ...holds, open };
 }
 
-/** The code of a caller's input that would leave a held step open and change its attempt, which its release names. */
-export const heldStepChanged = "held-step-changed";
+/** The refusal of a caller's input that would leave a held step open and change its attempt, which its release names (`changesHeld`). */
+export const heldStepChanged = { committed: false, rejected: true, outcome: "rejected", code: "held-step-changed", capacity: false } as const;
 
 /** Whether `view` leaves the occurrence of a hold open and asks for another attempt of it, another time or another way to end it. */
 export function changesHeld(holds: Holds, view: HostView): boolean {
@@ -88,10 +87,18 @@ export function readsAsRelease(release: Readonly<Record<keyof HoldRelease, unkno
     typeof release.commandId === "string" && typeof release.occurrence === "object" && release.occurrence !== null;
 }
 
-/** The first receipt of the release `commandId`, whose Update is `updateId`, when it used its permission before. */
-export function releasedBefore(inputs: readonly RecordedInput[], updateId: string | undefined, commandId: string): ReleaseReceipt | null {
-  const revision = answeredInput(inputs, updateId)?.revision;
-  return typeof revision === "number" ? { kind: "released", commandId, revision } : null;
+/** The receipt of the release `commandId`, which used its permission before, as `first` says that its chain remembers (`input-ledger.ts`). */
+export function rememberedReceipt({ revision }: CommandResult, commandId: string): ReleaseReceipt {
+  if (revision === null) throw new TypeError(`the release ${commandId} is remembered without a revision`);
+  return { kind: "released", commandId, revision };
+}
+
+/** The open work of `view` that `release` permits one more attempt of, `null` when no such hold stands in the instance's life `life`. */
+export function releasedWork(holds: Holds, view: HostView, life: string, release: HoldRelease): { readonly work: HostWork; readonly wait: WaitView } | null {
+  const hold = holds.open.find(({ number }) => number === release.number);
+  const wait = hold === undefined ? null : awaited(view, hold.work);
+  const work = wait === null ? null : hostWork(wait);
+  return wait === null || work === null || release.life !== life || !sameOccurrence(wait.id, release.occurrence) ? null : { work, wait };
 }
 
 /** The holds as a caller sees them. */

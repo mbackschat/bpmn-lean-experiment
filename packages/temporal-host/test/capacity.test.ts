@@ -25,7 +25,7 @@ test("the table holds the approved values with the two raises of 2026-11-13, the
     historyEvents: 8_000, historyBytes: 8 * KiB * KiB, callerHistoryEvents: 16_000, callerHistoryBytes: 16 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
     updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, elementIdentifierBytes: 255, startBytes: 64 * KiB,
     stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, queryBytes: 192 * KiB,
-    effectRequestBytes: 64 * KiB, handlerKeyBytes: 720, effectResultBytes: 64 * KiB, effectFailureBytes: 16 * KiB, continuationBytes: 448 * KiB,
+    effectRequestBytes: 64 * KiB, handlerKeyBytes: 720, effectResultBytes: 64 * KiB, continuationBytes: 448 * KiB,
   });
   assert.equal(capacity.capacityCode(CapacityBound.PublicationBatch), "host.capacity.publicationBatch");
 });
@@ -108,12 +108,6 @@ test("a text is cut to the bytes it takes in JSON, never inside a character", ()
   assert.equal(capacity.textWithin("ab\"é😀", 3), "ab");
   assert.equal(capacity.textWithin("\u0001\u0001", 11), "\u0001");
   assert.equal(capacity.textWithin("a", 0), "");
-});
-
-test("an Activity failure's message reaches the halt up to the projection bound, and its code beyond it", () => {
-  const exact = "é".repeat(chainCapacity.effectFailureBytes / 2);
-  assert.equal(capacity.failureProjection(exact), exact);
-  assert.equal(capacity.failureProjection(`${exact}x`), "host.capacity.effectFailure");
 });
 
 test("a large Query answer travels in pages within the Query bound that join to the same value", async () => {

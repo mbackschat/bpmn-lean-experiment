@@ -45,9 +45,10 @@ export function timerFiringWorkflowId(population: string, deploymentId: number, 
 /**
  * The Update ID of a caller's input to an instance, `stimulus` sent by `route`: the digest of its content, its command
  * identifier included. A sender that uses it says that equal content is one input, however often it is sent, and gets the
- * first answer again (`input-ledger.ts`); an input meant to happen twice needs a command identifier of its own.
+ * first answer again (`input-ledger.ts`); an input meant to happen twice needs a command identifier of its own. The release
+ * of a held step, which is no input, is named the same way.
  */
-export function inputUpdateId(route: `${Route}`, stimulus: JsonValue): string {
+export function inputUpdateId(route: `${Route}` | "releaseHold", stimulus: JsonValue): string {
   return `${inputIdPrefix}${sha256(canonicalJson([route, stimulus]))}`;
 }
 

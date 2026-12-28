@@ -9,6 +9,9 @@ import { test } from "node:test";
 
 import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 
+import type { HoldRelease } from "../src/host-contract.ts";
+import type { JsonValue } from "../src/port.ts";
+
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as
   typeof import("../src/client.ts");
 const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
@@ -170,8 +173,11 @@ function chainRead({ remembered = () => Promise.reject(new Error("no Worker answ
     };
   } } } as unknown as Client;
   return { sent, command: (updateId?: string, sendBeforeEpochMs?: number) =>
-    new ProcessClient(client, "queue").command("W", stimulus, updateId, sendBeforeEpochMs) };
+    new ProcessClient(client, "queue").command("W", stimulus, updateId, sendBeforeEpochMs),
+  release: (sendBeforeEpochMs: number | null = null) => new ProcessClient(client, "queue").release("W", held, sendBeforeEpochMs) };
 }
+const held: HoldRelease = { life: "run-0", number: 3, occurrence: { processInstanceId: "I", elementId: "S", activation: 1 }, commandId: "r" };
+const releaseName = inputUpdateId("releaseHold", held as unknown as JsonValue);
 const taking = () => Promise.resolve({ result: () => Promise.resolve(answered) });
 
 test("an input goes on to the next Run, under one Update ID, once the Run it was sent to closed without ever accepting it", async () => {
@@ -316,4 +322,44 @@ test("a call its caller gave up while the Run was looked up sends nothing, at fi
     assert.equal(chain.sent.length, answeredLate - 1);
     context.mock.timers.reset();
   }
+});
+
+const released = { kind: "released", commandId: "r", revision: 7 };
+const answeringRelease = (answer: unknown) => () => Promise.resolve({ result: () => Promise.resolve(answer) });
+
+test("a release takes the way of an input: to the Run it names, and on to the next one only once that closed without it", async () => {
+  const over = { kind: "over", commandId: "r" };
+  const chain = chainOf({ status: "CONTINUED_AS_NEW", running: 1, sent: closing, asked: closing }, { status: "RUNNING", sent: answeringRelease(over) });
+  assert.deepEqual(await chain.release(), over);
+  assert.deepEqual(chain.sent, ["run-0", "run-0", "run-1"].map((run) => `${run} ${releaseName}`), "a closing Run is asked again while it runs");
+  const accepted = chainOf({ status: "CONTINUED_AS_NEW", sent: closing, asked: () => Promise.resolve(released) }, { status: "RUNNING", sent: answeringRelease(over) });
+  assert.deepEqual(await accepted.release(), released, "the Run that had taken it answers it");
+  assert.equal(accepted.sent.length, 1);
+});
+
+test("a release whose answer is lost is in doubt, never refused, and one its caller no longer waits for is not sent", async () => {
+  const lost = chainOf({ status: "RUNNING", sent: () => Promise.reject(new Error("connection refused")) });
+  await assert.rejects(lost.release(), /connection refused/u);
+  const refused = (transmitted: (call: Transmissions) => void) => new ProcessClient(refusing("malformed-release", transmitted), "queue").release("W", held, null);
+  await assert.rejects(refused((call) => { call.seen(); call.unanswered(); }), /may still be taken/u);
+  assert.deepEqual(await refused((call) => { call.seen(); }), { kind: "refused", code: "malformed-release" });
+  const late = chainOf({ status: "RUNNING", sent: answeringRelease(released) });
+  await assert.rejects(late.release(Date.now()), /no longer waits/u);
+  assert.deepEqual(late.sent, []);
+});
+
+test("a release its chain remembers is answered from there, since its receipt promises no registration", async () => {
+  const remembers = { remembered: () => Promise.resolve(answered) };
+  assert.deepEqual(await chainRead(remembers, ...moving(3)).release(), released);
+  assert.deepEqual(await chainRead(remembers, { status: "COMPLETED" }).release(), released);
+  const forgets = { remembered: () => Promise.resolve(null) };
+  assert.deepEqual(await chainRead(forgets, { status: "COMPLETED" }).release(), { kind: "refused", code: "workflow-closed" });
+  await assert.rejects(chainRead(forgets, ...moving(3)).release(), (error: Error) => error instanceof NotTakenError && error.code === "host.chain.movedOn");
+  const full = "host.capacity.updatesInFlight";
+  const sent = () => {
+    currentTransmissions()!.seen();
+    return Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: full, type: rejectionType, nonRetryable: true })));
+  };
+  await assert.rejects(chainRead(forgets, { status: "RUNNING", sent }).release(), (error: Error) => error instanceof NotTakenError && error.code === full);
+  assert.deepEqual(await chainRead(remembers, { status: "RUNNING", sent }).release(), released);
 });

@@ -74,6 +74,7 @@ import {
   continueAsNew,
   currentUpdateInfo,
   isCancellation,
+  log as workflowLog,
   scheduleActivity,
   setHandler,
   sleep,
@@ -122,7 +123,7 @@ import {
   type RunUsage,
 } from "./capacity.js";
 import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
-import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedBefore, sameOccurrence, stillHeld, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
+import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
@@ -138,6 +139,7 @@ import type {
   UnsettledEmit,
 } from "./population-contract.js";
 import {
+  EffectResultKind,
   Route,
   type DecodedStimulus,
   type EffectResult,
@@ -588,8 +590,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** A caller's input through the kernel; one that would change the attempt of a held step is refused, whatever it is. */
   const judgeCallers = ({ commandId, input }: DecodedStimulus<I>): Judged<S> => {
     const judged = judge(commandId, input);
-    return judged.committed && changesHeld(holds, judged.view)
-      ? { committed: false, rejected: true, outcome: "rejected", code: heldStepChanged, capacity: false } : judged;
+    return judged.committed && changesHeld(holds, judged.view) ? heldStepChanged : judged;
   };
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
     const judged = judgeCallers(admitted(route, stimulus));
@@ -749,34 +750,40 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return assertNever(arrival);
   };
 
-  /** Applies `arrival`, whose wait is open: why its step is held, `null` when it commits. */
-  const apply = (arrival: Arrival, wait: WaitView): HoldCause | null => {
-    if (arrival.kind === ArrivalKind.EffectFailure) return arrival.cause;
+  /**
+   * Applies `arrival`, whose wait is open: why its step is held, `null` when it commits. `code` is that of the kernel or of
+   * the bound that refused it; an answer of `unsupported` has none, since whoever ran the effect wrote its code.
+   */
+  const apply = (arrival: Arrival, wait: WaitView): { readonly cause: HoldCause; readonly code?: string } | null => {
+    if (arrival.kind === ArrivalKind.EffectFailure) return { cause: arrival.cause };
     if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
-      return { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer };
+      return { cause: { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer } };
     }
     const applied = commit(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
-    return applied.committed ? null : arrivalCause(arrival, applied.capacity);
+    if (applied.committed) return null;
+    const handlers = arrival.kind === ArrivalKind.Effect && arrival.result.kind === EffectResultKind.Unsupported;
+    return { cause: arrivalCause(arrival, applied.capacity), ...(handlers ? {} : { code: applied.code }) };
   };
-  /** Applies `arrival`, whose wait is open, or holds its step under a number of its own. */
+  /** Applies `arrival`, whose wait is open, or holds its step under a number of its own, which the log alone tells the code of. */
   const settle = (arrival: Arrival, wait: WaitView): void => {
-    const cause = apply(arrival, wait);
+    const refused = apply(arrival, wait);
     const work = hostWork(wait);
-    if (cause === null || work === null) return;
+    if (refused === null || work === null) return;
+    const { cause, ...code } = refused;
     const next = withHold(holds, wait, work, cause, Date.now());
-    if ("open" in next) holds = next;
-    else halt = next;
+    if ("open" in next) {
+      holds = next;
+      workflowLog.warn("a step is held", { number: next.issued, element: wait.id.elementId, ...cause, ...code });
+    } else halt = next;
   };
 
   /** Uses the permission `release` gives, if the hold it names still stands. The hold proves that its work was due, so no clock is asked again. */
-  const released = ({ life, number, occurrence, commandId }: HoldRelease): ReleaseReceipt => {
-    const hold = holds.open.find((open) => open.number === number);
-    const wait = hold === undefined || instance === null ? null : awaited(instance.view, hold.work);
-    const work = wait === null ? null : hostWork(wait);
-    if (over() || wait === null || work === null || life !== workflowInfo().firstExecutionRunId || !sameOccurrence(wait.id, occurrence)) {
-      return { kind: "over", commandId };
-    }
-    holds = withoutHold(holds, number);
+  const released = (release: HoldRelease): ReleaseReceipt => {
+    const { commandId } = release;
+    const permitted = over() || instance === null ? null : releasedWork(holds, instance.view, workflowInfo().firstExecutionRunId, release);
+    if (permitted === null) return { kind: "over", commandId };
+    const { work, wait } = permitted;
+    holds = withoutHold(holds, release.number);
     switch (work.kind) {
       case WorkKind.Timer: settle({ kind: ArrivalKind.Timer, key: work.key, timer: wait.id, deadlineMs: work.dueMs }, wait); break;
       case WorkKind.Effect: perform(effectRun(wait, work, scriptOf)); break;
@@ -787,8 +794,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   // The last handler: the SDK hands an Update that waited for this Run to its handler as that is installed, and by now the
   // Run has the holds, its timers and all that a release uses.
-  setHandler(releaseHoldUpdate, fenced(async (release: HoldRelease) =>
-    releasedBefore(inputs, currentUpdateInfo()?.id, release.commandId) ?? released(release)), {
+  setHandler(releaseHoldUpdate, fenced(async (release: HoldRelease) => {
+    const first = answeredBefore();
+    return first === null ? released(release) : rememberedReceipt(first, release.commandId);
+  }), {
     validator: (release: HoldRelease) => {
       const known = answeredBefore() !== null;
       if (!known && over()) throw rejection(workflowClosed);
