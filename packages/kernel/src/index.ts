@@ -41,7 +41,7 @@ export {
   type TimerFiring,
 } from "./il/codec/stimulus.js";
 export {
-  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, publishedNames, publishedReferences, standingPlaces, standingTogether, startLanding,
+  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, inputCompletions, isJavascriptFormat, jobLanding, standingPlaces, standingTogether, startLanding,
   type AdmissionRefusal,
   type AdmissionReport,
 } from "./admission-registry.js";
@@ -50,7 +50,9 @@ export { hooks } from "./registry.js";
 export { integerBound, publishedNameCharacters } from "./hooks.js";
 export { defaultBounds, type Bounds } from "./il/types/options.js";
 export { step } from "./step.js";
-export { definitionCapabilities, hostRequirements, hostView, nameWithinBound, recorded, refusesSignalVariables, rootStarts } from "./host.js";
+export {
+  definitionCapabilities, hostRequirements, hostView, nameWithinBound, publishedNames, publishedReferences, recorded, refusesSignalVariables, rootStarts,
+} from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,

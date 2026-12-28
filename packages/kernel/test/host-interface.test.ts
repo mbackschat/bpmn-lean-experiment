@@ -356,16 +356,16 @@ const namedSignals = (signalNames: "addresses" | "identifier"): Program => {
 };
 
 test("publishedReferences lists the Message channel and Signal identifiers the program's subscriptions and throws publish", () => {
-  assert.deepEqual(publishedReferences(namedSignals("addresses")), ["Ns", "Late", "M", "I", "O", "Sig"]);
+  assert.deepEqual(publishedReferences(namedSignals("addresses")), ["M", "I", "O", "Ns", "Late", "Sig"]);
 });
 
 test("publishedNames lists literal Message names and, under addresses, literal Signal names but no namespace", () => {
   // The evaluated name is absent: it is bounded where it is evaluated.
-  assert.deepEqual(publishedNames(namedSignals("addresses")), ["N", "M", "S"]);
+  assert.deepEqual(publishedNames(namedSignals("addresses")), ["M", "N", "S"]);
 });
 
 test("publishedNames lists a Signal reference's namespace under identifier, where the qualified address publishes it, and no Signal name", () => {
-  assert.deepEqual(publishedNames(namedSignals("identifier")), ["urn:signals", "M"]);
+  assert.deepEqual(publishedNames(namedSignals("identifier")), ["M", "urn:signals"]);
 });
 
 test("an instance refuses Signal variables exactly when its program carries no Signal payload", () => {

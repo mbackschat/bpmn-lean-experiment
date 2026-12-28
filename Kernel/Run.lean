@@ -652,10 +652,10 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)
   | "refusesSignalVariables" => pure (Json.bool (Host.refusesSignalVariables (← onlyProgram (← fixturePrograms fixture))))
   | "publishedReferences" =>
-    let references := AdmissionRegistry.publishedReferences (← onlyProgram (← fixturePrograms fixture))
+    let references := Host.publishedReferences (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (references.map Json.str).toArray)
   | "publishedNames" =>
-    let names := AdmissionRegistry.publishedNames (← onlyProgram (← fixturePrograms fixture))
+    let names := Host.publishedNames (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (names.map Json.str).toArray)
   | "registerSummary" =>
     let projected := (← nullableAt input "projected" Json.getBool?).getD false
