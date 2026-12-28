@@ -40,6 +40,7 @@ import { closingBytes } from "./population-closing.js";
 import { besideFanOutBytes, carriedItem, fanOutWalk, widestCounts, type FanOutWalk, type IngressFrame } from "./population-carry.js";
 import { historyRoom, type HistoryUsage } from "./population-history.js";
 import { fanOutCapacityCode, historyBudgetCode, populationCapacity, thrownAhead, type InFlight, type IngressState } from "./population.js";
+import { closedRegistryShards } from "./population-shards.js";
 import type { PopulationPort } from "./port.js";
 
 export const updateBudget = {
@@ -97,25 +98,36 @@ export const receiverLoad = {
    * know is refused, which writes nothing, and is one of a reach before, whose registration follows whole as one under way.
    */
   addresses: 2 * 2 * populationCapacity.addressKeys * addressKeyBytes,
+  /** The Activities that start and open the registry shard of its registrations, unless it is open. */
+  opening: { bytes: 2 * step.bytes, events: 2 * step.events } satisfies Load,
 } as const;
+
+/** What opening the registry shards of `receivers` chains may write. */
+function opening<M>({ shards }: IngressState<M>, receivers: number): Load {
+  const opened = Math.min(receivers, closedRegistryShards(shards));
+  return { bytes: opened * receiverLoad.opening.bytes, events: opened * receiverLoad.opening.events };
+}
 
 /** What the handler of each of the ingress's Updates may write. */
 export const loads = {
   command: (request: unknown): Load => ({ bytes: canonicalBytes(request) + step.bytes, events: step.events }),
   emit: (request: unknown): Load => ({ bytes: canonicalBytes(request) + step.bytes, events: step.events }),
   registrationVerdict: (request: unknown): Load => ({ bytes: canonicalBytes(request) + step.bytes, events: step.events }),
-  /** Its addresses stand in the Update and in its shard's Activity. */
-  register: (request: unknown): Load => ({ bytes: 2 * (canonicalBytes(request) + step.bytes), events: 2 * step.events }),
+  /** Its addresses stand in the Update and in its shard's Activity, before which two others may open the shard. */
+  register: (request: unknown): Load => ({ bytes: 2 * (canonicalBytes(request) + step.bytes) + receiverLoad.opening.bytes, events: 2 * step.events + receiverLoad.opening.events }),
   /**
    * The program stands in the Update, in the Activity that starts its Workflow and, read into its summary, there again.
    * Its key records are read, measured and written, each at most `deploymentKeyRecordBytes`, by an Activity for each
-   * shard they spread to, at most one a record.
+   * shard they spread to, at most one a record, and two more Activities open each shard that a record is the first of.
    */
-  registerDeployment: (request: unknown): Load => ({ bytes: 3 * canonicalBytes(request) + 3 * deploymentKeyRecordBytes, events: 80 * step.events }),
+  registerDeployment: (request: unknown): Load => ({ bytes: 3 * canonicalBytes(request) + 3 * deploymentKeyRecordBytes + 2 * writtenShards * step.bytes, events: (80 + 2 * writtenShards) * step.events }),
 } as const;
 
 /** The widest key records one deployment leaves: 4 Message start names, each with 64 subscribing keys of 255 bytes, and 16 keys. */
 const deploymentKeyRecordBytes = 96 * 1_024;
+
+/** The most key shards one deployment writes: for its keys, the names its version before and it subscribe, and its request. */
+const writtenShards = populationCapacity.deploymentKeys + 2 * populationCapacity.deploymentMessageStarts + 1;
 
 /** Who sends an Update: a chain the fan-out has still to reach, or anyone else. */
 export type Sender = "receiver" | "other";
@@ -296,8 +308,9 @@ export class RunFence<P, S, M> {
   /** What reaching `receivers` of `state`'s fan-out may write, and the record after them. */
   private fanOutLoad(state: IngressState<M>, receivers: number): Load {
     const record = recordLoad(this.frame);
-    return { bytes: record.bytes + receiverLoad.addresses + receivers * (canonicalBytes(state.current?.item) + receiverLoad.each.bytes),
-      events: record.events + receivers * receiverLoad.each.events };
+    const opened = opening(state, receivers);
+    return { bytes: record.bytes + receiverLoad.addresses + receivers * (canonicalBytes(state.current?.item) + receiverLoad.each.bytes) + opened.bytes,
+      events: record.events + receivers * receiverLoad.each.events + opened.events };
   }
 
   /** Whether the Run's history has room for `bytes` and `events` beside what the Updates being handled and the driver's action may write. */
@@ -322,14 +335,16 @@ export class RunFence<P, S, M> {
   /** The code of what the Run lacks for the next receiver of `state`, handed `delivery`, and the read that closes the cascade behind it. */
   lacksNext(delivery: unknown, state: IngressState<M>): string | null {
     if (this.accepted > updateBudget.perRun - updateBudget.margin) return fanOutCapacityCode;
-    const { bytes, events } = this.actionLoad(delivery);
+    const { bytes, events } = this.actionLoad(delivery, state);
     return this.historyHolds(bytes + this.closing(state), events) ? null : historyBudgetCode;
   }
 
   /** What the driver's `action` that is no scan may write, and the record after it; what a receiver throws may pass it once a Run. */
-  actionLoad(action: unknown): Load {
+  actionLoad(action: unknown, state: IngressState<M>): Load {
     const record = recordLoad(this.frame);
-    return { bytes: canonicalBytes(action) + receiverLoad.each.bytes + record.bytes, events: receiverLoad.each.events + record.events };
+    const opened = opening(state, 1);
+    return { bytes: canonicalBytes(action) + receiverLoad.each.bytes + opened.bytes + record.bytes,
+      events: receiverLoad.each.events + opened.events + record.events };
   }
 }
 

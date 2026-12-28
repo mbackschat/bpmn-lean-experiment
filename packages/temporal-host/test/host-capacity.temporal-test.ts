@@ -10,7 +10,7 @@
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it; an ingress that stands, whose Event History stays as it is while Temporal repeats its call; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
+ * refused uncommitted before it; an ingress that stands, whose Event History stays as it is while Temporal repeats its call, and one that stands until a terminated registry shard is back; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
  * the server's limit on one execution's unfinished Updates, each answered; and a population command sent again once the
  * ingress forgot it, answered from its record while Temporal retains that, at the widest and terminated. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
@@ -22,7 +22,7 @@ import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { Context } from "@temporalio/activity";
-import { defaultPayloadConverter } from "@temporalio/client";
+import { WorkflowNotFoundError, defaultPayloadConverter } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
 
@@ -41,11 +41,13 @@ import * as fx from "./fixtures/capacity-journey.ts";
 import type { PageName, readPage } from "./fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 import { createdPopulation } from "./fixtures/created-population.ts";
+import { openShards } from "./fixtures/population-requests.ts";
 
 const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
   typeof import("../src/process-port.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
-const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } =
+const { PopulationStandsError } = await import(new URL("../dist/population-gone.js", import.meta.url).href) as typeof import("../src/population-gone.ts");
+const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId, registryShardWorkflowId } =
   await import(new URL("../dist/population-address.js", import.meta.url).href) as typeof import("../src/population-address.ts");
 const { readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
   typeof import("../src/population-client.ts");
@@ -67,7 +69,7 @@ const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.j
 const { canonicalJson } = await import(new URL("../dist/canonical-json.js", import.meta.url).href) as typeof import("../src/canonical-json.ts");
 const { createPopulationActivities, pageContinues } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
-const { registryCapacity } = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
+const { registryCapacity, registryShardOf } = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
   typeof import("../src/population-registry.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
@@ -657,7 +659,11 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
         shards.push(input.workflowExecution.workflowId);
         await wait(activityType as PageName, attempt, shards.length);
       }
-      return next(input);
+      // The request below tells of every shard as open, and one that never was holds no chain.
+      return next(input).catch((error: unknown) => {
+        if (error instanceof WorkflowNotFoundError) return { chains: [], more: false };
+        throw error;
+      });
     } }] } },
   });
   const requested = (name: PageName) => scheduled(runs, name).at(-1) ?? assert.fail(`the ingress read no ${name}`);
@@ -667,7 +673,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
       .run(createPopulationActivities(() => 0)[name] as (request: unknown) => Promise<{ readonly answer: { readonly chains: readonly unknown[] } }>, requested(name)),
     read: async (name: PageName, startToCloseMs: number) => {
       const handle = await environment.client.workflow.start<typeof readPage>("readPage",
-        { taskQueue: pagesQueue, workflowId: workflowId(`page-${name}`), args: [name, requested(name), startToCloseMs] });
+        { taskQueue: pagesQueue, workflowId: workflowId(`page-${name}`), args: [name, { ...requested(name) as object, openShards }, startToCloseMs] });
       const page = await within(name, handle.result());
       const begun = (await handle.fetchHistory()).events?.find((event) => event.activityTaskStartedEventAttributes != null)?.activityTaskStartedEventAttributes;
       return { page, lastFailure: begun?.lastFailure };
@@ -756,6 +762,43 @@ test("standing: Temporal repeats a call the service refuses as invalid without a
     assert.equal(await attempts(), 0);
     assert.equal(inAWord(await within("the command again", ingress.command("publish", orderPublication(0)))), "committed", "the Message reaches the instance");
   }));
+});
+
+// The stand-in lets a terminated shard go on as it was (`population-shards.test.ts`); that a Reset gives back what the
+// shard held, its last Update included, and that its new Run still counts as opened, only the server shows.
+test("a registry shard an operator terminated: the ingress stands, takes nothing and loses nothing, and goes on once a Reset brought the shard back", async () => {
+  const [population, config, code] = [`capacity-lost-shard-${randomUUID()}`, external(null), "host.population.shardLost"];
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config);
+  const program = await orderProgram(Order.GoesOn);
+  assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", digest: "d", program })));
+  const shardOf = (id: string): number => registryShardOf(id, registryCapacity.shards);
+  const first = workflowId("lost-shard");
+  const beside = Array.from({ length: 10_000 }, () => workflowId("lost-shard")).find((id) => shardOf(id) === shardOf(first)) ?? assert.fail("no chain of the same shard");
+  const instances = orderInstances(2, 0);
+  for (const [index, id] of [first, beside].entries()) {
+    const started = await within("a start", client.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start: instances[index]!.start }));
+    assert.equal(started.outcome, "committed");
+  }
+  const shard = environment.client.workflow.getHandle(registryShardWorkflowId(population, shardOf(first)));
+  await shard.terminate("an operator's mistake");
+  // The scan still reads what the terminated shard held; the registration of what the instance waits for next does not get in.
+  await assert.rejects(within("the first command", ingress.command("publish", orderPublication(0))),
+    (error: unknown) => error instanceof PopulationStandsError && error.code === code);
+  const taken = await fetchRunHistory(environment.client, populationIngressWorkflowId(population));
+  await assert.rejects(within("a command while it stands", ingress.command("publish", orderPublication(1))),
+    (error: unknown) => error instanceof NotTakenError && error.code === code);
+  await assert.rejects(within("a deployment while it stands", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })),
+    (error: unknown) => error instanceof NotTakenError && error.code === code);
+  assert.equal((await fetchRunHistory(environment.client, populationIngressWorkflowId(population))).events.length, taken.events.length);
+  const last = (await shard.fetchHistory()).events?.findLast((event) => event.workflowTaskCompletedEventAttributes != null) ?? assert.fail("the shard completed no Workflow Task");
+  await environment.client.workflowService.resetWorkflowExecution({
+    namespace: environment.client.options.namespace, workflowExecution: { workflowId: shard.workflowId }, requestId: randomUUID(),
+    reason: "the shard is needed", workflowTaskFinishEventId: last.eventId!,
+  });
+  const settled = await until("the first command's answer", () => ingress.result(orderPublication(0).commandId), ({ kind }) => kind === "settled");
+  assert.equal(settled.kind === "settled" && inAWord(settled.answer), "committed");
+  assert.equal(inAWord(await within("the second command", ingress.command("publish", orderPublication(1)))), "committed", "the shard still holds the other instance");
+  assert.ok("deploymentId" in await within("the second deployment", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })));
 });
 
 test("a burst of thirty commands, past the ten unfinished Updates Temporal allows the ingress, whose receivers go on with other waits or end, is answered whole", async () => {

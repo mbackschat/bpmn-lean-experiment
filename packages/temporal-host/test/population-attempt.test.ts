@@ -12,13 +12,12 @@ import { ServiceError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { queryClient } from "./fixtures/query-service.ts";
-import { chainId, population, populationClient, signal } from "./fixtures/scanned-population.ts";
+import { chainId, openShards, population, populationClient, signal } from "./fixtures/scanned-population.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
 const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
 const { scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
-const { registryShardOf } = await load("population-address") as typeof import("../src/population-address.ts");
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { canonicalJson } = await load("canonical-json") as typeof import("../src/canonical-json.ts");
 const { canonicalBytes } = await load("capacity") as typeof import("../src/capacity.ts");
@@ -90,7 +89,7 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
     });
     let looks = 0;
     const clock = endsEverywhere ? () => looks++ === 0 ? 0 : attemptMs : () => now;
-    const result = await environment.run(createPopulationActivities(clock)[name] as (given: unknown) => Promise<unknown>, request).then(
+    const result = await environment.run(createPopulationActivities(clock)[name] as (given: unknown) => Promise<unknown>, { ...request as object, openShards }).then(
       (value) => ({ value }), (error: unknown) => ({ error }));
     [held, last] = [encoded(held), encoded(last)];
     if (now > limit) {
@@ -167,7 +166,7 @@ for (const [name, request] of requests) {
 function oneInEachShard(most: number): ReadonlySet<number> {
   const byShard = new Map<number, number>();
   for (let index = 0; index < most; index += 1) {
-    const shard = registryShardOf(chainId(index), registry.registryCapacity.shards);
+    const shard = registry.registryShardOf(chainId(index), registry.registryCapacity.shards);
     if (!byShard.has(shard)) byShard.set(shard, index);
   }
   assert.equal(byShard.size, registry.registryCapacity.shards);
@@ -260,7 +259,7 @@ test("no step puts more than sixteen Queries at once, whatever a page asks", asy
       open -= 1;
       return inner.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
     });
-    await new MockActivityEnvironment({ startToCloseTimeoutMs: attemptMs }, { client }).run(createPopulationActivities(() => 0)[name] as (given: unknown) => Promise<unknown>, request);
+    await new MockActivityEnvironment({ startToCloseTimeoutMs: attemptMs }, { client }).run(createPopulationActivities(() => 0)[name] as (given: unknown) => Promise<unknown>, { ...request as object, openShards });
     assert.equal(most, 16, `${name} ${String((request as { readonly action?: { readonly kind: string } }).action?.kind)}`);
   }
 });

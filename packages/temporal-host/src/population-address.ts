@@ -172,14 +172,6 @@ export function keyedLookup(lookup: RegistryLookup): KeyedLookup {
   }
 }
 
-/**
- * The registry shard a chain's registration lives in, spread by the digest of its Workflow ID, so no address gathers its
- * chains in one shard (HD2).
- */
-export function registryShardOf(key: string, shards: number): number {
-  return Number.parseInt(sha256(canonicalJson(["registryShard", key])).slice(0, 8), 16) % shards;
-}
-
 export function keyShardWorkflowId(population: string, shard: number): string {
   return `bpmn-keys-sha256:${sha256(canonicalJson(["populationKeys", population, shard]))}`;
 }

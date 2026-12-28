@@ -27,6 +27,7 @@ import type { ClosingAnswer, ThrownSignal } from "./population-closing.js";
 import type { RegistryAsk, RegistryRecords } from "./population-keys.js";
 import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { ShardCount } from "./population-registration.js";
+import { noShards, shardLostCode, type OpenShards } from "./population-shards.js";
 import type { RegistryLookup } from "./population-registry.js";
 import { scanReceivers, unpackScanAnswer } from "./population-scan.js";
 import {
@@ -106,7 +107,7 @@ export const nextRunCode = "host.population.nextRun";
  */
 export const actionFailedCode = "host.population.actionFailed";
 /** The refusals before acceptance that another request or an operator need not end, so a caller retries them as it retries transport. */
-export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode, actionFailedCode]);
+export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode, actionFailedCode, shardLostCode]);
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
 /**
  * A scan whose next page the ingress's Run could not record within its Event History budget, even when it rolled over
@@ -255,6 +256,8 @@ export interface IngressState<M> {
    * `populationCapacity.registrations` (`registeredChains`).
    */
   readonly registered: readonly ShardCount[];
+  /** The registry and key shards the ingress opened (`population-shards.ts`), of which it alone writes and loses none unnoticed. */
+  readonly shards: OpenShards;
   readonly ledger: readonly Settled[];
   readonly queue: readonly Queued[];
   /** The consumed Timer start occurrences of current deployments, as watermarks (`population-timers.ts`). */
@@ -271,7 +274,7 @@ export interface IngressState<M> {
 }
 
 export const emptyIngress: IngressState<never> = {
-  ordinal: 0, deployments: 0, refused: [], currentIds: [], readings: null, identityBytes: 0, identifierBytes: 0, registered: [], ledger: [], queue: [],
+  ordinal: 0, deployments: 0, refused: [], currentIds: [], readings: null, identityBytes: 0, identifierBytes: 0, registered: [], shards: noShards, ledger: [], queue: [],
   timers: emptyTimerLedger, tickets: 0, answers: [], current: null,
 };
 

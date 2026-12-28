@@ -61,7 +61,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     return [order === Order.Recalled ? instanceId.padEnd(lowered.idLength ?? 0, "w") : instanceId, { instanceId, deploymentId, program, state: started.state }] as const;
   }));
   const chain = (workflowId: string) => chains.get(workflowId)!;
-  let shard = emptyShard;
+  const shards = new Map<number, typeof emptyShard>();
   let revision = 0;
   /** The next registration of `workflowId`, or of a new chain `as` that holds the same waits. */
   const registration = (workflowId: string, as: string | null = null) => {
@@ -122,6 +122,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       records.set(record.answer.commandId, record);
       return record;
     },
+    startShard: async () => "first",
+    openShard: async () => true,
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
     keyShardRoom: async () => null,
@@ -134,17 +136,17 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       else await gate.keys;
       return null;
     },
-    registerInShard: async ({ registration, admitsNew, keyRoom }) => {
+    registerInShard: async ({ shard, registration, admitsNew, keyRoom }) => {
       await gate.shard;
-      const [next, outcome] = shardRegister({ population: "P", shard: 0 }, shard, registration, admitsNew, registrationCapacityCode, keyRoom);
-      shard = next;
-      return { ...outcome, shard: 0 };
+      const [next, outcome] = shardRegister({ population: "P", shard }, shards.get(shard) ?? emptyShard, registration, admitsNew, registrationCapacityCode, keyRoom);
+      shards.set(shard, next);
+      return outcome;
     },
     scanPopulation: async ({ action }) => {
       if (action.kind !== "scanMessage" && action.kind !== "scanSignal") throw new Error(`unexpected ${action.kind}`);
       calls.scans += 1;
       await gate.scan;
-      const found = shardLookupAll(shard, keyedLookup(action.lookup)).map((workflowId) => ({ workflowId, ...chain(workflowId) }));
+      const found = [...shards.values()].flatMap((shard) => shardLookupAll(shard, keyedLookup(action.lookup))).sort().map((workflowId) => ({ workflowId, ...chain(workflowId) }));
       return { next: null, answer: action.kind === "scanMessage"
         ? { kind: "messageScan", chains: found.map(({ workflowId, program, state }) =>
           ({ workflowId, scan: packMessageScan(populationPort.messageReceivers(program, state, action.publication)) })) }
@@ -232,7 +234,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   };
   return { temporal, client, call, publish, settled, until, run, suggest, standing, hold, gate, emitter, registration, calls, closed, chains: [...chains.keys()],
     update: (name: string, request: unknown, updateId?: string) => call(() => update(name, request, updateId)), register: (workflowId: string) => call(() => register(workflowId)),
-    backlog: () => temporal.peek(ingressId, "populationBacklog"), registered: () => shard.registrations.length,
+    backlog: () => temporal.peek(ingressId, "populationBacklog"), registered: () => [...shards.values()].reduce((sum, shard) => sum + shard.registrations.length, 0),
     program: deployments.get(Order.GoesOn)!.json };
 }
 

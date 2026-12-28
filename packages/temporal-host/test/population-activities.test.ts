@@ -13,7 +13,7 @@ import {
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
-import { requests } from "./fixtures/population-requests.ts";
+import { openShards, requests } from "./fixtures/population-requests.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -86,7 +86,7 @@ test("a registration names the same Update ID at the ingress and at its shard on
       await new MockActivityEnvironment(undefined, { client: ingress.client })
         .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } }, reach: null, populationStart: null });
       await new MockActivityEnvironment(undefined, { client: shard.client })
-        .run(activities.registerInShard, { population: "p", registration: registration(revision), admitsNew: true, keyRoom: 0 });
+        .run(activities.registerInShard, { population: "p", shard: 0, registration: registration(revision), admitsNew: true, keyRoom: 0 });
     }
     return [...ingress.updateIds, ...shard.updateIds];
   };
@@ -407,10 +407,10 @@ test("a Query's failure is logged when the server's records answer in its place"
 });
 
 const lookup = { kind: "signal", address: {} };
-const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null } as never;
-const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null } as never;
+const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null, openShards } as never;
+const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null, openShards } as never;
 const snapshotScan = { population: "p", action: { kind: "scanSnapshot", lookup, deployments: [], address: {}, variables: [], emitter: null, reach: 0 },
-  from: null, want: 1 } as never;
+  from: null, want: 1, openShards } as never;
 /** Every Activity that asks a registered chain whether it waits. */
 const scans = [["scanPopulation", signalScan], ["scanPopulation", messageScan], ["scanSnapshot", snapshotScan]] as const;
 

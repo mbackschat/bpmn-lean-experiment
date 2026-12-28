@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NotTakenError, PopulationStandsError, enginePopulationStandsCode, type EngineHost } from "@bpmn-lean/engine-api";
+import { NotTakenError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { createBpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
@@ -45,10 +45,13 @@ test("a population that stands is told as such, with a command it took and with 
     diagnosedPopulation({ ...createMemoryEngineHostRuntime().host.population, command: () => Promise.reject(error) }, (told) => { reported.push(told); });
   await assert.rejects(failing(new PopulationStandsError(enginePopulationStandsCode, "p")).command("publish", command), diagnosis(FailureDiagnosis.EnginePopulationStands));
   assert.deepEqual(reported, []);
-  const refused = new NotTakenError(enginePopulationStandsCode);
-  await assert.rejects(failing(refused).command("publish", command), (error: unknown) => error === refused);
-  assert.ok(reported.length === 1 && diagnosis(FailureDiagnosis.EnginePopulationStands)(reported[0]));
+  for (const code of [enginePopulationStandsCode, engineShardLostCode]) {
+    const refused = new NotTakenError(code);
+    await assert.rejects(failing(refused).command("publish", command), (error: unknown) => error === refused);
+    assert.ok(diagnosis(FailureDiagnosis.EnginePopulationStands)(reported.at(-1)));
+  }
+  assert.equal(reported.length, 2);
   const full = new NotTakenError("host.population.queueFull");
   await assert.rejects(failing(full).command("publish", command), (error: unknown) => error === full);
-  assert.equal(reported.length, 1, "what ends by itself is no matter for an operator");
+  assert.equal(reported.length, 2, "what ends by itself is no matter for an operator");
 });

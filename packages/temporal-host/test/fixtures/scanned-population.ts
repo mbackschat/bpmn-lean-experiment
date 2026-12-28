@@ -11,11 +11,19 @@ const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${
 const registry = await load("population-registry") as typeof import("../../src/population-registry.ts");
 const address = await load("population-address") as typeof import("../../src/population-address.ts");
 const scan = await load("population-scan") as typeof import("../../src/population-scan.ts");
+const { isLost, noShards } = await load("population-shards") as typeof import("../../src/population-shards.ts");
 const { populationCapacity } = await load("population") as typeof import("../../src/population.ts");
 const { registrationCapacityCode } = await load("population-registration") as typeof import("../../src/population-registration.ts");
 
 export const population = "P";
 export const signal = { name: "S" };
+/** The bits of registry shards that are all open. */
+export const openShards = noShards.registry.replace(/./gu, "_");
+
+/** What a read of shards that are all there answered. */
+export function answered<T>(answer: import("../../src/population-shards.ts").AtShard<T>): T {
+  return isLost(answer) ? assert.fail("a shard is lost") : answer;
+}
 
 /** A chain's Workflow ID, its instance identity at the kernel's bound, and its one Signal receiver naming that identity. */
 export const chainId = (index: number) => address.processInstanceWorkflowId(population, `chain-${String(index)}`);
@@ -35,7 +43,7 @@ export function populationClient(chains: number, deployments: number, starting: 
   for (let index = 0; index < chains; index += 1) {
     if (!holds(index)) continue;
     const workflowId = chainId(index);
-    const shard = address.registryShardOf(workflowId, registry.registryCapacity.shards);
+    const shard = registry.registryShardOf(workflowId, registry.registryCapacity.shards);
     const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, address.keyedRegistration({
       workflowId, processInstanceId: identity(index), deploymentId: 1, revision: 1,
       addresses: [{ signal }],

@@ -16,6 +16,7 @@ import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, RegistrationVerdict, ShardRegistered } from "./population-registry.js";
+import type { ShardName } from "./population-shards.js";
 import type {
   ChainSignalAnswer,
   DeploymentAnswer,
@@ -113,20 +114,29 @@ export const deploymentProgramQuery = defineQuery<JsonValue>("program");
 /** The deployment's registered summary (`DeploymentArgs.summary`). */
 export const deploymentSummaryQuery = defineQuery<Wire>("summary");
 
+/**
+ * Opens the shard whose Workflow's first Run is `firstRunId`, again or for the first time; its validator refuses any other
+ * (`population-shards.ts`). A shard that is not open refuses its writes as `shardClosed` and answers its reads `null`.
+ */
+export const openShardUpdate = defineUpdate<void, [firstRunId: string]>("openShard");
+export const shardClosed = "shard-closed";
+export const shardOpenedQuery = defineQuery<boolean>("shardOpened");
+/** Whether the ingress opened the shard; `null` of an ingress not opened itself. */
+export const populationShardQuery = defineQuery<boolean | null, [ShardName]>("populationShard");
 /** A chain's registration in its registry shard. */
-export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
+export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population" | "shard">]>("registryRegister");
 /** One page of the chains a lookup finds in the shard past the Workflow ID `after`, from the first when `null`. */
-export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, after: string | null]>("registryLookup");
-export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>,
+export const registryLookupQuery = defineQuery<LookupPage | null, [lookup: KeyedLookup, after: string | null]>("registryLookup");
+export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }> | null,
   [lookup: KeyedLookup, after: IdentityAfter | null, limit: number]>("registryIdentityLookup");
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
-export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]>("keyShardRead");
-/** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */
-export const keyShardRoomQuery = defineQuery<string | null, [writes: KeyWrites]>("keyShardRoom");
+export const keyShardReadQuery = defineQuery<RegistryRecords | null, [ask: RegistryAsk]>("keyShardRead");
+/** The refusal the key shard would give `writes`, `null` within the answer when it has room (`keyShardRoom`). */
+export const keyShardRoomQuery = defineQuery<Readonly<{ refused: string | null }> | null, [writes: KeyWrites]>("keyShardRoom");
 /** The key shard's records replaced by `writes`; writing them again changes nothing. */
 export const keyShardWriteUpdate = defineUpdate<string | null, [writes: KeyWrites]>("keyShardWrite");
-/** The record of a deployment request the key shard holds, `null` for none. */
-export const keyShardRequestQuery = defineQuery<DeploymentRequestRecord | null, [deploymentRequestId: string]>("keyShardRequest");
+/** The record of a deployment request the key shard holds, `null` within the answer for none. */
+export const keyShardRequestQuery = defineQuery<Readonly<{ record: DeploymentRequestRecord | null }> | null, [deploymentRequestId: string]>("keyShardRequest");
 export const deploymentSignalStartsQuery =
   defineQuery<Readonly<{ receivers: readonly Wire[]; refusesVariables: boolean }>, [address: Wire, variables: Wire]>("startReceivers");
 export const deploymentMessageStartsQuery = defineQuery<readonly (readonly [string, Wire])[], [message: Wire]>("messageStartCandidates");

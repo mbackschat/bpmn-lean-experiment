@@ -34,14 +34,14 @@ import {
   withRegistered,
   type DeploymentAnswer,
 } from "./population-registration.js";
-import { keyedLookup, keyedRegistration, registryShardOf } from "./population-address.js";
+import { keyedLookup, keyedRegistration } from "./population-address.js";
 import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
-  emptyShard, registryCapacity, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
+  emptyShard, registryCapacity, registryShardOf, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
@@ -96,7 +96,7 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
 /** The kernel status name of a running instance (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
 
-/** The registry shard a key spreads to: by its digest, as the Activities spread it (`registryShardOf`). */
+/** The registry shard a Workflow ID spreads to, as the ingress spreads it (`registryShardOf`). */
 export type RegistrySpread = (key: string) => number;
 
 export class MemoryPopulation<P, S, M> {
