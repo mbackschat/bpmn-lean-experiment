@@ -1,6 +1,6 @@
 /**
- * What the Worker does with each answer about a Run's program (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "Capacity and
- * Continue-As-New"): a refusal ends a start and never a running instance, a check that did not finish for the program's own
+ * What the Worker does with each answer about a Run's program (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "Verdict
+ * before the Workflow"): a refusal ends a start and never a running instance, a check that did not finish for the program's own
  * sake lets the instance go on, and one that failed for the engine's sake fails the Workflow Task, which Temporal repeats.
  */
 import assert from "node:assert/strict";
