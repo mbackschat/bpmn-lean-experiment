@@ -33,7 +33,7 @@ import { receiverUnansweredCode } from "./population-silent.js";
 import type { RegistryLookup } from "./population-registry.js";
 import { scanReceivers, unpackScanAnswer } from "./population-scan.js";
 import {
-  consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, type NextOccurrence, type TimerLedger,
+  OccurrenceStanding, consumeTimer, emptyTimerLedger, occurrenceStanding, timerGapsPerStart, timerLedgerEntries, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
 import type {
   CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, ReachOutcome, ResolutionParts,
@@ -73,7 +73,9 @@ export const populationCapacity = {
    * (`unreadUntil`), at most 5 s and the Query's own time lying between two of its client's reads (`PopulationClient`).
    */
   answerUnreadMs: 30_000,
+  /** The entries of the Timer start ledger: one per start that fired, and one per range of dates behind an open gap (`population-timers.ts`). */
   timerOccurrences: 4_096,
+  timerGapsPerStart,
   /**
    * The UTF-8 bytes of a deployment request's identifier and digest, of each process key and of each root Message start
    * name a deployment holds at most: the registry and key shards' records grow with them. A key and a name are as wide as
@@ -124,6 +126,11 @@ export const fanOutCapacityCode = "host.population.fanOutCapacity";
  */
 export const historyBudgetCode = "host.population.historyBudget";
 export const timerLedgerCapacityCode = "host.population.timerLedgerCapacity";
+/**
+ * A Timer start's occurrence not after a gap its ledger closed: it started earlier or was passed over, which the ledger
+ * no longer tells apart (`OccurrenceStanding.Closed`), so nothing starts and the answer claims neither.
+ */
+export const timerOccurrenceClosedCode = "host.population.timerOccurrenceClosed";
 /** The code a delivery to a chain that no longer exists fails with. */
 export const chainGoneCode = "workflow-closed";
 /**
@@ -285,7 +292,7 @@ export interface IngressState<M> {
   readonly shards: OpenShards;
   readonly ledger: readonly Settled[];
   readonly queue: readonly Queued[];
-  /** The consumed Timer start occurrences of current deployments, as watermarks (`population-timers.ts`). */
+  /** The consumed Timer start occurrences of current deployments, as ranges (`population-timers.ts`). */
   readonly timers: TimerLedger;
   readonly tickets: number;
   /**
@@ -685,11 +692,13 @@ function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
   if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
   // Without a summary or a start of that name the kernel refuses before it reads consumption (`timerStartCheck`).
   const start = summary === null ? null : port.timerStartIndex(summary, view.startEvent);
-  const consumed = start !== null && timerConsumed(state.timers, view.deploymentId, start, view.dueMs);
+  const standing = start === null ? OccurrenceStanding.Unconsumed : occurrenceStanding(state.timers, view.deploymentId, start, view.dueMs);
   // Over its key's record the check answers as over the whole registry (`Kernel.Laws.Population.timerStartCheck_agrees`).
   const registry = port.projectedRegistry(readingsOf(port, state), records);
-  const refusal = port.timerStartCheck(registry, summary, view.startEvent, view.dueMs, current.atMs, consumed);
+  const refusal = port.timerStartCheck(registry, summary, view.startEvent, view.dueMs, current.atMs, standing === OccurrenceStanding.Consumed);
   if (refusal !== null) return rejected(port, state, refusal);
+  // After the kernel's own refusals, of which consumption is the last.
+  if (standing === OccurrenceStanding.Closed) return rejected(port, state, timerOccurrenceClosedCode);
   if (start === null) throw new TypeError("the kernel let a Timer start fire that its deployment does not hold");
   const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, start, dueMs: view.dueMs };
   const timers = consumedLedger(port, state, consumes);

@@ -54,6 +54,11 @@ export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: Ingr
   // An ingress of a version before shards were opened may have any of them, or have lost one: neither can be told, so it
   // fails its Workflow Task here and begins nothing.
   if (state.shards as unknown === undefined) throw new TypeError("the carried state does not tell which shards are open");
+  // An entry of a version that listed single dates has no ranges. Read as one it would fail only at the start's next firing,
+  // in the middle of a command, so it fails here as well.
+  if (state.timers.some(([, , , , ranges]) => ranges as unknown === undefined)) {
+    throw new TypeError("the carried state holds Timer start entries of an earlier build");
+  }
   const answers = state.ledger.flatMap((entry) => entry.kind === "command" ? [[0, entry] as const] : []);
   return { ...state, answers, current: state.current === null ? null : resumedItem(port, state.current) };
 }
@@ -182,7 +187,7 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  * measured only when the ingress would continue as new during it, and holds that rollover until it settles when it
  * does not fit. Two growths happen while the item is in flight and are absorbed by that entry's bytes beyond its
  * identifiers, which `answerReserve` leaves free: a Timer start's ledger growth when the start answers, at most a new
- * start's watermark or one listed occurrence, and the ordinal's digit growth when the item is taken (a `timerStart`
+ * start's entry with one range behind a gap, and the ordinal's digit growth when the item is taken (a `timerStart`
  * command carries the occurrence's fields in its entry),
  * and likewise the digit growth of a deployment ordinal a refused started deployment consumes (`startedDeployment`).
  */

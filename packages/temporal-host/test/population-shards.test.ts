@@ -41,6 +41,7 @@ const losses = {
   },
 } as const;
 
+type Carried = Readonly<Record<string, unknown>>;
 type Host = Awaited<ReturnType<typeof withInstance>>;
 
 /** The ingress stands: it takes nothing, and an hour adds nothing to its history. */
@@ -178,19 +179,25 @@ test("the next Run of an ingress knows which shards are open", async () => {
   assert.equal(made(temporal, "startShard") - opened, 1);
 });
 
-test("an ingress that carries no word on its shards begins none and changes nothing", async () => {
+const older = {
+  "no word on its shards": [({ shards, ...carried }: Carried): Carried => { assert.ok(shards !== undefined); return carried; },
+    /the carried state does not tell which shards are open/u],
+  "a Timer ledger that lists single dates": [(carried: Carried): Carried => ({ ...carried, timers: [[1, 0, 3_600_000, [10_800_000]]] }),
+    /the carried state holds Timer start entries of an earlier build/u],
+} as const satisfies Readonly<Record<string, readonly [(carried: Carried) => Carried, RegExp]>>;
+
+for (const [what, [olderForm, failure]] of Object.entries(older)) test(`an ingress that carries ${what} begins no shard and changes nothing`, async () => {
   const { temporal, settled, publishing, run } = await withInstance();
   run().info.continueAsNewSuggested = true;
   assert.equal(kindOf(await settled(publishing("m1"), true)), "committed");
   await temporal.settle();
-  const args = run().args as { readonly carried: Readonly<Record<string, unknown>> };
-  const { shards, ...carried } = args.carried;
-  assert.ok(shards !== undefined);
+  const args = run().args as { readonly carried: Carried };
+  const carried = olderForm(args.carried);
   const before = temporal.executions.size;
-  const older = temporal.begin("runPopulationIngress", { workflowId: "an older ingress", taskQueue: "q", args: [{ ...args, population: "Q", carried }] }, null);
+  const ingress = temporal.begin("runPopulationIngress", { workflowId: "an older ingress", taskQueue: "q", args: [{ ...args, population: "Q", carried }] }, null);
   await temporal.settle();
-  assert.match(String(older.taskFailure), /the carried state does not tell which shards are open/u);
-  assert.deepEqual([older.status, older.scheduled, temporal.executions.size], ["RUNNING", [], before + 1]);
+  assert.match(String(ingress.taskFailure), failure);
+  assert.deepEqual([ingress.status, ingress.scheduled, temporal.executions.size], ["RUNNING", [], before + 1]);
 });
 
 test("a shard is closed until it is opened by its own first Run", async () => {
