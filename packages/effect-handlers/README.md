@@ -55,7 +55,7 @@ A variable names its kind, in `arguments` as in `outputs`:
 
 ### A secured server
 
-`createHandlerWorker` takes `tls`: `null` for a connection in the clear, or the files of a CA, a client certificate and an API key, by path. `readTemporalTls(process.env, "BPMN_TEMPORAL_")` reads it from [the settings every process here has](../../docs/ARCHITECTURE.md#the-connection-to-temporal), as the [example](../../examples/effect-worker/src/main.ts) does. What cannot work is a `TemporalSettingsError`, whose message holds no secret and no path. A new certificate or key needs a new process.
+`createHandlerWorker` takes `address`, which is `host:port` without `https://`, and `tls`: `null` for a connection in the clear, or the files of a CA, a client certificate and an API key, by path. `readTemporalTls(process.env, "BPMN_TEMPORAL_")` reads it from [the settings every process here has](../../docs/ARCHITECTURE.md#the-connection-to-temporal), as the [example](../../examples/effect-worker/src/main.ts) does. What cannot work is a `TemporalSettingsError`, whose message holds no secret and no path. A new certificate or key needs a new process.
 
 ### When a handler is never called
 

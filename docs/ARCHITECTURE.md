@@ -118,18 +118,24 @@ Every process that reaches Temporal can do so by TLS: the engine Worker and its 
 
 | Setting | Meaning |
 |---|---|
-| `ADDRESS` | host and port |
+| `ADDRESS` | `host:port`, without `https://` also for a server with TLS |
 | `TLS` | `on`, or `off` for a connection in the clear. The platform may leave it out only together with the address, which is then `127.0.0.1:7233`; whoever names an address says one of the two |
 | `TLS_CA_FILE` | the CAs that may have signed the server's certificate. Without it, those that Node trusts, `NODE_EXTRA_CA_CERTS` included, for clients and Workers alike |
 | `TLS_SERVER_NAME` | the name in the server's certificate, if it is not the address's |
-| `TLS_CERT_FILE`, `TLS_KEY_FILE` | the client certificate and its private key without a passphrase, both or neither |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | the client certificate and its private key, both or neither. The key has no passphrase and is an RSA, Ed25519 or ECDSA key, the last on P-256 or P-384 |
 | `API_KEY_FILE` | the API key, one line. It needs `TLS=on` |
 
-All but `ADDRESS` and `TLS` are optional and need `TLS=on`; the files are in PEM form, except the API key's. A setting names a file and never holds a secret. A setting that cannot work ends the process at its start with a sentence that names it, but shows neither its value nor a path.
+All but `ADDRESS` and `TLS` are optional and need `TLS=on`; the files are in PEM form, except the API key's. A setting names a file and never holds a secret. One that cannot work, a client certificate that has expired included, ends the process at its start with a sentence that names it, but shows neither its value nor a path.
 
-**A certificate or an API key is replaced by a restart.** The files are read once, at the start. Put the new file in place, then restart the processes one after the other. Nobody is without service meanwhile if the server accepts the old and the new one side by side for that time and more than one process of each kind runs. A Worker that is stopped first ends the calls it has. If the old one expires before the restart, the process can no longer connect anew, and only the restart cures it.
+**Where the server refuses, the engine Worker says why,** and so does its command `create-population` with the same settings: another CA, another name, an unknown key. A client certificate that is missing or not accepted may show only as a broken connection. What it prints may quote the address and the server's name, never a key or a path. The platform server in shared mode and the recovery Worker learn no more than that the connection failed, and name the settings to look at.
 
-The [hosted test](../packages/temporal-host/test/secured-connection.temporal-test.ts) runs an engine Worker, its commands, a process of handlers and the client against a development server behind a TLS door of its own. No run has yet used a server that itself has TLS and an authorizer, nor Temporal Cloud.
+**With the evaluation distribution,** an override file for `compose.yaml` sets the address at three services: `bpmn-worker`, `platform-api` and `platform-recovery-worker`. Each has `TLS: "off"` beside it, so whoever replaces the address replaces that too, or the process goes on in the clear without a word. The files are mounted into each of the three and must be readable by the user `node`, whom the images run as. If the Namespace exists already on that server, `create-population` makes the population, not `initialize-fresh-namespace`, which refuses it.
+
+**A certificate or an API key is replaced by a restart.** The files are read once, at the start. Put the new file in place, then restart the processes one after the other. Nobody is without service meanwhile if the server accepts the old and the new one side by side for that time and more than one process of each kind runs. The evaluation distribution runs one of each and a server with local storage is always alone, so there a replacement is an interruption. A Worker that is stopped first ends the calls it has.
+
+If the old one expires before the restart, only the restart cures it. An expired certificate stops a process from connecting anew. An API key goes with every call, so every call fails from then on, also over the open connection: Workers end by themselves after about a minute and read the new file when they are started again, while the platform server goes on and fails every request that needs the engine.
+
+The [hosted test](../packages/temporal-host/test/secured-connection.temporal-test.ts) runs an engine Worker, its commands, a process of handlers and the client against a development server behind a TLS door of its own. No run has yet used a server that itself has TLS and an authorizer, nor Temporal Cloud, and none has seen a certificate or a key expire under a running process.
 
 ## Public contracts
 
