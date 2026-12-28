@@ -107,6 +107,24 @@ export function registerAuditRepositoryContract(
     });
   });
 
+  test(`${name} records the cancellation of an instance, which has no step, and finds it by its kind and its instance`, async () => {
+    await withHarness(createHarness, async ({ incident, publishIncident }) => {
+      const retry = incidentItem(1);
+      const cancellation = cancellationItem(2);
+      for (const item of [retry, cancellation]) {
+        await publishIncident(item);
+        assert.equal(await incident.record(item), item.ordinal);
+        assert.equal(await incident.record(item), item.ordinal);
+      }
+      assert.deepEqual(await incident.search({ limit: 10 }), [retry, cancellation]);
+      assert.deepEqual(await incident.search({ actionKind: "cancelInstance", limit: 10 }), [cancellation]);
+      assert.deepEqual(await incident.search({ hostingProcessInstanceId: "host", limit: 10 }), [retry, cancellation]);
+      assert.deepEqual(await incident.search({ incidentId: retry.event.incidentId, limit: 10 }), [retry]);
+      const snapshot = await incident.snapshotHostingProcessInstance("host", { maxEvents: 10, maxStoredBytes: 100_000 });
+      assert.deepEqual(snapshot.events, [retry.event, cancellation.event]);
+    });
+  });
+
   test(`${name} preserves numeric Work ordering, filters, paging, snapshots, and NUL`, async () => {
     await withHarness(createHarness, async ({ work, publishWork }) => {
       for (let ordinal = 1; ordinal <= 12; ordinal += 1) {
@@ -290,6 +308,13 @@ function releaseItem(ordinal: number, number: PublicHeldStepId["number"]): Store
     eventId: `release-event-${ordinal}`, actorId: "operator", recordedAt: "2026-12-28T00:00:00.000Z", hostingProcessInstanceId: "host",
     heldStepId: { life: "life-1", number, occurrence: { ...heldOccurrence, role: "job" } },
     actionId: `release-${ordinal}`, actionKind: "releaseHeldStep", outcome: "reserved",
+  } };
+}
+
+function cancellationItem(ordinal: number): StoredIncidentAuditEvent {
+  return { ordinal, event: {
+    eventId: `cancellation-event-${ordinal}`, actorId: "operator", recordedAt: "2026-12-28T00:00:00.000Z", hostingProcessInstanceId: "host",
+    actionId: `cancellation-${ordinal}`, actionKind: "cancelInstance", outcome: "reserved",
   } };
 }
 

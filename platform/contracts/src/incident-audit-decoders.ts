@@ -52,7 +52,7 @@ export function decodeIncidentAuditEvent(
     "actorId",
     "eventId",
     "hostingProcessInstanceId",
-    actionKind === "releaseHeldStep" ? "heldStepId" : "incidentId",
+    ...incidentAuditSubjectKeys(actionKind),
     "outcome",
     "recordedAt",
   ]);
@@ -71,6 +71,7 @@ export function decodeIncidentAuditEvent(
     ),
     hostingProcessInstanceId,
   };
+  if (actionKind === "cancelInstance") return { ...recorded, actionId, actionKind, outcome };
   if (actionKind === "releaseHeldStep") {
     return { ...recorded, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`), actionId, actionKind, outcome };
   }
@@ -79,6 +80,19 @@ export function decodeIncidentAuditEvent(
     throw new TypeError(`${label}.hosting identity must equal incident identity`);
   }
   return { ...recorded, incidentId, actionId, actionKind, outcome };
+}
+
+/** The member by which an event of `actionKind` names its subject. A cancelled instance is the hosting one, which every event names. */
+export function incidentAuditSubjectKeys(actionKind: IncidentAuditActionKind): readonly string[] {
+  switch (actionKind) {
+    case "retryIncident":
+    case "cancelIncidentProcess":
+      return ["incidentId"];
+    case "releaseHeldStep":
+      return ["heldStepId"];
+    case "cancelInstance":
+      return [];
+  }
 }
 
 /** Decodes one public audit page while keeping insertion ordinals private. */
@@ -213,6 +227,7 @@ export function decodeIncidentAuditActionKind(
   switch (value) {
     case "retryIncident":
     case "cancelIncidentProcess":
+    case "cancelInstance":
     case "releaseHeldStep":
       return value;
     default:

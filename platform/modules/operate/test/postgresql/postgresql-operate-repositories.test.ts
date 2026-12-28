@@ -207,6 +207,7 @@ if (baseUrl === undefined) {
     const gateway = {
       observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
       releaseHeldStep: async () => assert.fail("an incident is no held step"),
+      cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
       submitIncidentOperation: async () => {
         gatewayCalls += 1;
         return {

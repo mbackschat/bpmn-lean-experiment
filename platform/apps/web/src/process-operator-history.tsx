@@ -248,8 +248,8 @@ const incidentColumns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
   cell: (event) => <code>{event.hostingProcessInstanceId}</code>,
 }, {
   id: "incident",
-  header: "Incident or held step",
-  responsiveLabel: "Incident or held step",
+  header: "Incident, held step or instance",
+  responsiveLabel: "Incident, held step or instance",
   cardWidth: DataTableCardWidth.Full,
   cell: (event) => <code>{auditedSubjectLabel(event)}</code>,
 }, {
@@ -261,7 +261,7 @@ const incidentColumns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
   id: "outcome",
   header: "Outcome",
   responsiveLabel: "Outcome",
-  cell: (event) => auditedIncidentOutcomeLabel(event.outcome),
+  cell: (event) => auditedIncidentOutcomeLabel(event),
 }];
 
 function occurrenceLabel(value: WorkAuditEvent["taskId"]): string {

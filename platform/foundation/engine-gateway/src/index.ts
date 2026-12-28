@@ -452,6 +452,7 @@ export {
   ProcessIncidentObservationStatus,
   processHeldStep,
   processIncident,
+  type ProcessCancellationRequest,
   type ProcessHeldStepReleaseRequest,
   type ProcessIncident,
   type ProcessIncidentId,

@@ -43,6 +43,7 @@ function gatewayFor(shown: readonly HeldStep[], answer: (release: Release) => Pr
       return { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: structuredClone(this.held), untakenSteps: { known: true, untaken: [] } };
     },
     submitIncidentOperation: async () => assert.fail("a held step is no incident"),
+    cancelInstance: async () => assert.fail("a release ends no instance"),
     releaseHeldStep: async (release: Release) => {
       releases.push(structuredClone(release));
       return await answer(release);

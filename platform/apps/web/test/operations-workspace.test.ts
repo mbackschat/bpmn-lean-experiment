@@ -26,6 +26,10 @@ const detailCss = await readFile(
   new URL("../src/incident-detail-workspace.module.css", import.meta.url),
   "utf8",
 );
+const cancelDialog = await readFile(
+  new URL("../src/cancel-process-dialog.tsx", import.meta.url),
+  "utf8",
+);
 const auditCss = await readFile(
   new URL("../src/incident-audit-panel.module.css", import.meta.url),
   "utf8",
@@ -56,10 +60,9 @@ test("keeps detail full width with exact overview, diagram highlight, audit, and
     detail,
     /elementId: incident\.incident\.effect\.id\.elementId,\s*markerKind: BpmnDiagramMarkerKind\.Incident/u,
   );
-  assert.match(detail, /cancelLabel="Keep Process running"/u);
-  assert.match(detail, /title="Cancel root Process\?"/u);
-  assert.match(detail, /remaining live work/u);
-  assert.match(detail, /committed data is preserved/u);
+  assert.match(detail, /<CancelProcessDialog/u);
+  assert.match(cancelDialog, /cancelLabel="Keep Process running"/u);
+  assert.match(cancelDialog, /title="Cancel root Process\?"/u);
   assert.match(detail, /Rejected, no longer current/u);
   assert.match(detail, /retainedIncidentActionLabel\(retainedKind\)/u);
   assert.doesNotMatch(detail, /operation\.hasRetainedAction/u);

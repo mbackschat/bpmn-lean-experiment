@@ -387,7 +387,7 @@ function decodeStoredHeldSteps(encoded: unknown): readonly HeldStep[] {
   return decoded;
 }
 
-/** `null` for an item stored before migration 0029, whose observation did not ask for these steps. */
+/** `null` for an item stored before migration 0030, whose observation did not ask for these steps. */
 function decodeStoredUntakenSteps(encoded: unknown): UntakenStepsReading | null {
   if (encoded === null) return null;
   const text = requireString(encoded);

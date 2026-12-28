@@ -16,6 +16,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type {
   HeldStepRelease,
+  InstanceCancellation,
   IncidentActionBinding,
   IncidentActionRecoveryRepository,
   IncidentActionResult,
@@ -25,6 +26,7 @@ import type {
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
+  cancellationBinding,
   heldStepBinding,
   incidentAudit,
   incidentBinding,
@@ -412,6 +414,30 @@ test("recovery sends an open release again, of the same hold and until the attem
   });
 });
 
+test("recovery sends an open cancellation again as the same, and proves its commit but nothing of another's end", async (context) => {
+  for (const [answer, stored] of [
+    [async (commandId: string) => ({ kind: "semantic", commandId, outcome: "committed", code: null }), "committed"],
+    [async (commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "cancelled" } }), "outcomeUnknown"],
+    [async (commandId: string) => ({ kind: "semantic", commandId, outcome: "rejected", code: "host.capacity.publicationBatch" }), "outcomeUnknown"],
+  ] as const) await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = cancellationBinding("open-cancellation");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    await incidents.beginSubmission(binding.actionId, binding);
+    const fixture = recoveryFixture(processes, incidents, answer);
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const answered = await fixture.reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: 1_000 });
+    if (answered.kind !== "complete") assert.fail("the cancellation did not end");
+    await answered.apply(unusedSession);
+    context.mock.timers.reset();
+    assert.deepEqual(fixture.gatewayCalls, [{
+      locator: binding.locator, hostingProcessInstanceId: "incident-instance", commandId: "open-cancellation", sendBeforeEpochMs: 750,
+    }]);
+    assert.equal((await incidents.get(binding.actionId))?.state, stored);
+  });
+});
+
 test("a stale terminal candidate is complete without touching another action", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -460,6 +486,10 @@ function recoveryFixture(
     releaseHeldStep: async (request: HeldStepRelease, sendBeforeEpochMs: number) => {
       gatewayCalls.push({ ...structuredClone(request), sendBeforeEpochMs });
       return { kind: "over", commandId: request.commandId };
+    },
+    cancelInstance: async (request: InstanceCancellation, sendBeforeEpochMs: number) => {
+      gatewayCalls.push({ ...structuredClone(request), sendBeforeEpochMs });
+      return answer?.(request.commandId, sendBeforeEpochMs);
     },
   };
   const mutations = new IncidentMutationService({

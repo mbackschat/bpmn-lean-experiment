@@ -127,7 +127,7 @@ export function decodePublicEffectIncident(
   };
 }
 
-/** Decodes Retry, incident-scoped root Cancel or the release of a held step without constructing an identity. */
+/** Decodes Retry, incident-scoped root Cancel, the cancellation of an instance or the release of a held step without constructing an identity. */
 export function decodeIncidentActionRequest(
   value: unknown,
   label = "incident action request",
@@ -161,6 +161,9 @@ export function decodeIncidentActionRequest(
       }
       return { kind, processInstanceId, incidentId };
     }
+    case "cancelInstance":
+      requireExactKeys(value, label, ["kind", "processInstanceId"]);
+      return { kind, processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`) };
     case "releaseHeldStep":
       requireExactKeys(value, label, ["heldStepId", "kind"]);
       return { kind, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`) };
@@ -310,8 +313,8 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
         "incident action result.interaction",
       );
       const engineResult = decodeRejectedEngineResult(readOwn(value, "engineResult"));
-      if (engineResult.kind === "heldStepOver" && interaction.kind !== "releaseHeldStep") {
-        throw new TypeError("incident action engine result.kind tells of a held step the action does not name");
+      if (!isEngineResultOf(engineResult.kind, interaction.kind)) {
+        throw new TypeError("incident action engine result.kind tells of something the action does not name");
       }
       return {
         state,
@@ -374,9 +377,24 @@ function decodeCancelInteraction(
   return interaction;
 }
 
+type RejectedEngineResult = Extract<IncidentActionResult, { state: "rejected" }>["engineResult"];
+
+/** Whether a refusal of `result` can end an action of `action`: only a release names a hold, and only a cancellation can be too large. */
+export function isEngineResultOf(result: RejectedEngineResult["kind"], action: IncidentActionRequest["kind"]): boolean {
+  switch (result) {
+    case "heldStepOver":
+      return action === "releaseHeldStep";
+    case "tooManyOpenSteps":
+      return action === "cancelInstance";
+    case "semantic":
+    case "processClosed":
+      return true;
+  }
+}
+
 function decodeRejectedEngineResult(
   value: unknown,
-): Extract<IncidentActionResult, { state: "rejected" }>["engineResult"] {
+): RejectedEngineResult {
   requireObject(value, "incident action engine result");
   const kind = readOwn(value, "kind");
   switch (kind) {
@@ -407,6 +425,7 @@ function decodeRejectedEngineResult(
       }
     }
     case "heldStepOver":
+    case "tooManyOpenSteps":
       requireExactKeys(value, "incident action engine result", ["kind"]);
       return { kind };
     default:

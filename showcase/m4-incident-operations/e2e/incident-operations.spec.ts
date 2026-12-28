@@ -188,7 +188,7 @@ test("operates both graduated current incidents through the production boundary"
   const cancelButton = page.getByRole("button", { name: "Cancel Process", exact: true });
   await cancelButton.click();
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await expect(dialog).toContainText("removes all remaining live work");
+  await expect(dialog).toContainText("This ends the instance and every instance it called.");
   await expect(dialog.getByRole("button", { name: "Keep Process running" }))
     .toBeFocused();
   await stopWorker();

@@ -189,7 +189,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await openIncident(page, cancellationInstanceId);
   await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await expect(confirmation).toContainText("removes all remaining live work");
+  await expect(confirmation).toContainText("This ends the instance and every instance it called.");
   await expect(confirmation.getByRole("button", { name: "Keep Process running" })).toBeFocused();
   await capture(page, "16-cancel-process-confirmation.png", confirmation, captured);
   await confirmation.getByRole("button", { name: "Cancel root Process" }).click();

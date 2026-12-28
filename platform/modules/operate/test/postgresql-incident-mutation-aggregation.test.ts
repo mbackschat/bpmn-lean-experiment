@@ -73,6 +73,7 @@ test("prepares one exact shared incident action without fleet observation", asyn
         };
       },
       releaseHeldStep: async () => assert.fail("an incident is no held step"),
+      cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
     };
     const aggregation = new PostgresqlIncidentMutationAggregation({
       reader: {
@@ -128,6 +129,7 @@ test("fails mutation integrity when the exact projected registration is missing 
           throw new Error("mutation must fail before Product 1 submission");
         },
         releaseHeldStep: async () => assert.fail("an incident is no held step"),
+        cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
       });
 
       await assert.rejects(
@@ -149,6 +151,7 @@ function mutationService(
   gateway: Readonly<{
     submitIncidentOperation(request: IncidentOperationSubmission): Promise<unknown>;
     releaseHeldStep(): Promise<unknown>;
+    cancelInstance(): Promise<unknown>;
   }>,
 ): IncidentMutationService {
   return new IncidentMutationService({
