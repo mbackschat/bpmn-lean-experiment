@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ParallelLoop"
+  targetNamespace="urn:bpmn-lean:scenarios:instance-variable-command">
+  <bpmn:process id="Process_Parallel" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">3</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:endEvent id="End" />
+    <bpmn:sequenceFlow id="Flow_Start_Review" sourceRef="Start" targetRef="Review" />
+    <bpmn:sequenceFlow id="Flow_Review_After" sourceRef="Review" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End" sourceRef="After" targetRef="End" />
+  </bpmn:process>
+</bpmn:definitions>
