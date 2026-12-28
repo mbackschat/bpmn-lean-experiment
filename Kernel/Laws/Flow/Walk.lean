@@ -642,8 +642,8 @@ def LevelFires (program : Program) (element start : Element) : Prop :=
     Conditional subscription
 
 /-- What the entry of `element` begins in the level it opens (BPMN 2.0.2 §10.3.6, §13.3.4; `Kernel.Step.afterEntry`): what
-begins with the level, and the Event Sub-Processes that fire as it opens. Every law of an entry reads this one, but
-`enteredFrom`, which says why. -/
+begins with the level, and the Event Sub-Processes that fire as it opens. Every law that walks from an entry reads this one,
+but `enteredFrom`, which says why, and `enteredChild`, the path of one child alone. -/
 def LevelEntry (program : Program) (element : Element) (visit : Visit) : Prop :=
   ∃ child, (LevelBegins program element child ∨ LevelFires program element child) ∧ visit = .enters child
 

@@ -546,9 +546,12 @@ function calledStarts(program: Program, element: Element): Element[] {
  * start Events or, without one, the children no flow leads to (`feature/scopes.ts` `behaveSubProcess`), at a Call the called
  * none starts (`feature/work/call.ts` `invoke`); and `fired`, the Event Sub-Processes whose Conditional start may hold already,
  * which the entry evaluates as it opens the level (`step/begin.ts` `afterEntry`, `openInstance`), before anything begun
- * there runs. Nothing for any other element. The one list of what an entry begins, which every check of an entry reads: what
- * hangs on the element itself, a boundary or an Event-Based Gateway's arm, lies outside the level, so an instance of a loop
- * begins it no more than a token there does.
+ * there runs. Nothing for any other element. The one list of what an entry begins: every check that walks from an entry or
+ * holds its firings against other work reads it. What only counts the tokens of a level reads that level's elements instead
+ * (`begunOnEntry` and `arrivesTwice` along its flows, which join no Event Sub-Process to them; `concurrentLevel`, which counts
+ * one that does not interrupt by itself), and whether a walk goes on inside a Scope is `begunInside`. What hangs on the element itself,
+ * a boundary or an Event-Based Gateway's arm, lies outside the level, so an instance of a loop begins it no more than a token
+ * there does.
  */
 export type LevelEntry = Readonly<{ begun: readonly Element[]; fired: readonly Element[] }>;
 export function levelEntry(program: Program, element: Element): LevelEntry {

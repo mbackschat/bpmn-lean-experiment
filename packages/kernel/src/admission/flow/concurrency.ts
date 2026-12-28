@@ -40,7 +40,7 @@ import {
   type Subscription,
 } from "../../il/types.js";
 import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
-import { flowReaches, programEnteredChildren, structurallyBefore } from "../../il/paths.js";
+import { flowReaches, structurallyBefore } from "../../il/paths.js";
 import {
   VisitTag,
   anchors,
@@ -676,13 +676,14 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
  * a split's branches (`branchesAgainst`): without a start Event every child that begins implicitly begins, one `begin`
  * signal each (`feature/scopes.ts` `implicitStart`), and BPMN 2.0.2 §13.3.4 gives them no order, while each child's
  * tokens join the closure's queue in an order no input states (issue #81; P1 census, G1). Children that are the regions
- * of a block stop at the Parallel join closing it (`entryBlock`, #163).
+ * of a block stop at the Parallel join closing it (`entryBlock`, #163). The Event Sub-Processes the entry fires beside them
+ * are `armingFanOut`'s.
  */
 function implicitFanOut(reading: Reading, program: Program, element: Element): string | null {
   const scope = elementScope(element);
   if (scope === null) return null;
   const unit = holding(reading, program, element, [scope[0].id, ...sharedBy(reading, program, element, element)], entryBlock(program, element)?.[0] ?? null);
-  const paths = programEnteredChildren(program, scope[0].id).map((child) => heldWalk(reading, program, unit, [toEnter(child)]));
+  const paths = levelEntry(program, element).begun.map((child) => heldWalk(reading, program, unit, [toEnter(child)]));
   for (const [index, own] of paths.entries()) {
     const found = branchesAgainst(reading, program, unit, own, paths.slice(index + 1));
     if (found !== null) return found;

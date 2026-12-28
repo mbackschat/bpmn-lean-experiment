@@ -677,7 +677,8 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
 as a split's branches (`branchesAgainst`): without a start Event every child that begins implicitly begins, one `begin`
 signal each (`Kernel.Feature.Scopes.implicitStart`), and BPMN 2.0.2 §13.3.4 gives them no order, while each child's
 tokens join the closure's queue in an order no input states (issue #81; P1 census, G1). Children that are the regions of a
-block stop at the Parallel join closing it (`entryBlock`, #163). -/
+block stop at the Parallel join closing it (`entryBlock`, #163). The Event Sub-Processes the entry fires beside them are
+`armingFanOut`'s. -/
 def implicitFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   (element.scope?).bind fun (header, _) =>
     let unit := holding reading program (some element) (header.id :: sharedBy reading program (some element) (some element))
@@ -685,7 +686,7 @@ def implicitFanOut (reading : Reading) (program : Program) (element : Element) :
     let rec pairs : List Closure → Option String
       | [] => none
       | own :: rest => branchesAgainst reading program unit own rest <|> pairs rest
-    pairs ((program.enteredChildren header.id).map fun child => heldWalk reading program unit [.enters child])
+    pairs ((levelEntry program element).begun.map fun child => heldWalk reading program unit [.enters child])
 
 /-- The elements telling apart two parked occurrences of the join `element` that one closure may offer again: the Scope
 it lies in, or at a called process's level a Call of it, when that holder may run twice at once, since it loops or is

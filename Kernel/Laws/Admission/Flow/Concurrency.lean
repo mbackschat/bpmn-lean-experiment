@@ -874,7 +874,7 @@ theorem entered_apart {reading : Reading} {program : Program} (ground : Grounded
       (Laws.Flow.enteredChild program header.id join second) left right) : Freed program left right := by
   have same : scope.header = header := ground.headed scope seated header payload has
   unfold Kernel.Admission.Flow.Concurrency.implicitFanOut at free
-  simp only [has, Option.bind_some] at free
+  simp only [(levelEntry_scope (program := program) has).1, has, Option.bind_some] at free
   have ordered : ∀ {unit : Holding} {closures : List Closure},
       Kernel.Admission.Flow.Concurrency.implicitFanOut.pairs reading program unit closures = none →
         closures.Pairwise fun own other => ∃ rest, other ∈ rest ∧ branchesAgainst reading program unit own rest = none := by
