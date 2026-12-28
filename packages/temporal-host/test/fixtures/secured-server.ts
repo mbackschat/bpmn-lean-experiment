@@ -18,6 +18,8 @@ export interface SecuredServer {
   readonly address: string;
   /** The calls passed on, by gRPC method. */
   readonly passed: ReadonlyMap<string, number>;
+  /** Why callers were turned away since the last call: OpenSSL's code of a failed handshake, or `UNAUTHENTICATED`. */
+  turnedAway(): readonly string[];
   end(): Promise<void>;
 }
 
@@ -25,8 +27,10 @@ export interface SecuredServer {
 export async function securedServer(address: string, { authority, server: own }: TestCertificates, apiKey: string): Promise<SecuredServer> {
   const passed = new Map<string, number>();
   const sessions = new Set<Http2Session>();
+  const refusals: string[] = [];
   const [key, cert, ca] = await Promise.all([own.keyFile, own.certFile, authority.certFile].map((file) => readFile(file)));
   const door = createSecureServer({ key: key!, cert: cert!, ca: ca!, requestCert: true, rejectUnauthorized: true });
+  door.on("tlsClientError", (error: NodeJS.ErrnoException) => { refusals.push(error.code ?? error.message); });
   door.on("session", (caller) => {
     const behind = connect(`http://${address}`);
     for (const [session, other] of [[caller, behind], [behind, caller]] as const) {
@@ -40,6 +44,7 @@ export async function securedServer(address: string, { authority, server: own }:
     caller.on("stream", (call: ServerHttp2Stream, headers: IncomingHttpHeaders) => {
       call.on("error", () => undefined);
       if (headers.authorization !== `Bearer ${apiKey}`) {
+        refusals.push("UNAUTHENTICATED");
         call.respond({ ":status": 200, "content-type": "application/grpc", "grpc-status": unauthenticated, "grpc-message": "Request unauthorized." }, { endStream: true });
         return;
       }
@@ -57,6 +62,7 @@ export async function securedServer(address: string, { authority, server: own }:
   return {
     address: `127.0.0.1:${String((door.address() as AddressInfo).port)}`,
     passed,
+    turnedAway: () => refusals.splice(0),
     end: async () => {
       const closed = once(door, "close");
       door.close();

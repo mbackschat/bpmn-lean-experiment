@@ -63,6 +63,20 @@ test("an address needs a word on TLS, and without either the server is this comp
   for (const value of ["", "ON", "true", "on ", secret]) assert.match(told(() => read({ TLS: value })), /^BPMN_TEMPORAL_TLS must be on or off/u);
 });
 
+test("an address is a host and a port, not a URL", () => {
+  for (const value of [`https://${secret}:7233`, `${secret}:7233/`]) {
+    for (const TLS of ["on", "off"]) assert.equal(told(() => read({ ADDRESS: value, TLS })), "BPMN_TEMPORAL_ADDRESS must be host:port, without https:// and without a path");
+  }
+});
+
+test("a client certificate that has expired is refused by its date", (context) => {
+  const { certFile, keyFile } = certificates.client;
+  const pair = { TLS: "on", TLS_CERT_FILE: certFile, TLS_KEY_FILE: keyFile };
+  assert.notEqual(read(pair), null);
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 86_400_000 });
+  assert.match(told(() => read(pair)), /^BPMN_TEMPORAL_TLS_CERT_FILE names a certificate that expired on \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/u);
+});
+
 test("the settings name files, which stay where they are", async () => {
   const { authority, client } = certificates;
   const key = await fileWith("api-key", `${secret}\n`);
@@ -98,7 +112,7 @@ test("a setting that TLS=off would leave without effect, half a pair and an unkn
 });
 
 test("a file that cannot do its work is refused by its setting's name", async () => {
-  const { authority, client, server } = certificates;
+  const { authority, client, oddClient, server } = certificates;
   const [empty, text, missing] = [await fileWith("empty", ""), await fileWith("text", secret), path.join(certificates.directory, secret, "missing")];
   const torn = await fileWith("torn", (await readFile(authority.certFile, "utf8")).replace(/\n[^\n]{20}/u, `\n${secret}`));
   const pair = (certFile: string, keyFile: string) => ({ TLS_CERT_FILE: certFile, TLS_KEY_FILE: keyFile });
@@ -116,6 +130,7 @@ test("a file that cannot do its work is refused by its setting's name", async ()
     [pair(client.certFile, text), "TLS_KEY_FILE names a file without a private key in PEM form that needs no passphrase"],
     [pair(client.certFile, locked), "TLS_KEY_FILE names a file without a private key in PEM form that needs no passphrase"],
     [pair(client.certFile, server.keyFile), "TLS_KEY_FILE names a private key that does not belong to the certificate of BPMN_TEMPORAL_TLS_CERT_FILE"],
+    [pair(oddClient.certFile, oddClient.keyFile), "TLS_KEY_FILE names a private key of a kind that a Worker cannot use; RSA, Ed25519 and ECDSA on P-256 or P-384 work"],
     [{ API_KEY_FILE: missing }, "API_KEY_FILE names a file that cannot be read (ENOENT)"],
     ...await Promise.all(["", "\n", `${secret} b`, `${secret}\n\n`, `${secret}\nb`, `${secret}ä`].map(async (content, index) =>
       [{ API_KEY_FILE: await fileWith(`key-${String(index)}`, content) }, "API_KEY_FILE names a file that is not one line of printable ASCII characters without a space"] as const)),

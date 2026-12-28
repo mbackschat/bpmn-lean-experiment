@@ -11,8 +11,9 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 
@@ -58,9 +59,15 @@ before(async () => {
   };
 }, { timeout: 60_000 });
 after(async () => {
-  await server?.end();
-  await environment?.teardown();
-  await certificates?.end();
+  try {
+    await server?.end();
+  } finally {
+    try {
+      await environment?.teardown();
+    } finally {
+      await certificates?.end();
+    }
+  }
 }, { timeout: 60_000 });
 
 const without = (settings: Record<string, string>, ...names: readonly string[]): Record<string, string> =>
@@ -125,24 +132,37 @@ test("the commands, the engine Worker, a process of handlers and the client brin
 });
 
 test("a server that is not the one expected, or that does not know the caller, ends the Worker and fails the client, and nobody is shown a key", { timeout: 110_000 }, async (context) => {
-  for (const [what, settings, says] of [
-    ["another CA", { ...known, BPMN_TEMPORAL_TLS_CA_FILE: certificates.stranger.certFile }, null],
-    ["another name", { ...known, BPMN_TEMPORAL_TLS_SERVER_NAME: "other.test" }, null],
-    ["no client certificate", without(known, "BPMN_TEMPORAL_TLS_CERT_FILE", "BPMN_TEMPORAL_TLS_KEY_FILE"), null],
-    ["another API key", { ...known, BPMN_TEMPORAL_API_KEY_FILE: stranger.apiKeyFile }, /unauthorized/u],
-    ["no TLS", { ...without(known, ...Object.keys(known).filter((name) => /_TLS_|API_KEY/u.test(name))), BPMN_TEMPORAL_TLS: "off" }, null],
+  // What the engine Worker says, and why the server turned it and the client away. The client knows the reason only for the key; one
+  // that does not trust the server hangs up without a word, which is a connection reset at the other end.
+  for (const [what, settings, says, worker, platform] of [
+    ["another CA", { ...known, BPMN_TEMPORAL_TLS_CA_FILE: certificates.stranger.certFile }, /UnknownIssuer/u, /UNKNOWN_CA/u, /ECONNRESET/u],
+    ["another name", { ...known, BPMN_TEMPORAL_TLS_SERVER_NAME: "other.test" }, /NotValidForName/u, /BAD_CERTIFICATE/u, /ECONNRESET/u],
+    ["no client certificate", without(known, "BPMN_TEMPORAL_TLS_CERT_FILE", "BPMN_TEMPORAL_TLS_KEY_FILE"), /transport error/u, /DID_NOT_RETURN_A_CERTIFICATE/u, /DID_NOT_RETURN_A_CERTIFICATE/u],
+    ["another API key", { ...known, BPMN_TEMPORAL_API_KEY_FILE: stranger.apiKeyFile }, /unauthorized/u, /UNAUTHENTICATED/u, /UNAUTHENTICATED/u],
+    ["no TLS", { ...without(known, ...Object.keys(known).filter((name) => /_TLS_|API_KEY/u.test(name))), BPMN_TEMPORAL_TLS: "off" }, /transport error/u, /WRONG_VERSION_NUMBER/u, /WRONG_VERSION_NUMBER/u],
   ] as const) {
+    server.turnedAway();
     const began = performance.now();
     const [code, said] = await started(engineWorker, settings, "create-population", ...population).ended();
     context.diagnostic(`${what}: ${String(Math.round(performance.now() - began))} ms: ${said.trim().slice(0, 400)}`);
     assert.equal(code, 1, `${what}: ${said}`);
     assert.match(said, /^Evaluation BPMN Worker failed: Temporal at 127\.0\.0\.1:\d+ is unreachable or refuses this connection: /u);
-    if (says !== null) assert.match(said, says);
+    assert.match(said, says);
+    assert.match(server.turnedAway().join(), worker, what);
     const client = clientOf(settings);
     try {
-      await assert.rejects(client.ensureConnected(), what);
+      const failure = await client.ensureConnected().then(() => assert.fail(`${what}: it connected`), (error: unknown) => error);
+      assert.equal(inspect(failure, { depth: 9, showHidden: true }).includes(apiKey), false, `${what}: the client's error shows an API key`);
     } finally {
       await client.close();
     }
+    assert.match(server.turnedAway().join(), platform, what);
+  }
+  // The server was there all the time, and takes whoever it knows.
+  const client = clientOf(known);
+  try {
+    await client.ensureConnected();
+  } finally {
+    await client.close();
   }
 });

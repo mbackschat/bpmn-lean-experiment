@@ -41,6 +41,8 @@ export interface TestCertificates {
   readonly authority: Pair;
   readonly server: Pair;
   readonly client: Pair;
+  /** A client's too, whose key is on a curve that the Worker's TLS library does not know. */
+  readonly oddClient: Pair;
   /** Signed nothing the server knows. */
   readonly stranger: Pair;
   end(): Promise<void>;
@@ -52,14 +54,15 @@ export async function testCertificates(): Promise<TestCertificates> {
   try {
     const config = path.join(directory, "openssl.cnf");
     await writeFile(config, extensions);
-    const made = async (name: string, kind: "authority" | "server" | "client", by?: Pair): Promise<Pair> => {
+    const made = async (name: string, kind: "authority" | "server" | "client", by?: Pair, key: readonly string[] = ["rsa:2048"]): Promise<Pair> => {
       const pair = { certFile: path.join(directory, `${name}.pem`), keyFile: path.join(directory, `${name}.key`) };
-      await run("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", config, "-extensions", kind, "-subj", `/CN=${name}`,
+      await run("openssl", ["req", "-x509", "-newkey", ...key, "-nodes", "-days", "1", "-config", config, "-extensions", kind, "-subj", `/CN=${name}`,
         "-keyout", pair.keyFile, "-out", pair.certFile, ...by === undefined ? [] : ["-CA", by.certFile, "-CAkey", by.keyFile]], { timeout: 20_000 });
       return pair;
     };
     const [authority, stranger] = [await made("authority", "authority"), await made("stranger", "authority")];
-    return { directory, authority, stranger, server: await made("server", "server", authority), client: await made("client", "client", authority), end };
+    return { directory, authority, stranger, server: await made("server", "server", authority), client: await made("client", "client", authority),
+      oddClient: await made("odd-client", "client", authority, ["ec", "-pkeyopt", "ec_paramgen_curve:P-521"]), end };
   } catch (error) {
     await end();
     throw error;

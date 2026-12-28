@@ -89,6 +89,7 @@ test("a foreign error behind the deployment reader is not told as a setting", as
 for (const [name, settings, sentence] of [
   ["blank PostgreSQL address", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: " \t", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_POSTGRESQL_RUNTIME_URL must not be blank"],
   ["blank engine address", { PLATFORM_TEMPORAL_ADDRESS: " " }, "PLATFORM_TEMPORAL_ADDRESS must not be blank"],
+  ["engine address as a URL", { PLATFORM_TEMPORAL_ADDRESS: "https://temporal.internal:7233", PLATFORM_TEMPORAL_TLS: "on" }, "PLATFORM_TEMPORAL_ADDRESS must be host:port, without https:// and without a path"],
   ["engine address without a word on TLS", { PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" }, "PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server"],
   ["empty web root", { PLATFORM_WEB_ASSET_DIRECTORY: "" }, "PLATFORM_WEB_ASSET_DIRECTORY must not be blank"],
 ] as const) {

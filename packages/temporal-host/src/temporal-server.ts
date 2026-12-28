@@ -67,7 +67,7 @@ export const temporalTlsSettings = (prefix: TemporalSettingsPrefix): readonly st
 
 /**
  * The settings of `environment` whose names begin with `prefix`, their files checked: `TLS`, which is `on` or `off` and may be
- * left out only as long as `ADDRESS` is, and with `on` the four files and the server's name, all optional.
+ * left out only as long as `ADDRESS` is, which must not be a URL, and with `on` the four files and the server's name, all optional.
  */
 export function readTemporalTls(environment: Readonly<Record<string, string | undefined>>, prefix: TemporalSettingsPrefix): TemporalTls | null {
   const name = (part: Part): string => `${prefix}${settingNames[part]}`;
@@ -75,6 +75,7 @@ export function readTemporalTls(environment: Readonly<Record<string, string | un
   const unknown = Object.keys(environment).sort().find((key) => environment[key] !== undefined && !known.includes(key) &&
     (key.startsWith(`${prefix}TLS`) || key.startsWith(`${prefix}API_KEY`)));
   if (unknown !== undefined) throw new TemporalSettingsError(`${unknown} is no setting; those of a secured connection are ${new Intl.ListFormat("en").format(known)}`);
+  if (environment[`${prefix}ADDRESS`]?.includes("/")) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port, without https:// and without a path`);
   const mode = environment[`${prefix}TLS`];
   if (mode !== "on") {
     if (mode !== "off" && (mode !== undefined || environment[`${prefix}ADDRESS`] !== undefined)) {
@@ -105,9 +106,21 @@ export function readTemporalTls(environment: Readonly<Record<string, string | un
   return tls;
 }
 
+function privateKeyOf(pem: Buffer): KeyObject | null {
+  try {
+    return createPrivateKey(pem);
+  } catch {
+    return null;
+  }
+}
+
 /** The names of a process that writes its options in code. */
 const optionNames = { caFile: "tls.caFile", serverName: "tls.serverName", certFile: "tls.clientCertificate.certFile", keyFile: "tls.clientCertificate.keyFile",
   apiKeyFile: "tls.apiKeyFile" } as const satisfies Record<Part, string>;
+
+/** Whether the TLS library of the Worker's Core can sign with `key`; with one on P-521 the platform would connect and its Workers would not (tried with 1.27.0). */
+const serves = ({ asymmetricKeyType: type, asymmetricKeyDetails: details }: KeyObject): boolean =>
+  type === "rsa" || type === "ed25519" || type === "ec" && ["prime256v1", "secp384r1"].includes(details?.namedCurve ?? "");
 
 /** What the SDK is given for `tls`, read from its files now. A `TemporalSettingsError` names what cannot work by `name`. */
 export function connectionSecurity(tls: TemporalTls | null, name: (part: Part) => string = (part) => optionNames[part]): ConnectionSecurity {
@@ -138,14 +151,13 @@ export function connectionSecurity(tls: TemporalTls | null, name: (part: Part) =
   let clientCertPair: { crt: Buffer; key: Buffer } | undefined;
   if (clientCertificate !== undefined) {
     const [crt, certificate] = certificatesOf("certFile", clientCertificate.certFile);
+    // The server's refusal reaches a Worker as a connection that was reset, and a client as one that never came about.
+    const until = certificate.validToDate;
+    if (until.getTime() <= Date.now()) refuse("certFile", `certificate that expired on ${until.toISOString()}`);
     const key = contentOf("keyFile", clientCertificate.keyFile);
-    let privateKey: KeyObject | undefined;
-    try {
-      privateKey = createPrivateKey(key);
-    } catch {
-      refuse("keyFile", "file without a private key in PEM form that needs no passphrase");
-    }
-    if (privateKey === undefined || !certificate.checkPrivateKey(privateKey)) refuse("keyFile", `private key that does not belong to the certificate of ${name("certFile")}`);
+    const privateKey = privateKeyOf(key) ?? refuse("keyFile", "file without a private key in PEM form that needs no passphrase");
+    if (!certificate.checkPrivateKey(privateKey)) refuse("keyFile", `private key that does not belong to the certificate of ${name("certFile")}`);
+    if (!serves(privateKey)) refuse("keyFile", "private key of a kind that a Worker cannot use; RSA, Ed25519 and ECDSA on P-256 or P-384 work");
     clientCertPair = { crt, key };
   }
   let apiKey: string | undefined;
