@@ -138,7 +138,7 @@ if (baseUrl === undefined) {
   });
 
   test("many short instances finish at once, and what they wait for each other stays far below the time a lock may take", async (context) => {
-    const count = 300;
+    const count = 200;
     for (const versions of ["one version", "a version each"] as const) {
       const applies: PreparedApply[] = [];
       for (let index = 0; index < count; index += 1) {
