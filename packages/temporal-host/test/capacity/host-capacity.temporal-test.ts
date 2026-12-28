@@ -36,46 +36,46 @@ import {
 } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, loadWorkflowBundle, workerParts, type EffectResult, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import type { EmitOffer, PopulationActivities } from "../src/population-contract.ts";
-import * as fx from "./fixtures/capacity-journey.ts";
-import type { PageName, readPage } from "./fixtures/page-caller.ts";
-import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
-import { createdPopulation } from "./fixtures/created-population.ts";
-import { listener } from "./fixtures/closed-receiver.ts";
-import { openShards } from "./fixtures/population-requests.ts";
+import type { EmitOffer, PopulationActivities } from "../../src/population-contract.ts";
+import * as fx from "../fixtures/capacity-journey.ts";
+import type { PageName, readPage } from "../fixtures/page-caller.ts";
+import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "../fixtures/order-burst.ts";
+import { createdPopulation } from "../fixtures/created-population.ts";
+import { listener } from "../fixtures/closed-receiver.ts";
+import { openShards } from "../fixtures/population-requests.ts";
 
-const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
-  typeof import("../src/process-port.ts");
-const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
-const { PopulationStandsError } = await import(new URL("../dist/population-gone.js", import.meta.url).href) as typeof import("../src/population-gone.ts");
+const { ChainState } = await import(new URL("../../dist/process-port.js", import.meta.url).href) as
+  typeof import("../../src/process-port.ts");
+const { NotTakenError } = await import(new URL("../../dist/not-taken.js", import.meta.url).href) as typeof import("../../src/not-taken.ts");
+const { PopulationStandsError } = await import(new URL("../../dist/population-gone.js", import.meta.url).href) as typeof import("../../src/population-gone.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId, registryShardWorkflowId } =
-  await import(new URL("../dist/population-address.js", import.meta.url).href) as typeof import("../src/population-address.ts");
-const { readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
-  typeof import("../src/population-client.ts");
-const { commandRecordWorkflowType } = await import(new URL("../dist/population-contract.js", import.meta.url).href) as
-  typeof import("../src/population-contract.ts");
-const { receiverUnansweredCode, silenceLimit } = await import(new URL("../dist/population-silent.js", import.meta.url).href) as
-  typeof import("../src/population-silent.ts");
-const { emptyIngress } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
-const { answerReserve, restingIngressBytes } = await import(new URL("../dist/population-carry.js", import.meta.url).href) as
-  typeof import("../src/population-carry.ts");
+  await import(new URL("../../dist/population-address.js", import.meta.url).href) as typeof import("../../src/population-address.ts");
+const { readCommandRecord } = await import(new URL("../../dist/population-client.js", import.meta.url).href) as
+  typeof import("../../src/population-client.ts");
+const { commandRecordWorkflowType } = await import(new URL("../../dist/population-contract.js", import.meta.url).href) as
+  typeof import("../../src/population-contract.ts");
+const { receiverUnansweredCode, silenceLimit } = await import(new URL("../../dist/population-silent.js", import.meta.url).href) as
+  typeof import("../../src/population-silent.ts");
+const { emptyIngress } = await import(new URL("../../dist/population.js", import.meta.url).href) as typeof import("../../src/population.ts");
+const { answerReserve, restingIngressBytes } = await import(new URL("../../dist/population-carry.js", import.meta.url).href) as
+  typeof import("../../src/population-carry.ts");
 
-const { haltReserveBytes } = await import(new URL("../dist/chain-candidate.js", import.meta.url).href) as
-  typeof import("../src/chain-candidate.ts");
-const { inputUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
-  typeof import("../src/population-address.ts");
-const { holdReserveBytes } = await import(new URL("../dist/held-steps.js", import.meta.url).href) as
-  typeof import("../src/held-steps.ts");
-const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
-  typeof import("../src/input-ledger.ts");
+const { haltReserveBytes } = await import(new URL("../../dist/chain-candidate.js", import.meta.url).href) as
+  typeof import("../../src/chain-candidate.ts");
+const { inputUpdateId } = await import(new URL("../../dist/population-address.js", import.meta.url).href) as
+  typeof import("../../src/population-address.ts");
+const { holdReserveBytes } = await import(new URL("../../dist/held-steps.js", import.meta.url).href) as
+  typeof import("../../src/held-steps.ts");
+const { inputLedgerReserveBytes } = await import(new URL("../../dist/input-ledger.js", import.meta.url).href) as
+  typeof import("../../src/input-ledger.ts");
 
-const { canonicalJson } = await import(new URL("../dist/canonical-json.js", import.meta.url).href) as typeof import("../src/canonical-json.ts");
-const { createPopulationActivities, pageContinues } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
-  typeof import("../src/population-activities.ts");
-const { registryCapacity, registryShardOf } = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
-  typeof import("../src/population-registry.ts");
+const { canonicalJson } = await import(new URL("../../dist/canonical-json.js", import.meta.url).href) as typeof import("../../src/canonical-json.ts");
+const { createPopulationActivities, pageContinues } = await import(new URL("../../dist/population-activities.js", import.meta.url).href) as
+  typeof import("../../src/population-activities.ts");
+const { registryCapacity, registryShardOf } = await import(new URL("../../dist/population-registry.js", import.meta.url).href) as
+  typeof import("../../src/population-registry.ts");
 
-const projectRoot = new URL("../../../", import.meta.url);
+const projectRoot = new URL("../../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-capacity-test";
 const deadlineMs = 60_000;
 
@@ -653,7 +653,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
   const pages = await Worker.create({
     connection: environment.nativeConnection,
     taskQueue: pagesQueue,
-    workflowBundle: await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/page-caller.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }),
+    workflowBundle: await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/page-caller.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }),
     activities: { askReceivers: noted(paged.askReceivers), readSnapshot: noted(paged.readSnapshot) },
     interceptors: { client: { workflow: [{ query: async (input, next) => {
       if (input.queryType === "registryLookup" || input.queryType === "registryIdentityLookup") {
@@ -844,7 +844,7 @@ test("instances their Worker cannot replay: the commands that ask them are refus
   const usual = silenceLimit.ms;
   silenceLimit.ms = 25_000;
   try {
-    const unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+    const unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
     await served(unreplayable, async () => {
       const asked = performance.now();
       const failure = await within("a Query of the instance", environment.client.workflow.getHandle(silent).query("messageReceivers", orderPublication(0))

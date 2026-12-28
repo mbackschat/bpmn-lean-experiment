@@ -11,6 +11,7 @@ import type { HandlerRequest } from "../src/handler-contract.ts";
 import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { chainOf, hosted, resolutionOf, waitsAt } from "./fixtures/hosted-population.ts";
 import { flows, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 
@@ -26,6 +27,7 @@ const minute = 60_000;
 const hour = 60 * minute;
 const success = { kind: "success", outputs: [] } as unknown as EffectResult;
 const unreadable = { kind: "success", outputs: "no list" } as unknown as EffectResult;
+const durable: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
 const named = (prefix: string, count: number): readonly string[] => Array.from({ length: count }, (_, index) => `${prefix}${String(index + 1)}`);
 const queueOf = (topic: string): string => handlerQueue("q", { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: topic });
 
@@ -72,8 +74,7 @@ async function crowd(steps: Readonly<Record<string, string>>, answer: (elementId
     if ("error" in settled) throw settled.error;
     return settled.value;
   };
-  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
-  const started = await send(() => client.start({ workflowId: "W", program, config, start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
+  const started = await send(() => client.start({ workflowId: "W", program, config: durable, start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
   assert.deepEqual([started.outcome, started.code], ["committed", null]);
   return {
     temporal, state, calls,
@@ -334,4 +335,35 @@ test("an untaken Activity had an attempt before if the server names its end or i
   const named: ProtoFailure = { cause: { message: "the attempt before" } };
   const cases = [ended({ handlerErrors: 3 }, named), ended({ handlerErrors: 3 }), ended({ handlerErrors: 3 }, {}), ended(undefined, named), ended(undefined, {}), ended({ handlerErrors: 3 }, named, "START_TO_CLOSE")];
   assert.deepEqual(cases.map(untaken), [{ handlerErrors: 3 }, { handlerErrors: 3 }, { handlerErrors: 3 }, { handlerErrors: 0 }, { handlerErrors: null }, null]);
+});
+
+test("an instance with more open steps than slots that owes a Signal takes the next one after it, and the steps that brings wait in the line", async () => {
+  const task = (id: string): string => `<bpmn:serviceTask id="${id}" camunda:type="external" camunda:topic="away"/>`;
+  const event = (element: string, id: string, definition: string): string => `<bpmn:${element} id="${id}"><bpmn:${definition}/></bpmn:${element}>`;
+  const [before, after] = [named("S", 33), named("T", 3)];
+  const world = await hosted(await wireProgram("message", ["N"], [`<bpmn:parallelGateway id="Fork"/><bpmn:parallelGateway id="Then"/>`,
+    ...[...before, ...after].map(task), event("intermediateCatchEvent", "First", `messageEventDefinition id="FirstD" messageRef="N"`),
+    event("intermediateCatchEvent", "Go", `signalEventDefinition id="GoD" signalRef="G"`),
+    ...["Throw", "Again"].map((id) => event("intermediateThrowEvent", id, `signalEventDefinition id="${id}D" signalRef="S"`)),
+    flows(["Start", "Fork"], ...before.flatMap((id) => [["Fork", id], [id, "End"]] as const), ["Fork", "First"], ["First", "Throw"], ["Throw", "End"],
+      ["Fork", "Go"], ["Go", "Again"], ["Again", "Then"], ...after.flatMap((id) => [["Then", id], [id, "End"]] as const))].join(""), "S",
+  { key: "Wide", beside: `<bpmn:signal id="G" name="G"/>` }), { config: durable, unserved: [queueOf("away")] });
+  const { temporal, broadcast, deliver, answer, holds } = world;
+  const waiting = (): readonly number[] => {
+    const { slots } = JSON.parse((temporal.peek(chainOf("R"), "hostView", 0) as { readonly text: string }).text) as HostSnapshot;
+    return [temporal.run(chainOf("R"))!.pending.size, slots.waiting];
+  };
+  const deliveries = (): number => temporal.history.filter((event) => event.startsWith(`populationDeliver ${chainOf("R")}`)).length;
+  assert.deepEqual(waiting(), [32, 1]);
+  let on = false;
+  holds(({ label }) => !on && label.startsWith(`populationDeliver ${chainOf("R")}`));
+  const sent = broadcast("go", "G");
+  const own = deliver("R", "First", "N");
+  assert.ok(await temporal.settle(() => own.answer !== undefined, { limit: 2_000 }));
+  on = true;
+  // The Signal thrown first is what `L` waited for; that of the delivery finds nobody.
+  assert.deepEqual((resolutionOf(await answer(sent)) as { readonly entries: readonly { readonly target: { readonly processInstanceId: string } }[] })
+    .entries.map(({ target }) => target.processInstanceId), ["R"]);
+  assert.ok(waitsAt(temporal, "L", "Last"));
+  assert.deepEqual([deliveries(), waiting(), temporal.run(chainOf("R"))!.taskFailure], [2, [32, 4], null]);
 });
