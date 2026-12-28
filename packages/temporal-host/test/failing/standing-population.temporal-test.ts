@@ -194,7 +194,9 @@ test("a population is known by its ingress's first Run over a Continue-as-New, a
   const first = await seen();
   assert.equal(first.firstRunId, firstRunId);
   await servedBy(environment.nativeConnection, queue, [], async () => {
-    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "first", digest: "first", program }));
+    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: await startedBy("message", "N") }));
+    // A deployment alone never ends a Run by the override; reaching an instance does.
+    await population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" });
     await until("the next Run", async () => (await ingress.describe()).runId, (runId) => runId !== firstRunId);
   });
   const later = await seen();

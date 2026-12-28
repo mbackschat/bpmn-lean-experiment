@@ -13,7 +13,7 @@ import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionV
 import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
-import { privateFactPaths } from "../../../../showcase/m4-incident-operations/test/private-fact-scan.ts";
+import { privateFactPaths } from "@bpmn-lean/platform-contracts/testing";
 
 const root = new URL("../../../../", import.meta.url);
 const source = await readFile(new URL("scenarios/user-task-preserved-notation/process.bpmn", root));

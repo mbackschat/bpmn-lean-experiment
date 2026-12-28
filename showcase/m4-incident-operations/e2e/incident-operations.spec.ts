@@ -23,7 +23,7 @@ import {
   stopWorker,
   verifyAndReplay,
 } from "../test/host-control.ts";
-import { privateFactPaths } from "../test/private-fact-scan.ts";
+import { privateFactPaths } from "@bpmn-lean/platform-contracts/testing";
 
 const apiOrigin = requireApiOrigin();
 
