@@ -2,8 +2,9 @@
  * The admission service: an admission of any cost holds up neither its caller's thread nor another program's
  * admission for long, and one that does not finish, for whatever reason, is no verdict and never a refusal.
  *
- * The witness is 24 Parallel Gateways with a Sequence Flow to every later one: about 55 KiB whose admission takes more
- * than 10 s of processor time. The limits here are shorter, so each test ends it before that. Every claim about waiting is one
+ * The witness is 28 Parallel Gateways with a Sequence Flow to every later one: 69 KiB whose admission took 40 s of
+ * processor time, against the 6 s it may run here. With 24 Gateways a fast hosted machine finished within the 6 s (both
+ * 2026-12-28), so the witness needs that distance. Every claim about waiting is one
  * about order. An ordinary program keeps its place before an extreme one if a new thread answers it within 2 s, which takes
  * 0.2 s (2026-12-28), so only a machine that stands still for longer than that could reverse an order.
  */
@@ -55,7 +56,7 @@ test("while an extreme program is checked, ordinary ones are answered, and it en
   const service = new AdmissionService({ ...admissionLimits, quickMs: 2_000, runMs: 6_000 });
   const { reported, report } = errors();
   const order: string[] = [];
-  const checking = service.admit(await meshed(24, "Extreme"), patientMs, report).then((verdict) => { order.push("extreme"); return verdict; });
+  const checking = service.admit(await meshed(28, "Extreme"), patientMs, report).then((verdict) => { order.push("extreme"); return verdict; });
   // Asked behind it, as a direct start is that arrives during an upload.
   await service.admit(ordinary, patientMs, assert.fail);
   order.push("ordinary");
