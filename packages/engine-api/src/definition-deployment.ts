@@ -36,6 +36,7 @@ import {
   type EngineFailure,
   type EngineLimits,
   type EngineProfile,
+  type EngineResourceIdentity,
   type EngineResourceSelection,
   type EngineSourceOverlaySelection,
   type JsonValue,
@@ -141,7 +142,7 @@ export type EngineDeploymentResult =
 /**
  * Recompiles the stored version, checks it is what the platform stored, and registers it with the population. A version
  * this engine cannot register is looked up by the identity it was stored with, since an engine that compiled it otherwise
- * may have registered it.
+ * may have registered it. That identity does not name the DMN files, so a record answers only for the files it was made with.
  */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
   const { host } = request;
@@ -155,7 +156,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
     const record = await host.population.deployment(engineDeploymentRequestId({
       ref: { definitionKey: stored.expectedProcessId, version: stored.version, sha256: stored.expectedSha256 },
       profile: profile.id, sourceOverlay: overlayIdentity(sourceOverlay) }));
-    return record === null ? compiled : decided(record.answer);
+    return record === null ? compiled : await decidedWith(host, record.answer, stored.resources);
   }
   const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
   let answer;
@@ -175,10 +176,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   const registered = !("refused" in answer) ? answer
     : conflicting ? (await host.population.deployment(deploymentRequestId))?.answer ?? null : answer.earlier ?? null;
   if (registered !== null) {
-    return conflicting && "deploymentId" in registered && await otherDecisionFiles(host, registered.deploymentId, compiled.program)
-      ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.IdentityDrift,
-          evidence: "The version is registered with other DMN files than the ones sent, and it keeps those. Changed files need a new version." } }
-      : decided(registered);
+    return conflicting ? await decidedWith(host, registered, stored.resources) : decided(registered);
   }
   const code = (answer as { readonly refused: string }).refused;
   return !conflicting && registrationRefusedForGood(code) ? decided({ refused: code })
@@ -186,15 +184,23 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
         evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
 }
 
+/** What a record of the version answers to a sending with `files`, whose digests their bytes were found to have. */
+async function decidedWith(host: EngineHost, answer: DeploymentAnswer, files: readonly EngineResourceIdentity[]): Promise<EngineDeploymentResult> {
+  return "deploymentId" in answer && await otherDecisionFiles(host, answer.deploymentId, files)
+    ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.IdentityDrift,
+        evidence: "The version is registered with other DMN files than the ones sent, and it keeps those. Changed files need a new version." } }
+    : decided(answer);
+}
+
 /**
- * Whether `deploymentId` registered other DMN files than `program` was compiled with, which the version's identity does not
- * tell. A deployment that Temporal no longer holds tells nothing; a start of the version compares the program all the same.
+ * Whether `deploymentId` registered other DMN files than `files`, which the version's identity does not tell. Their names
+ * tell nothing. A deployment that Temporal no longer holds tells nothing either; a start compares the program all the same.
  */
-async function otherDecisionFiles(host: EngineHost, deploymentId: number, program: JsonValue): Promise<boolean> {
-  const digests = (of: JsonValue): JsonValue => (member(of, "decisionResources") as readonly JsonValue[])
-    .map((resource) => member(resource, "sourceSha256") as string).sort();
+async function otherDecisionFiles(host: EngineHost, deploymentId: number, files: readonly EngineResourceIdentity[]): Promise<boolean> {
   const registered = await host.population.registered(deploymentId);
-  return registered !== null && !sameJson(digests(registered.program as JsonValue), digests(program));
+  if (registered === null) return false;
+  const digests = (member(registered.program, "decisionResources") as readonly JsonValue[]).map((resource) => member(resource, "sourceSha256") as string);
+  return !sameJson(digests.sort(), files.map(({ sha256 }) => sha256).sort());
 }
 
 /** The result of a registration the population decided. */

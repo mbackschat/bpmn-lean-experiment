@@ -113,6 +113,34 @@ test("a version registered with one table is refused with another, and starts wi
   assert.equal((await start(first, "right", "gold")).status, EngineDefinitionStartStatus.Started);
 });
 
+test("a registered version answers a sending without its files, or with broken or other ones, as an integrity failure", async () => {
+  const host = testHost();
+  const bytes = ruleProcess(["d"]);
+  const table = await file("t.dmn", dmn(decision({})));
+  const first = await stored(host, bytes, "P", [table]);
+  const registered = await registerEngineDeployment(first);
+  assert.equal(registered.status, EngineDeploymentStatus.Registered);
+  const unused = async (at: number) => file(`u${String(at)}.dmn`, dmn(decision({ id: `u${String(at)}` }), `U${String(at)}`));
+  for (const [sent, resources] of [
+    ["none", []],
+    ["a table with a refused cell", [await file("t.dmn", dmn(decision({ rules: [["-", ""]] })))]],
+    ["a file that is no XML", [await file("t.dmn", "no XML")]],
+    ["a file named t.TXT", [await file("t.TXT", dmn(decision({ rules: [["-", "2"]] })))]],
+    ["17 files", [table, ...await Promise.all(Array.from({ length: 16 }, (_, at) => unused(at)))]],
+    ["a sound other table", [await file("t.dmn", dmn(decision({ rules: [["-", "2"]] })))]],
+    ["the same and an unused one", [table, await unused(0)]],
+  ] as const) {
+    const answer = await registerEngineDeployment({ ...first, resources });
+    assert.equal(answer.status, EngineDeploymentStatus.IntegrityFailure, sent);
+    assert.match("failure" in answer ? answer.failure.evidence : "", /^The version is registered with other DMN files than the ones sent/u, sent);
+  }
+  assert.deepEqual(await registerEngineDeployment({ ...first, resources: [{ ...table, name: "renamed.dmn" }] }), registered);
+  // The files are the version's, so its record answers for an engine that no longer takes one of them by its name.
+  assert.deepEqual(await registerEngineDeployment({ ...first, resources: [{ ...table, name: "t.TXT" }] }), registered);
+  const unregistered = await registerEngineDeployment({ ...first, version: 2, resources: [] });
+  assert.equal(unregistered.status, EngineDeploymentStatus.Unproducible, "a version without a record is told why it does not compile");
+});
+
 /** A process whose start event holds `trigger` and whose decision tasks name `decisions`. */
 const ruleProcess = (decisions: readonly string[], trigger = "", root = "", id = "P") => encoded(`<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">${root}
