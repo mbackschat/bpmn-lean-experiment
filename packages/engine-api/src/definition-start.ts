@@ -57,6 +57,8 @@ export enum EngineDefinitionStartIntegrityCode {
 export enum EngineDefinitionStartSelectionCode {
   UnknownStartEvent = "directStartEventUnknown",
   NoTimerStart = "directStartEventNotTimer",
+  /** No Event is named and the version has no None start. It is the kernel's own code for such a start. */
+  NoStartEvent = "no-start-event",
 }
 
 export type EngineDefinitionStartPreparationRequest = Readonly<{
@@ -268,7 +270,7 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
       "Compiled source and definition identity did not match the stored definition version.");
   }
   const { startEventId } = snapshot;
-  const unselected = startEventId === null ? null : selectionRefusal(compiled, startEventId);
+  const unselected = selectionRefusal(compiled, startEventId);
   if (unselected !== null) {
     return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: unselected };
   }
@@ -288,11 +290,19 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
 }
 
 /**
- * Why a start by hand cannot begin at `startEventId`, `null` when it can. The kernel would begin at a root start of any
- * kind that an input names without its trigger; a Message, a Signal and a condition have operations of their own here,
- * and a None start needs no name, so each start has one form.
+ * Why a direct start cannot begin at `startEventId`, or without a name at a None start; `null` when it can. The kernel
+ * would begin at a root start of any kind that an input names without its trigger; a Message, a Signal and a condition
+ * have operations of their own here, and a None start needs no name, so each start has one form. The kernel refuses an
+ * unnamed start without a None start too, but only in the Workflow, which then holds the instance's address against the
+ * corrected start.
  */
-function selectionRefusal(compiled: CompiledDefinition, startEventId: string): EngineFailure | null {
+function selectionRefusal(compiled: CompiledDefinition, startEventId: string | null): EngineFailure | null {
+  if (startEventId === null) {
+    return compiled.compilation.capabilities.starts.some((start) => start.trigger.kind === "none") ? null : {
+      code: EngineDefinitionStartSelectionCode.NoStartEvent,
+      evidence: "The definition has no None start, and the start names no Timer start to begin at.",
+    };
+  }
   const named = compiled.compilation.capabilities.starts.find((start) => start.startEventId === startEventId);
   if (named === undefined) {
     return { code: EngineDefinitionStartSelectionCode.UnknownStartEvent, evidence: "The definition publishes no start Event of the name given." };

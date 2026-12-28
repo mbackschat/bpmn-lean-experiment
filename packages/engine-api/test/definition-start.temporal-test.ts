@@ -85,11 +85,12 @@ test("a committed start is described matching", async () => {
 });
 
 test("a start the kernel refuses is described notCommitted and its retry answers that refusal", async () => {
-  // The model's only start is a Message start, so the kernel refuses a direct start (`no-start-event`).
-  const { started, description, retried } = await startAndDescribe(
-    await request("message-start-event/process.bpmn", "Process_MessageStart", `refused-${randomUUID()}`));
+  // A text over 1,024 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
+  const { started, description, retried } = await startAndDescribe({
+    ...await request("user-task-preserved-notation/process.bpmn", "Process_SequentialUserTask", `refused-${randomUUID()}`),
+    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(1_025) } }] });
   assert.equal(started.status, EngineDefinitionStartStatus.Rejected);
-  if (started.status === EngineDefinitionStartStatus.Rejected) assert.equal(started.failure.code, "no-start-event");
+  if (started.status === EngineDefinitionStartStatus.Rejected) assert.equal(started.failure.code, "value-outside-domain");
   assert.equal(description, EngineStartDescriptionStatus.NotCommitted);
   assert.equal(retried.status, EngineDefinitionStartStatus.Rejected);
   if (retried.status === EngineDefinitionStartStatus.Rejected) assert.equal(retried.failure.code, "startNotCommitted");

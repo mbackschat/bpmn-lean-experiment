@@ -110,17 +110,14 @@ test("a start whose step fails again and again is described as failing, and one 
 
 test("a direct start the kernel refuses is retained yet described notCommitted, and its retry answers that refusal", async () => {
   const host = testHost();
-  const bytes = await scenarioBytes("message-start-event/process.bpmn");
-  // The model's only start is a Message start, so the kernel refuses a direct start (`no-start-event`).
-  const refusedRequest = await deployed({
-    host, bytes, sourceId: "message-only", expectedSha256: await sha256(bytes), profile: standardProfile,
-    expectedProcessId: "Process_MessageStart", version: 1, processInstanceId: "refused-instance", initialVariables: [], limits,
-  });
+  // A text over 1,024 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
+  const refusedRequest = { ...await request(host, "refused-instance"),
+    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(1_025) } }] } as const;
   const prepared = await prepareBpmnDefinitionVersionStart(refusedRequest);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
   const refused = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
-  if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "no-start-event");
+  if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "value-outside-domain");
   assert.equal(await describeBpmnDefinitionVersionStart({ host, processInstanceId: "refused-instance", expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.NotCommitted);
   const retried = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent, deployment: prepared.deployment });

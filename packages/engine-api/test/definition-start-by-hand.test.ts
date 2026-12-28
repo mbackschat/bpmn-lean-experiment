@@ -12,11 +12,14 @@ import {
   EngineDeploymentStatus,
   EnginePublicationStatus,
   EngineStartDescriptionStatus,
+  EngineStartReadinessStatus,
   describeBpmnDefinitionVersionStart,
   engineDefinitionMessageStartWorkflowId,
+  engineDirectStartProtocol,
   engineProcessLocatorForCanonicalProcess,
   observeEngineProcessExecution,
   prepareBpmnDefinitionVersionStart,
+  readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
   startBpmnDefinitionVersion,
   startPreparedBpmnDefinitionVersion,
@@ -73,8 +76,24 @@ test("the start by hand consumes no occurrence: the timer still starts its own i
   assert.deepEqual(await waiting(host, "by-hand-1"), ["ReviewBatch"]);
 });
 
-test("an unnamed start of a Process with only a Timer start stays refused", async () => {
-  assert.equal(code(await startBpmnDefinitionVersion(await timerOnly(testHost()))), "no-start-event");
+for (const [model, processId, startEventId] of [
+  [`${forms}/duration-start.bpmn`, "Process_DurationBatch", "StartAfterDuration"],
+  [`${forms}/timer-and-message-start.bpmn`, "Process_TimedOrAnnounced", "StartOnTimer"],
+] as const) {
+  test(`an unnamed start of ${processId} is refused before any Workflow starts, so its caller can add the name under the same identity`, async () => {
+    const host = testHost();
+    const unnamed = await deployed(await stored(host, model, processId));
+    for (const _attempt of [1, 2]) assert.equal(code(await startBpmnDefinitionVersion(unnamed)), "no-start-event");
+    assert.equal(await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "by-hand-1")), null);
+    assert.equal(code(await startBpmnDefinitionVersion({ ...unnamed, startEventId })), null);
+  });
+}
+
+test("a start stored without a name before its preparation refused it ends as rejected, never undecided", async () => {
+  const request = await timerOnly(testHost());
+  const readiness = await readyBpmnDefinitionVersionStart({
+    ...request, deployment: null, expectedIntent: { protocol: engineDirectStartProtocol, intentSha256: "0".repeat(64) } });
+  assert.deepEqual([readiness.status, "failure" in readiness && readiness.failure.code], [EngineStartReadinessStatus.Rejected, "no-start-event"]);
 });
 
 test("the same start sent twice is one instance, and the identity with other content is another start", async () => {
@@ -82,20 +101,17 @@ test("the same start sent twice is one instance, and the identity with other con
   const request = await timerOnly(host, { startEventId: "StartAfterDuration" });
   assert.equal(code(await startBpmnDefinitionVersion(request)), null);
   assert.equal(code(await startBpmnDefinitionVersion(request)), null);
-  const { startEventId: _named, ...unnamed } = request;
-  assert.equal(code(await startBpmnDefinitionVersion(unnamed)), "startAddressTaken");
   assert.equal(code(await startBpmnDefinitionVersion({ ...request, initialVariables: [{ name: "x", value: { kind: "integer", value: 1 } }] })), "startAddressTaken");
   assert.deepEqual(await waiting(host, "by-hand-1"), ["ReviewBatch"]);
 });
 
-test("the prepared intent holds the named Event, so a stored start sent without it is drift", async () => {
+test("a prepared start by hand is sent as it was prepared and found again by its intent", async () => {
   const host = testHost();
   const request = await timerOnly(host, { startEventId: "StartAfterDuration" });
   const prepared = await prepareBpmnDefinitionVersionStart(request);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
   const send = { ...request, expectedIntent: prepared.intent, deployment: prepared.deployment };
-  const { startEventId: _named, ...unnamed } = send;
-  assert.equal(code(await startPreparedBpmnDefinitionVersion(unnamed)), EngineDefinitionStartIntegrityCode.ConstructorDrift);
+  assert.equal(code(await startPreparedBpmnDefinitionVersion({ ...send, processInstanceId: "by-hand-2" })), EngineDefinitionStartIntegrityCode.ConstructorDrift);
   assert.equal(code(await startPreparedBpmnDefinitionVersion(send)), null);
   assert.equal(await describeBpmnDefinitionVersionStart({ host, processInstanceId: "by-hand-1", expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.Matching);
