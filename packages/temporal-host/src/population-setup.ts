@@ -7,7 +7,7 @@ import { NamespaceNotFoundError, ScheduleNotFoundError, WorkflowNotFoundError, i
 import { timerFiringWorkflowType } from "./population-contract.js";
 import { createEnginePopulation, requireIngress } from "./population-creation.js";
 import { PopulationGoneError, populationAbsentCode } from "./population-gone.js";
-import { onTaskQueue } from "./task-queue-query.js";
+import { isAskedExactly, onTaskQueue } from "./task-queue-query.js";
 
 /** How long either function goes on: far more than a healthy server takes, and little for the operator who waits. */
 const setupMs = 60_000;
@@ -78,9 +78,9 @@ async function requireFreeName(client: Client, taskQueue: string): Promise<void>
 
 /** Whether Temporal lists a Workflow on `taskQueue`; a count would hold those of other names that the question cannot leave out. */
 async function holdsWorkflow(client: Client, taskQueue: string): Promise<boolean> {
-  const query = onTaskQueue(taskQueue);
+  const question = { namespace: client.options.namespace, query: onTaskQueue(taskQueue), pageSize: isAskedExactly(taskQueue) ? 1 : null };
   for (let nextPageToken: Uint8Array | null | undefined; ;) {
-    const page = await client.workflowService.listWorkflowExecutions({ namespace: client.options.namespace, query, nextPageToken: nextPageToken ?? null });
+    const page = await client.workflowService.listWorkflowExecutions({ ...question, nextPageToken: nextPageToken ?? null });
     if ((page.executions ?? []).some((listed) => listed.taskQueue === taskQueue)) return true;
     nextPageToken = page.nextPageToken;
     if (nextPageToken == null || nextPageToken.length === 0) return false;
