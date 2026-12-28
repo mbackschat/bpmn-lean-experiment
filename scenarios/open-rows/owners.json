@@ -397,6 +397,11 @@
   "input-mapping-contexts": [
     "PC-DATA-05"
   ],
+  "instance-variable-command": [
+    "PC-DATA-04",
+    "PC-MI-04",
+    "PC-MI-05"
+  ],
   "interchange-reference-forms": [
     "PC-BASIC-04"
   ],

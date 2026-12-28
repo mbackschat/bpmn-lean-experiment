@@ -391,13 +391,25 @@ public final class ScenarioProtocol {
 
   public record ConditionStart() implements StartTrigger {}
 
+  /** A command names an occurrence or, a variable command alone, a process instance: exactly one of them. */
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Command(String commandId, OccurrenceId occurrence, CommandAction action, Long at, Issuer issuer)
+  public record Command(
+      String commandId,
+      OccurrenceId occurrence,
+      String processInstanceId,
+      CommandAction action,
+      Long at,
+      Issuer issuer)
       implements Stimulus {
     public Command {
       Objects.requireNonNull(commandId, "commandId");
-      Objects.requireNonNull(occurrence, "occurrence");
       Objects.requireNonNull(action, "action");
+      if ((occurrence == null) == (processInstanceId == null)) {
+        throw new IllegalArgumentException("A command names exactly one occurrence or processInstanceId");
+      }
+      if (processInstanceId != null && !(action instanceof SetVariables) && !(action instanceof RemoveVariables)) {
+        throw new IllegalArgumentException("Only a variable command names a processInstanceId");
+      }
       requireLogicalTime(at);
     }
   }

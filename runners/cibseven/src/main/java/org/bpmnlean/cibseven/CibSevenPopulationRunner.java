@@ -240,7 +240,8 @@ final class CibSevenPopulationRunner {
       case Start start -> new Start(start.commandId(), start.instanceId(), start.startEvent(), start.trigger(),
           start.businessKey(), start.variables(), at, start.issuer());
       case Command command ->
-          new Command(command.commandId(), command.occurrence(), command.action(), at, command.issuer());
+          new Command(command.commandId(), command.occurrence(), command.processInstanceId(), command.action(), at,
+              command.issuer());
       case Deliver deliver -> new Deliver(deliver.commandId(), deliver.occurrence(), deliver.trigger(),
           deliver.correlation(), deliver.payload(), deliver.variables(), deliver.localVariables(),
           deliver.triggeredScopeVariables(), at, deliver.issuer());
