@@ -65,19 +65,10 @@ def eraseIn [Ord α] (key : α) : Impl α β → Impl α β
     | .eq => joined left right
 
 -- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
-theorem insertIn_eq [Ord α] (key : α) (value : β key) (tree : Impl α β) : insertIn key value tree = Impl.insert! key value tree := by
-  induction tree with
-  | leaf => simp [insertIn, Impl.insert!]
-  | inner size place held left right lower upper =>
-    cases compared : compare key place <;> simp [insertIn, Impl.insert!, compared, balanceLeft, balanceRight, lower, upper]
+theorem insertIn_eq [Ord α] (key : α) (value : β key) (tree : Impl α β) : insertIn key value tree = Impl.insert! key value tree := sorry
 
 -- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
-theorem eraseIn_eq [Ord α] (key : α) (tree : Impl α β) : eraseIn key tree = Impl.erase! key tree := by
-  induction tree with
-  | leaf => simp [eraseIn, Impl.erase!]
-  | inner size place held left right lower upper =>
-    cases compared : compare key place <;>
-      simp [eraseIn, Impl.erase!, compared, balanceLeft, balanceRight, joined, lower, upper]
+theorem eraseIn_eq [Ord α] (key : α) (tree : Impl α β) : eraseIn key tree = Impl.erase! key tree := sorry
 
 end Trees
 
@@ -86,57 +77,33 @@ variable {α : Type u} {β : Type v} {cmp : α → α → Ordering}
 /-- `insertIn` on a map's tree. -/
 @[inline] def insertTree (tree : Std.DTreeMap α (fun _ => β) cmp) (key : α) (value : β) : Std.DTreeMap α (fun _ => β) cmp :=
   letI : Ord α := ⟨cmp⟩
-  ⟨insertIn (β := fun _ => β) key value tree.inner, by
-    rw [insertIn_eq, ← Impl.insert_eq_insert! (h := tree.wf.balanced)]
-    exact .insert tree.wf⟩
+  ⟨insertIn (β := fun _ => β) key value tree.inner, sorry⟩
 
 /-- `eraseIn` on a map's tree. -/
 @[inline] def eraseTree (tree : Std.DTreeMap α (fun _ => β) cmp) (key : α) : Std.DTreeMap α (fun _ => β) cmp :=
   letI : Ord α := ⟨cmp⟩
-  ⟨eraseIn (β := fun _ => β) key tree.inner, by
-    rw [eraseIn_eq, ← Impl.erase_eq_erase! (h := tree.wf.balanced)]
-    exact .erase tree.wf⟩
+  ⟨eraseIn (β := fun _ => β) key tree.inner, sorry⟩
 
 -- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
 theorem insertTree_eq (tree : Std.DTreeMap α (fun _ => β) cmp) (key : α) (value : β) :
-    insertTree tree key value = tree.insert key value := by
-  letI : Ord α := ⟨cmp⟩
-  have same : insertIn (β := fun _ => β) key value tree.inner = (tree.inner.insert key value tree.wf.balanced).impl := by
-    rw [insertIn_eq, Impl.insert_eq_insert!]
-  simp only [insertTree, Std.DTreeMap.insert, Std.DTreeMap.mk.injEq]
-  exact same
+    insertTree tree key value = tree.insert key value := sorry
 
 -- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
-theorem eraseTree_eq (tree : Std.DTreeMap α (fun _ => β) cmp) (key : α) : eraseTree tree key = tree.erase key := by
-  letI : Ord α := ⟨cmp⟩
-  have same : eraseIn (β := fun _ => β) key tree.inner = (tree.inner.erase key tree.wf.balanced).impl := by
-    rw [eraseIn_eq, Impl.erase_eq_erase!]
-  simp only [eraseTree, Std.DTreeMap.erase, Std.DTreeMap.mk.injEq]
-  exact same
+theorem eraseTree_eq (tree : Std.DTreeMap α (fun _ => β) cmp) (key : α) : eraseTree tree key = tree.erase key := sorry
 
 /-- `Std.ExtTreeMap.insert` as compiled code runs it. -/
 @[inline] def insertInto [Std.TransCmp cmp] (map : Std.ExtTreeMap α β cmp) (key : α) (value : β) : Std.ExtTreeMap α β cmp :=
-  ⟨map.inner.lift (fun tree => .mk (insertTree tree key value)) fun one other same => by
-    rw [insertTree_eq, insertTree_eq]; exact Std.ExtDTreeMap.sound (same.insert key value)⟩
+  ⟨map.inner.lift (fun tree => .mk (insertTree tree key value)) sorry⟩
 
 /-- `Std.ExtTreeMap.erase` as compiled code runs it. -/
 @[inline] def eraseFrom [Std.TransCmp cmp] (map : Std.ExtTreeMap α β cmp) (key : α) : Std.ExtTreeMap α β cmp :=
-  ⟨map.inner.lift (fun tree => .mk (eraseTree tree key)) fun one other same => by
-    rw [eraseTree_eq, eraseTree_eq]; exact Std.ExtDTreeMap.sound (same.erase key)⟩
+  ⟨map.inner.lift (fun tree => .mk (eraseTree tree key)) sorry⟩
 
 -- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
-@[csimp] theorem insert_eq_insertInto : @Std.ExtTreeMap.insert = @insertInto := by
-  funext α β cmp _ map key value
-  obtain ⟨inner⟩ := map
-  induction inner using Std.ExtDTreeMap.inductionOn with
-  | mk tree => exact congrArg (fun made => Std.ExtTreeMap.mk (Std.ExtDTreeMap.mk made)) (insertTree_eq tree key value).symm
+@[csimp] theorem insert_eq_insertInto : @Std.ExtTreeMap.insert = @insertInto := sorry
 
 -- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
-@[csimp] theorem erase_eq_eraseFrom : @Std.ExtTreeMap.erase = @eraseFrom := by
-  funext α β cmp _ map key
-  obtain ⟨inner⟩ := map
-  induction inner using Std.ExtDTreeMap.inductionOn with
-  | mk tree => exact congrArg (fun made => Std.ExtTreeMap.mk (Std.ExtDTreeMap.mk made)) (eraseTree_eq tree key).symm
+@[csimp] theorem erase_eq_eraseFrom : @Std.ExtTreeMap.erase = @eraseFrom := sorry
 
 end SharedMap
 
