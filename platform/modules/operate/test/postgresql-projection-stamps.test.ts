@@ -260,7 +260,7 @@ test("the metrics add the running instances to the totals of the finished ones, 
   const nothing = await read(0);
   if (typeof nothing === "string") return assert.fail(nothing);
   assert.deepEqual(nothing.population, {
-    processInstances: 5_000, label: "allRetainedEvidence", stopped: { stoppedByEngine: 2, endedOutsideEngine: 1, stoppedUnknown: 0 }, withoutSteps: 1, notYetCounted: 0, withGap: 0 });
+    processInstances: 5_000, label: "allRetainedEvidence", stopped: { stoppedByEngine: 2, endedOutsideEngine: 1, stoppedUnknown: 0 }, withoutSteps: 1, notYetCounted: 0, withGap: 0, released: 0 });
   assert.deepEqual(nothing.flowNodes.map(({ elementId, frequency, running, stopped }) => [elementId, frequency, running, stopped]),
     [["\u0000 odd", 1, 0, 0], ["Task_1", 4_999, 0, 2]]);
   const full = await read(1_000);

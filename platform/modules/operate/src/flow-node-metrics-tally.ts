@@ -9,6 +9,7 @@ export type StepTotals = Readonly<{
   stopped: Readonly<Record<ProcessStop, number>>;
   withoutSteps: number;
   withGap: number;
+  released: number;
   steps: readonly StepCounts[];
 }>;
 
@@ -17,6 +18,7 @@ export const noStepTotals: StepTotals = {
   stopped: { [ProcessStop.StoppedByEngine]: 0, [ProcessStop.EndedOutsideEngine]: 0, [ProcessStop.StoppedUnknown]: 0 },
   withoutSteps: 0,
   withGap: 0,
+  released: 0,
   steps: [],
 };
 
@@ -34,6 +36,7 @@ export class FlowNodeMetricsTally {
   #instances: number;
   #withoutSteps: number;
   #withGap: number;
+  #released: number;
   #notYetCounted = 0;
 
   constructor(totals: StepTotals = noStepTotals) {
@@ -41,13 +44,15 @@ export class FlowNodeMetricsTally {
     this.#stopped = { ...totals.stopped };
     this.#withoutSteps = totals.withoutSteps;
     this.#withGap = totals.withGap;
+    this.#released = totals.released;
     // Every occurrence of a final instance has ended, except where the instance stopped without an end.
     this.#addSteps(totals.steps, "stopped");
   }
 
-  add({ stopped, steps, gap }: Pick<StepContribution, "stopped" | "steps" | "gap">): void {
+  add({ stopped, steps, gap, released }: Pick<StepContribution, "stopped" | "steps" | "gap" | "released">): void {
     this.#instances += 1;
     if (stopped !== null) this.#stopped[stopped] += 1;
+    if (released === true) this.#released += 1;
     if (gap === true) this.#withGap += 1;
     else if (steps === null) this.#withoutSteps += 1;
     else this.#addSteps(steps, stopped === null ? "running" : "stopped");
@@ -71,6 +76,7 @@ export class FlowNodeMetricsTally {
           withoutSteps: this.#withoutSteps,
           notYetCounted: this.#notYetCounted,
           withGap: this.#withGap,
+          released: this.#released,
         },
         flowNodes: publicMetrics(this.#metrics),
       },

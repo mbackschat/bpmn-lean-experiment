@@ -126,6 +126,7 @@ export const PublicApiErrorCode = {
   CorrelationUnavailable: "correlationUnavailable",
   ListCeilingExceeded: "listCeilingExceeded",
   StartFailing: "startFailing",
+  EngineUnanswered: "engineUnanswered",
 } as const;
 
 export type PublicApiErrorCode =

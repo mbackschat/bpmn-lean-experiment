@@ -192,7 +192,8 @@ const metricsReadSql = `
         'ended_outside_engine', total.ended_outside_engine::text,
         'stopped_unknown', total.stopped_unknown::text,
         'without_steps', total.without_steps::text,
-        'with_gap', total.with_gap::text
+        'with_gap', total.with_gap::text,
+        'released', total.released::text
       )
       FROM ${population} AS total
       WHERE ${exactVersion}
@@ -347,6 +348,7 @@ function decodeTotals(row: MetricsReadRow): StepTotals {
     },
     withoutSteps: nonnegative(total!.without_steps),
     withGap: nonnegative(total!.with_gap),
+    released: nonnegative(total!.released),
     steps,
   };
 }

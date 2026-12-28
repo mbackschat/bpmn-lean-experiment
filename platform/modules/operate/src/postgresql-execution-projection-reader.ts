@@ -64,8 +64,8 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  * record, or drift between redundant values. That is judged first, so it is reported also while the projection is not
  * current. An `ExecutionPublicationCursorError` blames the caller, so it needs a cursor past the
  * head or a whole retained batch around it. PostgreSQL query failures propagate as infrastructure failures. Successful
- * values are detached. Terminal aligned projections use the statement clock and need no stamp, because no later producer
- * observation is required; recovery observes every other instance again (`postgresql-operate-recovery-candidates.ts`).
+ * values are detached. Terminal aligned projections and those of a released instance use the statement clock and need no stamp, because no
+ * later producer observation is required; recovery observes every other instance again (`postgresql-operate-recovery-candidates.ts`).
  */
 export class PostgresqlExecutionProjectionReader {
   readonly #runtime: PostgresqlRuntime;
@@ -276,7 +276,8 @@ function decodeRead(
   if (current === null || !execution.whole || (occurrence !== null && (!occurrence.whole || occurrence.headRevision !== headRevision))) {
     throw new ProjectionNotCurrentError("the projections have not reached one head yet");
   }
-  const terminal = first.observation === "closed" && isOver(current);
+  const isReleased = first.status === ExecutionPublicationProjectionStatus.Released;
+  const terminal = first.observation === "closed" && (isReleased || isOver(current));
   const stamps = [execution.observedAtEpochMs, ...(occurrence === null ? [] : [occurrence.observedAtEpochMs])];
   const observedAt = stamps.filter((stamp) => stamp !== null);
   const observedAfterEpochMs = terminal ? nowEpochMs : Math.min(...observedAt);
@@ -288,13 +289,14 @@ function decodeRead(
     throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
   }
   if (refusesCursor) throw new ExecutionPublicationCursorError();
+  const shown = withRelease(current, isReleased);
   const value = exported
     ? decodeExecutionPublicationExport({
         format: executionPublicationExportFormat,
         ...identity,
         headRevision,
         batches,
-        current,
+        current: shown,
         gaps,
       }, identity)
     : decodePublicExecutionPublicationPage({
@@ -303,7 +305,7 @@ function decodeRead(
         pageThroughRevision: throughRevision,
         headRevision,
         batches,
-        current: throughRevision === headRevision ? current : null,
+        current: throughRevision === headRevision ? shown : null,
         gaps,
       }, { ...identity, ...request });
   return {
@@ -378,7 +380,7 @@ type ProjectionHeader = Readonly<{
 /**
  * What a projection's row is, by the columns its writers set together (`postgresql-execution-recovery-storage.ts`,
  * `postgresql-flow-node-occurrence-recovery-storage.ts`): `null` for one that is absent, marked unavailable, which
- * recovery makes or repairs, or marked as of an instance that can be read no more, and a header for a healthy one. Throws for a gap, which recovery never continues over, and
+ * recovery makes or repairs, or marked as of an instance that can be read no more, and a header for a healthy or a released one. Throws for a gap, which recovery never continues over, and
  * for columns no writer leaves: only a row that reached its producer's head and `carriesHead`, the state committed there,
  * is observed as whole. The schema gives both tables one set of statuses.
  */
@@ -395,6 +397,9 @@ function decodeHeader(
       return null;
     case ExecutionPublicationProjectionStatus.Gap:
       throw new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryRefused, { processInstanceId });
+    case ExecutionPublicationProjectionStatus.Released:
+      if (nonnegative(row.headRevision, `${label} head`) === 0) return null;
+      break;
     case ExecutionPublicationProjectionStatus.Healthy:
       break;
     default:

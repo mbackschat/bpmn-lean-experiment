@@ -199,7 +199,7 @@ function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime
         rows: [{
           server_major: 18,
           epoch_rows: 1,
-          schema_epoch: 40,
+          schema_epoch: 41,
         } as unknown as Row],
         rowCount: 1,
       };

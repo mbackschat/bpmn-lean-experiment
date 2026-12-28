@@ -46,6 +46,8 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
      * `withoutSteps` ones, also where they stopped. While it is not 0, every count in `flowNodes` is incomplete.
      */
     withGap: number;
+    /** How many of the `withGap` ones an operator released, because the engine did not know them; how they ended is not known. */
+    released: number;
   };
   flowNodes: FlowNodeMetric[];
 }>;

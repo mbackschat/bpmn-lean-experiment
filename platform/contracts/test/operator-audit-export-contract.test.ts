@@ -76,6 +76,7 @@ function exportValue(): OperatorAuditExport {
       headEventId: incidentEvent.eventId,
       events: [incidentEvent],
     },
+    release: null,
   };
 }
 
@@ -84,6 +85,15 @@ test("decodes independently ordered Work and incident-action streams", () => {
   assert.deepEqual(decodeOperatorAuditExport(value, instance), value);
   assert.equal(value.work.events[0]?.recordedAt, "2026-08-15T12:00:02.000Z");
   assert.equal(value.incidentActions.events[0]?.recordedAt, "2026-08-15T12:00:01.000Z");
+});
+
+test("tells who released the instance, and nothing of the engine's host", () => {
+  const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "operator-1", recordedAt: "2026-08-15T12:00:03.000Z", cause: "expected", temporalPutBack: true } as const;
+  const value = { ...exportValue(), release };
+  assert.deepEqual(decodeOperatorAuditExport(value, instance), value);
+  for (const wrong of [undefined, { ...release, cause: "lost" }, { ...release, releaseId: "one" }, { ...release, temporalPutBack: undefined }, { ...release, firstRunId: "run" }]) {
+    assert.throws(() => decodeOperatorAuditExport({ ...exportValue(), release: wrong }, instance), TypeError);
+  }
 });
 
 test("preserves each source array and never canonicalizes a cross-stream chronology", () => {

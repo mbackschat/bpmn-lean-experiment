@@ -514,6 +514,7 @@ function requireStatus(value: unknown): ExecutionPublicationProjectionStatus {
     case ExecutionPublicationProjectionStatus.Gap:
     case ExecutionPublicationProjectionStatus.Unavailable:
     case ExecutionPublicationProjectionStatus.EndedOutside:
+    case ExecutionPublicationProjectionStatus.Released:
       return value;
     default:
       throw new TypeError("stored publication status is invalid");

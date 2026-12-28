@@ -174,7 +174,7 @@ class StubSearch {
 function page(
   ...instances: ReadonlyArray<PublicProcessInstanceIdentity>
 ): ProcessInstanceSearchPage {
-  return { instances, takenUp: [], nextCursor: null };
+  return { instances, takenUp: [], released: [], nextCursor: null };
 }
 
 function instance(

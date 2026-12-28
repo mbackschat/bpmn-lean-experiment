@@ -1,0 +1,267 @@
+import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
+import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+
+import { enginePopulationColumns, readEnginePopulationRow } from "./engine-population-storage.js";
+import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
+import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
+import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
+import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
+import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstance, whole, wholeOrNull } from "./instance-release-storage.js";
+import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
+import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
+import { settleStepContribution } from "./postgresql-step-statistics.js";
+import { decodeStoredProcessInstanceIdentity, encodePostgresqlByteText } from "./process-instance-values.js";
+import { releasedContribution } from "./step-contribution.js";
+
+const processes = "bpmn_platform.operate_process_instances";
+const executions = "bpmn_platform.operate_execution_publications";
+const releases = "bpmn_platform.operate_instance_releases";
+const released = "bpmn_platform.operate_released_instances";
+const watched = "bpmn_platform.operate_released_instance_watch";
+const nowSql = "floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
+
+/** Where the store holds the end of the instance whose execution's header is `execution`, by an operator's release too. */
+const hasStoredEndSql = `(execution.status IN ('endedOutside', 'released') OR (
+  execution.status = 'healthy' AND execution.current_json IS NOT NULL AND execution.head_revision = execution.producer_head_revision
+  AND (execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
+))`;
+
+/** When the instance was last read whole. A registration begins with its own time, which is none of a reading. */
+const lastReadSql = "CASE WHEN execution.head_revision > 0 THEN NULLIF(process.history_read_at_epoch_ms, 0) END";
+
+/** The shared store's releases, in the time of the database. */
+export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepository {
+  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">) {}
+
+  async read(retentionMs: number | null): ReturnType<InstanceReleaseRepository["read"]> {
+    const { rows: [row] } = await this.runtime.query({
+      text: `
+        WITH unknown AS MATERIALIZED (
+          SELECT process.process_instance_id, process.public_identity_json, process.unknown_to_engine_since_epoch_ms AS unknown_since,
+            ${lastReadSql} AS last_read,
+            COALESCE(process.unknown_to_engine_since_epoch_ms - ${lastReadSql} <= $1::bigint + ${readingNotedWithinMs}, true) AS too_early
+          FROM ${processes} AS process
+          LEFT JOIN ${executions} AS execution USING (process_instance_id)
+          WHERE process.unknown_to_engine_since_epoch_ms IS NOT NULL AND ${hasStoredEndSql} IS NOT TRUE
+          ORDER BY process.unknown_to_engine_since_epoch_ms
+          LIMIT ${maximumCountedHistories}
+        )
+        SELECT
+          (SELECT count(*) FROM (SELECT 1 FROM ${processes} WHERE history_read_at_epoch_ms IS NOT NULL AND unknown_to_engine_since_epoch_ms IS NULL LIMIT ${maximumCountedHistories}) AS known)::text AS known,
+          (SELECT count(*) FROM unknown)::text AS unknown,
+          (SELECT count(*) FROM unknown WHERE too_early)::text AS too_early,
+          ARRAY(
+            SELECT jsonb_build_object('public_identity_json', public_identity_json, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read)::text
+            FROM unknown ORDER BY too_early DESC, unknown_since, process_instance_id LIMIT ${maximumReleasedInstances}
+          ) AS instances,
+          (SELECT count(*) FROM (SELECT 1 FROM ${watched} WHERE running_since_epoch_ms IS NOT NULL LIMIT ${maximumCountedHistories}) AS again)::text AS running_again,
+          ARRAY(
+            SELECT process.public_identity_json FROM ${watched} AS watch JOIN ${processes} AS process USING (process_instance_id)
+            WHERE watch.running_since_epoch_ms IS NOT NULL ORDER BY watch.running_since_epoch_ms DESC, process.population_ordinal DESC LIMIT ${maximumNamedHistories}
+          ) AS first_running_again
+      `,
+      values: [retentionMs],
+    });
+    const { rows: last } = await this.runtime.query({
+      text: `
+        SELECT release_id, actor_id, recorded_at_epoch_ms::text, temporal_put_back, instances::text
+        FROM ${releases} ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${maximumNamedReleases}
+      `,
+    });
+    if (row === undefined) throw new Error("the unknown instances have no answer");
+    const unknown = whole(row.unknown);
+    return {
+      withoutEnd: Math.min(whole(row.known) + unknown, maximumCountedHistories), unknown, tooEarly: whole(row.too_early),
+      instances: list(row.instances).map((encoded) => readUnknownInstance(JSON.parse(encoded))),
+      releases: last.map((stored) => readReleaseRow(withActor(stored))),
+      runningAgain: { count: whole(row.running_again), first: list(row.first_running_again).map(decodeStoredProcessInstanceIdentity) },
+    };
+  }
+
+  async stored(releaseId: string): ReturnType<InstanceReleaseRepository["stored"]> {
+    return await readStored(this.runtime, releaseId);
+  }
+
+  async held(processInstanceIds: readonly string[]): ReturnType<InstanceReleaseRepository["held"]> {
+    const { nowEpochMs, rows } = await readHeld(this.runtime, processInstanceIds);
+    return { nowEpochMs, readings: new Map([...rows].map(([id, { reading }]) => [id, reading])) };
+  }
+
+  async noteKnown(processInstanceIds: readonly string[]): Promise<void> {
+    await this.runtime.transaction(async (session) => {
+      await lock(session, processInstanceIds);
+      await session.query({
+        text: `UPDATE ${processes} SET unknown_to_engine_since_epoch_ms = NULL WHERE process_instance_id = ANY($1::bytea[])`,
+        values: [processInstanceIds.map(encodePostgresqlByteText)],
+      });
+    });
+  }
+
+  async release(write: InstanceReleaseWrite): Promise<InstanceReleaseWritten> {
+    const { releaseId, actorId, request, firstRunId, retentionMs } = write;
+    return await this.runtime.transaction(async (session) => {
+      // The row of the engine comes first, so that no look can write another finding until the release is through.
+      const { rows: [engine] } = await session.query({ text: `SELECT revision, ${enginePopulationColumns} FROM bpmn_platform.operate_engine_population FOR SHARE` });
+      const { known } = readEnginePopulationRow(engine);
+      if (known === null || known.firstRunId !== firstRunId || known.sameSinceEpochMs === null) return { kind: "unconfirmed" };
+      await lock(session, request.processInstanceIds);
+      // A repeat of this request may have waited for the lock.
+      const stored = await readStored(session, releaseId);
+      if (stored !== null) return { kind: "stored", release: stored };
+      const { nowEpochMs, rows } = await readHeld(session, request.processInstanceIds);
+      const refused = refusedRelease(request, { ...known, sameSinceEpochMs: known.sameSinceEpochMs }, { nowEpochMs, readings: new Map([...rows].map(([id, { reading }]) => [id, reading])) });
+      if (refused !== null) return { kind: "refused", refused };
+      const { rowCount } = await session.query({
+        text: `
+          INSERT INTO ${releases} (release_id, actor_id, recorded_at_epoch_ms, first_run_id, temporal_put_back, instances)
+          VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (release_id) DO NOTHING
+        `,
+        values: [releaseId, encodePostgresqlByteText(actorId), nowEpochMs, firstRunId, request.temporalPutBack === true, request.processInstanceIds.length],
+      });
+      if (rowCount !== 1) {
+        const other = await readStored(session, releaseId);
+        if (other === null) throw new Error("a release that is there cannot be read");
+        return { kind: "stored", release: other };
+      }
+      // Whoever holds the totals of a version waits for no instance, and two releases take the versions in the same order.
+      for (const { registration, headRevision, reading } of [...rows.values()].toSorted((left, right) => byVersion(left.registration.instance, right.registration.instance))) {
+        if (reading.kind !== "unknown") throw new Error("a release goes on with an instance that is not unknown");
+        await this.#releaseInstance(session, registration, headRevision);
+        await session.query({
+          text: `
+            INSERT INTO ${released} (process_instance_id, release_id, cause, unknown_since_epoch_ms, last_read_at_epoch_ms) VALUES ($1, $2, $3, $4, $5)
+          `,
+          values: [encodePostgresqlByteText(registration.instance.processInstanceId), releaseId,
+            unknownInstanceCause(reading.unknownSinceEpochMs, reading.lastReadAtEpochMs, retentionMs), reading.unknownSinceEpochMs, reading.lastReadAtEpochMs],
+        });
+      }
+      await session.query({
+        text: `INSERT INTO ${watched} (process_instance_id, asks_at_epoch_ms) SELECT released_id, $2 FROM unnest($1::bytea[]) AS released_id`,
+        values: [request.processInstanceIds.map(encodePostgresqlByteText), nowEpochMs + releasedAskedEveryMs],
+      });
+      return { kind: "released", recordedAtEpochMs: nowEpochMs };
+    });
+  }
+
+  /** What is stored of the steps stays as it is, damaged or not: nothing here reads it. */
+  async #releaseInstance(session: PostgresqlSession, registration: OperateProcessRegistration, headRevision: number): Promise<void> {
+    const { instance } = registration;
+    const id = encodePostgresqlByteText(instance.processInstanceId);
+    await session.query({
+      text: `
+        UPDATE ${processes}
+        SET observation = 'closed', history_read_at_epoch_ms = NULL, unknown_to_engine_since_epoch_ms = NULL
+        WHERE process_instance_id = $1
+      `,
+      values: [id],
+    });
+    await session.query({
+      text: `
+        INSERT INTO ${executions} (process_instance_id, identity_json, status, head_revision) VALUES ($1, $2, $3, 0)
+        ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, last_complete_observed_at_epoch_ms = NULL
+      `,
+      values: [id, new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(projectionIdentityFromRegistration(registration))), ExecutionPublicationProjectionStatus.Released],
+    });
+    await loseFlowNodeOccurrences(session, registration);
+    await settleStepContribution(session, instance, releasedContribution(headRevision));
+  }
+
+  async audit(processInstanceId: string): Promise<InstanceReleaseAudit | null> {
+    const { rows: [row] } = await this.runtime.query({
+      text: `
+        SELECT release_id, release.actor_id, release.recorded_at_epoch_ms::text, release.temporal_put_back, cause
+        FROM ${released} JOIN ${releases} AS release USING (release_id) WHERE process_instance_id = $1
+      `,
+      values: [encodePostgresqlByteText(processInstanceId)],
+    });
+    return row === undefined ? null : readReleaseAudit(withActor(row));
+  }
+
+  async dueReleased(limit: number): Promise<readonly string[]> {
+    const { rows } = await this.runtime.query({
+      text: `
+        SELECT watch.process_instance_id
+        FROM ${watched} AS watch JOIN ${released} USING (process_instance_id) JOIN ${releases} AS release USING (release_id)
+        WHERE watch.running_since_epoch_ms IS NULL AND watch.asks_at_epoch_ms <= ${nowSql} AND release.recorded_at_epoch_ms > ${nowSql} - ${releasedAskedForMs}
+        ORDER BY watch.asks_at_epoch_ms, watch.process_instance_id LIMIT $1
+      `,
+      values: [limit],
+    });
+    return rows.map(({ process_instance_id: id }) => decodeExactText(id as Uint8Array));
+  }
+
+  async noteReleased(asked: readonly string[], runningAgain: readonly string[]): Promise<void> {
+    await this.runtime.query({
+      text: `
+        UPDATE ${watched}
+        SET asks_at_epoch_ms = ${nowSql} + ${releasedAskedEveryMs},
+          running_since_epoch_ms = CASE WHEN process_instance_id = ANY($2::bytea[]) THEN ${nowSql} END
+        WHERE process_instance_id = ANY($1::bytea[]) AND running_since_epoch_ms IS NULL
+      `,
+      values: [asked.map(encodePostgresqlByteText), runningAgain.map(encodePostgresqlByteText)],
+    });
+  }
+}
+
+type Reader = Pick<PostgresqlSession, "query">;
+type HeldRow = Readonly<{ registration: OperateProcessRegistration; headRevision: number; reading: InstanceEndReading }>;
+
+/** Keeps every other writer of the instances out until the transaction ends, by a statement of its own before the read (`lockProjectedInstance`). */
+async function lock(session: Reader, processInstanceIds: readonly string[]): Promise<void> {
+  await session.query({
+    text: `SELECT 1 FROM ${processes} WHERE process_instance_id = ANY($1::bytea[]) ORDER BY process_instance_id FOR UPDATE`,
+    values: [processInstanceIds.map(encodePostgresqlByteText)],
+  });
+}
+
+async function readHeld(session: Reader, processInstanceIds: readonly string[]): Promise<Readonly<{ nowEpochMs: number; rows: ReadonlyMap<string, HeldRow> }>> {
+  const { rows: [clock] } = await session.query({ text: `SELECT ${nowSql}::text AS now_epoch_ms` });
+  const { rows } = await session.query({
+    text: `
+      SELECT process.ordinal, process.process_instance_id, process.process_id, process.definition_version, process.source_sha256, process.public_identity_json,
+        process.process_locator, process.observation, process.unknown_to_engine_since_epoch_ms::text AS unknown_since_epoch_ms,
+        (${lastReadSql})::text AS last_read_at_epoch_ms,
+        COALESCE(execution.head_revision, 0)::text AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end
+      FROM ${processes} AS process LEFT JOIN ${executions} AS execution USING (process_instance_id)
+      WHERE process.process_instance_id = ANY($1::bytea[])
+    `,
+    values: [processInstanceIds.map(encodePostgresqlByteText)],
+  });
+  return { nowEpochMs: whole(clock?.now_epoch_ms), rows: new Map(rows.map((row) => {
+    const registration = decodePostgresqlOperateRegistration(row);
+    const unknownSinceEpochMs = wholeOrNull(row.unknown_since_epoch_ms);
+    return [registration.instance.processInstanceId, {
+      registration, headRevision: whole(row.head_revision),
+      reading: heldKind({ isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === true, unknownSinceEpochMs, lastReadAtEpochMs: wholeOrNull(row.last_read_at_epoch_ms) }),
+    }];
+  })) };
+}
+
+async function readStored(session: Reader, releaseId: string): Promise<StoredInstanceRelease | null> {
+  const { rows: [row] } = await session.query({
+    text: `
+      SELECT release_id, actor_id, recorded_at_epoch_ms::text, temporal_put_back, instances::text,
+        ARRAY(SELECT process_instance_id FROM ${released} AS one WHERE one.release_id = release.release_id) AS process_instance_ids
+      FROM ${releases} AS release WHERE release_id = $1
+    `,
+    values: [releaseId],
+  });
+  if (row === undefined) return null;
+  const { actorId, temporalPutBack } = readReleaseRow(withActor(row));
+  return {
+    releaseId, actorId, temporalPutBack, recordedAtEpochMs: whole(row.recorded_at_epoch_ms),
+    processInstanceIds: (row.process_instance_ids as readonly Uint8Array[]).map((id) => decodeExactText(id)),
+  };
+}
+
+function withActor(row: PostgresqlRow): PostgresqlRow {
+  return { ...row, actor_id: decodeExactText(row.actor_id as Uint8Array) };
+}
+
+function list(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) throw new TypeError("a list of the unknown instances is no list");
+  return value.map(String);
+}

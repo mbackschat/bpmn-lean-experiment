@@ -11,6 +11,8 @@ export enum OperationsAuthorizationSurface {
   FlowNodeMetrics = "flowNodeMetrics",
   OperatorAudit = "operatorAudit",
   UnsupportedTasks = "unsupportedTasks",
+  UnknownInstanceList = "unknownInstanceList",
+  UnknownInstanceRelease = "unknownInstanceRelease",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -52,6 +54,8 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.FlowNodeMetrics:
       case OperationsAuthorizationSurface.OperatorAudit:
       case OperationsAuthorizationSurface.UnsupportedTasks:
+      case OperationsAuthorizationSurface.UnknownInstanceList:
+      case OperationsAuthorizationSurface.UnknownInstanceRelease:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;
