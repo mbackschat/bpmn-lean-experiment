@@ -195,9 +195,9 @@ export enum EffectResultKind {
 
 /**
  * What an effect handler observed, the Activity's business result. A technical failure is the CIB-visible failure
- * that the profile turns into a retry or an incident; a transport failure is a thrown error that Temporal retries and
- * the kernel never sees. `unsupported` names a value or behavior the portable domain cannot represent
- * (`EffectOutcome.unsupported`), never a transport or infrastructure failure.
+ * that the profile turns into a retry or an incident; a thrown error is one only when it is the last that the handler has
+ * in one run (`handler-errors.ts`), and the kernel sees no other. `unsupported` names a value or
+ * behavior the portable domain cannot represent (`EffectOutcome.unsupported`), never a transport or infrastructure failure.
  */
 export type EffectResult =
   | { readonly kind: EffectResultKind.Success; readonly outputs: readonly Binding[] }
@@ -232,6 +232,9 @@ export interface KernelPort<P, S, I> {
   readonly route: (input: I) => Route;
   /** The firing of the timer due at `deadlineMs`, applied at logical time `atMs`. */
   readonly timerInput: (timer: OccurrenceId, deadlineMs: number, atMs: number) => I;
+  /** The effect result of an answer as JSON carries it, its outputs in the kernel's order, or why the kernel cannot read it. */
+  readonly readEffectResult: (answer: unknown) => { readonly result: EffectResult } | { readonly refusal: string };
+  /** The arrival of `result`, which `readEffectResult` read; any other may throw. */
   readonly effectInput: (effect: OccurrenceId, result: EffectResult, atMs: number) => I;
   readonly step: (program: P, before: S | null, input: I) => StepResult<S>;
   readonly hostView: (program: P, state: S) => HostView;

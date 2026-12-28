@@ -1,12 +1,14 @@
 /**
  * Who serves an effect, on the pinned server: the Worker of its handler alone, on a queue of its own. Until one takes it the
- * effect waits without an attempt, and what the server says of that is all that the reading of the untaken steps knows.
+ * effect waits without an attempt, and what the server says of that is all that the reading of the untaken steps knows. The
+ * server also keeps the count of a handler's own errors between the attempts (`handler-errors.ts`).
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
+import { ApplicationFailure, activityInfo, heartbeat } from "@temporalio/activity";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -139,4 +141,78 @@ test("untaken steps: the server tells of a step nobody took, and of the next att
     assert.equal((await processes.result(id)).kind, ResultKind.Ended);
   });
   await replayClosedRuns(id, await chainHistories(environment.client, id));
+});
+
+/** An error whose next attempt comes after `nextRetryDelay` instead of the pauses of `transportRetry`. */
+const fails = (nextRetryDelay: "50ms" | "3s"): never => { throw ApplicationFailure.create({ message: "the service is away", nextRetryDelay }); };
+
+test("handler errors: five of a handler's own in one run are one failure of its job, counted by the server through a change of Worker and beside the handler's own heartbeats", bounded, async () => {
+  const queue = `errors-${randomUUID()}`;
+  const id = `errors-${randomUUID()}`;
+  const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const calls: { readonly key: string; readonly found: unknown }[] = [];
+  let away = true;
+  const handler: EffectHandler = async (_request, { idempotencyKey }) => {
+    calls.push({ key: idempotencyKey, found: activityInfo().heartbeatDetails as unknown });
+    if (!away) return { kind: EffectResultKind.Success, outputs: [] };
+    // The fourth sends none, so the fifth finds what the third left.
+    if (calls.length !== 4) heartbeat({ call: calls.length });
+    // The first Worker stops in the long pause, so none of its attempts meets its end.
+    return fails(calls.length === 2 ? "3s" : "50ms");
+  };
+  const effects = [{ ...probe, handler }];
+  const probed = async () => (await processes.hostView(id)).view?.openWaits.find((wait) => wait.id.elementId === "Probe");
+  await servedBy(environment.nativeConnection, queue, effects, async () => {
+    assert.equal((await processes.start({ workflowId: id, program, config: configured(20_000), start: firstStart })).outcome, "committed");
+    await until("the second error", async () => calls.length, (count) => count === 2);
+  });
+  await servedBy(environment.nativeConnection, queue, effects, async () => {
+    const wait = await until("the incident", probed, (open) => open?.incident !== undefined);
+    assert.equal(wait?.incident?.generation, 1);
+    const runs = [...Map.groupBy(calls, ({ key }) => key).values()];
+    assert.deepEqual(runs.map(({ length }) => length), [5, 5, 5], "each run of the job has its own key and its own five");
+    for (const [index, run] of runs.entries()) {
+      assert.deepEqual(run.map(({ found }) => found ?? null), run.map((_, nth) => nth === 0 ? null : { call: index * 5 + nth === 4 ? 3 : index * 5 + nth }), "the handler reads its own details, never the count");
+    }
+    away = false;
+    assert.equal((await processes.command(id, { kind: "command", commandId: "retry", occurrence: wait!.id,
+      action: { kind: "retryIncident", generation: 1 } } as unknown as JsonValue)).outcome, "committed");
+    assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+  });
+  const events = (await environment.client.workflow.getHandle(id).fetchHistory()).events ?? [];
+  assert.deepEqual(events.flatMap(({ activityTaskStartedEventAttributes: begun }) => begun?.attempt ?? []), [5, 5, 5, 1]);
+  assert.equal(events.filter((event) => event.activityTaskFailedEventAttributes != null).length, 0, "no error reached the Workflow as one");
+  await replayClosedRuns(id, await chainHistories(environment.client, id));
+});
+
+test("handler errors: the server refuses one that is reported after its attempt's time, so it is not counted", bounded, async () => {
+  const queue = `errors-${randomUUID()}`;
+  const id = `errors-${randomUUID()}`;
+  const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const keys: string[] = [];
+  let overtaken = (): void => undefined;
+  const second = new Promise<void>((resolve) => { overtaken = resolve; });
+  const handler: EffectHandler = async (_request, { idempotencyKey }) => {
+    keys.push(idempotencyKey);
+    const own = keys.filter((key) => key === idempotencyKey).length;
+    if (idempotencyKey !== keys[0]) return { kind: EffectResultKind.Success, outputs: [] };
+    // The Worker cancels an attempt only 5 s past its time, so it still reports this error, to a server that has begun the next attempt.
+    if (own === 1) await second;
+    if (own === 2) {
+      overtaken();
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+    return fails("50ms");
+  };
+  await servedBy(environment.nativeConnection, queue, [{ ...probe, handler }], async () => {
+    try {
+      assert.equal((await processes.start({ workflowId: id, program, config: configured(3_000), start: firstStart })).outcome, "committed");
+      assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+    } finally {
+      overtaken();
+    }
+  }, 2);
+  assert.deepEqual([...Map.groupBy(keys, (key) => key).values()].map(({ length }) => length), [6, 1], "the late one and five that count");
 });

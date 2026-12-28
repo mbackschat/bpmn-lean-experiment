@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, test, type TestContext } from "node:test";
 
+import { Context } from "@temporalio/activity";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -186,11 +187,17 @@ test("a deadline withdraws a released effect whose handler hangs, and the Run th
 });
 
 test("a step whose handler answers badly again is held under the next number, in every Run it is carried to, until a release brings a good answer", bounded, async () => {
-  const run = await held(await retryBeside("PT1S"), async () => unreadable, async () => success);
+  // The second bad answer comes from outside, past the check in the Activity, whose own answer is then too late.
+  const outside = async (): Promise<EffectResult> => {
+    await environment.client.activity.complete(Context.current().info.taskToken, unreadable);
+    return success;
+  };
+  const run = await held(await retryBeside("PT1S"), outside, async () => success);
   try {
     assert.equal((await run.release("first")).kind, "released");
     const { holds: [second] } = await until("the second hold", run.snapshot, ({ holds }) => holds.some(({ number }) => number === 2));
     assert.ok(second !== undefined);
+    assert.deepEqual([second.reason, second.received], ["answerUnreadable", "answer"]);
     assert.deepEqual([run.keys.length, await run.release("late")], [3, { kind: "over", commandId: "late" }]);
 
     const holding = await run.runId();

@@ -71,7 +71,7 @@ The graphic connects the execution model, the running engine, and their checks. 
 
 Business processes may wait hours or days for people, messages, timers, or external services. Temporal records their execution so they can resume after a worker fails. It also supplies durable timers, messaging, and retried service calls, avoiding the need to build that infrastructure from scratch.
 
-The kernel runs inside a Temporal Workflow. The kernel owns the BPMN decisions; Temporal owns durable coordination and recovery. A retried service call can still repeat an external action, so integrations must handle duplicate requests. The [Temporal research](docs/research/TEMPORAL-EXECUTION-RESEARCH.md#executive-model) explains the tradeoffs.
+The kernel runs inside a Temporal Workflow. The kernel owns the BPMN decisions; Temporal owns durable coordination and recovery. A retried service call can still repeat an external action, so integrations must handle duplicate requests. A handler that throws is called again a few seconds later, and its fifth error in one run counts as a failure of the task ([errors a handler throws](docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#errors-a-handler-throws)). The [Temporal research](docs/research/TEMPORAL-EXECUTION-RESEARCH.md#executive-model) explains the tradeoffs.
 
 Two runtime defects without a released correction are accepted as disclosed qualification exceptions: Temporal SDK Core can time an input delivered during a read differently live and on replay (TD-002), and Node can abort a Worker when a Script Task's timeout stops it (TD-005). A third, a native V8 crash during garbage collection (TD-003), is corrected in the adopted Node 26.14.0, whose prologue matches the witnessed 26.10.0 on every platform, but that correction's separating witness has not run on 26.14.0 or on Linux arm64, the evaluation image's platform. The [Temporal defects ledger](docs/TEMPORAL-DEFECTS-LEDGER.md#qualification-exceptions) records their exposure and withdraws each exception when its correction is adopted.
 
@@ -187,6 +187,7 @@ showcase/            BPM platform acceptance harnesses
 | Understand the kernel design | [Kernel architecture](docs/kernel/ARCHITECTURE-SPEC.md) |
 | Check which coverage rows the kernel implements | [Kernel status map](docs/kernel/KERNEL-STATUS-MAP.md) |
 | Understand the approach and component responsibilities | [Project design](docs/PROJECT-DESIGN.md) |
+| Write a handler for a Service Task | [Effects and incidents](docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#effects-and-incidents) |
 | Understand packages and deployment | [Architecture](docs/ARCHITECTURE.md) |
 | Inspect the executable model collection | [Model corpus](model-corpus/README.md) |
 | Prepare a clean machine | [Contributor setup guide](docs/CONTRIBUTOR-SETUP-GUIDE.md) |

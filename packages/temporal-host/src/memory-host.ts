@@ -29,8 +29,6 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {
-  HoldReason,
-  HoldReceived,
   Scheduling,
   workflowType,
   type CommandResult,
@@ -47,11 +45,11 @@ import {
   timerKey, WorkKind, type InputArrival, type ReadOrRefused,
 } from "./host-machine.js";
 import {
-  arrivalCause, changesHeld, heldStepChanged, heldSteps, malformedRelease, noHolds, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, withHold, withoutHold,
+  arrivalCause, changesHeld, heldStepChanged, heldSteps, malformedRelease, noHolds, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold,
   type HoldCause, type Holds,
 } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
-import { kernelPort, readEffectResult } from "./kernel-port.js";
+import { kernelPort } from "./kernel-port.js";
 import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { inputUpdateId, populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import { PopulationGoneError, populationAbsentCode } from "./population-gone.js";
@@ -220,12 +218,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     }
     if (chain.holds.open.some(({ work }) => work.key === key)) throw new TypeError("the work of a held step is not under way until its release");
     if (kind === ArrivalKind.Timer) return this.#settle(workflowId, chain, { kind, key, timer: wait.id, deadlineMs: hostWork(wait)!.dueMs! }, wait);
-    if (canonicalBytes(outcome) > chainCapacity.effectResultBytes) {
-      return this.#hold(chain, wait, { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer });
-    }
-    const answer = readEffectResult(outcome);
-    if ("refusal" in answer) return this.#hold(chain, wait, { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer });
-    return this.#settle(workflowId, chain, { kind, key, effect: wait.id, result: answer.result }, wait);
+    const usable = usableAnswer(this.port, outcome);
+    return "cause" in usable ? this.#hold(chain, wait, usable.cause) : this.#settle(workflowId, chain, { kind, key, effect: wait.id, result: usable.result }, wait);
   }
 
   async release(workflowId: string, release: HoldRelease): Promise<ReleaseAnswer> {

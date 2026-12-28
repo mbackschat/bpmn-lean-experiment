@@ -211,7 +211,7 @@ export interface Run {
   /** The Activities it scheduled, in order, each with its arguments and its Task Queue. */
   readonly scheduled: (readonly [string, readonly unknown[], string])[];
   /** What fails each of its Activities that did not close yet, by the name. */
-  readonly pending: Set<Readonly<{ name: string; fail: (cause: ApplicationFailure) => void }>>;
+  readonly pending: Set<Readonly<{ name: string; fail: (cause: ApplicationFailure) => void; complete: (answer: unknown) => void }>>;
   /** Whether it completed a Workflow Task. */
   tasked: boolean;
   checks: boolean;
@@ -983,9 +983,21 @@ export class TemporalStandIn {
 
   /** Fails the Activity `name` that the current Run of `workflowId` waits for, as an operator does (`temporal activity fail`). */
   failActivity(workflowId: string, name: string): void {
+    this.pendingActivity(workflowId, name).fail(ApplicationFailure.nonRetryable("failed by an operator"));
+  }
+
+  /**
+   * Completes the Activity `name` that the current Run of `workflowId` waits for with `answer`, as anybody with access to the
+   * server can (`temporal activity complete`), whether a Worker has it or not. Bytes arrive as they are, all else as JSON.
+   */
+  completeActivity(workflowId: string, name: string, answer: unknown): void {
+    this.pendingActivity(workflowId, name).complete(answer instanceof Uint8Array ? answer : copy(answer));
+  }
+
+  private pendingActivity(workflowId: string, name: string) {
     const pending = [...this.known(workflowId).pending].find((held) => held.name === name);
     if (pending === undefined) throw new Error(`no pending Activity ${name}`);
-    pending.fail(ApplicationFailure.nonRetryable("failed by an operator"));
+    return pending;
   }
 
   /** Runs the Activity `name` until an attempt's answer arrives or its options know no next one; what it returns ends that. */
@@ -1011,7 +1023,8 @@ export class TemporalStandIn {
     const fails = (cause: Error, why: "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED"): void => {
       arrives(() => { reject(new ActivityFailure("Activity task failed", name, label, why, "worker", cause)); });
     };
-    const pending = { name, fail: (cause: ApplicationFailure): void => { fails(cause, "NON_RETRYABLE_FAILURE"); } };
+    const pending = { name, fail: (cause: ApplicationFailure): void => { fails(cause, "NON_RETRYABLE_FAILURE"); },
+      complete: (answer: unknown): void => { arrives(() => { resolve(answer); }, answer); } };
     run.pending.add(pending);
     const attempts = async (): Promise<void> => {
       let heartbeatDetails: unknown;

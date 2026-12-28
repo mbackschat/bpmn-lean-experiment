@@ -127,7 +127,7 @@ import {
   type RunUsage,
 } from "./capacity.js";
 import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
-import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
+import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
@@ -146,7 +146,6 @@ import {
   EffectResultKind,
   Route,
   type DecodedStimulus,
-  type EffectResult,
   type HostView,
   type JsonValue,
   type KernelPort,
@@ -727,8 +726,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** Starts the Activity of `run`; `judgeCommitted` refused every key whose queue's name Temporal would not take. */
   const perform = ({ activity, request }: EffectRun): void => {
     const taskQueue = activity === "executeEffect" ? handlerQueue(engineQueue, request) : engineQueue;
-    own(effects, request.key, () => scheduleActivity<EffectResult>(activity satisfies keyof HostActivities, [request], { ...activityOptions, taskQueue }),
-      (result) => { arrivals.push({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }); },
+    own(effects, request.key, () => scheduleActivity<unknown>(activity satisfies keyof HostActivities, [request], { ...activityOptions, taskQueue }),
+      (answer) => {
+        const usable = usableAnswer(port, answer);
+        arrivals.push("result" in usable ? { kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result: usable.result }
+          : { kind: ArrivalKind.EffectFailure, key: request.key, cause: usable.cause });
+      },
       // Temporal retries every other failure (`transportRetry`).
       (error) => { arrivals.push({ kind: ArrivalKind.EffectFailure, key: request.key, cause: effectFailureCause(error) }); });
   };
@@ -769,9 +772,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    */
   const apply = (arrival: Arrival, wait: WaitView): { readonly cause: HoldCause; readonly code?: string } | null => {
     if (arrival.kind === ArrivalKind.EffectFailure) return { cause: arrival.cause };
-    if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
-      return { cause: { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer } };
-    }
     const applied = commit(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
     if (applied.committed) return null;
     const handlers = arrival.kind === ArrivalKind.Effect && arrival.result.kind === EffectResultKind.Unsupported;

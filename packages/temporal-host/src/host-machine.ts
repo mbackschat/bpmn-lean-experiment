@@ -248,7 +248,7 @@ export enum ArrivalKind {
 
 /**
  * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or an Activity's
- * failure for good, for which the kernel has no input, so its step is held for `cause`.
+ * failure for good or unusable answer, for which the kernel has no input, so its step is held for `cause`.
  */
 export type Arrival =
   | { readonly kind: ArrivalKind.Timer; readonly key: string; readonly timer: OccurrenceId; readonly deadlineMs: number }

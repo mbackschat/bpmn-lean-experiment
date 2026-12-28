@@ -107,8 +107,8 @@ function inNameOrder(outputs: unknown): unknown {
 
 /**
  * The effect result of `answer`, a handler's answer as JSON carries it, or why the kernel cannot read it. The Activity
- * reads it, since a decoder that throws in the Workflow stops the whole instance. The kernel takes outputs in name order
- * alone, each name once, so their order says nothing, and a handler need not know it.
+ * and the Workflow both ask before the kernel's decoder sees an answer, since a throw there would stop the whole instance.
+ * The kernel takes outputs in name order alone, each name once, so their order says nothing, and a handler need not know it.
  */
 export function readEffectResult(answer: unknown): { readonly result: EffectResult } | { readonly refusal: string } {
   if (typeof answer !== "object" || answer === null || !("kind" in answer) ||
@@ -236,6 +236,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     },
     firing: null,
   }),
+  readEffectResult,
   effectInput: (effect, result, atMs) => ({
     input: {
       tag: InputTag.EffectResult,

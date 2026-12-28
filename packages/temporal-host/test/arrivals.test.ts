@@ -5,7 +5,7 @@
  * time, whatever clock a Run is served by; and an arrival is dropped only when its wait is gone, any other the kernel
  * refuses holding its step, whose code the log names. The job of an asynchronous continuation is a Timer to the host, due at the
  * time its wait publishes. A handler's answer the kernel cannot read ends in its Activity, whose failure
- * for good is an arrival like the others. A due time only delays a start: work under way stays the host's though the
+ * for good is an arrival like the others, as is an unusable answer that something outside completed the Activity with. A due time only delays a start: work under way stays the host's though the
  * clock reads less than that time again.
  */
 import assert from "node:assert/strict";
@@ -477,6 +477,79 @@ test("a hold is logged once, with the refusal's code where it is the host's or t
     if (code === null) assert.equal(logged, null);
     else assert.match(String(logged), code);
   }
+});
+
+const scriptTask = `<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`;
+const mapped = service("S").replace("/>", `><bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="first">\${a}</camunda:outputParameter>
+  <camunda:outputParameter name="second">\${b}</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements></bpmn:serviceTask>`);
+const unordered = answersOf("success", { outputs: [text("b", "2"), text("a", "1")] });
+for (const [what, step, activity, good] of [["a handler", mapped, "executeEffect", unordered], ["a Script", scriptTask, "evaluateScript", success]] as const) {
+  test(`an answer that something outside gives in place of ${what} holds the step alone when the kernel cannot use it, and is taken when it can`, async () => {
+    const run = await chain(await model(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="E2"/>`, user("U"), step, user("V"), user("W"),
+      flows(["Start", "U"], ["U", "Split"], ["Split", "S"], ["Split", "V"], ["S", "End"], ["V", "W"], ["W", "E2"])), () => new Promise(() => undefined));
+    // No Worker evaluates the Script, so each of its attempts stays for the answer from outside, as the handler's do.
+    run.temporal.stopPolling("q");
+    run.complete("U");
+    await run.quiet();
+    const reasons = [];
+    for (const answer of [undefined, null, "done", [], { kind: "done" }, { kind: "success" }, unreadable, new Uint8Array(100_000), sized(70_000)]) {
+      run.temporal.completeActivity("W", activity, answer);
+      await run.quiet();
+      run.result();
+      const { holds: [hold, ...others], halt, firstRunId } = run.snapshot()!;
+      assert.deepEqual([hold?.occurrence.elementId, others, halt], ["S", [], null]);
+      reasons.push([hold!.number, hold!.reason, hold!.received]);
+      assert.equal((await run.release({ life: firstRunId, number: hold!.number, occurrence: hold!.occurrence, commandId: "release" })).kind, "released");
+      if (hold!.number === 1) run.complete("V");
+      await run.quiet();
+      assert.deepEqual([...run.waits()].sort(), ["S", "W"], "the other path goes on");
+    }
+    assert.deepEqual(reasons, [...Array.from({ length: 8 }, (_, index) => [index + 1, "answerUnreadable", "answer"]), [9, "answerTooLarge", "answer"]]);
+    run.temporal.completeActivity("W", activity, good);
+    await run.quiet();
+    assert.deepEqual([run.waits(), run.snapshot()!.holds], [["W"], []]);
+    assert.ok(!run.begun.some(({ element }) => element !== "S"));
+  });
+}
+
+const throwing = (): never => { throw new Error("the service is away"); };
+const callsByKey = ({ begun }: Awaited<ReturnType<typeof chain>>): readonly number[] => [...Map.groupBy(begun, ({ key }) => key).values()].map(({ length }) => length);
+
+test("the kernel sees a handler's errors as one failure for each five: three runs of its job open the incident, whose retry has five more", async () => {
+  const run = await chain(await model(service("S"), flows(["Start", "S"], ["S", "End"])), throwing);
+  const begunAt = run.temporal.now;
+  await run.pass(44_000);
+  assert.deepEqual(run.snapshot()!.view!.openWaits.map(({ incident }) => incident ?? null), [null]);
+  await run.pass(1_000);
+  assert.deepEqual([callsByKey(run), run.begun.at(-1)!.at - begunAt], [[5, 5, 5], 45_000]);
+  const [wait] = run.snapshot()!.view!.openWaits;
+  assert.deepEqual([wait!.incident?.generation, run.snapshot()!.holds], [1, []]);
+  run.retry(wait!.id, 1);
+  await run.pass(hour);
+  assert.deepEqual(callsByKey(run), [5, 5, 5, 5]);
+  assert.equal(run.snapshot()!.view!.openWaits[0]!.incident?.generation, 2);
+});
+
+test("four errors of a handler stay between it and Temporal, and a Run that must continue as new waits for its answer", async () => {
+  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), (_request, nth) => nth < 5 ? throwing() : success);
+  const { revision } = run.snapshot()!;
+  run.held.rolls = true;
+  await run.pass(14_000);
+  assert.deepEqual([run.snapshot()!.revision, run.runs(), run.begun.length], [revision, 1, 4]);
+  await run.pass(minute);
+  assert.deepEqual([callsByKey(run), run.waits(), run.snapshot()!.holds], [[5], ["V"], []]);
+  assert.ok(run.runs() > 1);
+});
+
+test("without incidents a handler's fifth error holds its step, and a release permits five more under the same key", async () => {
+  const program = await wireProgram("message", [], `${service("S")}${flows(["Start", "S"], ["S", "End"])}`, null, { profile: "bpmn-2.0.2" });
+  const run = await chain(program, throwing);
+  await run.pass(hour);
+  const { holds: [step], firstRunId } = run.snapshot()!;
+  assert.deepEqual([step?.reason, step?.received, callsByKey(run)], ["answerRefused", "failure", [5]]);
+  assert.equal((await run.release({ life: firstRunId, number: 1, occurrence: step!.occurrence, commandId: "again" })).kind, "released");
+  await run.pass(hour);
+  assert.deepEqual([run.snapshot()!.holds.map(({ number }) => number), callsByKey(run)], [[2], [10]]);
 });
 
 const readableAnswers = { "a success": success, "a business failure without a message": { kind: "businessFailure", code: "x", message: null, outputs: [] } as unknown as EffectResult };

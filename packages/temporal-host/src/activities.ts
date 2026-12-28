@@ -1,7 +1,7 @@
 /**
- * The host's Activities. An effect handler returns what the effect observed, its business result; it throws only for
- * a transport failure, which Temporal retries and the kernel never sees. A Script is evaluated in the Worker, and its
- * result is recorded like any effect result.
+ * The host's Activities. An effect handler returns what the effect observed, its business result. Temporal repeats an attempt
+ * whose handler threw, and the kernel sees no error but that which ends the run (`handler-errors.ts`). A Script is
+ * evaluated in the Worker, and its result is recorded like any effect result.
  *
  * The population Activities (`population-activities.ts`) reach other Workflows through the Worker's own client.
  */
@@ -9,8 +9,9 @@ import { createHash } from "node:crypto";
 
 import { ApplicationFailure, CancelledFailure, Context, activityInfo } from "@temporalio/activity";
 
-import { canonicalJson } from "./canonical-json.js";
+import { canonicalJson, jsonText } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
+import { withinErrorBudget } from "./handler-errors.js";
 import type { HandlerKey } from "./handler-queue.js";
 import type { EffectRequest } from "./host-machine.js";
 import { malformedEffectResult } from "./host-contract.js";
@@ -43,6 +44,15 @@ export type HandlerRequest = Omit<EffectRequest, "key">;
  * or whose effect was withdrawn, is abandoned, not ended: the handler may still run, its answer is dropped, and Temporal's
  * next attempt may call it again beside the first, under the same idempotency key. A handler that can stop early listens to
  * `Context.current().cancellationSignal`; one that never returns holds what it uses for as long as its Worker lives.
+ *
+ * A handler that throws is called again, after 1, 2, 4 and 8 seconds, until its `handlerErrorBudget`th error in one run, which
+ * is that run's technical failure (`handler-errors.ts`). One that knows its failure to be such answers `technicalFailure`
+ * itself, or a `businessFailure`. An error marked as not retryable (`ApplicationFailure.nonRetryable`) holds the step at once.
+ * Its heartbeats and their details work as in any Activity, but the details must be a JSON value of at most 64 KiB.
+ *
+ * The answer is what the handler returns. Nothing else is to complete its Activity, by its task token or otherwise: a handler that
+ * throws `CompleteAsyncError` for it is refused, and its step is held. An answer given from outside all the same is checked in
+ * the Workflow, and one the host cannot use holds the step too.
  */
 export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
 
@@ -55,15 +65,6 @@ export interface HostActivityOptions {
   readonly effects: EffectHandler;
   /** The bound on one Script's evaluation, lowered where its Activity's time is no longer (`scriptLimit`). */
   readonly scriptTimeoutMs: number;
-}
-
-/** `answer` as Temporal's JSON carries it to the Workflow; `null` when JSON has no form for it. */
-function jsonText(answer: unknown): string | null {
-  try {
-    return (canonicalJson(answer) as string | undefined) ?? null;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -126,8 +127,10 @@ function scriptLimit(scriptTimeoutMs: number): number {
 /** The one Activity a handler's own Worker serves. */
 export function createEffectActivities(handler: EffectHandler): Pick<HostActivities, "executeEffect"> {
   return {
-    executeEffect: async ({ key, ...request }) =>
-      accepted(await Promise.race([handler(request, { idempotencyKey: idempotencyKey(key) }), abandoned()])),
+    executeEffect: async ({ key, ...request }) => {
+      const given = { idempotencyKey: idempotencyKey(key) };
+      return accepted(await Promise.race([withinErrorBudget(() => handler(request, given)), abandoned()]));
+    },
   };
 }
 
