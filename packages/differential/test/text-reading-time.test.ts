@@ -22,7 +22,7 @@ const { significantDigits } =
 /** Generous, as a slow machine shares it with other work: each reading here takes milliseconds. */
 const withinMs = 5_000;
 const side = "a".repeat(131_072);
-/** One letter but for its middle, so that half of it matches at every place of `haystack`. */
+/** One letter but for its middle, so that half of it matches at every place of `haystack`. Both are longer than an expression may compute. */
 const needle = `${side}b${side}`;
 const haystack = "a".repeat(1_050_624);
 
