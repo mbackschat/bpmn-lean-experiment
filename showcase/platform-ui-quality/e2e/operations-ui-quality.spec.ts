@@ -67,6 +67,7 @@ test("a held step is told with its reason and takes one more attempt after a war
   await allow.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("calls the handler of the step again");
+  await expect(dialog).toContainText("A handler that keeps its answers brings the same one until the kept one is repaired too.");
   await dialog.getByRole("button", { name: "Keep the step held" }).click();
   expect(captured.actions).toEqual([]);
   await allow.click();
@@ -81,6 +82,7 @@ test("a held step is told with its reason and takes one more attempt after a war
 test("an incomplete incident list names the instance it could not read and is not called empty @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Incomplete });
   const note = page.getByRole("region", { name: "This list is incomplete" });
+  await expect(note).toContainText("Incidents and held steps of these Process instances may be missing:");
   await expect(note).toContainText("The state of 1 Process instance cannot be read, since");
   await expect(note.getByRole("table", { name: "Process instances that could not be read" })).toContainText("Its state cannot be read");
   await expect(page.getByText("No current incidents.")).toHaveCount(0);

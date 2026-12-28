@@ -60,11 +60,11 @@ test("a hold whose permission was given offers no second one, and an uncertain r
   assert.match(render([], { notice: { ...notice, resubmit: false } }), /It is not known yet\./u, "the end is told although no step is held any more");
 });
 
-test("after an unknown outcome the list read afresh tells whether a new permission can be given", async () => {
+test("after an unknown outcome the list tells what it shows, which may be older than the action", async () => {
   const unknown = answered({ state: "outcomeUnknown" });
   const told = async (list: PublicIncidentSnapshot | null) => (await notices(async () => unknown, async () => list)).at(-1)!;
   const still = await told(listOf([held]));
-  assert.match(still.message, /is unknown\..*The step is still held in the same way, so you can allow one more attempt\.$/u);
+  assert.match(still.message, /is unknown\..*The list still shows this hold and may be older than this action\. If it stays there, you can allow one more attempt\.$/u);
   for (const list of [listOf([]), listOf([heldStep(2)])]) {
     assert.match((await told(list)).message, /not held in that way any more: the attempt was allowed, or the step went on or ended\./u);
   }
@@ -77,13 +77,26 @@ test("after an unknown outcome the list read afresh tells whether a new permissi
   assert.equal(still.resubmit, false, "an ended release is not submitted again");
 });
 
+test("a release of a hold that is over never says that nothing was allowed, or that the step is held as an older list shows it", async () => {
+  const over = answered({ state: "rejected", engineResult: { kind: "heldStepOver" } });
+  // Another operator's release used the hold, and the stored list, not read since, still shows it at the second click.
+  for (const [list, rest] of [[listOf([held]), / The list still shows it and is older than this answer\. If the step is held again, it appears there as a new entry\.$/u],
+    [listOf([]), / If the step is held again, it appears in the list as a new entry\.$/u], [null, / The held steps could not be read again\.$/u]] as const) {
+    const { message, tone, resubmit } = (await notices(async () => over, async () => list)).at(-1)!;
+    assert.deepEqual([tone, resubmit], ["error", false]);
+    assert.match(message, /^Step Charge is not held in that way any more: an attempt was allowed, or the step went on or ended\./u);
+    assert.match(message, rest);
+    assert.doesNotMatch(message, /nothing was allowed|still held|you can allow/u);
+  }
+});
+
 test("each end of a release is told for what it is, and only a given permission as a success", async () => {
   const refused = new IncidentOperationsApiError(409, "conflict", "The action conflicts.");
   const ends: readonly (readonly [answer: () => Promise<IncidentActionResult>, tone: HeldStepReleaseNotice["tone"], message: RegExp])[] = [
     [async () => answered({ state: "committed" }), "success", /^One more attempt of step Charge is allowed\./u],
-    [async () => answered({ state: "rejected", engineResult: { kind: "heldStepOver" } }), "error", /nothing was allowed/u],
-    [async () => answered({ state: "rejected", engineResult: { kind: "processClosed", status: "completed" } }), "error", /root Process is completed/u],
-    [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", /The engine refused/u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "heldStepOver" } }), "error", /not held in that way any more/u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "processClosed", status: "completed" } }), "error", /root Process is completed, so no attempt can follow\.$/u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", /^The engine refused one more attempt of step Charge\.$/u],
     [async () => { throw refused; }, "error", /sent nothing to the Process\. The action conflicts\./u],
   ];
   for (const [answer, tone, message] of ends) {

@@ -16,7 +16,7 @@ import type { Program, State } from "@bpmn-lean/kernel";
 
 import { admissionOf, checkedCodes } from "./schedule-oracle-gate.ts";
 import { hunt, reachLines, type Covered, type Family } from "./schedule-oracle-families.ts";
-import { firingRounds, Reached, runReach } from "./schedule-oracle-reach.ts";
+import { firingRounds, Reached, ReachTally, runReach } from "./schedule-oracle-reach.ts";
 import { checkModel, CutCause, declaringAll, everyOrder, outcomeUnder, prefixesOf, programOf, RaceTier, type Bounds, type Layers, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
@@ -138,8 +138,8 @@ test("schedule oracle reach: the join one Signal frees in both holders races, an
   assert.equal(verdict.tier, RaceTier.Data);
   assert.match(verdict.racing ?? "", /^start\(items\) ; completeUserTask\(U\), picks \[[\d,]*\] against \[[\d,]*\]$/u);
   assert.ok(met(verdict, Reached.Round) !== undefined);
-  // The arrival at `J` is of the first input, so the starting state tells that it waited; no row names what took the last way there, so its choice is not known.
-  assert.equal(met(verdict, Reached.Freed), null);
+  // The arrival at `J` is of the first input, so the starting state tells that it waited. The Signal cancels each instance's `R`, the last way there, in a row of its own, and either may be first.
+  assert.equal(met(verdict, Reached.Freed), 2);
   // Each instance's `N` was open when the Signal took its boundary.
   assert.ok(met(verdict, Reached.Cancelled) !== undefined);
   assert.ok(met(verdict, Reached.Outstanding) !== undefined);
@@ -152,6 +152,24 @@ function meeting(...writers: readonly string[]): Json {
     [...along("S U F A J V E", "F B J"), ...lines.flatMap(([, flows]) => flows)]);
 }
 const unlisted: readonly Stimulus[] = [{ ...listed, variables: [] }, completed("U")];
+
+/** The start opens `V`, the one unit it could run, and an input that writes nothing leaves it open. */
+const waitingSince = (): Json => declared([start("S"), activity("V", userWork()), end("E")], along("S V E"));
+const untouched: readonly Stimulus[] = [unlisted[0]!, { kind: "command", occurrence: { processInstanceId: "I", elementId: "V", activation: 1 }, action: { kind: "setVariables", values: [] } }];
+
+test("schedule oracle reach: a place whose choice is not known is counted apart from one with one option, and so is a run beside others that know it", () => {
+  const verdict = observed(waitingSince(), untouched);
+  const reach = verdict.prefixes.find(({ inputs }) => inputs === 2)!.reach!;
+  assert.deepEqual([reach.reached.get(Reached.Outstanding)!.choice, reach.unknown.has(Reached.Outstanding)], [null, true]);
+  const drawing = (name: string, json: Json): Family => ({ name, share: 1, perSeed: 1, draw: () => [{ json, tag: name, nodes: 0, scripted: [untouched] }], bounds });
+  const ran = hunt([drawing("since", waitingSince())], 1, performance.now() + 200);
+  const { complete, cut, single, unknown } = ran.covered.get("since")!.reached.get(Reached.Outstanding)!;
+  assert.deepEqual([complete, cut, single], [0, 0, 0]);
+  assert.ok(unknown > 0);
+  const tally = new ReachTally();
+  for (const choice of [null, 1]) tally.add({ available: true, reached: [{ event: Reached.Freed, element: "J", choice }] }, []);
+  assert.deepEqual([tally.reached.get(Reached.Freed)!.choice, tally.unknown.has(Reached.Freed)], [1, true]);
+});
 
 /** `K` fires at the first rest and leads on to `J`, whose other line has stood there since before it. */
 const fedLater = (): Json => declared(
@@ -248,8 +266,10 @@ test("schedule oracle reach: a hunt counts the models that reach a place with a 
   assert.ok(inCut >= cut.admitted - 1);
   assert.ok(cut.cuts.get(CutCause.Cap)! >= cut.admitted - 1);
   const [round] = reachLines("cut", cut).filter((line) => line.startsWith("cut, reach round"));
-  assert.ok(round!.startsWith(`cut, reach round: 0 admitted with a choice in a complete search, ${String(inCut)} in a cut one, 0 without a known choice; 0 refused race there; first admitted: cut, seed 1: cut on `));
+  assert.ok(round!.startsWith(`cut, reach round: 0 admitted with a choice in a complete search, ${String(inCut)} in a cut one, 0 with one option only, 0 whose choice is not known; 0 refused race there; first admitted: cut, seed 1: cut on `));
   assert.match(round!, /, J, picks \[[\d,]+\]; first refused: none$/u);
+  assert.ok(reachLines("cut", cut).includes("cut, places met in none of the runs available: cancelled, failed, fed, freed, unproven"), reachLines("cut", cut).join("\n"));
+  assert.ok(reachLines("cut", { ...cut, own: { ...cut.own, uncompared: 3 } }).at(-1)!.endsWith("; not compared, as the own order failed at an earlier input: 3"));
   assert.match(cut.firstCut ?? "", / not \[[\d,]+\]$/u);
   assert.match(raced.reached.get(Reached.Unproven)!.refused ?? "", /^raced, seed 1: raced on start\(\) ; completeUserTask\(U\), J, picks /u);
 });

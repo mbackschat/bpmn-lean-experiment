@@ -242,7 +242,7 @@ export function IncidentsPanel({
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
-      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents" />}
+      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents and held steps" />}
       {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && unread === null
         ? <p className={styles.empty}>No current incidents.</p>
         : null}

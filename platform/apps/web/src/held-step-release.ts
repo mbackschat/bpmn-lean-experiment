@@ -11,7 +11,7 @@ export const heldStepReasonText: Readonly<Record<HeldStepReason, string>> = {
   [HeldStepReason.AnswerTooLarge]: "The answer was larger than the engine takes",
   [HeldStepReason.AnswerUnreadable]: "The engine could not read the answer",
   [HeldStepReason.LimitReached]: "Going on would have passed a limit of the engine",
-  [HeldStepReason.ScriptLanguage]: "The engine does not run the language of the script",
+  [HeldStepReason.ScriptLanguage]: "The engine does not run the language of the script, so another attempt ends the same way",
   [HeldStepReason.StepFailed]: "The step could not be carried out",
   [HeldStepReason.Unknown]: "The engine does not know why",
 };
@@ -77,25 +77,41 @@ function releaseNotice(
     case "refused":
       return told(`One more attempt was refused, and this submission sent nothing to the Process. ${release.reason} ${standing(held, snapshot)}`, "error");
     case "rejected":
-      return told(rejectedReleaseText(step, release.engineResult, standing(held, snapshot)), "error");
+      return told(rejectedReleaseText(held, release.engineResult, snapshot), "error");
   }
 }
 
-function rejectedReleaseText(step: string, result: Extract<AnsweredRelease, { state: "rejected" }>["engineResult"], stands: string): string {
+function rejectedReleaseText(
+  held: PublicHeldStep,
+  result: Extract<AnsweredRelease, { state: "rejected" }>["engineResult"],
+  snapshot: PublicIncidentSnapshot | null,
+): string {
+  const step = held.heldStep.id.occurrence.elementId;
   switch (result.kind) {
     case "heldStepOver":
-      return `Step ${step} was not held any more as it was shown, so nothing was allowed. ${stands}`;
+      return `Step ${step} is not held in that way any more: an attempt was allowed, or the step went on or ended. ${afterOver(held, snapshot)}`;
     case "processClosed":
-      return `The root Process is ${result.status}, so nothing was allowed.`;
+      return `The root Process is ${result.status}, so no attempt can follow.`;
     case "semantic":
-      return `The engine refused one more attempt of step ${step}. ${stands}`;
+      return `The engine refused one more attempt of step ${step}.`;
   }
 }
 
-/** A hold that no list shows any more was released or its step went on; that a list does not know it says neither. */
+/** No hold comes back under its number, so a list that still shows one the engine says is over was read before that answer. */
+function afterOver({ heldStep: { id } }: PublicHeldStep, snapshot: PublicIncidentSnapshot | null): string {
+  if (snapshot === null) return "The held steps could not be read again.";
+  return isHeld(id, snapshot)
+    ? "The list still shows it and is older than this answer. If the step is held again, it appears there as a new entry."
+    : "If the step is held again, it appears in the list as a new entry.";
+}
+
+/**
+ * A hold that no list shows any more was released or its step went on; that a list does not know it says neither. One that
+ * still shows it proves nothing, since a server may answer from a stored list that is older than the action.
+ */
 function standing({ hostingInstance, heldStep: { id } }: PublicHeldStep, snapshot: PublicIncidentSnapshot | null): string {
   if (snapshot === null) return "The held steps could not be read again, so look at them before you allow another attempt.";
-  if (isHeld(id, snapshot)) return "The step is still held in the same way, so you can allow one more attempt.";
+  if (isHeld(id, snapshot)) return "The list still shows this hold and may be older than this action. If it stays there, you can allow one more attempt.";
   const { unread } = snapshot;
   const missing = unread !== undefined && (unread.instances?.some((instance) =>
     instance.hostingInstance.processInstanceId === hostingInstance.processInstanceId) ?? true);

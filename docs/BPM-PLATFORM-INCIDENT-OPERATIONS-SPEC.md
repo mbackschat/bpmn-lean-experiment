@@ -185,7 +185,7 @@ The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-f
 
 ### Held steps
 
-A held step waits because the engine could not use what its last attempt brought, for example an answer that is too large, while every other path of its instance goes on ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md)). It is not an incident: the Process knows nothing of it, and it has no Retry, no generation and no CIB job behind it. CIB Seven has no counterpart to a held step. It shares the page, the action route and the audit of the incidents because the same operations group looks after both.
+A held step waits because the engine could not use what its last attempt brought, for example an answer that is too large, while every other path of its instance goes on ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#held-steps)). It is not an incident: the Process knows nothing of it, and it has no Retry, no generation and no CIB job behind it. CIB Seven has no counterpart to a held step. It shares the page, the action route and the audit of the incidents because the same operations group looks after both.
 
 ```ts
 type PublicHeldStepId = DeepReadonly<{
@@ -216,9 +216,9 @@ type PublicReleaseHeldStepInteraction = DeepReadonly<{
 
 The snapshot carries `heldSteps` exactly when a step is held, ordered by hosting Process-instance ID and number. Each entry tells the Process, the step, since when, the reason and what had arrived; it never holds a value or a text of the step's handler. Held steps count toward the ceilings of the incidents, in all and per instance. Whoever may not read the incidents may not read or release a held step either, and receives the same 403.
 
-The one operation is to allow the step one more attempt. It calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too. If the engine cannot use that attempt either, the step is held again under a new number.
+The one operation is to allow the step one more attempt. It calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too, and the confirmation repeats it. If the engine cannot use that attempt either, the step is held again under a new number.
 
-The release is an action like Retry and Cancel: it is stored and audited before it is sent, and an answer says only what it proves.
+The release is an action like Retry and Cancel: it is stored and audited before it is sent, and an answer says only what it proves. That the hold is over proves that no such hold stands now, not that nothing was allowed: another release may have used it, or this one where the engine no longer remembers it.
 
 | Answer of the engine | Stored |
 |---|---|
@@ -228,7 +228,7 @@ The release is an action like Retry and Cancel: it is stored and audited before 
 | the instance has ended | `rejected` with `processClosed` and its status |
 | no answer, no room, an unknown instance, or an answer that is not understood | `indeterminate`; the action is sent again under its own ID |
 
-After an earlier submission without a certain end, each of the three refusals becomes `outcomeUnknown`: the earlier one may have used the permission. The page then reads the list again. If the same hold still stands, with the same life and number, the operator can allow one more attempt under a new action ID; if not, the page says that the attempt was allowed or the step went on or ended. An ended action is never sent again.
+After an earlier submission without a certain end, each of the three refusals becomes `outcomeUnknown`: the earlier one may have used the permission. The page then reads the list again. A list that still shows the same hold, with the same life and number, may be older than the action, so the page says that, and that the operator can allow one more attempt under a new action ID if the hold stays there; if the list does not show it, the page says that the attempt was allowed or the step went on or ended. After `heldStepOver` a list that still shows the hold is older than that answer, and the page says so. An ended action is never sent again.
 
 A new release is checked against the held steps Product 2 reads at that moment: 409 when a complete reading does not show the hold, 503 when the reading is incomplete.
 
@@ -486,7 +486,7 @@ This specification adds one Product 1 public observation through a production Wo
 
 The Workflow Query is deterministic and read-only over already replayed state. It adds no command, marker, timer, side effect, or history event and selects no Workflow patch or Build ID policy. Stage 1, Stage 2, and nonincident histories replay under the resulting bundle, with exact pre-change histories retained as compatibility evidence. A history-producing branch or version marker reopens this specification.
 
-The platform remains pre-release. Operate raises its exact SQLite schema epoch from 1 to 2 for private locator/classification plus incident actions and outbox. An epoch-1, unknown, partially upgraded, or structurally divergent Operate store is rejected with the existing reset-required policy; there is no migration, mixed-version reader, or rollback promise. After an approved reset, the startup bootstrap repopulates all confirmed registrations from the unchanged Definitions store, while pre-reset Product 2 actions and audit-outbox rows are intentionally not retained. The separate incident-audit database starts at its own exact epoch 1; the existing Work audit database, `work_audit_events` schema, and bytes remain unchanged. Within one supported epoch, equivalent action replay, submitting/indeterminate reconciliation, and outbox delivery use retained exact content as specified above. Retained production-data compatibility requires a future migration proposal before release.
+The rest of this paragraph states the rule of the change that introduced incident operations; how a local data directory reaches a later epoch stands with that epoch ([repeated repairs](#repeated-repairs), [held steps](#held-steps)). The platform remains pre-release. Operate raises its exact SQLite schema epoch from 1 to 2 for private locator/classification plus incident actions and outbox. An epoch-1, unknown, partially upgraded, or structurally divergent Operate store is rejected with the existing reset-required policy; there is no migration, mixed-version reader, or rollback promise. After an approved reset, the startup bootstrap repopulates all confirmed registrations from the unchanged Definitions store, while pre-reset Product 2 actions and audit-outbox rows are intentionally not retained. The separate incident-audit database starts at its own exact epoch 1; the existing Work audit database, `work_audit_events` schema, and bytes remain unchanged. Within one supported epoch, equivalent action replay, submitting/indeterminate reconciliation, and outbox delivery use retained exact content as specified above. Retained production-data compatibility requires a future migration proposal before release.
 
 No new dependency was selected. Existing React Aria, TanStack Query/Table, SQLite, Temporal client, and bpmn-js boundaries are sufficient.
 
