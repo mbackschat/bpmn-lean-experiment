@@ -12,12 +12,12 @@ type RawActivities = WorkflowExecutionDescription["raw"]["pendingActivities"];
  * What the Activities a chain schedules do: the work of a step, or `null` for those that serve its population. Every
  * Activity that is none of the population's has its entry, so a new one that does a step's work cannot be forgotten.
  */
-type ChainActivity = Exclude<keyof HostActivities, keyof PopulationActivities> | "registerPopulation" | "emitPopulation";
+type ChainActivity = Exclude<keyof HostActivities, keyof PopulationActivities> | "registerPopulation" | "offerEmit";
 const stepWork: Readonly<{ [Name in ChainActivity]: Name extends EffectRun["activity"] ? Name : null }> = {
   executeEffect: "executeEffect",
   evaluateScript: "evaluateScript",
   registerPopulation: null,
-  emitPopulation: null,
+  offerEmit: null,
 };
 
 /** `temporal.api.enums.v1.PendingActivityState`, whose names the SDK's client does not export; one it adds has no entry. */

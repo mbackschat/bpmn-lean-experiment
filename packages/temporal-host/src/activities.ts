@@ -133,13 +133,13 @@ export function createEffectActivities(handler: EffectHandler): Pick<HostActivit
 
 /** The Activities the Worker of the waiting queue serves (`WaitingActivity`). */
 export function createWaitingActivities(): Pick<HostActivities, WaitingActivity> {
-  const { registerPopulation, emitPopulation, fireTimerStart } = createPopulationActivities();
-  return { registerPopulation, emitPopulation, fireTimerStart };
+  const { registerPopulation, offerEmit, fireTimerStart } = createPopulationActivities();
+  return { registerPopulation, offerEmit, fireTimerStart };
 }
 
 /** The Activities the engine's own Worker serves: the population's that wait for no other Activity, and the evaluation of Scripts, but no effect. */
 export function createEngineActivities(options: Pick<HostActivityOptions, "scriptTimeoutMs">): Omit<HostActivities, "executeEffect" | WaitingActivity> {
-  const { registerPopulation: _registers, emitPopulation: _emits, fireTimerStart: _fires, ...population } = createPopulationActivities();
+  const { registerPopulation: _registers, offerEmit: _emits, fireTimerStart: _fires, ...population } = createPopulationActivities();
   return {
     ...population,
     evaluateScript: async (request) => {

@@ -115,6 +115,19 @@ test("a registration handed over is asked for by its name, and sent whole in the
   await assert.rejects(asked(refusing("another refusal")));
 });
 
+test("an offer refused since others of its chain wait at another Run is answered so, and any other refusal stays a failure", async () => {
+  const refused = (message: string) => {
+    const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow: { getHandle: () => ({
+      executeUpdate: async (): Promise<never> => {
+        throw new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message, type: "rejected", nonRetryable: true }));
+      },
+    }) } } as unknown as Client;
+    return new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().offerEmit, requests.offerEmit);
+  };
+  assert.deepEqual(await refused("earlier-emits-wait"), { kind: "earlierFirst" });
+  await assert.rejects(refused("another refusal"));
+});
+
 // Temporal gives a repeated Update the answer of its first sending, whose addresses the chain may have withdrawn since.
 test("a registration is taken from an answer to the present reach alone", async () => {
   const registration = { workflowId: "chain", processInstanceId: "I", deploymentId: 1, revision: 1, addresses: { strings: [], body: [] } };
@@ -339,7 +352,7 @@ test("a chain that answers no Query is read from what the server recorded of its
 });
 
 test("the Signals of a last Run's commit are read from their first offer backwards, and a repeated attempt goes on where the last one stood", async () => {
-  const offer = (revision: number, told: unknown) => scheduled("emitPopulation", { population: "p", reference: { revision }, handedBack: null, told });
+  const offer = (revision: number, told: unknown) => scheduled("offerEmit", { population: "p", reference: { revision }, behind: null, handedBack: null, told });
   const events = [startedWith(byCaller), completed, offer(1, held), offer(2, { ...held, intents: [] }), scheduled("registerPopulation", { reference: { revision: 1 }, told: held }), offer(1, null), {}, {}];
   const pages: number[] = [];
   const page = (all: readonly object[], token: Uint8Array | null, note: (from: number) => void) => {

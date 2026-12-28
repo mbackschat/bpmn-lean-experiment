@@ -17,7 +17,7 @@ export const requests: { readonly [Name in keyof PopulationActivities]: Paramete
   registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1,
     addresses: { strings: [], body: [] } }, reach: "present", populationStart: null },
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
-  emitPopulation: { population: "p", reference: {}, handedBack: null, told: null } as never,
+  offerEmit: { population: "p", reference: {}, behind: null, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,

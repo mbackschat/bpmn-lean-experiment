@@ -58,13 +58,13 @@ function model(first: First): Uint8Array {
 }
 
 /** A start of `kind` over the real Workflow, whose registration or offer a test holds. */
-async function starting(kind: Kind, first: First, held: "registerPopulation" | "emitPopulation" | null) {
+async function starting(kind: Kind, first: First, held: "registerPopulation" | "offerEmit" | null) {
   let holding = held;
   let waiting: (() => void)[] = [];
   const activity = (name: string, answer: unknown) => () =>
     new Promise((resolve) => { if (holding === name) waiting.push(() => { resolve(answer); }); else resolve(answer); });
   const temporal = new TemporalStandIn({ workflows, activities: {
-    registerPopulation: activity("registerPopulation", { kind: "current" }), emitPopulation: activity("emitPopulation", { kind: "accepted" }),
+    registerPopulation: activity("registerPopulation", { kind: "current" }), offerEmit: activity("offerEmit", { kind: "accepted" }),
   } });
   const memory = createMemoryEngineHost({ served: servesEverything, taskQueue: "q", now: () => 1_000 });
   const processes = new ProcessClient(temporal.client(), "q");
@@ -145,7 +145,7 @@ async function starting(kind: Kind, first: First, held: "registerPopulation" | "
 }
 
 for (const kind of kinds) {
-  for (const [first, held, what] of [["waits", "registerPopulation", "its waits are registered"], ["throws", "emitPopulation", "the ingress answered its Signal"]] as const) {
+  for (const [first, held, what] of [["waits", "registerPopulation", "its waits are registered"], ["throws", "offerEmit", "the ingress answered its Signal"]] as const) {
     test(`a ${kind} start is confirmed to nobody before ${what}`, async () => {
       const start = await starting(kind, first, held);
       const sent = await start.dispatched();
@@ -191,7 +191,7 @@ for (const kind of kinds) {
 
   for (const terminated of [false, true]) {
     test(`a ${kind} start confirmed by its Signals' delivery, their offer unanswered yet, stays confirmed ${terminated ? "once its Workflow is terminated" : "through the next step"}`, async () => {
-      const start = await starting(kind, "throwsAndSteps", "emitPopulation");
+      const start = await starting(kind, "throwsAndSteps", "offerEmit");
       const sent = await start.dispatched();
       assert.deepEqual([sent.answer, await start.described()], ["waiting", EngineStartDescriptionStatus.Pending]);
       await start.settleSignals();

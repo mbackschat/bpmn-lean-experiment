@@ -89,6 +89,7 @@ import {
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
+  earlierEmitsWait,
   emitSettledUpdate,
   emitWakeUpdate,
   keyShardReadQuery,
@@ -471,7 +472,7 @@ async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, re
     if (revision <= args.cursor.revision) return null;
   }
   if (!tasked) return null;
-  const offer = await requested<EmitRequest>("emitPopulation", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
+  const offer = await requested<EmitRequest>("offerEmit", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
   return offer?.told ?? undefined;
 }
 
@@ -611,7 +612,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     readPopulationIntents: settling(activities.readPopulationIntents),
     settlePopulationEmit: settling(activities.settlePopulationEmit),
     registerPopulation: settling(activities.registerPopulation),
-    emitPopulation: settling(activities.emitPopulation),
+    offerEmit: settling(activities.offerEmit),
     wakePopulationEmit: settling(activities.wakePopulationEmit),
     startDeployment: settling(activities.startDeployment),
     fireTimerStart: settling(activities.fireTimerStart),
@@ -742,8 +743,15 @@ export function createPopulationActivities(clock: () => number = () => performan
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.
-    emitPopulation: async (request) => ingress(Context.current().client, request.population)
-      .executeUpdate(populationEmitUpdate, { args: [request.reference], updateId: emitUpdateId(request.reference, request.handedBack) }),
+    offerEmit: async ({ population, reference, behind, handedBack }) => {
+      try {
+        return await ingress(Context.current().client, population)
+          .executeUpdate(populationEmitUpdate, { args: [{ reference, behind }], updateId: emitUpdateId(reference, handedBack) });
+      } catch (error) {
+        if (isRejection(error) && error.cause.message === earlierEmitsWait) return { kind: "earlierFirst" };
+        throw error;
+      }
+    },
     wakePopulationEmit: async (request) => {
       await unlessGone(() => Context.current().client.workflow.getHandle(request.workflowId)
         .executeUpdate(emitWakeUpdate, { args: [request.wake] }));

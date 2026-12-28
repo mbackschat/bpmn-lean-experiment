@@ -24,7 +24,7 @@ type World = Awaited<ReturnType<typeof hosted>>;
 
 /** The hand-off of the Signal `R` threw, as its chain offered it. */
 const offered = ({ temporal }: World) => {
-  const [, [request]] = temporal.run(chainOf("R"))!.scheduled.find(([name]) => name === "emitPopulation") ?? assert.fail("R offered its Signals");
+  const [, [request]] = temporal.run(chainOf("R"))!.scheduled.find(([name]) => name === "offerEmit") ?? assert.fail("R offered its Signals");
   return (request as EmitRequest).reference;
 };
 
@@ -53,7 +53,7 @@ for (const broken of [false, true]) {
     assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
     await start("L2", "L");
     void temporal.as("a late request", () => temporal.client().workflow.getHandle(ingressId)
-      .executeUpdate(populationEmitUpdate, { args: [offered(world)], updateId: "late" }));
+      .executeUpdate(populationEmitUpdate, { args: [{ reference: offered(world), behind: null }], updateId: "late" }));
     await temporal.settle();
     assert.ok(waitsAt(temporal, "L2", "Heard"), "no Signal arrived");
     assert.deepEqual(reached(await answer(publish("later", "Z"))), ["committed", "L", undefined], "the ingress goes on");

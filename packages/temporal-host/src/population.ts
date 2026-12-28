@@ -420,7 +420,7 @@ export function commandRefusal<M>(state: IngressState<M>, command: JsonValue): s
   return null;
 }
 
-/** An emit the ingress accepted for its queue, or deferred: its chain keeps it and offers it again when woken. */
+/** An emit the ingress accepted for its queue, or deferred: its chain keeps it and offers it again when woken or by itself. */
 export type EmitOffer<M> = { readonly state: IngressState<M> } | { readonly deferred: true };
 
 /**

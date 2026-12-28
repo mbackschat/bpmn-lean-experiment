@@ -129,11 +129,11 @@ test("a repeated call an operator failed is made again a minute later, or by the
 const throwing = await wireProgram("message", ["Q"], `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="S"/></bpmn:intermediateThrowEvent>
   <bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition id="WaitD" messageRef="Q"/></bpmn:intermediateCatchEvent>
   <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Throw"/><bpmn:sequenceFlow id="F1" sourceRef="Throw" targetRef="Wait"/><bpmn:sequenceFlow id="F2" sourceRef="Wait" targetRef="End"/>`, "S");
-for (const name of ["registerPopulation", "emitPopulation", "fireTimerStart", "readTimerStart"] as const) {
+for (const name of ["registerPopulation", "offerEmit", "fireTimerStart", "readTimerStart"] as const) {
   test(`an instance or a firing whose ${name} the service refuses as invalid ends, as nothing would cure the call`, async () => {
     const { temporal, breaks, failures, deploying, settled, starting } = await hosted();
     assert.ok("deploymentId" in await settled(deploying("first", throwing), true));
-    const instance = name === "registerPopulation" || name === "emitPopulation";
+    const instance = name === "registerPopulation" || name === "offerEmit";
     breaks(name);
     // Nobody answers for the deployment, and the ingress lets four commands wait, so the fifth firing has an answer to read.
     if (name === "readTimerStart") temporal.breaks(deploymentWorkflowId("P", 1));

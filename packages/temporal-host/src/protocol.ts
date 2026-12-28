@@ -21,7 +21,7 @@ import type {
   ChainSignalAnswer,
   DeploymentAnswer,
   DeploymentRequest,
-  EmitReference,
+  EmitOffer,
   EmitVerdict,
   EmitWake,
   PopulationActivities,
@@ -102,7 +102,9 @@ export const registrationUnknown = "registration-unknown";
  */
 export const registrationVerdictUpdate = defineUpdate<RegistrationVerdict, [NamedRegistration]>("registrationVerdict");
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
-export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
+/** The validator's refusal of an offer whose chain has emits waiting at another Run (`EmitOffer.behind`); it leaves nothing in the history. */
+export const earlierEmitsWait = "earlier-emits-wait";
+export const populationEmitUpdate = defineUpdate<Exclude<EmitVerdict, { readonly kind: "earlierFirst" }>, [EmitOffer]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise; `{kind: "absent"}` of an ingress not opened. */
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string, digest: string | null]>("populationResult");
 /** The deploy ordinals of the registered deployments, in deploy order; `null` of an ingress not opened. */

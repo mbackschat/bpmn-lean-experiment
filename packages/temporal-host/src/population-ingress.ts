@@ -21,8 +21,8 @@
  * and the Run accepts it as soon as a settled item or a shrunk registration leaves room; its chain, which already has its
  * answer, learns of it when the emit settles. The waiting references are never carried, since nothing bounds how many
  * chains defer: a Run certain to continue as new first hands them back, one `emitWake` per chain through `wakePopulationEmit`
- * naming its emits. The capacity wait itself is never a retry and holds no Update: a
- * deferred emit waits at the ingress, or in its chain until the hand-back's wake.
+ * naming its emits, and ends without those that do not take it. The capacity wait itself is never a retry and holds no Update: a
+ * deferred emit waits at the ingress, or in its chain until the hand-back's wake or the chain's own Timer.
  *
  * Every refusal of a command is its validator's: Temporal keeps the outcome of an accepted Update under its ID for the
  * Run, a refusal included, so one the handler gave would answer every repeat though the room came back, while of an
@@ -87,8 +87,8 @@ import type {
   CommandAnswer,
   DeploymentAnswer,
   DeploymentArgs,
+  EmitOffer,
   EmitReference,
-  EmitVerdict,
   Handed,
   IngressState,
   KeyShardArgs,
@@ -176,6 +176,7 @@ import {
   keyShardRoomQuery,
   keyShardWriteUpdate,
   populationCommandUpdate,
+  earlierEmitsWait,
   populationEmitUpdate,
   populationRegisterUpdate,
   registrationUnknown,
@@ -200,6 +201,12 @@ type Calls = Omit<PopulationActivities, WaitingActivity>;
 
 /** An Activity's answer is a routing fact; its transport failure never is one, and Temporal repeats it. */
 const activities = proxyActivities<Calls>({ startToCloseTimeout: "1m", retry: refusableRetry });
+
+/**
+ * A word to a chain that its own Timer makes good if the chain does not take it (`emit-offers.ts`): one attempt within a
+ * time, since a chain whose Worker cannot run it never answers and must not keep a Run from ending.
+ */
+const kindly = proxyActivities<Pick<Calls, "wakePopulationEmit">>({ startToCloseTimeout: "10s", scheduleToCloseTimeout: "10s", retry: { maximumAttempts: 1 } });
 
 /**
  * The same for a call that failed for good before. No time bounds it as a whole, since `scheduleToCloseTimeout` has no
@@ -431,14 +438,17 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
   /**
    * Hands every waiting emit back to its chain, one wake per chain naming its emits. A wake's handler only marks the
-   * chain's state, and no chain handler waits on this Run's room, so the wakes wait on no chain's main loop.
+   * chain's state, and no chain handler waits on this Run's room, so the wakes wait on no chain's main loop. One that did
+   * not take its wake in time offers its emits by itself, only later, and then behind commands that came meanwhile.
    */
   const handBack = async (): Promise<void> => {
     const chains = new Map<string, number[]>();
     for (const reference of waiting) chains.set(reference.workflowId, [...chains.get(reference.workflowId) ?? [], reference.revision]);
     waiting = [];
     await Promise.all([...chains].map(([workflowId, revisions]) =>
-      lasting((calls) => calls.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, revisions } }))));
+      kindly.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, revisions } }).catch((error: unknown) => {
+        if (!failedForGood(error)) throw error;
+      })));
   };
 
   /** The judge of everything this Run takes (`population-fence.ts`). */
@@ -646,7 +656,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     },
   });
 
-  setHandler(populationEmitUpdate, counted(loads.emit, (reference): EmitVerdict => {
+  setHandler(populationEmitUpdate, counted(loads.emit, ({ reference }) => {
     const offered = enqueueEmit(admission, state, reference, waiting);
     if ("state" in offered && (offered.state === state ||
         fence.lacks(offered.state, 0, noLoad, reaching?.workflowId === reference.workflowId ? "receiver" : "other", admission) === null)) {
@@ -657,8 +667,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     return { kind: "deferred", run: workflowInfo().runId };
   }), {
     // A chain offers its emits one at a time before it registers again, so the one being reached may offer.
-    validator: (reference: EmitReference) => {
-      if (reaching?.workflowId !== reference.workflowId && !takes(state, loads.emit(reference))) throw rollingOver();
+    validator: (offer: EmitOffer) => {
+      if (reaching?.workflowId !== offer.reference.workflowId && !takes(state, loads.emit(offer))) throw rollingOver();
+      if (offer.behind !== null && offer.behind !== workflowInfo().runId) throw rejection(earlierEmitsWait);
     },
   });
 

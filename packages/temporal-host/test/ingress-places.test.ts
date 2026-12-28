@@ -113,7 +113,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
   const gate = { opened: Promise.resolve(), scan: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
   /** The chain that offered an emit, told that it was handed back or settled. */
-  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void => undefined, settle: (_revision: number): void => undefined };
+  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void | Promise<void> => undefined, settle: (_revision: number): void => undefined };
   /** The commands' records, as their Workflows keep them. */
   const records = new Map<string, import("../src/population-contract.ts").CommandRecord>();
   const activities: Partial<Contract> = {
@@ -166,7 +166,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     },
     readPopulationIntents: async () => null,
     settlePopulationEmit: async ({ revision }) => { emitter.settle(revision); },
-    wakePopulationEmit: async ({ wake }) => { emitter.wake(wake); },
+    wakePopulationEmit: async ({ wake }) => { await emitter.wake(wake); },
     deliverPopulation: async ({ reach, workflowId, delivery }) => {
       calls.deliveries += 1;
       const reached = chain(workflowId);
@@ -289,7 +289,7 @@ test("while a fan-out is under way its queue holds four places, so registrations
   assert.deepEqual((await updatePlaces()).filter(({ receiver, waits }) => receiver === "Ingress" && !waits).map(({ name }) => name).sort(),
     ["emit", "register", "registerDeployment"]);
   const offered = await settled(Array.from({ length: commands }, (_, index) =>
-    update("emit", { workflowId: instances[index]!, revision: 1, commandId: `c${String(index)}`, count: 1, digest: "" })));
+    update("emit", { reference: { workflowId: instances[index]!, revision: 1, commandId: `c${String(index)}`, count: 1, digest: "" }, behind: null })));
   assert.deepEqual(offered, Array.from({ length: commands }, () => ({ kind: "accepted" })));
   const deployed = await settled(Array.from({ length: commands }, (_, index) =>
     call((client) => client.registerDeployment({ deploymentRequestId: `d${String(index)}`, digest: "d", program }))));
@@ -720,6 +720,36 @@ test("a broadcast whose starts lengthen the carry past the bound goes on in the 
   }
 });
 
+for (const [what, wake] of [["never answers", () => new Promise<void>(() => undefined)], ["refuses", () => Promise.reject(new Error("refused"))]] as const) {
+  test(`a Run ends though the chain it hands an emit back to ${what} its wake`, async () => {
+    const { temporal, call, settled, until, hold, run, calls, emitter, update } = await ingress(0, 3, boundWith(60_000));
+    let wakes = 0;
+    emitter.wake = () => {
+      wakes += 1;
+      return wake();
+    };
+    const open = hold();
+    const broadcast = call((client) => client.command("broadcast", recall));
+    await until("the first delivery", () => calls.deliveries === 1);
+    const [verdict] = await settled([update("emit", { reference: { workflowId: "emitter", revision: 1, commandId: "e".repeat(70_000), count: 1, digest: "" }, behind: null })]) as
+      [{ readonly kind: "deferred"; readonly run: string }];
+    assert.deepEqual(verdict, { kind: "deferred", run: run().info.runId });
+    run().info.continueAsNewSuggested = true;
+    const began = temporal.now;
+    open();
+    await until("the next Run", () => run().ordinal === 2);
+    assert.ok(temporal.now - began <= 15_000, String(temporal.now - began));
+    assert.equal(wakes, 1);
+    // The next Run knows nothing of the chain's deferred emit, so it takes no later one before the chain offered that.
+    const later = { workflowId: "emitter", revision: 2, commandId: "later", count: 1, digest: "" };
+    const refused = update("emit", { reference: later, behind: verdict.run }).then(() => null, (error: unknown) => error);
+    const [error] = await settled([refused]);
+    assert.ok(error instanceof WorkflowUpdateFailedError && error.cause instanceof Error, String(error));
+    assert.equal(error.cause.message, "earlier-emits-wait");
+    assert.deepEqual(reachedBy((await settled([broadcast]))[0]!), ["delivered", "delivered", "delivered"]);
+  });
+}
+
 test("a Run that began to end and goes on, since a deployment took the room, keeps its deferred emits and hands them back once", async () => {
   /** A broadcast to receivers of 12,000-byte Workflow IDs, a command behind it, and the Run told to end at its 13th delivery, which is held. */
   const fanning = async (bound: number | null) => {
@@ -759,7 +789,7 @@ test("a Run that began to end and goes on, since a deployment took the room, kee
   const offerDue = async (): Promise<void> => {
     while (dueOffers(emits, offers).length > 0 && verdicts.length < 50) {
       try {
-        const verdict = await update("emit", reference, emitUpdateId(reference, offers.handedBack)) as import("../src/population-contract.ts").EmitVerdict;
+        const verdict = await update("emit", { reference, behind: null }, emitUpdateId(reference, offers.handedBack)) as import("../src/population-contract.ts").EmitVerdict;
         verdicts.push(verdict.kind === "deferred" ? verdict.run : verdict.kind);
         ({ emits, offers } = offered(emits, offers, 1, verdict));
       } catch (error) {

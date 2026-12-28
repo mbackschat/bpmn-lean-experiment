@@ -21,6 +21,7 @@ import { flows, service, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { timersPerRun } = await load("emit-offers") as typeof import("../src/emit-offers.ts");
 const { createRunProcess } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
@@ -46,13 +47,16 @@ async function open(args: RunProcessArgs) {
   const ingress: { refuses: string | null; verdict: EmitVerdict | null; suggests: boolean; loses: string | null } =
     { refuses: null, verdict: { kind: "deferred", run: "X" }, suggests: false, loses: null };
   const offers: number[] = [];
+  /** The ingress Run each offer names, at which others of the chain wait. */
+  const behind: (string | null)[] = [];
   const waiting: ((verdict: EmitVerdict) => void)[] = [];
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
     activities: {
       registerPopulation: async () => ingress.refuses === null ? { kind: "current" } : { kind: "refused", code: ingress.refuses },
-      emitPopulation: ({ reference }: EmitRequest) => {
+      offerEmit: ({ reference, behind: at }: EmitRequest) => {
         offers.push(reference.revision);
+        behind.push(at);
         return ingress.verdict === null ? new Promise((answer) => { waiting.push(answer); }) : Promise.resolve(ingress.verdict);
       },
     },
@@ -77,7 +81,7 @@ async function open(args: RunProcessArgs) {
   const client = new ProcessClient(temporal.client(), "q");
   const paged = <T>(query: string): T => JSON.parse((temporal.peek("W", query, 0) as { readonly text: string }).text) as T;
   return {
-    temporal, ingress, offers, quiet, client, send,
+    temporal, ingress, offers, behind, quiet, client, send,
     /** Answers every offer under way. */
     answerOffers: async (verdict: EmitVerdict): Promise<void> => { for (const answer of waiting.splice(0)) answer(verdict); await quiet(); },
     /** Sends an Update of the ingress's, or a `settle`. */
@@ -193,10 +197,14 @@ for (const [name, over] of [["ended", ended], ["halted", halted], ["open", waiti
     assert.equal(seed.runs(), 2);
     // An event budget of 1 is passed by a Run's own first task, and nothing is sent to it.
     const idle = await open({ ...seed.args(), config: { ...seed.args().config, historyEventBudget: 1 } });
-    await idle.temporal.settle();
-    assert.deepEqual([idle.runs(), idle.offers.length], [1, 1], "it offered what it carries and stays");
+    const offered = (count: number) => idle.temporal.settle(() => idle.offers.length === count, { limit: 5_000 });
+    assert.ok(await offered(timersPerRun));
+    assert.equal(idle.runs(), 1, "it offers what it carries and stays");
     await idle.update("settle");
-    assert.deepEqual([idle.runs(), idle.offers.length], [2, 2], "a repeat of its caller is progress");
+    assert.deepEqual([idle.runs(), idle.offers.length], [2, timersPerRun + 1], "a repeat of its caller is progress");
+    // The Timer's offer is the Run's last, and the next Run begins with one.
+    assert.ok(await offered(2 * timersPerRun + 3));
+    assert.equal(idle.runs(), 3, "so many Timers are progress too, or their history would grow without end");
   });
 }
 
@@ -269,6 +277,53 @@ test("an ended instance that owes one accepted and one deferred Signal stays for
   }
 });
 
+for (const [name, over] of [["ended", ended], ["halted", halted], ["running", waiting]] as const) {
+  test(`an ${name} instance that no wake reached offers its deferred Signals again by itself, ever later, until they are accepted`, async () => {
+    const run = await over();
+    const { temporal, offers, ingress } = run;
+    const [owed] = offers;
+    const pauses: number[] = [];
+    for (let before = temporal.now; pauses.length < 5; before = temporal.now) {
+      const { length } = offers;
+      assert.ok(await temporal.settle(() => offers.length > length, { limit: 5_000 }));
+      pauses.push(Math.round((temporal.now - before) / 60_000));
+    }
+    assert.deepEqual([pauses, new Set(offers)], [[1, 2, 4, 5, 5], new Set([owed])]);
+    ingress.verdict = { kind: "accepted" };
+    await temporal.settle(undefined, { limit: 5_000 });
+    assert.equal(offers.length, 7);
+    assert.equal(temporal.sleeping("W"), 0, "no Timer runs for an accepted one");
+  });
+}
+
+test("a Signal thrown after the ingress went on without a wake is not taken before the deferred one", async () => {
+  const run = await waiting();
+  const [first] = run.offers;
+  run.ingress.verdict = null;
+  const thrown = await run.command(completing("T2"));
+  const second = run.offers[1]!;
+  // The next Run of the ingress knows nothing of the first.
+  await run.answerOffers({ kind: "earlierFirst" });
+  await run.answerOffers({ kind: "accepted" });
+  assert.equal(thrown.answered, null);
+  await run.answerOffers({ kind: "accepted" });
+  assert.deepEqual([run.offers, run.behind], [[first, second, first, second], [null, "X", null, null]]);
+  assert.equal(outcome(thrown), "committed");
+});
+
+test("a Signal thrown while an offer is under way waits behind those a wake hands back meanwhile", async () => {
+  const run = await waiting();
+  const [first] = run.offers;
+  run.ingress.verdict = null;
+  await run.command(completing("T2"));
+  await run.update("emitWake", { run: "X", revisions: [first] });
+  await run.answerOffers({ kind: "earlierFirst" });
+  const second = run.offers[1]!;
+  await run.answerOffers({ kind: "deferred", run: "Y" });
+  await run.answerOffers({ kind: "deferred", run: "Y" });
+  assert.deepEqual([run.offers, run.behind], [[first, second, first, second], [null, "X", null, "Y"]]);
+});
+
 test("an offer without an answer holds an ended Run past its triggers, and the answer lets it continue as new", async () => {
   const run = await ended();
   run.ingress.verdict = null;
@@ -283,7 +338,7 @@ test("an offer without an answer holds an ended Run past its triggers, and the a
 test("a hand-off whose acceptance was lost is offered again, and one settled meanwhile lets the instance close", async () => {
   const run = await ended();
   run.ingress.verdict = { kind: "accepted" };
-  run.ingress.loses = "emitPopulation";
+  run.ingress.loses = "offerEmit";
   await run.update("emitWake", { run: "X", revisions: run.offers.slice(0, 1) });
   await run.temporal.settle();
   assert.equal(run.ingress.loses, null, "one answer was lost");
@@ -346,9 +401,12 @@ for (const [name, over] of [["ended", ended], ["halted", halted]] as const) {
       await run.update("emitWake", { run: "X", revisions: run.offers.slice(0, 1) });
       const before = [run.runs(), run.offers.length, run.snapshot()];
       assert.deepEqual([run.runs(), run.snapshot().owed], [2, { signals: 1, sinceRevision: run.offers[0] }]);
+      run.ingress.verdict = null;
       // Whatever a clock could still bring about happens here.
       await run.temporal.settle();
-      assert.deepEqual([run.runs(), run.offers.length, run.snapshot()], before, "no Run, no offer and no loss without the ingress");
+      const [runs, offers, snapshot] = before as [number, number, HostSnapshot];
+      const again = verdict.kind === "deferred" ? 1 : 0;
+      assert.deepEqual([run.runs(), run.offers.length, run.snapshot()], [runs, offers + again, snapshot], "no Run, one unanswered offer at most and no loss without the ingress");
       assert.equal(run.result(), null);
     });
   }

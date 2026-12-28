@@ -36,7 +36,7 @@ import {
 } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, loadWorkflowBundle, workerParts, type EffectResult, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import type { PopulationActivities } from "../src/population-contract.ts";
+import type { EmitOffer, PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 import type { PageName, readPage } from "./fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
@@ -482,7 +482,7 @@ function deferrals(runs: readonly RunHistory[]): ReadonlyMap<string, readonly st
       const request = event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest;
       const payload = request?.input?.args?.payloads?.[0];
       return request?.input?.name === "emit" && payload != null && event.eventId != null
-        ? [[String(event.eventId), defaultPayloadConverter.fromPayload<{ readonly commandId: string }>(payload).commandId] as const] : [];
+        ? [[String(event.eventId), defaultPayloadConverter.fromPayload<EmitOffer>(payload).reference.commandId] as const] : [];
     }));
     for (const event of history.events) {
       const completed = event.workflowExecutionUpdateCompletedEventAttributes;

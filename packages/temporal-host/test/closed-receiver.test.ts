@@ -356,7 +356,7 @@ test("Signals the ingress was offered and no record holds are told by a replay a
   const world = await closedOwing();
   const { temporal, publish, answer } = world;
   const { scheduled } = temporal.run(chainOf("R"))!;
-  scheduled.splice(0, scheduled.length, ...scheduled.filter(([name]) => name !== "emitPopulation"));
+  scheduled.splice(0, scheduled.length, ...scheduled.filter(([name]) => name !== "offerEmit"));
   const later = publish("later", "Z");
   await unanswered(world, later);
   temporal.mends(chainOf("R"));

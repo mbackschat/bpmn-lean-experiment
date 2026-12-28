@@ -53,6 +53,7 @@
  * - An Activity runs at least once: an attempt whose answer is lost took its effect and is made again after a backoff. Its
  *   retry options decide on the next attempt (`pauseAfter`), and between two attempts nothing is recorded: its start is an
  *   Event only once it closed. An operator may fail it whatever they say, and once its Run closed it is not tried again.
+ *   One with a time in all fails when that is over, whatever its attempt is at (`scheduleToCloseTimeout`).
  *
  * It models no replay, no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
  * The hosted tests (`*.temporal-test.ts`) meet the server's own behavior.
@@ -62,7 +63,7 @@ import { registerHooks } from "node:module";
 
 import {
   ActivityFailure, ApplicationFailure, CancelledFailure, QueryNotRegisteredError, ServiceError, TemporalFailure, WorkflowExecutionAlreadyStartedError,
-  TerminatedFailure, WorkflowFailedError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client,
+  TerminatedFailure, TimeoutFailure, WorkflowFailedError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
@@ -311,7 +312,7 @@ const milliseconds = (span: Span): number => {
   return Number(count) * { ms: 1, s: 1_000, m: 60_000 }[unit as "ms" | "s" | "m"];
 };
 type Retry = Readonly<{ initialInterval?: Span; backoffCoefficient?: number; maximumInterval?: Span; maximumAttempts?: number; nonRetryableErrorTypes?: readonly string[] }>;
-type Timed = Readonly<{ startToCloseTimeout: Span; taskQueue?: string; retry?: Retry }>;
+type Timed = Readonly<{ startToCloseTimeout: Span; scheduleToCloseTimeout?: Span; taskQueue?: string; retry?: Retry }>;
 
 /**
  * The pause after the attempt `attempt` failed with `error`, `null` for an answer that was lost, or why there is no next one.
@@ -998,9 +999,11 @@ export class TemporalStandIn {
     run.scheduled.push([name, copy(args), taskQueue]);
     let open = true;
     let stopWaiting = (): void => undefined;
+    let closes = (): void => undefined;
     const ends = (): void => {
       open = false;
       stopWaiting();
+      closes();
       run.pending.delete(pending);
     };
     const arrives = (settled: () => void, answer?: unknown): void => {
@@ -1008,7 +1011,7 @@ export class TemporalStandIn {
       record(run, 2, sizeOf(answer));
       if (run.status === "RUNNING") this.enqueue(run, { kind: "other", apply: settled });
     };
-    const fails = (cause: Error, why: "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED"): void => {
+    const fails = (cause: Error, why: "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED" | "TIMEOUT"): void => {
       arrives(() => { reject(new ActivityFailure("Activity task failed", name, label, why, "worker", cause)); });
     };
     const pending = { name, fail: (cause: ApplicationFailure): void => { fails(cause, "NON_RETRYABLE_FAILURE"); } };
@@ -1039,6 +1042,12 @@ export class TemporalStandIn {
         await new Promise<void>((again) => { stopWaiting = this.after(pause, label, `${label} waited`, again); });
       }
     };
+    if (options.scheduleToCloseTimeout !== undefined) {
+      const inTime = this.after(milliseconds(options.scheduleToCloseTimeout), label, `${label} ran out of time`, () => {
+        if (open) fails(new TimeoutFailure("activity ScheduleToClose timeout", undefined, "SCHEDULE_TO_CLOSE"), "TIMEOUT");
+      });
+      closes = inTime;
+    }
     void attempts();
     return ends;
   }
@@ -1064,8 +1073,14 @@ export const setHandler = (definition: Definition, handler: Handler, options?: R
 };
 export const currentUpdateInfo = (): Context["update"] => inWorkflow().update;
 export const allHandlersFinished = (): boolean => inWorkflow().run.running === 0;
-export const condition = (holds: () => boolean, timeout?: unknown): Promise<void> => {
-  if (timeout !== undefined) throw new Error("the stand-in has no condition with a timeout");
+export function condition(holds: () => boolean): Promise<void>;
+/** With a time it answers whether the condition came first; the timer is withdrawn then. */
+export function condition(holds: () => boolean, timeout: number): Promise<boolean>;
+export function condition(holds: () => boolean, timeout?: number): Promise<void | boolean> {
+  if (timeout !== undefined) {
+    const timer = new CancellationScope();
+    return Promise.race([condition(holds).then(() => { timer.cancel(); return true; }), timer.run(() => sleep(timeout)).then(() => false)]);
+  }
   const { run } = inWorkflow();
   run.waits += 1;
   if (run.waits > wakesOfATask) throw new Error(`a Workflow Task waited more than ${String(wakesOfATask)} times (wakesOfATask)`);
@@ -1077,7 +1092,7 @@ export const condition = (holds: () => boolean, timeout?: unknown): Promise<void
     run.conditions.add(waiting);
     cancels.add(cancel);
   });
-};
+}
 export const continueAsNew = async (args: unknown): Promise<never> => { throw new ContinuedAsNew(args); };
 
 /** The SDK's scope, as far as the host uses it: cancelling one fails the timers and Activities started in it. */
