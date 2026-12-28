@@ -21,13 +21,13 @@ import {
 } from "@temporalio/client";
 
 import { Refuser, readPages } from "./capacity.js";
-import { askChain, closedForGood, committedBy, missedBy } from "./closed-chain.js";
+import { askChain, closedForGood, committedBy, missedBy, runClosed } from "./closed-chain.js";
 import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
 import { ChainState, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
-import { Transmissions } from "./transmissions.js";
+import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
   RunKind,
@@ -79,6 +79,12 @@ type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 const runsAsked = 3;
 
 /**
+ * The waits before a Run that says it is closing, and still runs, is asked again, in all thirteen seconds: its Workflow Task
+ * decides whether it closes, and may take the ten seconds of Temporal's default timeout.
+ */
+const closingWaitsMs = [100, 200, 400, 800, 1_600, 2_000, 2_000, 2_000, 2_000, 2_000];
+
+/**
  * Submits `stimulus` as `update` to the chain `workflowId`. `updateId`, when given, makes a repeated submission the
  * same Update: Temporal answers it with its first result within a Run, also the last one once the chain closed, and the
  * chain's own ledger does for an earlier Run's, which a closed chain is asked for here.
@@ -88,7 +94,8 @@ const runsAsked = 3;
  * 109-125). So a call names the Run it asks. Were each transmission to reach the Run that is current by then, one that
  * comes after a rollover would be judged against what the first one left, once the ledger holds that one no longer. The
  * call goes on to the next Run only when the one it asked closed and shows, on being asked anew, that it never accepted
- * the input (`missedBy`); whatever else hides the answer is thrown, as a lost answer is.
+ * the input (`missedBy`); whatever else hides the answer is thrown, as a lost answer is. A Run that says it is closing
+ * (`runIsClosing`) may still go on and take it, so while it runs it is asked again after a short wait, and no other.
  *
  * A validator's refusal leaves no trace, so an earlier transmission that is still on its way may be taken after its repeat
  * was refused. A refusal is therefore an answer only for a request that was sent once, or whose earlier transmissions the
@@ -182,8 +189,28 @@ async function currentRun(client: Client, workflowId: string): Promise<ChainRun 
   }
 }
 
-/** What the Run `runId` answers the Update `name`, `null` when it does not find it, which alone says nothing of it. */
-async function answerOfRun(client: Client, workflowId: string, { runId, firstRunId }: ChainRun, update: typeof commandUpdate, stimulus: JsonValue,
+/**
+ * What the Run `runId` answers the Update `name`, `null` when it does not find it, or closed as it said it would, neither of
+ * which says that it never took it.
+ */
+async function answerOfRun(client: Client, workflowId: string, run: ChainRun, update: typeof commandUpdate, stimulus: JsonValue,
+  name: string, transmissions: Transmissions): Promise<CommandResult | null> {
+  for (let asked = 0; ; asked += 1) {
+    try {
+      return await toldByRun(client, workflowId, run, update, stimulus, name, transmissions);
+    } catch (error) {
+      if (!runIsClosing(error)) throw error;
+      if (await runClosed(client, workflowId, run.runId)) return null;
+      const waitMs = closingWaitsMs[asked];
+      if (waitMs === undefined) throw error;
+      const leftMs = Math.max(0, transmissions.sendBeforeEpochMs - Date.now());
+      await new Promise((resolve) => { setTimeout(resolve, Math.min(waitMs, leftMs)); });
+    }
+  }
+}
+
+/** What one request tells of the Update `name`, `null` when the Run `runId` does not find it. */
+async function toldByRun(client: Client, workflowId: string, { runId, firstRunId }: ChainRun, update: typeof commandUpdate, stimulus: JsonValue,
   name: string, transmissions: Transmissions): Promise<CommandResult | null> {
   let accepted = false;
   try {

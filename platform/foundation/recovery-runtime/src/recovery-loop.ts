@@ -38,9 +38,16 @@ type MutableRun = {
 
 type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
 
+/** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
+type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
+
 /**
  * Runs one recovery family with bounded claims, handler concurrency, deadlines, and polling.
  * Handlers execute outside lease transactions; the caller owns loop and runtime shutdown.
+ *
+ * An item is leased only when its attempt begins, and no attempt outlasts its lease: another Worker takes the item then,
+ * and may settle it while a late attempt still sent something. An item that waits behind others is therefore free for
+ * any Worker, and its attempts are counted only when they are made.
  */
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
@@ -71,25 +78,54 @@ export class RecoveryLoop {
   }
 
   async #runBatch(): Promise<Batch> {
-    const candidateKeys = await this.#options.listCandidateKeys();
-    const leases = await this.#store.claimCandidates({
-      family: this.#options.family,
-      candidateKeys,
-      batchSize: this.#options.batchSize,
-      leaseDurationMs: this.#options.leaseDurationMs,
-      workerId: this.#options.workerId,
-      createLeaseToken: this.#options.createLeaseToken,
-    });
     const batch: Batch = {
-      run: { claimed: leases.length, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
+      run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
       settlementFailure: null,
     };
-    await runBounded(
-      leases,
-      this.#options.concurrency,
-      async (lease) => await this.#handleLease(lease, batch),
-    );
+    const next = this.#claims(await this.#options.listCandidateKeys(), batch);
+    const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
+      for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
+    });
+    for (const lane of await Promise.allSettled(lanes)) {
+      if (lane.status === "rejected") throw lane.reason;
+    }
     return batch;
+  }
+
+  /**
+   * Leases the next due item of `candidateKeys` at each call, `null` once none is due or the batch is full. The claims
+   * follow one another, so that a family with nothing to do costs one claim, however many attempts it may make at once.
+   * An item is taken once in a batch, though its retry may be due before the batch ends.
+   */
+  #claims(candidateKeys: readonly Uint8Array[], batch: Batch): () => Promise<Leased | null> {
+    let waiting = candidateKeys;
+    let over = false;
+    let earlier: Promise<unknown> = Promise.resolve();
+    const claim = async (): Promise<Leased | null> => {
+      if (over || batch.run.claimed === this.#options.batchSize) return null;
+      over = true;
+      // Read before the lease is asked for, which begins later by the database's clock.
+      const endsEpochMs = Date.now() + this.#options.leaseDurationMs;
+      const [lease] = await this.#store.claimCandidates({
+        family: this.#options.family,
+        candidateKeys: waiting,
+        batchSize: 1,
+        leaseDurationMs: this.#options.leaseDurationMs,
+        workerId: this.#options.workerId,
+        createLeaseToken: this.#options.createLeaseToken,
+      });
+      if (lease === undefined) return null;
+      over = false;
+      batch.run.claimed += 1;
+      const taken = Buffer.from(lease.itemKey);
+      waiting = waiting.filter((key) => !taken.equals(key));
+      return { lease, endsEpochMs };
+    };
+    return () => {
+      const claimed = earlier.then(claim);
+      earlier = claimed.catch(() => undefined);
+      return claimed;
+    };
   }
 
   /** Reports each bounded result before polling again, until the caller aborts. */
@@ -115,9 +151,14 @@ export class RecoveryLoop {
     }
   }
 
-  async #handleLease(lease: RecoveryLease, batch: Batch): Promise<void> {
+  async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<void> {
     if (isUnrecoverableKey(lease.itemKey)) {
       await this.#fail(lease, { failureCode: "unrecoverableKey", failureEvidence: lease.itemKey }, batch);
+      return;
+    }
+    // A claim that took as long as the lease itself: another Worker may have the item by now.
+    if (Date.now() >= endsEpochMs) {
+      batch.run.leaseLost += 1;
       return;
     }
     const handlerLease = snapshotLease(lease);
@@ -125,7 +166,7 @@ export class RecoveryLoop {
     let outcome: RecoveryHandlerOutcome;
     try {
       outcome = await withDeadline(
-        this.#options.itemDeadlineMs,
+        Math.min(Date.now() + this.#options.itemDeadlineMs, endsEpochMs),
         async (signal, deadlineEpochMs) =>
           await this.#options.handle(handlerLease, {
             signal,
@@ -240,17 +281,16 @@ function validateLoopOptions(options: RecoveryLoopOptions): void {
 }
 
 async function withDeadline<Result>(
-  deadlineMs: number,
+  deadlineEpochMs: number,
   run: (signal: AbortSignal, deadlineEpochMs: number) => Promise<Result>,
 ): Promise<Result> {
   const controller = new AbortController();
-  const deadlineEpochMs = Date.now() + deadlineMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort();
       reject(new Error("recovery handler deadline exceeded"));
-    }, deadlineMs);
+    }, deadlineEpochMs - Date.now());
   });
   try {
     return await Promise.race([run(controller.signal, deadlineEpochMs), expired]);
@@ -259,27 +299,6 @@ async function withDeadline<Result>(
       clearTimeout(timer);
     }
   }
-}
-
-async function runBounded<Item>(
-  items: readonly Item[],
-  concurrency: number,
-  run: (item: Item) => Promise<void>,
-): Promise<void> {
-  let nextIndex = 0;
-  async function worker(): Promise<void> {
-    while (nextIndex < items.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      const item = items[index];
-      if (item !== undefined) {
-        await run(item);
-      }
-    }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, items.length) }, async () => await worker()),
-  );
 }
 
 function recordMutation(

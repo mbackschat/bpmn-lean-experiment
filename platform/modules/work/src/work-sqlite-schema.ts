@@ -118,9 +118,10 @@ export function initializeWorkSchema(database: DatabaseSync): void {
 function nameSubmittedFields(database: DatabaseSync): void {
   const update = database.prepare("UPDATE work_completions SET binding_json = ? WHERE action_id = ?");
   for (const row of database.prepare("SELECT action_id, binding_json FROM work_completions").all()) {
-    const stored = requireText(row.binding_json);
+    const stored = row.binding_json;
+    if (typeof stored !== "string") continue;
     const named = withFieldNames(stored);
-    if (named !== stored) update.run(named, requireText(row.action_id));
+    if (named !== stored) update.run(named, row.action_id ?? null);
   }
 }
 

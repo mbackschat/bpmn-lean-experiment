@@ -205,6 +205,22 @@ if (baseUrl === undefined) {
     assert.equal((await loop.runOnce()).claimed, 0);
   });
 
+  test("recovery leaves an action alone that its user sent again after the page was read", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    const binding = await reserveCompletion(work, "complete-1");
+    assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    await work.recordCompletionOutcome({ binding, outcome: { kind: "indeterminate" }, audit: completionAudit(binding, "indeterminate") });
+    const loop = completionLoop(runtime, async () => assert.fail("the submission belongs to the user's request"), async () => {
+      assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    });
+    assert.deepEqual(await loop.runOnce(), {
+      claimed: 1, completed: 0, retried: 1, permanentlyFailed: 0, leaseLost: 0, errors: 0,
+    });
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "submitting");
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "indeterminate"]);
+  });
+
   test("while the worker's request is on its way nobody else gets the claim, and its commit ends the right one", async () => {
     await resetDatabase(runtime);
     const work = new PostgresqlWorkRepository(runtime);
@@ -274,6 +290,7 @@ type CompletionAnswer = Awaited<ReturnType<CompletionGateway["completeWork"]>>;
 function completionLoop(
   runtime: PostgresqlRuntime,
   engine: (commandId: string) => Promise<CompletionAnswer>,
+  pageRead: () => Promise<void> = async () => undefined,
 ): RecoveryLoop {
   const candidates = new PostgresqlWorkRecoveryCandidateSource(runtime);
   const step = new PostgresqlWorkCompletionRecoveryStep({
@@ -294,8 +311,11 @@ function completionLoop(
     concurrency: 2,
     pollingDelayMs: 100,
     createLeaseToken: randomUUID,
-    listCandidateKeys: async () =>
-      await candidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10),
+    listCandidateKeys: async () => {
+      const page = await candidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10);
+      await pageRead();
+      return page;
+    },
     handle: step.handle.bind(step),
     reportFailure: () => undefined,
   });
