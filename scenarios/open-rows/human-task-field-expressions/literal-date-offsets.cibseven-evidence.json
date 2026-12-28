@@ -1,0 +1,331 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "human-task-field-expressions-literal-date-offsets",
+    "sha256": "58783f3910fdab892246262b60bf4fb4ec5aa4d2afcf4fa793f4f96bcf81638e"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-Periods",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-CalendarPeriods",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-Offsets",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "CalendarPeriods",
+            "name": "Due after calendar fields"
+          },
+          {
+            "elementId": "Offsets",
+            "name": "Due at an instant"
+          },
+          {
+            "elementId": "Periods",
+            "name": "Due after a week"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Periods",
+        "tasks": [
+          {
+            "elementId": "CalendarPeriods",
+            "name": "Due after calendar fields"
+          },
+          {
+            "elementId": "Offsets",
+            "name": "Due at an instant"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-CalendarPeriods",
+        "tasks": [
+          {
+            "elementId": "Offsets",
+            "name": "Due at an instant"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Offsets",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-Periods",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-CalendarPeriods",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-Offsets",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-Periods",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-CalendarPeriods",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-Offsets",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "CalendarPeriods",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Due after calendar fields",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": "1970-02-01T00:00:00Z",
+              "followUpDate": "1971-03-26T05:06:07.008Z",
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "Offsets",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Due at an instant",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": "2026-12-28T08:00:00Z",
+              "followUpDate": "2026-12-28T10:00:00.250Z",
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "Periods",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Due after a week",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": "1970-01-08T00:00:00Z",
+              "followUpDate": "1970-01-01T00:30:00Z",
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-Periods",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "CalendarPeriods",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Due after calendar fields",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": "1970-02-01T00:00:00Z",
+              "followUpDate": "1971-03-26T05:06:07.008Z",
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "Offsets",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Due at an instant",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": "2026-12-28T08:00:00Z",
+              "followUpDate": "2026-12-28T10:00:00.250Z",
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-CalendarPeriods",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "Offsets",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Due at an instant",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": "2026-12-28T08:00:00Z",
+              "followUpDate": "2026-12-28T10:00:00.250Z",
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-Offsets",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": []
+      }
+    ]
+  }
+}
