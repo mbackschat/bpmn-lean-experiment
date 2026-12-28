@@ -3,6 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
+  RecoveryItemGivenUpError,
   recoveryBounds,
 } from "./recovery-contracts.js";
 import { guardedFailureReport } from "./failure-report.js";
@@ -10,6 +11,7 @@ import { recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   FailLeaseInput,
   RecoveryCause,
+  RecoveryGivenUp,
   RecoveryHandlerOutcome,
   RecoveryLease,
   RecoveryLeaseStore,
@@ -25,7 +27,7 @@ import {
   validateBoundedInteger,
   validateNonnegativeBoundedInteger,
 } from "./recovery-values.js";
-import { isUnrecoverableKey } from "./unrecoverable-key.js";
+import { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";
 
 type MutableRun = {
   claimed: number;
@@ -155,7 +157,7 @@ export class RecoveryLoop {
 
   async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<void> {
     if (isUnrecoverableKey(lease.itemKey)) {
-      await this.#fail(lease, { failureCode: "unrecoverableKey", failureEvidence: lease.itemKey }, batch);
+      await this.#fail(lease, { failureCode: unrecoverableKeyReason, failureEvidence: lease.itemKey }, null, batch);
       return;
     }
     // A claim that took as long as the lease itself: another Worker may have the item by now.
@@ -198,11 +200,15 @@ export class RecoveryLoop {
     }
 
     try {
-      if (outcome.cause !== null) this.#options.reportFailure(outcome.cause.error);
+      if (outcome.cause !== null && outcome.kind !== RecoveryHandlerOutcomeKind.Fail) this.#options.reportFailure(outcome.cause.error);
       switch (outcome.kind) {
-        case RecoveryHandlerOutcomeKind.Complete:
-          await this.#settle(fencedLease, "completed", async () => await this.#store.complete(fencedLease, outcome.apply), batch);
+        case RecoveryHandlerOutcomeKind.Complete: {
+          const written: { givenUp: RecoveryGivenUp | void } = { givenUp: undefined };
+          const settled = await this.#settle(fencedLease, "completed", async () =>
+            await this.#store.complete(fencedLease, async (session) => { written.givenUp = await outcome.apply(session); }), batch);
+          if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, null));
           return;
+        }
         case RecoveryHandlerOutcomeKind.Undecided: {
           const retryDelayMs = recoveryBackoffMs(this.#options.retryDelayMs, fencedLease.attempt);
           await this.#applyRetry(
@@ -216,7 +222,7 @@ export class RecoveryLoop {
           await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
           return;
         case RecoveryHandlerOutcomeKind.Fail:
-          await this.#fail(fencedLease, outcome, batch);
+          await this.#fail(fencedLease, outcome, outcome.cause, batch);
           return;
         default:
           throw new TypeError("recovery handler returned an unknown outcome kind");
@@ -226,8 +232,13 @@ export class RecoveryLoop {
     }
   }
 
-  async #fail(lease: RecoveryLease, failure: FailLeaseInput, batch: Batch): Promise<void> {
-    await this.#settle(lease, "permanentlyFailed", async () => await this.#store.fail(lease, snapshotFailure(failure)), batch);
+  /** An item that is not given up after all, as another Worker has it or the write failed, leaves only the caught error to report. */
+  async #fail(lease: RecoveryLease, failure: FailLeaseInput, cause: RecoveryCause, batch: Batch): Promise<void> {
+    if (await this.#settle(lease, "permanentlyFailed", async () => await this.#store.fail(lease, snapshotFailure(failure)), batch)) {
+      this.#options.reportFailure(new RecoveryItemGivenUpError(lease.itemKey, failure.failureCode, cause));
+    } else if (cause !== null) {
+      this.#options.reportFailure(cause.error);
+    }
   }
 
   async #applyRetry(
@@ -241,20 +252,22 @@ export class RecoveryLoop {
   /**
    * Writes what became of an item. A write that lost a wait for another transaction was rolled back whole, the item's domain
    * work with it, so the item is only tried again: the same work may succeed next time, and no other family has to end for it.
+   * Says whether `write` itself was stored.
    */
   async #settle(
     lease: RecoveryLease,
     settledField: SettledField,
     write: () => Promise<LeaseMutationResult>,
     batch: Batch,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
-      recordMutation(await write(), batch.run, settledField);
-      return;
+      const result = await write();
+      recordMutation(result, batch.run, settledField);
+      return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
       if (!isLostWait(error)) {
         this.#settlementFailed(error, batch);
-        return;
+        return false;
       }
       this.#options.reportFailure(error);
     }
@@ -263,13 +276,14 @@ export class RecoveryLoop {
     } catch (error: unknown) {
       if (!isLostWait(error)) {
         this.#settlementFailed(error, batch);
-        return;
+        return false;
       }
       // This write waits for the item's own row alone. Whoever has it took the item over after the lease, or was cut off
       // while holding it; either way the item is free again by itself.
       this.#options.reportFailure(error);
       batch.run.retried += 1;
     }
+    return false;
   }
 
   #settlementFailed(error: unknown, batch: Batch): void {

@@ -18,15 +18,36 @@ The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which i
 
 The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; each of their runs then says `completed: 1`. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
-The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
+The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
 Standard output has one JSON line for each batch, with counts only. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 
 | `event` | When | Fields |
 |---|---|---|
 | `recoveryFailure` | a step, or the write of its outcome, met an error; the item goes on as its outcome says | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
+| `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
 | `recoveryWorkerFailure` | the worker ends, with exit status 1 | `message`, `family` where one family ended it, `error` with its `cause` |
 
-The same `recoveryFailure` of a family has one line in five minutes. A step that waits because the engine answered that it cannot tell has no line.
+The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line.
+
+### Items given up for good
+
+An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice: no page and no readiness check shows the item.
+
+| `reason` | Meaning |
+|---|---|
+| `storedCorruption` | a stored row contradicts itself or cannot be read |
+| `missingArtifact` | the stored files of a definition are missing or are not the ones registered |
+| `hostIntegrityFailure` | the engine holds another schedule than the stored one, or contradicts itself about it |
+| `startIntegrityFailure` | the engine refused a start that was already accepted here, or holds another one in its place; the start's own row says `integrityFailure` |
+| `producerGap` | the engine's history of an instance has a gap, or does not go on from what is stored |
+| `impossibleAuthority` | the engine does not know a registered instance, or holds another one under its id |
+| `decoderDivergence` | what the engine published does not fit the definition of the instance |
+| `changedOverlap` | the engine published something else than before for the same place in the history |
+| `work-completion-integrity` | the stored rows of a task completion contradict each other or cannot be read |
+| `unrecoverableKey` | the row's own identity cannot be read |
+| `unlisted` | a reason this list lacks |
+
+`processInstanceId` names the instance where the item is one. Other items have identities that a user may have chosen, as a process id or the key of a publication, so `itemKeySha256` stands for them. It finds what is stored, with the evidence, by `SELECT * FROM bpmn_platform.recovery_leases WHERE encode(sha256(item_key), 'hex') = '…'`; an item with the reason `startIntegrityFailure` has no row there, and its instance or publication is found by its state.
 
 The worker never migrates, performs a startup population scan, or exposes an HTTP reconciliation path. Apply migrations with `postgresql-migrate` before starting it. [The architecture](../../../docs/ARCHITECTURE.md#applications) owns the application boundary, and [the shared persistence proposal](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md) owns its durability and projection contract.

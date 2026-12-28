@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
+  RecoveryItemGivenUpError,
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
-import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import { FlowNodeOccurrenceStoredValueError } from "@bpmn-lean/platform-operate";
 
 import {
@@ -24,6 +25,7 @@ import {
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
+import { createRecoveryFailureReporter } from "../dist/recovery-failure-reporter.js";
 
 type IncidentStep = Awaited<ReturnType<Parameters<typeof handleIncidentActionRecovery>[0]["reconcileAction"]>>;
 
@@ -246,7 +248,7 @@ test("a step whose engine call throws is retried, and one line in five minutes n
       retry: async () => { retries += 1; return LeaseMutationResult.Applied; },
     },
     pollingDelayMs: 1,
-    reportFailure: createFailureReporter("recoveryFailure", { writeLine: (line) => lines.push(line), now: () => nowMs }),
+    reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line), now: () => nowMs }),
     bindings: recoveryWorkerFamilies.map((family) => family === failing ? { ...binding(family), handle: askEngine } : binding(family)),
   });
   const run = async (times: number) => {
@@ -269,6 +271,63 @@ test("a step whose engine call throws is retried, and one line in five minutes n
   nowMs = 5 * 60_000;
   await run(1);
   assert.deepEqual(lines.slice(1).map((line) => JSON.parse(line).repeated), [2]);
+});
+
+test("every family tells each item it gives up for good in one line, with the reason and with nothing a user chose but the instance's id", async () => {
+  const lines: string[] = [];
+  const instances = ["instance\u0000 1", "instance 2"];
+  const ofDefinitions = (...value: unknown[]) => encoder.encode(JSON.stringify(value));
+  const plain = (id: string) => encoder.encode(id);
+  const instanceKeys: Partial<Record<RecoveryWorkerFamily, (id: string) => Uint8Array>> = {
+    [RecoveryWorkerFamily.DefinitionsConfirmedRegistration]: ofDefinitions,
+    [RecoveryWorkerFamily.DefinitionsDirectStart]: ofDefinitions,
+    [RecoveryWorkerFamily.OperateCommittedExecution]: plain,
+    [RecoveryWorkerFamily.OperateFlowNodeOccurrence]: plain,
+    [RecoveryWorkerFamily.OperateIncidentSnapshot]: plain,
+    [RecoveryWorkerFamily.OperateStepStatistics]: plain,
+    [RecoveryWorkerFamily.WorkSnapshot]: plain,
+  };
+  const options = loopOptions();
+  for (const family of recoveryWorkerFamilies) {
+    const keyOf = instanceKeys[family];
+    const items = instances.map((id) => keyOf === undefined ? ofDefinitions("customer 4711", id) : keyOf(id));
+    const damaged = Buffer.concat([Buffer.of(0xff), encoder.encode('{"sha256":[]}')]);
+    const waiting = [...items, damaged];
+    const controller = new AbortController();
+    const loop = createRecoveryLoops({
+      ...options, pollingDelayMs: 1, batchSize: 3,
+      store: {
+        ...options.store,
+        claimCandidates: async (input) => input.family !== family ? [] : waiting.splice(0, 1).map((itemKey) => ({
+          family, itemKey, leaseToken: "00000000-0000-4000-8000-000000000001", workerId: encoder.encode("worker"), leaseExpiresAtEpochMs: 1, attempt: 1,
+        })),
+        fail: async () => LeaseMutationResult.Applied,
+      },
+      reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line), now: () => 0 }),
+      bindings: recoveryWorkerFamilies.map((each) => ({ ...binding(each), handle: async () => mapOperateRecoveryStep({
+        kind: "fail", code: "producerGap", evidence: "producerResult", cause: null }) })),
+    }).find((each) => each.family === family)!;
+    let rounds = 0;
+    await loop.runUntilAborted(controller.signal, async () => { if ((rounds += 1) === 2) controller.abort(); });
+    const told = lines.splice(0).map((line) => JSON.parse(line));
+    const digest = (key: Uint8Array) => ({ itemKeySha256: createHash("sha256").update(key).digest("hex") });
+    assert.deepEqual(told.map(({ error: _error, ...facts }) => facts), [
+      ...items.map((key, index) => ({ event: "recoveryFailure", family, reason: "producerGap", ...(keyOf === undefined ? digest(key) : { processInstanceId: instances[index] }) })),
+      { event: "recoveryFailure", family, reason: "unrecoverableKey", ...digest(damaged) },
+    ]);
+    assert.ok(told.every(({ error }) => error.name === "RecoveryItemGivenUpError" && error.message === undefined));
+  }
+});
+
+test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
+  const lines: string[] = [];
+  const text = "customer 4711 owes 12.50";
+  createRecoveryFailureReporter({ writeLine: (line) => lines.push(line) })(
+    RecoveryWorkerFamily.WorkSnapshot, new RecoveryItemGivenUpError(encoder.encode("instance"), text, { error: new TypeError(text) }));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.includes("4711"), false);
+  const { reason, processInstanceId, error } = JSON.parse(lines[0]!);
+  assert.deepEqual([reason, processInstanceId, error.cause.name], ["unlisted", "instance", "TypeError"]);
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {

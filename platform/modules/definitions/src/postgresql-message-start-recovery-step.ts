@@ -39,6 +39,7 @@ import {
   retryEvidenceMissing,
   retryHostUnavailable,
   retryStartPending,
+  startGivenUp,
   undecidedStart,
   unreadyStart,
 } from "./postgresql-definitions-recovery-step.js";
@@ -249,8 +250,9 @@ function endDispatched(
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      if (await applyMessageStartRecovery(session, starting, next, confirmation)) return;
-      await applyMessageStartRecovery(session, undecided, next, confirmation);
+      const ended = await applyMessageStartRecovery(session, starting, next, confirmation) ||
+        await applyMessageStartRecovery(session, undecided, next, confirmation);
+      if (ended && next === MessageStartPublicationState.IntegrityFailure) return startGivenUp;
     },
   };
 }
@@ -266,7 +268,7 @@ function apply(
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      await applyMessageStartRecovery(session, expected, next, publication);
+      if (await applyMessageStartRecovery(session, expected, next, publication) && next === MessageStartPublicationState.IntegrityFailure) return startGivenUp;
     },
   };
 }

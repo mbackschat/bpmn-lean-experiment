@@ -19,7 +19,7 @@ export type RenderedFailure = Readonly<{
   errors?: readonly RenderedFailure[];
 }>;
 
-/** Writes one failure as one JSON line: `facts`, which may quote no stored value, and what is safe to say of the error. */
+/** Writes one failure as one JSON line: `facts`, which may quote no stored value but a Process instance's id, and what is safe to say of the error. */
 export function writeFailureLine(
   facts: FailureFacts,
   error: unknown,
