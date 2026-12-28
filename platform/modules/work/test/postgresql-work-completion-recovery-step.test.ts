@@ -137,6 +137,49 @@ test("an action whose hosting registration is gone fails for good with its reaso
   });
 });
 
+test("an action its user sent again after it was listed is left to that request for its minute", async () => {
+  const binding = completionBinding("complete-1");
+  const bytes = (text: string): Buffer => Buffer.from(text, "utf8");
+  const row = (state: string) => ({
+    binding_json: JSON.stringify(binding), state, action_id: bytes("complete-1"), actor_id: bytes(binding.actorId),
+    result_json: state === "indeterminate" ? JSON.stringify({ state, actionId: "complete-1", taskId: task.taskId }) : null,
+    hosting_process_instance_id: bytes(task.hostingProcessInstanceId), task_process_instance_id: bytes(task.taskId.processInstanceId),
+    element_id: bytes(task.taskId.elementId), activation: task.taskId.activation, claim_generation: binding.claimGeneration,
+  });
+  /** The age of the user's submission by the database's clock, which alone may judge it. */
+  const attempt = async (ageMs: number) => {
+    let sent = 0;
+    const query = async ({ text, values = [] }: { text: string; values?: readonly unknown[] }) => {
+      if (/SELECT \* FROM bpmn_platform\.work_processes/u.test(text)) {
+        return { rowCount: 1, rows: [{ process_instance_id: bytes(task.hostingProcessInstanceId), public_instance_json: JSON.stringify(publication.instance),
+          work_locator: bytes("locator"), observation: "active" }] };
+      }
+      if (/SELECT \* FROM bpmn_platform\.work_completions/u.test(text)) return { rowCount: 1, rows: [row("submitting")] };
+      assert.match(text, /UPDATE bpmn_platform\.work_completions/u);
+      const ownedMs = /submission_started_at <= clock_timestamp\(\) - \(\$3::bigint \* interval '1 millisecond'\)/u.test(text) ? Number(values[2]) : 0;
+      return { rowCount: ageMs >= ownedMs ? 1 : 0, rows: [] };
+    };
+    const stop = new Error("sent");
+    const step = new PostgresqlWorkCompletionRecoveryStep({
+      runtime: { query, transaction: () => assert.fail("unfenced") } as unknown as RecoveryDatabase,
+      gateway: { completeWork: async () => { sent += 1; throw stop; }, readWorkDetail: async () => ({ status: "notFound" }) },
+      auditEvents: { create: () => { throw stop; } },
+    });
+    const outcome = await step.handle({ itemKey: new TextEncoder().encode("complete-1") }, {
+      deadlineEpochMs: Date.now() + 5_000,
+      applyWhileOwned: async (apply) => {
+        await apply({ query } as never);
+        return LeaseMutationResult.Applied;
+      },
+    }).catch((error: unknown) => error);
+    return { sent, outcome };
+  };
+  const { sent, outcome } = await attempt(59_999);
+  assert.equal(sent, 0);
+  assert.deepEqual(outcome, { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null });
+  assert.equal((await attempt(60_000)).sent, 1);
+});
+
 type Handle = (
   engine: (commandId: string, sendBeforeEpochMs: number) => Promise<EngineAnswer>,
   options?: Readonly<{ deadlineMs?: number; registered?: boolean; read?: Gateway["readWorkDetail"] }>,
