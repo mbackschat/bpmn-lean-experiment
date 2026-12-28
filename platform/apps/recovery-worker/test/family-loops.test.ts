@@ -18,6 +18,7 @@ import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
+  handleInstanceSearch,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
   handleStepStatistics,
@@ -47,6 +48,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateReplacedSnapshots,
     RecoveryWorkerFamily.OperateStepStatistics,
     RecoveryWorkerFamily.OperateEnginePopulation,
+    RecoveryWorkerFamily.OperateInstanceSearch,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
@@ -57,14 +59,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 17);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 18);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 17 family bindings/u,
+    /exactly 18 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 17 family bindings/u,
+    /exactly 18 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -127,6 +129,17 @@ test("a look at the engine that got no answer waits longer each time and tells i
   for (const look of ["same", "other", "absent", "ended"] as const) {
     assert.equal((await handleEnginePopulation({ look: async () => ({ look, known: null, failure: null }) })).kind, RecoveryHandlerOutcomeKind.Complete);
   }
+});
+
+test("a step of the search that got no answer waits longer each time and tells its cause, and any other one is asked for by its due time", async () => {
+  const error = new Error("unavailable");
+  const step = async (failure: { error: unknown } | null) => await handleInstanceSearch({ step: async (deadlineEpochMs) => {
+    assert.equal(deadlineEpochMs, context.deadlineEpochMs);
+    return { again: true, failure };
+  } }, context);
+  const context = handlerContext(async () => LeaseMutationResult.Applied);
+  assert.deepEqual(await step({ error }), { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error } });
+  assert.equal((await step(null)).kind, RecoveryHandlerOutcomeKind.Complete);
 });
 
 test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {

@@ -1,6 +1,6 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
-export const currentProcessInstanceDatabaseSchemaEpoch = 11;
+export const currentProcessInstanceDatabaseSchemaEpoch = 12;
 
 /** The epoch whose actions all name an incident: it is opened by widening their table, which keeps every action. */
 export const incidentOnlyDatabaseSchemaEpoch = 6;
@@ -16,6 +16,9 @@ export const gaplessDatabaseSchemaEpoch = 9;
 
 /** The epoch that keeps nothing of the engine it belongs to, opened by adding that table. */
 export const unboundDatabaseSchemaEpoch = 10;
+
+/** The epoch without the search for instances that have no record, opened by adding its tables. */
+export const unsearchedDatabaseSchemaEpoch = 11;
 
 /** Raised before row access when the complete Operate store needs a pre-release reset. */
 export class OperateSchemaResetRequiredError extends DiagnosedFailure {
@@ -33,6 +36,7 @@ export const operateSqliteStore = Object.freeze({
     uncountedDatabaseSchemaEpoch,
     gaplessDatabaseSchemaEpoch,
     unboundDatabaseSchemaEpoch,
+    unsearchedDatabaseSchemaEpoch,
     currentProcessInstanceDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new OperateSchemaResetRequiredError(),

@@ -63,6 +63,8 @@ import {
   IncidentAggregationService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
+  InstanceSearchHttpRoutes,
+  InstanceSearchService,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
@@ -78,6 +80,7 @@ import {
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
   SqliteEnginePopulationRepository,
+  SqliteInstanceSearchRepository,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteStepStatisticsRepository,
@@ -117,6 +120,7 @@ import {
   createStderrServiceFailureReporter,
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import { startInstanceSearch } from "./local-instance-search.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
 import {
   NodePlatformServerRuntime,
@@ -273,6 +277,16 @@ async function createLocalPlatformServer(
       engine: engineRuntime.processOperations,
       hasRegisteredVersion: async () => await repository.hasRegisteredVersion(),
       ...enginePopulationLines(snapshot, writeEngineLine),
+    });
+    const instanceSearchRepository = new SqliteInstanceSearchRepository(processInstanceDatabaseFile, now);
+    resources.push(instanceSearchRepository);
+    const instanceSearch = new InstanceSearchService({
+      repository: instanceSearchRepository,
+      engine: engineRuntime.processOperations,
+      population: enginePopulation,
+      recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
+      version: async (processId, version) => await repository.get({ processId, version }),
+      repeats: false,
     });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
@@ -510,6 +524,12 @@ async function createLocalPlatformServer(
       population: enginePopulation,
       reportInternalFailure,
     });
+    const instanceSearchRoutes = new InstanceSearchHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      search: instanceSearch,
+      reportInternalFailure,
+    });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -644,6 +664,7 @@ async function createLocalPlatformServer(
         (request) => failingInstanceRoutes.handle(request),
         (request) => historyLossRoutes.handle(request),
         (request) => enginePopulationRoutes.handle(request),
+        (request) => instanceSearchRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),
@@ -655,6 +676,7 @@ async function createLocalPlatformServer(
         ...staticAssets,
       ],
     });
+    resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
     return new NodePlatformServerRuntime(
       server,
       resources,

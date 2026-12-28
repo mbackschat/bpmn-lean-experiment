@@ -55,8 +55,9 @@ test("uses exact public routes and accepts only route-specific success statuses"
     { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } },
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
     { look: "absent", known: null },
+    { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 3, foreign: 0 },
   ];
-  const statuses = [200, 200, 202, 200, 200, 200, 200];
+  const statuses = [200, 200, 202, 200, 200, 200, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
     const url = new URL(String(input));
     requests.push({
@@ -74,6 +75,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
   assert.equal((await client.listFailingInstances()).unnamed, 1);
   assert.equal((await client.readHistoryLosses()).withGap.count, 0);
   assert.equal((await client.readEnginePopulation()).look, "absent");
+  assert.equal((await client.readInstanceSearch()).undecided, 3);
 
   assert.deepEqual(requests, [{
     method: "GET",
@@ -102,6 +104,10 @@ test("uses exact public routes and accepts only route-specific success statuses"
   }, {
     method: "GET",
     path: "/api/v1/engine-population",
+    body: null,
+  }, {
+    method: "GET",
+    path: "/api/v1/instance-search",
     body: null,
   }]);
 });

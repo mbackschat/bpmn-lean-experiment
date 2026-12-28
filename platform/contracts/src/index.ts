@@ -33,6 +33,7 @@ export * from "./public-json-value.js";
 export * from "./flow-node-occurrence-publication-decoders.js";
 export * from "./failing-instances.js";
 export * from "./engine-population.js";
+export * from "./instance-search.js";
 export * from "./history-losses.js";
 export * from "./flow-node-metrics.js";
 export * from "./flow-node-metrics-decoders.js";

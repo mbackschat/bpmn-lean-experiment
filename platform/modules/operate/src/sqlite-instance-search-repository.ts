@@ -1,0 +1,90 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+
+import type { InstanceSearchChange, InstanceSearchRepository } from "./instance-search.js";
+import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole } from "./instance-search-storage.js";
+import { initializeOperateSchema } from "./sqlite-operate-schema.js";
+
+/** What is told: each instance whose question was due, without those that were registered since. */
+const told = `
+  FROM unrecorded_instances AS unrecorded
+  WHERE (start_state <> 'unasked' OR asks_at_epoch_ms <= ?)
+    AND NOT EXISTS (SELECT 1 FROM process_instances WHERE process_instances.process_instance_id = unrecorded.process_instance_id)
+`;
+
+/** Local mode's search for instances without a record, in the time of this process. */
+export class SqliteInstanceSearchRepository implements InstanceSearchRepository {
+  readonly #database: DatabaseSync;
+
+  constructor(databaseFile: string, private readonly now: () => number = Date.now, busyTimeoutMs = 5_000) {
+    this.#database = new DatabaseSync(databaseFile);
+    this.#database.exec(`PRAGMA busy_timeout = ${String(busyTimeoutMs)}`);
+    try {
+      initializeOperateSchema(this.#database);
+    } catch (error: unknown) {
+      this.#database.close();
+      throw error;
+    }
+  }
+
+  close(): void {
+    if (this.#database.isOpen) this.#database.close();
+  }
+
+  async read(): ReturnType<InstanceSearchRepository["read"]> {
+    return { ...readInstanceSearchRow(this.#database.prepare("SELECT * FROM instance_search").get()), nowEpochMs: this.now() };
+  }
+
+  async write(revision: number, { state, anew = false, found = [], answered = [], settled = [] }: InstanceSearchChange): Promise<boolean> {
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const { changes } = this.#database.prepare(`
+        INSERT INTO instance_search AS stored (singleton, revision, ${instanceSearchColumns})
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (singleton) DO UPDATE SET ${replacedInstanceSearchSql}
+        WHERE stored.revision = ?
+      `).run(revision + 1, ...storedInstanceSearch(state, Number), revision);
+      if (changes === 1) {
+        if (anew) this.#database.exec("DELETE FROM unrecorded_instances");
+        const add = this.#database.prepare(`
+          INSERT INTO unrecorded_instances (process_instance_id, definition_json, deployment_id, start_state, asks_at_epoch_ms)
+          VALUES (?, ?, ?, 'unasked', ?) ON CONFLICT (process_instance_id) DO NOTHING
+        `);
+        for (const { processInstanceId, definition, deploymentId, asksAtEpochMs } of found) add.run(processInstanceId, definitionText(definition), deploymentId, asksAtEpochMs);
+        const answer = this.#database.prepare("UPDATE unrecorded_instances SET start_state = ?, asks_at_epoch_ms = ? WHERE process_instance_id = ?");
+        for (const { processInstanceId, committed, asksAtEpochMs } of answered) answer.run(committed ? "committed" : "undecided", asksAtEpochMs, processInstanceId);
+        const remove = this.#database.prepare("DELETE FROM unrecorded_instances WHERE process_instance_id = ?");
+        for (const processInstanceId of settled) remove.run(processInstanceId);
+      }
+      this.#database.exec("COMMIT");
+      return changes === 1;
+    } catch (error: unknown) {
+      if (this.#database.isTransaction) this.#database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  async due(nowEpochMs: number, limit: number): ReturnType<InstanceSearchRepository["due"]> {
+    // As a blob, since the driver ends a text at its first NUL.
+    return this.#database.prepare(`
+      SELECT CAST(process_instance_id AS BLOB) AS process_instance_id, start_state FROM unrecorded_instances
+      WHERE asks_at_epoch_ms <= ? ORDER BY asks_at_epoch_ms, process_instance_id LIMIT ?
+    `).all(nowEpochMs, limit).map((row) => ({
+      processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), committed: row.start_state === "committed",
+    }));
+  }
+
+  async tell(nowEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
+    const counts = this.#database.prepare(`
+      SELECT count(*) FILTER (WHERE start_state <> 'committed') AS undecided,
+        count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
+    `).get(nowEpochMs);
+    const rows = this.#database.prepare(`
+      SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL
+      GROUP BY definition_json
+      ORDER BY definition_json ->> '$.ref.definitionKey', definition_json ->> '$.ref.version', definition_json LIMIT ?
+    `).all(nowEpochMs, versions);
+    return { undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+  }
+}

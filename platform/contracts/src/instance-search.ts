@@ -1,0 +1,104 @@
+import type { DeepReadonly } from "@bpmn-lean/contract-types";
+
+import { readOwn, requireExactKeys, requireNonemptyString, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
+import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodePublicApiErrorResponse } from "./definition-decoders.js";
+import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
+
+/** How many versions the answer names at most. */
+export const maximumUnrecordedVersions = 50;
+
+/** What the platform has of a version that an instance it had no record of runs. */
+export const UnrecordedVersionState = {
+  Present: "present",
+  /** It has no version of this number: the file with the checksum is to be deployed again and must become this version. */
+  Missing: "missing",
+  /** It has another file, semantic profile or overlay under this number, so it can never show these instances. */
+  Replaced: "replaced",
+} as const;
+
+export type UnrecordedVersionState = typeof UnrecordedVersionState[keyof typeof UnrecordedVersionState];
+
+/** The instances of the engine that the platform has no record of, as after its own database was restored from a backup. */
+export type PublicInstanceSearch = DeepReadonly<{
+  /** Whether instances may exist that the search has not met yet. */
+  looking: boolean;
+  /** Everything that began before this moment was searched for, `null` before the first search came through. */
+  searchedAt: string | null;
+  /** The versions they run, one entry each in the order of process and number, at most `maximumUnrecordedVersions` of them. */
+  versions: { processId: string; version: number; sourceSha256: string; state: UnrecordedVersionState; instances: number }[];
+  moreVersions: boolean;
+  /** Instances the engine began by itself, whose version it does not tell. */
+  startedByEngine: number;
+  /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
+  undecided: number;
+  /** What else stands at the engine's address and is no instance of it, of the last day that was searched. */
+  foreign: number;
+}>;
+
+export const InstanceSearchApiErrorCodes = [
+  PublicApiErrorCode.InvalidRequest,
+  PublicApiErrorCode.MethodNotAllowed,
+  PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.InternalFailure,
+] as const;
+
+const instanceSearchBasePath = "/api/v1/instance-search";
+
+export function instanceSearchPath(): string {
+  return instanceSearchBasePath;
+}
+
+/** Whether the path is this resource's; a query on it is refused. */
+export function matchInstanceSearchPath(pathAndQuery: string): boolean {
+  const [pathname, query] = pathAndQuery.split("?", 2);
+  if (pathname !== instanceSearchBasePath) return false;
+  if (query !== undefined) throw new TypeError("the instance search takes no query");
+  return true;
+}
+
+const states: readonly UnrecordedVersionState[] = Object.values(UnrecordedVersionState);
+const sha256 = /^[0-9a-f]{64}$/u;
+
+export function decodePublicInstanceSearch(value: unknown): PublicInstanceSearch {
+  const label = "instance search";
+  requireObject(value, label);
+  requireExactKeys(value, label, ["foreign", "looking", "moreVersions", "searchedAt", "startedByEngine", "undecided", "versions"]);
+  const looking = requireBoolean(readOwn(value, "looking"), `${label}.looking`);
+  const searchedAt = readOwn(value, "searchedAt");
+  if (searchedAt === null && !looking) throw new TypeError(`${label}.looking contradicts that nothing was searched`);
+  const versions = readOwn(value, "versions");
+  if (!Array.isArray(versions) || versions.length > maximumUnrecordedVersions) throw new TypeError(`${label}.versions is not a list of this length`);
+  const count = (key: string): number => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`);
+  return {
+    looking,
+    searchedAt: searchedAt === null ? null : decodeCanonicalUtcInstant(searchedAt, `${label}.searchedAt`),
+    versions: versions.map((version: unknown, index) => decodeVersion(version, `${label}.versions[${index}]`)),
+    moreVersions: requireBoolean(readOwn(value, "moreVersions"), `${label}.moreVersions`),
+    startedByEngine: count("startedByEngine"), undecided: count("undecided"), foreign: count("foreign"),
+  };
+}
+
+export function decodeInstanceSearchApiResponse(
+  value: unknown,
+): PublicInstanceSearch | PublicApiErrorResponse<typeof InstanceSearchApiErrorCodes[number]> {
+  return value !== null && typeof value === "object" && Object.hasOwn(value, "error")
+    ? decodePublicApiErrorResponse(value, InstanceSearchApiErrorCodes)
+    : decodePublicInstanceSearch(value);
+}
+
+function decodeVersion(value: unknown, label: string): PublicInstanceSearch["versions"][number] {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["instances", "processId", "sourceSha256", "state", "version"]);
+  const state = states.find((one) => one === readOwn(value, "state"));
+  if (state === undefined) throw new TypeError(`${label}.state is not public`);
+  const digest = requireNonemptyString(readOwn(value, "sourceSha256"), `${label}.sourceSha256`);
+  if (!sha256.test(digest)) throw new TypeError(`${label}.sourceSha256 is no checksum`);
+  return {
+    processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
+    version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
+    sourceSha256: digest, state,
+    instances: requirePositiveSafeInteger(readOwn(value, "instances"), `${label}.instances`),
+  };
+}

@@ -1,6 +1,6 @@
 # PostgreSQL recovery worker
 
-This application is the thin shared-mode composition root for the seventeen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
+This application is the thin shared-mode composition root for the eighteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
 
 The ordinary package loop is database-free:
 
@@ -21,6 +21,8 @@ The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete t
 The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
 The family `operate.engine-population` looks every ten minutes whether Temporal still shows [the engine the store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
+
+The family `operate.instance-search` searches the engine every ten minutes for [instances that the store has no record of](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record), as after the database was restored. One item is one part of the search: a page of the engine's list, or up to 100 instances that are asked for their start.
 
 Standard output has one JSON line for each batch, with counts only, and [two lines about the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log): `engineRecorded` when this worker is the first to meet the engine the store then belongs to, which is to be checked before the first deployment, and `engineOther` when it finds another one than that. A server writes the same lines to its standard error. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 

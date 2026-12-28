@@ -396,6 +396,63 @@ A first version that was deployed at a wrong address ties the store to the wrong
 
 A version that the wrong engine registered is not known to the right one: deploy it again. Instances that were started at the wrong address stay there.
 
+### Instances without a record
+
+After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. The engine still has them, so Product 2 searches its list for them, and `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. **It finds and tells. It takes up no instance and deploys no version.** The answer names no instance, no address and no Workflow or Run.
+
+```ts
+type PublicInstanceSearch = DeepReadonly<{
+  /** Whether instances may exist that the search has not met yet. */
+  looking: boolean;
+  /** Everything that began before this moment was searched for, null before the first search came through. */
+  searchedAt: string | null;
+  /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others. */
+  versions: {
+    processId: string;
+    version: number;
+    sourceSha256: string;
+    state: "present" | "missing" | "replaced";
+    instances: number;
+  }[];
+  moreVersions: boolean;
+  /** Instances the engine began by itself, whose version it does not tell. */
+  startedByEngine: number;
+  /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
+  undecided: number;
+  /** What else stands at the engine's address and is no instance of it, of the last day that was searched. */
+  foreign: number;
+}>;
+```
+
+An instance counts as recorded when a start in whatever state, a Timer start or a Message start here has its identity. Of each other one the engine is asked whether its start went through, since a start that never came through is no instance. One that Temporal has removed is told no longer.
+
+| What the page says of a version | What to do |
+|---|---|
+| the platform has it | Nothing yet: its instances are counted, and stay out of the lists. |
+| the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. |
+| the platform has something else under this number (`replaced`) | Another file, profile or overlay took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
+
+Instances that a Timer start or a signal of the engine began have no record here either, whether or not the database was restored. The engine names only their deployment and not their version, so they are one number of their own, are no alarm, and stay counted until Temporal removes them.
+
+#### How the search goes on
+
+How far the search came stands in the same database. A restored database therefore goes on from its own older time and finds what began since; a database without that time, as after the update that brings the search, searches everything that Temporal still keeps.
+
+- In shared mode the recovery Workers begin a round every ten minutes. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now, and one round a day looks back a whole day.
+- An instance that began less than ten minutes ago is neither asked nor told until then, so that a start whose record is just being written is no alarm.
+- An instance whose start cannot be told, as while no engine Worker runs it, is asked again in every round. It holds back neither the round nor the time.
+- `looking` is true until the first round came through, after a round without an answer or at another engine, and when no round came through for 30 minutes, as right after a restore or while no recovery Worker runs.
+- **In local mode the server searches once, at its start.** What it could not ask then, and what began in the ten minutes before, waits for the next start.
+
+**The time belongs to one engine.** Each step of the search looks before and after its request whether Temporal shows [the engine this store belongs to](#the-engine-of-this-environment), and changes nothing if it does not. When the store follows another engine, which it does only before the first registered version or after the [correction by hand](#an-engine-recorded-by-mistake), the search begins anew and forgets what it found at the one before.
+
+#### What the search does not tell
+
+- Whether the known engine was there all the time is known only from look to look, which are up to ten minutes apart. A server or Worker that was at a wrong address for less than that leaves `sameSince` as it is, so a time counted from `sameSince` can be up to ten minutes too long.
+- One Task Queue belongs to one Product 2 database. Of two databases at one engine each tells the instances of the other as its own without a record.
+- An instance that ended and that Temporal removed before the search came to it is not found.
+- A list of Temporal that stays behind for more than a day hides what began in that time.
+
 ### Incomplete histories
 
 Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are not read on, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
@@ -609,6 +666,7 @@ The public routes are:
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
 - `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
 - `GET /api/v1/engine-population` for [the engine of this environment](#the-engine-of-this-environment), with the error codes of the audit route.
+- `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
 List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.

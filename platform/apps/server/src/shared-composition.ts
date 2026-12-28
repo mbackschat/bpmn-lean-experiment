@@ -58,6 +58,8 @@ import {
   IncidentActionAuditOutboxService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
+  InstanceSearchHttpRoutes,
+  InstanceSearchService,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
@@ -67,6 +69,7 @@ import {
   OperatorAuditExportHttpRoutes,
   OperatorAuditExportService,
   PostgresqlEnginePopulationRepository,
+  PostgresqlInstanceSearchRepository,
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
   readPostgresqlHistoryLosses,
@@ -506,6 +509,20 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     population: dependencies.enginePopulation,
     reportInternalFailure,
   });
+  const instanceSearchRoutes = new InstanceSearchHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    // The recovery Workers search; a server only tells.
+    search: new InstanceSearchService({
+      repository: new PostgresqlInstanceSearchRepository(database),
+      engine: dependencies.processOperations,
+      population: dependencies.enginePopulation,
+      recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
+      version: async (processId, version) => await definitions.get({ processId, version }),
+      repeats: true,
+    }),
+    reportInternalFailure,
+  });
   const historyLossRoutes = new HistoryLossesHttpRoutes({
     actors,
     authorization: operationsAuthorization,
@@ -578,6 +595,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => failingInstanceRoutes.handle(request),
     (request: Request) => historyLossRoutes.handle(request),
     (request: Request) => enginePopulationRoutes.handle(request),
+    (request: Request) => instanceSearchRoutes.handle(request),
     (request: Request) => workRoutes.handle(request),
     (request: Request) => executionRoutes.handle(request),
     (request: Request) => metricsRoutes.handle(request),

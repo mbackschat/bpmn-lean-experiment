@@ -1,0 +1,92 @@
+/** The instances the platform has no record of, on the Incidents page: what an operator reads of each version, and while the search goes on. */
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import type { PublicInstanceSearch } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+import { privateFactPaths } from "../../../../showcase/m4-incident-operations/test/private-fact-scan.ts";
+
+type View = PublicInstanceSearch | "unknown" | null;
+
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const { InstanceSearchSection, tellsUnrecordedInstance } = await loadSection();
+
+const checksum = "5f2c".repeat(16);
+const version = (number: number, state: PublicInstanceSearch["versions"][number]["state"], instances: number) =>
+  ({ processId: "Order_Process", version: number, sourceSha256: checksum, state, instances });
+const nothing: PublicInstanceSearch = { looking: false, searchedAt: "2026-12-28T10:00:00.000Z", versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, foreign: 0 };
+const restored: PublicInstanceSearch = { ...nothing, versions: [version(3, "present", 9), version(4, "missing", 3)], undecided: 3 };
+const render = (view: View): string => renderToStaticMarkup(createElement(InstanceSearchSection, { view })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+
+test("the instances found are told with the versions they run, and for a missing one which file must become which number", () => {
+  const html = render(restored);
+  for (const text of ["The platform found 12 instances that it has no record of, probably because its database was restored", "9 instances run version 3 of Order_Process.",
+    `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again; it must become version 4.`,
+    "in the order of their numbers, before any other file of the same process", "3 more instances could not be asked yet whether they really began.",
+    "The platform has searched for everything that began before", 'dateTime="2026-12-28T10:00:00.000Z"']) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /still looking/u);
+});
+
+test("a number that another file took is told as lost, and asks for no deployment", () => {
+  const html = render({ ...nothing, versions: [version(4, "replaced", 1)], moreVersions: true });
+  assert.match(html, /at least one instance that[\s\S]*One instance runs version 4 of Order_Process, but the platform has something else as version 4[\s\S]*cannot show this instance\.[\s\S]*more versions than are listed/u);
+  assert.doesNotMatch(html, /Deploy/u);
+});
+
+test("while the search is not through the page says that instances may be missing, and names no restore where none was found", () => {
+  const html = render({ ...nothing, looking: true, searchedAt: null, undecided: 1 });
+  assert.match(html, /role="status">The platform is still looking for instances that it has no record of\. Some may be missing in the lists\.[\s\S]*One instance without a record could not be asked yet whether it really began\./u);
+  assert.doesNotMatch(html, /restored|has a record of every/u);
+});
+
+test("what the engine began by itself and what is no instance are told without an alarm", () => {
+  const html = render({ ...nothing, startedByEngine: 1, foreign: 2 });
+  assert.match(html, /The engine began one instance by itself, through a Timer or a signal\.[\s\S]*2 entries in the engine&#x27;s list are no instance[\s\S]*has a record of every instance that was started with it before/u);
+  assert.doesNotMatch(html, /role="alert"|restored/u);
+  assert.match(render("unknown"), /role="status"[\s\S]*Reload the page to ask again/u);
+  assert.equal(render(null), "");
+});
+
+test("the section names nothing of Temporal's own, and asks for attention only where instances may be missing", () => {
+  const views: ReadonlyArray<readonly [View, boolean]> = [
+    [restored, true], [{ ...nothing, versions: [version(4, "replaced", 1)] }, true], [{ ...nothing, looking: true }, true], [{ ...nothing, undecided: 1 }, true],
+    [nothing, false], [{ ...nothing, startedByEngine: 4, foreign: 2 }, false], ["unknown", false], [null, false],
+  ];
+  for (const [view, attention] of views) {
+    assert.equal(tellsUnrecordedInstance(view), attention, JSON.stringify(view));
+    assert.deepEqual(privateFactPaths(render(view)), [], JSON.stringify(view));
+    assert.doesNotMatch(render(view), /Product 2|Temporal/u);
+  }
+});
+
+async function loadSection(): Promise<Readonly<{
+  InstanceSearchSection: ComponentType<Readonly<{ view: View }>>;
+  tellsUnrecordedInstance: (view: View) => boolean;
+}>> {
+  const built = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      minify: false,
+      ssr: fileURLToPath(new URL("../src/instance-search.tsx", import.meta.url)),
+      target: "esnext",
+      write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected instance search build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The instance search test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) {
+    for (const quote of ["'", '"']) {
+      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+    }
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Awaited<ReturnType<typeof loadSection>>;
+}
