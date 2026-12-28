@@ -3,7 +3,8 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import type { ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
-import { isFinalWith } from "./flow-node-occurrence-projection.js";
+import { isFinal } from "./execution-publication-projection.js";
+import { FlowNodeOccurrenceProjectionStatus, isFinalWith } from "./flow-node-occurrence-projection.js";
 import type { FlowNodeOccurrenceProjectionImage } from "./flow-node-occurrence-projection.js";
 import { replaceStepContribution, stepContribution } from "./step-contribution.js";
 import type { StepStatisticsTables } from "./step-contribution.js";
@@ -16,9 +17,10 @@ export const sqliteStepStatisticsTables: StepStatisticsTables = {
 };
 
 /**
- * Stores what an instance adds to the statistics, in the caller's transaction. Only an instance retained whole to its end has
- * a row here: each answer reads every other one from the engine. That is also how one that was ended outside it is found to
- * be readable again, for which there is no recovery Worker in this mode.
+ * Stores what an instance adds to the statistics, in the caller's transaction. Only an instance retained to its end has a row
+ * here, with all its steps or with some that can no longer be reached: each answer reads every other one from the engine.
+ * That is also how one that was ended outside it is found to be readable again, for which there is no recovery Worker in
+ * this mode.
  */
 export function settleSqliteStepContribution(
   database: DatabaseSync,
@@ -26,7 +28,8 @@ export function settleSqliteStepContribution(
   execution: ExecutionPublicationProjectionImage | null,
   occurrences: FlowNodeOccurrenceProjectionImage | null,
 ): void {
-  const whole = execution !== null && isFinalWith(occurrences, execution)
+  const whole = execution !== null &&
+      (isFinalWith(occurrences, execution) || (occurrences?.status === FlowNodeOccurrenceProjectionStatus.Lost && isFinal(execution)))
     ? stepContribution(instance.processInstanceId, execution, occurrences) : null;
   const stored = database.prepare(`SELECT contribution_json FROM ${sqliteStepStatisticsTables.contributions} WHERE process_instance_id = ?`)
     .get(instance.processInstanceId);

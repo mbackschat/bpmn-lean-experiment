@@ -28,7 +28,7 @@ function availableMetrics() {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0 },
+      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0 },
       flowNodes: [{
         elementId: "Activity_A",
         frequency: 3,
@@ -62,7 +62,7 @@ test("decodes exact available, empty-population, and unavailable metric results"
     kind: FlowNodeMetricsResultKind.Available,
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0 },
+      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0 },
       flowNodes: [],
     },
   };
@@ -113,6 +113,24 @@ test("tells the instances whose steps were not read yet, and never counts steps 
   for (const notYetCounted of [undefined, -1, 0.5, "1"]) assert.throws(() => { decode({ notYetCounted }); }, TypeError);
   const { notYetCounted: _missing, ...without } = snapshot.population;
   assert.throws(() => decodeFlowNodeMetricsResult({ kind: "available", snapshot: { ...snapshot, population: without } }, definition), TypeError);
+});
+
+test("tells the instances with a gap apart from the stopped and the new ones, and never counts steps of them alone", () => {
+  const available = availableMetrics();
+  const { population } = available.snapshot;
+  const withPopulation = (changed: object, flowNodes: readonly unknown[] = available.snapshot.flowNodes) =>
+    ({ ...available, snapshot: { ...available.snapshot, population: { ...population, ...changed }, flowNodes } });
+  for (const value of [withPopulation({ withGap: 2 }), withPopulation({ withGap: 3 }, []), withPopulation({ withGap: 1, notYetCounted: 1 })]) {
+    assert.deepEqual(decodeFlowNodeMetricsResult(value, definition), value);
+  }
+  for (const [value, refusal] of [
+    [withPopulation({ withGap: 4 }, []), /withGap counts more/u],
+    [withPopulation({ withGap: 2, notYetCounted: 2 }, []), /withGap counts more/u],
+    [withPopulation({ withGap: 3 }), /without an instance that adds steps/u],
+    [withPopulation({ withGap: 2, notYetCounted: 1 }), /without an instance that adds steps/u],
+  ] as const) {
+    assert.throws(() => decodeFlowNodeMetricsResult(value, definition), refusal);
+  }
 });
 
 test("rejects exact-definition drift, partial unavailable details, and private fields", () => {

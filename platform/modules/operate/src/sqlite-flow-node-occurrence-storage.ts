@@ -126,6 +126,7 @@ function requireStatus(value: SQLOutputValue | undefined): FlowNodeOccurrencePro
     case FlowNodeOccurrenceProjectionStatus.Gap:
     case FlowNodeOccurrenceProjectionStatus.Unavailable:
     case FlowNodeOccurrenceProjectionStatus.EndedOutside:
+    case FlowNodeOccurrenceProjectionStatus.Lost:
       return value;
     default:
       throw new TypeError("stored occurrence status is invalid");

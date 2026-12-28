@@ -17,6 +17,7 @@ export {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
   projectionIdentityFromRegistration,
+  withExecutionHistoryGap,
 } from "./execution-publication-projection.js";
 export {
   ExecutionPublicationReconciliationKind,

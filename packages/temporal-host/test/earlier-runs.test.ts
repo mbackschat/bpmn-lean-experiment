@@ -346,7 +346,7 @@ test("a Run is gone once Temporal said so twice, a minute apart, and its retenti
   server.state.now += minute - 1;
   assert.deepEqual(await runs.read("W", 0, 100), paused);
   server.state.now += 1;
-  assert.deepEqual(await runs.read("W", 0, 100), { kind: PageKind.Gap, retainedAfterRevision: 150, headRevision: 200 });
+  assert.deepEqual(await runs.read("W", 0, 100), { kind: PageKind.Gap, retainedAfterRevision: 150, headRevision: 200, early: false });
   assert.equal(through(await patient(runs, "W", 150)), 180, "what later Runs hold is still read");
   assert.equal(server.count("replay W#1"), 0);
 });
@@ -389,7 +389,7 @@ test("a Run that is gone before its retention period is over is looked for a day
     assert.deepEqual(await runs.read("W", 0, 100), paused);
   }
   server.state.now += 1;
-  assert.equal((await runs.read("W", 0, 100)).kind, PageKind.Gap);
+  assert.deepEqual(await runs.read("W", 0, 100), { kind: PageKind.Gap, retainedAfterRevision: 150, headRevision: 200, early: true });
 });
 
 test("without the right to read the retention period a Run that is gone counts as gone after a day, and one reader is told", async () => {
@@ -406,7 +406,7 @@ test("without the right to read the retention period a Run that is gone counts a
     assert.deepEqual(await runs.read("W", 0, 100), paused);
   }
   server.state.now += 1;
-  assert.equal((await runs.read("W", 0, 100)).kind, PageKind.Gap);
+  assert.deepEqual(await runs.read("W", 0, 100), { kind: PageKind.Gap, retainedAfterRevision: 150, headRevision: 200, early: true });
 });
 
 test("a Run that is removed after its beginning was read is found gone by its first Event, not by the Query that fails", async () => {
@@ -420,6 +420,29 @@ test("a Run that is removed after its beginning was read is found gone by its fi
   assert.deepEqual(await runs.read("W", 0, 100), paused);
   server.state.now += minute;
   assert.equal((await runs.read("W", 0, 100)).kind, PageKind.Gap);
+});
+
+test("a Run removed before the first look, between the two or after the second leaves out what no reader can reach, and nothing else", async () => {
+  const ages = { W: [...threeRuns.W, { base: 200, head: 210 }] };
+  for (const [moment, retained] of [["before", [180]], ["between", [180]], ["after", [150, 180]]] as const) {
+    const server = temporal(ages);
+    const runs = server.reader();
+    const gaps: number[] = [];
+    server.removed.add("W#1");
+    if (moment === "before") server.removed.add("W#2");
+    assert.deepEqual(await runs.read("W", 0, 100), paused);
+    if (moment === "between") server.removed.add("W#2");
+    for (let after = 0; after < 210;) {
+      const told = await patient(runs, "W", after).catch(() => null) ?? await runs.read("W", after, 100);
+      if (told.kind === "pending") server.state.now += minute;
+      else if (told.kind === PageKind.Gap) {
+        gaps.push(told.retainedAfterRevision);
+        after = told.retainedAfterRevision;
+        if (moment === "after") server.removed.add("W#2");
+      } else after = through(told)!;
+    }
+    assert.deepEqual(gaps, retained, moment);
+  }
 });
 
 test("only the server's typed detail says that it holds no such Run", () => {

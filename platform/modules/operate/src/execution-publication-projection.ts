@@ -1,9 +1,12 @@
 import type {
+  CommittedTransitionBatch,
   CurrentCommittedExecution,
+  ExecutionHistoryGap,
   ExecutionPublicationPage,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
 import {
+  decodeExecutionPublicationPage,
   ProcessStatus,
   publicationIdentityForPublicProcessInstance,
   serializeCanonicalExecutionPublicationValue,
@@ -28,6 +31,7 @@ export function createEmptyExecutionPublicationProjection(
     headRevision: 0,
     producerHeadRevision: null,
     batches: [],
+    gaps: [],
     current: null,
   };
 }
@@ -58,11 +62,86 @@ export function markedExecutionPublication(
   return stays ? image : { ...image, status };
 }
 
+/** `image` past `gap`, which begins at its head: the page that follows the gap can then be applied. */
+export function withExecutionHistoryGap(
+  image: ExecutionPublicationProjectionImage, gap: ExecutionHistoryGap,
+): ExecutionPublicationProjectionImage {
+  const { afterRevision, throughRevision } = gap;
+  if (afterRevision !== image.headRevision || throughRevision <= afterRevision) {
+    throw integrity("execution history gap does not begin at the projected head");
+  }
+  return {
+    ...image,
+    status: ExecutionPublicationProjectionStatus.Healthy,
+    headRevision: throughRevision,
+    producerHeadRevision: Math.max(image.producerHeadRevision ?? 0, throughRevision),
+    gaps: [...image.gaps, { ...gap }],
+    current: null,
+  };
+}
+
+/** The `gaps` before, between and after `batches` as read on from `afterRevision`, and where that ends. A break is refused. */
+export function readOnWithGaps(
+  afterRevision: number, batches: readonly CommittedTransitionBatch[], gaps: readonly ExecutionHistoryGap[],
+): Readonly<{ throughRevision: number; passed: readonly ExecutionHistoryGap[] }> {
+  let throughRevision = afterRevision;
+  const passed: ExecutionHistoryGap[] = [];
+  const passGaps = (): void => {
+    for (let gap; (gap = gaps.find((next) => next.afterRevision === throughRevision)) !== undefined;) {
+      passed.push(gap);
+      ({ throughRevision } = gap);
+    }
+  };
+  passGaps();
+  for (const batch of batches) {
+    if (batch.fromRevision !== throughRevision) throw new TypeError("a retained execution batch is missing");
+    ({ throughRevision } = batch);
+    passGaps();
+  }
+  return { throughRevision, passed };
+}
+
+/** The image that a stored header, its batches and its gaps amount to; each is judged as when it was first read. */
+export function replayStoredExecutionPublication(
+  identity: PublicationIdentity,
+  { status, headRevision, producerHeadRevision, current }:
+    Pick<ExecutionPublicationProjectionImage, "status" | "headRevision" | "producerHeadRevision" | "current">,
+  batches: readonly CommittedTransitionBatch[],
+  gaps: readonly ExecutionHistoryGap[],
+): ExecutionPublicationProjectionImage {
+  let image = createEmptyExecutionPublicationProjection(identity);
+  if (headRevision === 0) {
+    if (batches.length + gaps.length > 0 || producerHeadRevision !== null || current !== null) {
+      throw new TypeError("revision-zero projection retained positive publication content");
+    }
+    return { ...image, status };
+  }
+  if (producerHeadRevision === null) throw new TypeError("positive stored head has no producer head");
+  const { throughRevision, passed } = readOnWithGaps(0, batches, gaps);
+  if (throughRevision !== headRevision || passed.length !== gaps.length) {
+    throw new TypeError("stored publication projection columns disagree");
+  }
+  const apply = (after: number, through: number, page: Pick<ExecutionPublicationPage, "batches" | "current">): void => {
+    image = applyExecutionPublicationPage(image, decodeExecutionPublicationPage({
+      ...identity, requestedAfterRevision: after, pageThroughRevision: through, headRevision: producerHeadRevision, ...page,
+    }, { ...identity, afterRevision: after, limit: 1 }));
+  };
+  const missing = [...gaps];
+  for (const batch of batches) {
+    while (missing[0]?.afterRevision === image.headRevision) image = withExecutionHistoryGap(image, missing.shift()!);
+    apply(batch.fromRevision, batch.throughRevision, { batches: [batch], current: null });
+  }
+  for (const gap of missing) image = withExecutionHistoryGap(image, gap);
+  if (current !== null) apply(headRevision, headRevision, { batches: [], current });
+  return { ...image, producerHeadRevision, status };
+}
+
 /**
  * Validates one complete authoritative page against the retained prefix before advancing. A page asked for before the
  * retained head was reached is a late answer: another call has brought the image further meanwhile. It is no contradiction
  * as long as each of its batches equals the retained one, and it takes neither the head nor the producer's head back. One
- * that adds nothing leaves the image as it is, its status too: it is older than whatever marked it.
+ * that adds nothing leaves the image as it is, its status too: it is older than whatever marked it. Batches that lie in a gap
+ * are passed over: the occurrences have stopped there for good, so the history could not be made whole with them.
  */
 export function applyExecutionPublicationPage(
   priorValue: ExecutionPublicationProjectionImage,
@@ -84,6 +163,7 @@ export function applyExecutionPublicationPage(
   let headRevision = prior.headRevision;
   for (const batch of page.batches) {
     if (batch.throughRevision <= prior.headRevision) {
+      if (prior.gaps.some((gap) => gap.afterRevision <= batch.fromRevision && batch.throughRevision <= gap.throughRevision)) continue;
       const retained = batches.find(({ fromRevision }) =>
         fromRevision === batch.fromRevision
       );
@@ -138,6 +218,7 @@ export function applyExecutionPublicationPage(
     headRevision,
     producerHeadRevision,
     batches,
+    gaps: prior.gaps,
     current,
   };
 }

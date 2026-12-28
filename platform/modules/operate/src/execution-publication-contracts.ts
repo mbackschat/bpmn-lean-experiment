@@ -1,6 +1,7 @@
 import type {
   CommittedTransitionBatch,
   CurrentCommittedExecution,
+  ExecutionHistoryGap,
   ExecutionPublicationExport,
   ExecutionPublicationPage,
   ExecutionPublicationRequest,
@@ -29,15 +30,22 @@ export type ExecutionPublicationProjectionImage = Readonly<{
   status: ExecutionPublicationProjectionStatus;
   headRevision: number;
   producerHeadRevision: number | null;
+  /** The batches and the gaps follow on one another without a break, from revision 0 to the head. */
   batches: readonly CommittedTransitionBatch[];
+  gaps: readonly ExecutionHistoryGap[];
   current: CurrentCommittedExecution | null;
 }>;
 
 export interface ExecutionPublicationRepository {
   get(processInstanceId: string): Promise<ExecutionPublicationProjectionImage | null>;
+  /**
+   * With `gap`, `page` is the one after it: both are stored together, and the occurrences then stop for good
+   * (`FlowNodeOccurrenceProjectionStatus.Lost`). Where another call has stored more meanwhile, neither is.
+   */
   applyPage(
     registration: OperateProcessRegistration,
     page: ExecutionPublicationPage,
+    gap?: ExecutionHistoryGap,
   ): Promise<ExecutionPublicationProjectionImage>;
   replaceFromPages(
     registration: OperateProcessRegistration,

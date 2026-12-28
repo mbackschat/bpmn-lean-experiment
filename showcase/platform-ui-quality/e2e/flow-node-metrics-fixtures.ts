@@ -94,6 +94,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>, options: FlowNo
         stopped: { stoppedByEngine: 0, endedOutsideEngine: withoutSteps, stoppedUnknown: 0 },
         withoutSteps,
         notYetCounted: options.notYetCounted === true ? 2 : 0,
+        withGap: 0,
       },
       flowNodes: [{
         elementId: "EndEvent_1",

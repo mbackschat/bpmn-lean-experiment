@@ -1,4 +1,4 @@
-import { readOwn, requireExactKeys } from "./decoder-primitives.js";
+import { readOwn, requireExactKeys, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { ProcessStop } from "./execution-publications.js";
 
 /** Reads the `unavailable` arm of either publication's result, which alone may tell that the instance ended for good. */
@@ -13,6 +13,15 @@ export function requireUnavailablePublication(value: object, label: string): voi
   if (readOwn(value, "stopped") !== ProcessStop.EndedOutsideEngine) {
     throw new TypeError(`${label}.stopped is no reason an unavailable publication has`);
   }
+}
+
+/** Reads the `gap` arm of either publication's result for a reader that stands at `afterRevision`. */
+export function requireGapPublication(value: object, afterRevision: number, label: string): void {
+  requireExactKeys(value, label, ["kind", "retainedAfterRevision", "early"]);
+  if (requirePositiveSafeInteger(readOwn(value, "retainedAfterRevision"), `${label}.retainedAfterRevision`) <= afterRevision) {
+    throw new TypeError(`${label}.retainedAfterRevision leaves nothing out`);
+  }
+  if (typeof readOwn(value, "early") !== "boolean") throw new TypeError(`${label}.early must be a boolean`);
 }
 
 export function compareFlowNodeCanonicalStrings(

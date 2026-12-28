@@ -162,5 +162,5 @@ test("both observations read a chain of four Runs from revision 0, and a removed
   // The same client where a Run counts as gone at the second look, however soon that is.
   const hasty = new ProcessClient(environment.client, taskQueue, { secondLookMs: 0, goneEarlyMs: 0 });
   assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "pending", paused: true });
-  assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "gap", retainedAfterRevision: firstEnds[0], headRevision: [...heads][0] });
+  assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "gap", retainedAfterRevision: firstEnds[0], headRevision: [...heads][0], early: false });
 });

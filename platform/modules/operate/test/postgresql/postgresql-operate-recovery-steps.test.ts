@@ -256,9 +256,9 @@ if (baseUrl === undefined) {
         detail: null,
       },
       {
-        value: { kind: ExecutionPublicationResultKind.Gap },
-        kind: PostgresqlOperateRecoveryStepKind.Fail,
-        detail: PostgresqlOperateRecoveryFailureCode.ProducerGap,
+        value: { kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: 4, early: false },
+        kind: PostgresqlOperateRecoveryStepKind.Undecided,
+        detail: null,
       },
       {
         value: { kind: ExecutionPublicationResultKind.NotFound },

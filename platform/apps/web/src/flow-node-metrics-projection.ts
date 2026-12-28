@@ -52,13 +52,16 @@ export function stoppedInstanceTexts({ population: { stopped } }: FlowNodeMetric
 }
 
 /** That every step number leaves instances out, `null` while none does. */
-export function missingStepsText({ population: { processInstances, withoutSteps, notYetCounted } }: FlowNodeMetricsSnapshot): string | null {
+export function missingStepsText({ population: { processInstances, withoutSteps, notYetCounted, withGap } }: FlowNodeMetricsSnapshot): string | null {
   if (notYetCounted > 0 && notYetCounted === processInstances) {
     return `No steps have been read yet: ${processInstances === 1 ? "the only Process instance is" : `all ${processInstances} Process instances are`} new.`;
   }
   const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
   const stopped = withoutSteps === 0 ? null : `${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`;
   const unread = notYetCounted === 0 ? null : `${instances(notYetCounted, "new")}, whose steps have not been read yet`;
-  if (stopped === null && unread === null) return null;
-  return `Every number below is incomplete: it leaves out ${stopped !== null && unread !== null ? `${stopped}, and ${unread}` : stopped ?? unread}.`;
+  const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, some of whose steps Product 2 can no longer reach`;
+  const left = [stopped, gap, unread].filter((text) => text !== null);
+  if (left.length === 0) return null;
+  const last = left.pop()!;
+  return `Every number below is incomplete: it leaves out ${left.length === 0 ? last : `${left.reduce((all, next) => `${all}, ${next}`)}, and ${last}`}.`;
 }

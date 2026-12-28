@@ -341,7 +341,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationReading> {
     const { log } = this.#chain(workflowId);
     const page = readPage(log, afterRevision, limit);
-    return page.kind === PageKind.Gap ? { ...page, headRevision: log.cursor.revision } : page;
+    return page.kind === PageKind.Gap ? { ...page, headRevision: log.cursor.revision, early: false } : page;
   }
 
   async describe(workflowId: string): Promise<ProcessDescription | null> {

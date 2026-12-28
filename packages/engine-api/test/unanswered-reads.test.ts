@@ -106,8 +106,8 @@ test("a publication whose earlier part is being read, or is tried again only aft
       assert.deepEqual(await at({ publication: async () => ({ kind: "pending", paused }) }, async (host) => await observe({ ...publication, host })),
         { answer: { status: EnginePublicationStatus.Unavailable, ...expected }, told: [] });
     }
-    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9 }) }, async (host) => await observe({ ...publication, host }))).answer,
-      { status: EnginePublicationStatus.Gap, retainedAfterRevision: 3, headRevision: 9 });
+    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9, early: true }) }, async (host) => await observe({ ...publication, host }))).answer,
+      { status: EnginePublicationStatus.Gap, retainedAfterRevision: 3, headRevision: 9, early: true });
   }
 });
 

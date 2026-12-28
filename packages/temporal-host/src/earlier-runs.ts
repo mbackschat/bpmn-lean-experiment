@@ -175,8 +175,8 @@ export class EarlierRuns {
       if (!this.#beginnings.has(successor.predecessor) && (read += 1) > this.#terms.beginningsPerReading) return unread(false);
       const earlier = await this.#beginning(workflowId, successor.predecessor);
       if (earlier === null) {
-        return await this.#isGone(workflowId, successor, successor.predecessor)
-          ? { kind: PageKind.Gap, retainedAfterRevision: successor.base, headRevision } : unread(true);
+        const gone = await this.#isGone(workflowId, successor, successor.predecessor);
+        return gone === null ? unread(true) : { kind: PageKind.Gap, retainedAfterRevision: successor.base, headRevision, early: gone === "early" };
       }
       if (earlier.base <= afterRevision) {
         return await this.#fromRun(workflowId, successor.predecessor, successor.base, afterRevision, limit, headRevision);
@@ -200,22 +200,23 @@ export class EarlierRuns {
    * Whether the Run `runId`, which `successor` names and Temporal did not find, is gone for good: a reader is told so once
    * and then gives the steps up. So it is looked for again some time later, with the successor read anew in between. One
    * that is gone before the retention period since its end has passed was deleted by somebody, or this server is not the
-   * one that held it, so it is looked for much longer; and so is one whose retention period nobody can tell.
+   * one that held it, so it is looked for much longer; and so is one whose retention period nobody can tell. Such a one is
+   * `"early"`, and `null` is one that may still be found.
    */
-  async #isGone(workflowId: string, successor: Neighbour, runId: string): Promise<boolean> {
+  async #isGone(workflowId: string, successor: Neighbour, runId: string): Promise<"expected" | "early" | null> {
     const sinceMs = this.#missing.get(runId);
     if (sinceMs === undefined) keep(this.#missing, runId, this.#now(), this.#terms.runsKept);
-    if (sinceMs === undefined || this.#now() - sinceMs < this.#terms.secondLookMs) return false;
+    if (sinceMs === undefined || this.#now() - sinceMs < this.#terms.secondLookMs) return null;
     const again = await this.#reads.beginning(workflowId, successor.runId);
     if (again?.predecessor !== runId) {
       this.#beginnings.delete(successor.runId);
-      return false;
+      return null;
     }
-    if (await this.#beginning(workflowId, runId) !== null) return false;
+    if (await this.#beginning(workflowId, runId) !== null) return null;
     // A Run begins when the one before it closes.
     const retentionMs = await this.#retentionMs();
-    const expected = retentionMs !== null && successor.startedAtMs !== null && this.#now() - successor.startedAtMs >= retentionMs;
-    return expected || this.#now() - sinceMs >= this.#terms.goneEarlyMs;
+    if (retentionMs !== null && successor.startedAtMs !== null && this.#now() - successor.startedAtMs >= retentionMs) return "expected";
+    return this.#now() - sinceMs >= this.#terms.goneEarlyMs ? "early" : null;
   }
 
   /** `null` too where Temporal refuses to tell it, as without the right to; the first reader is told why. */

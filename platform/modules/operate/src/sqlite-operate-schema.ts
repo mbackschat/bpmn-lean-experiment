@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import {
   currentProcessInstanceDatabaseSchemaEpoch,
+  gaplessDatabaseSchemaEpoch,
   incidentOnlyDatabaseSchemaEpoch,
   OperateSchemaResetRequiredError,
   stepOnlyDatabaseSchemaEpoch,
@@ -101,6 +102,35 @@ const actionsSql = `
   ) STRICT
 `;
 
+const occurrencePublicationsSql = (statuses: string) => `
+  CREATE TABLE flow_node_occurrence_publications (
+    process_instance_id TEXT PRIMARY KEY NOT NULL,
+    identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
+    status TEXT NOT NULL CHECK (status IN (${statuses})),
+    head_revision INTEGER NOT NULL CHECK (
+      head_revision >= 0 AND head_revision <= 9007199254740991
+    ),
+    producer_head_revision INTEGER CHECK (
+      producer_head_revision >= head_revision
+      AND producer_head_revision <= 9007199254740991
+    )
+  ) STRICT
+`;
+
+const populationTotalsSql = (gapColumn: string) => `
+  CREATE TABLE step_population_totals (
+    process_id TEXT NOT NULL,
+    definition_version INTEGER NOT NULL CHECK (definition_version > 0),
+    source_sha256 TEXT NOT NULL,
+    instances INTEGER NOT NULL,
+    stopped_by_engine INTEGER NOT NULL,
+    ended_outside_engine INTEGER NOT NULL,
+    stopped_unknown INTEGER NOT NULL,
+    without_steps INTEGER NOT NULL,${gapColumn}
+    PRIMARY KEY (process_id, definition_version, source_sha256)
+  ) STRICT
+`;
+
 /** What each finished instance adds to the statistics of its definition version, and the sums (`sqlite-step-statistics.ts`). */
 const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
   ["step_contributions", `
@@ -109,19 +139,7 @@ const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
       contribution_json TEXT NOT NULL CHECK (length(contribution_json) > 0)
     ) STRICT
   `],
-  ["step_population_totals", `
-    CREATE TABLE step_population_totals (
-      process_id TEXT NOT NULL,
-      definition_version INTEGER NOT NULL CHECK (definition_version > 0),
-      source_sha256 TEXT NOT NULL,
-      instances INTEGER NOT NULL,
-      stopped_by_engine INTEGER NOT NULL,
-      ended_outside_engine INTEGER NOT NULL,
-      stopped_unknown INTEGER NOT NULL,
-      without_steps INTEGER NOT NULL,
-      PRIMARY KEY (process_id, definition_version, source_sha256)
-    ) STRICT
-  `],
+  ["step_population_totals", populationTotalsSql(" with_gap INTEGER NOT NULL DEFAULT 0,")],
   ["step_totals", `
     CREATE TABLE step_totals (
       process_id TEXT NOT NULL,
@@ -222,20 +240,24 @@ const schemaObjects = new Map<string, string>([
       PRIMARY KEY (process_instance_id, revision)
     ) STRICT
   `],
-  ["flow_node_occurrence_publications", `
-    CREATE TABLE flow_node_occurrence_publications (
-      process_instance_id TEXT PRIMARY KEY NOT NULL,
-      identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
-      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
-      head_revision INTEGER NOT NULL CHECK (
-        head_revision >= 0 AND head_revision <= 9007199254740991
+  ["execution_history_gaps", `
+    CREATE TABLE execution_history_gaps (
+      process_instance_id TEXT NOT NULL,
+      after_revision INTEGER NOT NULL CHECK (
+        after_revision >= 0 AND after_revision <= 9007199254740991
       ),
-      producer_head_revision INTEGER CHECK (
-        producer_head_revision >= head_revision
-        AND producer_head_revision <= 9007199254740991
-      )
+      through_revision INTEGER NOT NULL CHECK (
+        through_revision > after_revision
+        AND through_revision <= 9007199254740991
+      ),
+      noticed_at_epoch_ms INTEGER NOT NULL CHECK (
+        noticed_at_epoch_ms >= 0 AND noticed_at_epoch_ms <= 9007199254740991
+      ),
+      early INTEGER NOT NULL CHECK (early IN (0,1)),
+      PRIMARY KEY (process_instance_id, after_revision)
     ) STRICT
   `],
+  ["flow_node_occurrence_publications", occurrencePublicationsSql("'healthy','gap','unavailable','endedOutside','lost'")],
   ["flow_node_occurrence_batches", `
     CREATE TABLE flow_node_occurrence_batches (
       process_instance_id TEXT NOT NULL,
@@ -275,11 +297,15 @@ const schemaObjects = new Map<string, string>([
 const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
   incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
 
-/** The epochs that this release opens without step statistics: their table of actions, and its columns whose values are taken as they are. */
+/**
+ * The epochs that this release opens, with their table of actions, and its columns whose values are taken as they are. Only
+ * the last has step statistics.
+ */
 const earlierActions: ReadonlyMap<number, Readonly<{ sql: string; columns: string }>> = new Map([
   [incidentOnlyDatabaseSchemaEpoch, { sql: incidentOnlyActionsSql, columns: incidentOnlyActionColumns }],
   [stepOnlyDatabaseSchemaEpoch, { sql: stepOnlyActionsSql, columns: `${incidentOnlyActionColumns}, held_step_life, held_step_number` }],
   [uncountedDatabaseSchemaEpoch, { sql: actionsSql, columns: `${incidentOnlyActionColumns}, held_step_life, held_step_number` }],
+  [gaplessDatabaseSchemaEpoch, { sql: actionsSql, columns: `${incidentOnlyActionColumns}, held_step_life, held_step_number` }],
 ]);
 
 /** Creates, widens or verifies the one exact pre-release Operate schema. */
@@ -295,11 +321,22 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else if (earlier !== undefined) {
-      const expected = new Map(schemaObjects).set("incident_actions", earlier.sql);
-      for (const [name] of stepStatisticsObjects) expected.delete(name);
+      const counted = version === gaplessDatabaseSchemaEpoch;
+      const expected = new Map(schemaObjects).set("incident_actions", earlier.sql)
+        .set("flow_node_occurrence_publications", occurrencePublicationsSql("'healthy','gap','unavailable','endedOutside'"))
+        .set("step_population_totals", populationTotalsSql(""));
+      expected.delete("execution_history_gaps");
+      if (!counted) for (const [name] of stepStatisticsObjects) expected.delete(name);
       requireExactSchema(objects, expected, database);
-      if (earlier.sql !== actionsSql) widenActions(database, earlier.columns);
-      for (const [, sql] of stepStatisticsObjects) database.exec(sql);
+      if (earlier.sql !== actionsSql) widen(database, "incident_actions", earlier.columns);
+      if (counted) {
+        widen(database, "step_population_totals", `process_id, definition_version, source_sha256, instances, stopped_by_engine,
+          ended_outside_engine, stopped_unknown, without_steps`);
+      } else for (const [, sql] of stepStatisticsObjects) database.exec(sql);
+      database.exec(schemaObjects.get("execution_history_gaps")!);
+      widen(database, "flow_node_occurrence_publications", "process_instance_id, identity_json, status, head_revision, producer_head_revision");
+      // What was a contradiction and what was only gone had one status: each is asked for once more, and a contradiction found again.
+      database.exec("UPDATE flow_node_occurrence_publications SET status = 'unavailable' WHERE status = 'gap'");
       requireExactSchema(readSchemaObjects(database), schemaObjects, database);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else {
@@ -313,12 +350,12 @@ export function initializeOperateSchema(database: DatabaseSync): void {
   }
 }
 
-/** Takes every action of an earlier epoch over as it is, into the table whose actions may also name a held step or no step. */
-function widenActions(database: DatabaseSync, taken: string): void {
-  database.exec("ALTER TABLE incident_actions RENAME TO earlier_incident_actions");
-  database.exec(actionsSql);
-  database.exec(`INSERT INTO incident_actions (${taken}) SELECT ${taken} FROM earlier_incident_actions`);
-  database.exec("DROP TABLE earlier_incident_actions");
+/** Takes every row of an earlier epoch over as it is, into the table that admits more. */
+function widen(database: DatabaseSync, table: string, taken: string): void {
+  database.exec(`ALTER TABLE ${table} RENAME TO earlier_${table}`);
+  database.exec(schemaObjects.get(table)!);
+  database.exec(`INSERT INTO ${table} (${taken}) SELECT ${taken} FROM earlier_${table}`);
+  database.exec(`DROP TABLE earlier_${table}`);
 }
 
 function requireExactSchema(

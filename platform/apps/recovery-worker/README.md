@@ -40,7 +40,7 @@ An item that cannot come right by trying again is given up: no Worker takes it a
 | `missingArtifact` | the stored files of a definition are missing or are not the ones registered |
 | `hostIntegrityFailure` | the engine holds another schedule than the stored one, or contradicts itself about it |
 | `startIntegrityFailure` | the engine refused a start that was already accepted here, or holds another one in its place; the start's own row says `integrityFailure` |
-| `producerGap` | Temporal no longer holds the part of an instance's history that comes after what is stored, or the stored history is marked as having a gap |
+| `producerGap` | the stored history of the instance is marked as contradicting the engine's |
 | `impossibleAuthority` | the engine does not know a registered instance, or holds another one under its id |
 | `decoderDivergence` | what the engine published does not fit the definition of the instance |
 | `changedOverlap` | the engine published something else than before for the same place in the history |
@@ -50,7 +50,7 @@ An item that cannot come right by trying again is given up: no Worker takes it a
 
 `processInstanceId` names the instance where the item is one. Other items have identities that a user may have chosen, as a process id or the key of a publication, so `itemKeySha256` stands for them. It finds what is stored, with the evidence, by `SELECT * FROM bpmn_platform.recovery_leases WHERE encode(sha256(item_key), 'hex') = '…'`; an item with the reason `startIntegrityFailure` has no row there, and its instance or publication is found by its state.
 
-Items that a Worker before this log line gave up have none and get none later. This lists all that were ever given up, but no time, which is not stored: `SELECT family, encode(item_key, 'escape') AS item, failure_code, encode(failure_evidence, 'escape') AS evidence FROM bpmn_platform.recovery_leases WHERE state = 'failed' ORDER BY family, item_key`. Its families with the suffix `.before-epoch-22` or `.before-epoch-26` are [earlier diagnoses](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#snapshot-items-an-earlier-worker-failed), whose items were read again since.
+Items that a Worker before this log line gave up have none and get none later. This lists all that were ever given up, but no time, which is not stored: `SELECT family, encode(item_key, 'escape') AS item, failure_code, encode(failure_evidence, 'escape') AS evidence FROM bpmn_platform.recovery_leases WHERE state = 'failed' ORDER BY family, item_key`. Its families with the suffix `.before-epoch-22` or `.before-epoch-26` are [earlier diagnoses](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#snapshot-items-an-earlier-worker-failed), whose items were read again since. Those with the suffix `.before-epoch-34` are histories that an earlier Worker gave up because Temporal no longer held a part of them; this version enters [a gap](../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached) instead and goes on, for those too.
 
 What ends with a result of the business has no line, because its own row tells it: a schedule that the engine refused or that missed its time, a definition version that the engine refuses, an incident action whose outcome is unknown, and a completion that the engine rejected.
 

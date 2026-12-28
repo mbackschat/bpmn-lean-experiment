@@ -97,6 +97,7 @@ export class SqliteFlowNodeOccurrenceRepository
       if (prior.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         throw new FlowNodeOccurrenceIntegrityError("a retained occurrence gap admits no page");
       }
+      if (prior.status === FlowNodeOccurrenceProjectionStatus.Lost) return structuredClone(prior);
       const next = applyFlowNodeOccurrencePage(prior, page, execution);
       if (JSON.stringify(prior) !== JSON.stringify(next)) {
         this.#writeHeader(next);
@@ -174,6 +175,7 @@ export class SqliteFlowNodeOccurrenceRepository
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         return status === FlowNodeOccurrenceProjectionStatus.Gap;
       }
+      if (prior?.status === FlowNodeOccurrenceProjectionStatus.Lost) return status === FlowNodeOccurrenceProjectionStatus.Lost;
       if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
       if (execution !== null && isFinalWith(prior, execution)) return false;
       if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
@@ -195,6 +197,11 @@ export class SqliteFlowNodeOccurrenceRepository
             "occurrence status classification lost its retained row",
           );
         }
+      }
+      if (status === FlowNodeOccurrenceProjectionStatus.Lost) {
+        settleSqliteStepContribution(this.#database, registration.instance,
+          execution ?? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId),
+          { ...prior ?? createEmptyFlowNodeOccurrenceProjection(identity), status });
       }
       return true;
     });

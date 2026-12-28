@@ -35,7 +35,7 @@ const context = {
   producer_head_revision: "3",
   current_json: canonical(secondPage().current),
   last_complete_observed_at_epoch_ms: "999",
-  current_process_status: "running", current_stopped: null,
+  current_process_status: "running", current_stopped: null, execution_gaps: [],
   occurrence_identity_json: JSON.stringify(identity),
   occurrence_status: "healthy",
   occurrence_head_revision: "3",
@@ -138,6 +138,26 @@ test("ends a page before the head only where its limit ends it", async () => {
   assert.deepEqual(await answer(rowsOf([first!]), `${path}?afterRevision=0`), [503, 1]);
   const { batches, head } = longHistory(51);
   assert.deepEqual(await answer(rowsOf(batches.slice(0, 50), head), `${path}?afterRevision=0`), [200, 0], "the default limit");
+});
+
+test("serves a history with a gap although its occurrences stopped there, and refuses a cursor only inside the gap", async () => {
+  const gaps = (...ranges: readonly (readonly [number, number])[]) => ranges.map(([after, through]) => ({
+    after_revision: String(after), through_revision: String(through), noticed_at_epoch_ms: "900", early: false }));
+  const lost = { occurrence_status: "lost", occurrence_head_revision: "0", occurrence_producer_head_revision: null, occurrence_observed_at_epoch_ms: null };
+  const before = { ...lost, execution_gaps: gaps([0, 2]) };
+  const upToHead = { ...lost, occurrence_head_revision: "2", occurrence_producer_head_revision: "2", execution_gaps: gaps([2, 3]) };
+  assert.deepEqual(await answer(rowsOf([second!], before), `${path}/export`), [200, 0]);
+  assert.deepEqual(await answer(rowsOf([second!], before), `${path}?afterRevision=0`), [200, 0]);
+  assert.deepEqual(await answer(rowsOf([second!], before), `${path}?afterRevision=2`), [200, 0]);
+  assert.deepEqual(await answer(rowsOf([second!], before), `${path}?afterRevision=1`), [400, 0]);
+  assert.deepEqual(await answer(rowsOf([first!], upToHead), `${path}/export`), [200, 0]);
+  assert.deepEqual(await answer(around(first!, upToHead), `${path}?afterRevision=2`), [200, 0], "the gap alone");
+  assert.deepEqual(await answer(around(first!, upToHead), `${path}?afterRevision=1`), [400, 0]);
+  assert.deepEqual(await answer(rowsOf([], { ...lost, execution_gaps: gaps([0, 1], [1, 3]) }), `${path}/export`), [200, 0]);
+  for (const damaged of [gaps([0, 1]), gaps([1, 2]), gaps([0, 2], [3, 5])]) {
+    assert.deepEqual(await answer(rowsOf([second!], { ...lost, execution_gaps: damaged }), `${path}/export`), [503, 1], JSON.stringify(damaged));
+  }
+  assert.deepEqual(await answer(rowsOf([second!], { ...before, last_complete_observed_at_epoch_ms: null }), `${path}/export`), [503, 0], "it is not current");
 });
 
 test("exports a history of any length", async () => {
