@@ -11,15 +11,17 @@ interface Server {
   /** What Temporal says of the ingress; none when absent. */
   readonly ingress?: string;
   readonly workflows?: number;
+  /** Whether another program begins the ingress, a Workflow more, once this one saw none. */
+  readonly rival?: boolean;
   /** The Task Queue of each Schedule, by its identifier, and the type of the Workflow it starts. */
   readonly schedules?: Readonly<Record<string, readonly [type: string, taskQueue: string]>>;
   /** How many starts find no Namespace. */
   readonly unknown?: number;
 }
 
-function served({ ingress, workflows = 0, schedules = {}, unknown = 0 }: Server) {
+function served({ ingress, workflows = 0, schedules = {}, unknown = 0, rival = false }: Server) {
   const asked: string[] = [];
-  let starts = 0;
+  let [starts, status] = [0, ingress];
   const client = {
     withDeadline: <R>(deadline: number, call: () => Promise<R>): Promise<R> => {
       assert.ok(deadline <= Date.now() + 60_000);
@@ -28,7 +30,8 @@ function served({ ingress, workflows = 0, schedules = {}, unknown = 0 }: Server)
     workflow: {
       count: async (query: string) => {
         asked.push(query);
-        return { count: workflows };
+        if (rival) status = "RUNNING";
+        return { count: workflows + (rival ? 1 : 0) };
       },
       start: async () => {
         starts += 1;
@@ -38,8 +41,8 @@ function served({ ingress, workflows = 0, schedules = {}, unknown = 0 }: Server)
       },
       getHandle: (workflowId: string, runId?: string) => ({
         describe: async () => {
-          if (ingress === undefined) throw new WorkflowNotFoundError("none", workflowId, undefined);
-          return { status: { name: ingress }, runId: "first", raw: { workflowExecutionInfo: { firstRunId: "first" } } };
+          if (status === undefined) throw new WorkflowNotFoundError("none", workflowId, undefined);
+          return { status: { name: status }, runId: "first", raw: { workflowExecutionInfo: { firstRunId: "first" } } };
         },
         signal: async () => void asked.push(`open ${String(runId)}`),
       }),
@@ -81,6 +84,12 @@ test("a population that is there needs no free name, and one that ended is refus
   const ended = served({ ingress: "TERMINATED", workflows: 9 });
   await assert.rejects(ended.setUp(), { name: "PopulationGoneError", code: "host.population.ended" });
   assert.deepEqual(ended.asked, []);
+});
+
+test("a population that another program begins at the same time is finished and not taken for an earlier one", async () => {
+  const { asked, setUp } = served({ rival: true });
+  await setUp();
+  assert.deepEqual(asked, [free, "start", "open first"]);
 });
 
 test("a Namespace registered just before is asked again while the server does not know it", async () => {

@@ -43,8 +43,10 @@
  * ingress stands. A rollover that is due waits as long, since the main loop or a handler does; the call's success ends the
  * wait, or an operator who fails the pending call and so lets the main loop look at the rollover before it calls again.
  * That mark is the Run's own: the next Run makes the call at once and finds out itself. A state the ingress cannot carry,
- * which is a defect of ours, an operator who ends or cancels it, and the server, at the limits of an execution's history or
- * for a request beyond its size limit, still end it.
+ * which is a defect of ours, an operator who ends or cancels it, and the server, at the limits of an execution's history,
+ * still end it. A request beyond the server's `limit.blobSize.error` does not: the SDK fails the Workflow Task instead, again
+ * and again (1.27.0, `sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `make_payloads_too_large_failure`), so the
+ * ingress would answer nobody. What it sends stays below about 1 MiB (`scanPageBytes`), which that limit must allow.
  *
  * When its history suggests Continue-As-New the ingress releases every waiting command handler with `pending`, waits
  * for the handlers to finish and carries its state, the item in flight included: it may continue between two receivers
@@ -187,8 +189,14 @@ type Calls = Omit<PopulationActivities, WaitingActivity>;
 /** An Activity's answer is a routing fact; its transport failure never is one, and Temporal repeats it. */
 const activities = proxyActivities<Calls>({ startToCloseTimeout: "1m", retry: refusableRetry });
 
-/** The same for a call that failed for good before. No time bounds it as a whole, since `scheduleToCloseTimeout` has no default. */
-const unending = proxyActivities<Calls>({ startToCloseTimeout: "1m", retry: transportRetry });
+/**
+ * The same for a call that failed for good before. No time bounds it as a whole, since `scheduleToCloseTimeout` has no
+ * default. Temporal's UI and CLI may show the summary to the operator who looks at the pending Activity.
+ */
+const unending = proxyActivities<Calls>({
+  startToCloseTimeout: "1m", retry: transportRetry,
+  summary: "The population stands until this call succeeds. Do not complete it by hand: the ingress would take the given result for the answer.",
+});
 
 function rejection(code: string): ApplicationFailure {
   return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true });

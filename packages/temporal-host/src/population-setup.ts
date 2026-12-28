@@ -28,12 +28,17 @@ export function setUpEnginePopulation(client: Client, taskQueue: string, effectS
     try {
       await requireIngress(client, taskQueue);
     } catch (error) {
-      if (!(error instanceof PopulationGoneError) || error.code !== populationAbsentCode) throw error;
-      await requireFreeName(client, taskQueue);
+      if (!isAbsent(error)) throw error;
+      await requireFreeName(client, taskQueue).catch(async (taken: unknown) => {
+        // Another program may have begun the ingress since, whose Workflow is then the one found.
+        await requireIngress(client, taskQueue).catch((still: unknown): never => { throw isAbsent(still) ? taken : still; });
+      });
     }
     await createEnginePopulation(client, taskQueue, effectStartToCloseMs);
   });
 }
+
+const isAbsent = (error: unknown): boolean => error instanceof PopulationGoneError && error.code === populationAbsentCode;
 
 /** `createEnginePopulation` on a Namespace registered just before, which the server's parts may learn of one after the other. */
 export async function setUpFreshEnginePopulation(client: Client, taskQueue: string, effectStartToCloseMs: number): Promise<void> {
