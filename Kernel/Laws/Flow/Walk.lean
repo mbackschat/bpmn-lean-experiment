@@ -8,7 +8,8 @@ The visit rules of the closure walk (`Kernel.Admission.Flow.closureWalk`) as an 
 (`Reaches`), and a unit's `Account`: its footprint (`Kernel.IL.Footprint`'s reads and writes), the regions it removes, and
 the standing things (`Thing`) it opens, uses and ends. `Kernel.Laws.Flow.Concurrent` pairs the units one closure may hold
 together and states `Apart` over their accounts. The restatement keeps the walk's over-approximations, so it is no
-stronger than what admission enforces: any work raise meets any catcher around it, a Signal throw resumes every
+stronger than what admission enforces: any work raise meets any catcher around it, though only one the run offers it
+(`Offered`) keeps its Error from ending the instance, a Signal throw resumes every
 subscription to its Signal, a write arms every Conditional, a Compensation throw may begin every handler whose records may
 reach its level, and opening or ending a Conditional subscription reads its condition's names whatever the values
 (`Lifetime`). The readings
@@ -289,11 +290,26 @@ inductive CatcherAlong (program : Program) : List ElementId → Element → Visi
       program.element? id = some call → CatcherAlong program rest call visit chain →
       CatcherAlong program (id :: rest) element visit chain
 
-/-- A catcher of `element`'s own process level surely takes an Error of `code`; a caller's is not counted, since another
-caller may lack it. -/
+/-- A raise from `element` is offered the catching `subscription` within its own process level, by the rule the run searches
+by (`Kernel.Feature.Propagation.searchScopes`): a boundary of `element`; an Event Sub-Process beside it, unless it is itself
+that one or an interrupting one, whose parent starts no new Event Handler (BPMN 2.0.2 §13.5.4); or what a raise from the
+Scope around it is offered. Past a compensation handler nothing is, since its context stands for a subject that has
+completed. `LocalCatcher` counts every catcher of the level instead: where one may catch, a conflict may arise, and only a
+catcher that is offered excuses one. -/
+inductive Offered (program : Program) : Element → Subscription → Prop where
+  | boundary {element : Element} {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
+      boundary ∈ envelope.boundaries → Offered program element boundary.subscription
+  | beside {element start : Element} {subscription : Subscription} : ¬ Handler element → ¬ Interrupts element →
+      start ∈ program.siblings element.header → start.header.id ≠ element.header.id →
+      EventSubProcessStart start subscription → Offered program element subscription
+  | outward {element scope : Element} {id : ElementId} {subscription : Subscription} : ¬ Handler element →
+      element.header.parent = some id → program.element? id = some scope → Offered program scope subscription →
+      Offered program element subscription
+
+/-- A catcher the run offers a raise from `element` within its own process level surely takes an Error of `code`; a caller's
+is not counted, since another caller may lack it. -/
 def CaughtWithin (program : Program) (element : Element) (code : Option String) : Prop :=
-  ∃ visit subscription, LocalCatcher program element visit ∧ visitSubscription visit = some subscription ∧
-    CatchesError subscription code
+  ∃ subscription, Offered program element subscription ∧ CatchesError subscription code
 
 /-- `element` is declared in `level` or in a Scope declared there. -/
 inductive DeclaredIn (program : Program) (level : List Element) : Element → Prop where

@@ -4,6 +4,9 @@
  * `closureReach`, and the visits one write may wake (`writeWakes`). It builds on `admission/flow.ts`'s structural reading
  * of flows and Scopes.
  */
+// guard-exception(10): the part that reads which Errors leave a process level needs the walk's entries and is read by both
+// the walk checker and the concurrency checks, so a module of its own is a sixth direct importer of this one, above guard
+// 15's limit of five (tried 2026-12-28).
 import {
   ConditionalRetrigger,
   MappingDialect,
@@ -667,15 +670,33 @@ export function writeWakes(program: Program, written: NameSet): Visit[] {
 }
 
 /**
- * Whether a catcher of `element`'s own process level surely takes an Error of `code` (`null`: any code): a boundary of
- * it or of an enclosing Activity, or an Event Sub-Process of an enclosing Scope or of the process level, whose trigger
- * takes the code (`Reading.catchesError`). A catcher in a caller is not counted, since another caller may lack it.
+ * The subscriptions a raise is offered on its way outward along `chain`, an element and those that enclose it, as the run's
+ * search offers them (`feature/propagation.ts` `searchScopes`): each element's boundaries, then the Event Sub-Processes beside
+ * it, none while it is an interrupting one, whose parent starts no new Event Handler (BPMN 2.0.2 §13.5.4), and never itself.
+ * Past a compensation handler nothing is offered: its context stands for a subject that has completed. The walk's own
+ * catchers (`levelCatchers`) count every one instead, since a visit too many only adds conflicts.
+ */
+function offered(reading: Reading, program: Program, chain: readonly Element[]): Subscription[] {
+  const found: Subscription[] = [];
+  for (const inner of chain) {
+    found.push(...(elementEnvelope(inner)?.boundaries ?? []).map(({ subscription }) => subscription));
+    if (handler(reading, inner)) break;
+    if (reading.interrupts(inner)) continue;
+    found.push(...programSiblings(program, elementHeader(inner)).flatMap((start) => {
+      const subscription = elementHeader(start).id === elementHeader(inner).id ? null : eventSubProcessStart(start);
+      return subscription === null ? [] : [subscription];
+    }));
+  }
+  return found;
+}
+
+/**
+ * Whether a catcher the run offers a raise from `element` within its own process level (`offered`) surely takes an Error of
+ * `code` (`null`: any code; `Reading.catchesError`). A catcher in a caller is not counted, since another caller may lack it.
  */
 function caughtWithin(reading: Reading, program: Program, element: Element, code: string | null): boolean {
-  return levelCatchers(reading, program, element).some((visit) => {
-    const subscription = visitSubscription(visit);
-    return subscription !== null && reading.catchesError(subscription, code);
-  });
+  return offered(reading, program, [element, ...ancestors(program, elementHeader(element).parent)])
+    .some((subscription) => reading.catchesError(subscription, code));
 }
 
 /** Every Call Activity with the elements declared in the processes its selector binds. */

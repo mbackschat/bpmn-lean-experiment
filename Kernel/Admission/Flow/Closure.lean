@@ -505,11 +505,26 @@ of the held occurrences whose availability it may change (`releaseReads`), delet
 def writeWakes (program : Program) (written : NameSet) : List Visit :=
   (conditionalCatches program).filter (mayMakeTrue program written) ++ releasedBy program (holders program) written fun _ => true
 
-/-- Whether a catcher of `element`'s own process level surely takes an Error of `code` (`none`: any code): a boundary
-of it or of an enclosing Activity, or an Event Sub-Process of an enclosing Scope or of the process level, whose trigger
-takes the code (`Reading.catchesError`). A catcher in a caller is not counted, since another caller may lack it. -/
+/-- The subscriptions a raise is offered on its way outward along `chain`, an element and those that enclose it, as the
+run's search offers them (`Kernel.Feature.Propagation.searchScopes`): each element's boundaries, then the Event Sub-Processes
+beside it, none while it is an interrupting one, whose parent starts no new Event Handler (BPMN 2.0.2 §13.5.4), and never
+itself. Past a compensation handler nothing is offered: its context stands for a subject that has completed. The walk's own
+catchers (`levelCatchers`) count every one instead, since a visit too many only adds conflicts. -/
+def offered (reading : Reading) (program : Program) : List Element → List Subscription
+  | [] => []
+  | inner :: around =>
+    ((inner.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
+      if handler reading inner then [] else
+        (if reading.interrupts inner then [] else
+          (program.siblings inner.header).filterMap fun start =>
+            if start.header.id == inner.header.id then none else (start.scope?).bind (·.2.kind.start?)) ++
+          offered reading program around
+
+/-- Whether a catcher the run offers a raise from `element` within its own process level (`offered`) surely takes an Error of
+`code` (`none`: any code; `Reading.catchesError`). A catcher in a caller is not counted, since another caller may lack it. -/
 def caughtWithin (reading : Reading) (program : Program) (element : Element) (code : Option String) : Bool :=
-  (levelCatchers reading program element).any fun visit => (visitSubscription visit).any (reading.catchesError · code)
+  (offered reading program (element :: ancestors program program.elements.length element.header.parent)).any
+    (reading.catchesError · code)
 
 /-- Every Call Activity with the elements declared in the processes its selector binds. -/
 def callInteriors (program : Program) : List (Element × List Element) :=
