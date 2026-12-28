@@ -145,6 +145,9 @@ final class CibSevenCommandExecutor {
   }
 
   Execution command(String engineRootId, String stableRootId, Command command) {
+    if (command.processInstanceId() != null) {
+      return instanceVariables(engineRootId, stableRootId, command);
+    }
     var wait = open(engineRootId, stableRootId, command.occurrence());
     if (wait == null) {
       return Execution.of(REJECTED);
@@ -174,15 +177,42 @@ final class CibSevenCommandExecutor {
         engine.getRuntimeService().deleteProcessInstance(engineRootId, DELETE_REASON, false, true);
         yield Execution.of(COMMITTED);
       }
-      case SetVariables set -> {
-        engine.getRuntimeService().setVariables(executionOf(wait), ScenarioVariableBindings.toEngineMap(set.values()));
-        yield Execution.of(COMMITTED);
-      }
-      case RemoveVariables remove -> {
-        engine.getRuntimeService().removeVariables(executionOf(wait), remove.names());
-        yield Execution.of(COMMITTED);
-      }
+      case SetVariables set -> setVariables(executionOf(wait), set);
+      case RemoveVariables remove -> removeVariables(executionOf(wait), remove);
     };
+  }
+
+  private Execution setVariables(String executionId, SetVariables set) {
+    engine.getRuntimeService().setVariables(executionId, ScenarioVariableBindings.toEngineMap(set.values()));
+    return Execution.of(COMMITTED);
+  }
+
+  private Execution removeVariables(String executionId, RemoveVariables remove) {
+    engine.getRuntimeService().removeVariables(executionId, remove.names());
+    return Execution.of(COMMITTED);
+  }
+
+  /**
+   * A variable command at a process instance acts on CIB's own execution of that instance, whose identifier is the
+   * instance's. An identity no running instance has is `rejected`, as for a cancellation; CIB would answer that it finds no
+   * such execution.
+   */
+  private Execution instanceVariables(String engineRootId, String stableRootId, Command command) {
+    var target = running(engineRootId, stableRootId, command.processInstanceId());
+    if (target == null) {
+      return Execution.of(REJECTED);
+    }
+    return switch (command.action()) {
+      case SetVariables set -> setVariables(target.engineId(), set);
+      case RemoveVariables remove -> removeVariables(target.engineId(), remove);
+      case CompleteUserTask complete -> throw instanceAction(complete);
+      case RetryIncident retry -> throw instanceAction(retry);
+      case CancelIncidentProcess cancel -> throw instanceAction(cancel);
+    };
+  }
+
+  private static IllegalArgumentException instanceAction(ScenarioProtocol.CommandAction action) {
+    return new IllegalArgumentException("No process instance takes " + action);
   }
 
   /**
@@ -191,15 +221,20 @@ final class CibSevenCommandExecutor {
    * occurrence is; CIB would answer that it finds no such instance.
    */
   Execution cancelInstance(String engineRootId, String stableRootId, CancelInstance cancel) {
-    var target = projector.occurrences().running(engineRootId, stableRootId).stream()
-        .filter(instance -> instance.stableId().equals(cancel.processInstanceId()))
-        .findFirst()
-        .orElse(null);
+    var target = running(engineRootId, stableRootId, cancel.processInstanceId());
     if (target == null) {
       return Execution.of(REJECTED);
     }
     engine.getRuntimeService().deleteProcessInstance(target.engineId(), INSTANCE_DELETE_REASON, false, true);
     return Execution.of(COMMITTED);
+  }
+
+  /** The running instance `stableId` names, the root or a called one, or null. */
+  private CibSevenOccurrences.Instance running(String engineRootId, String stableRootId, String stableId) {
+    return projector.occurrences().running(engineRootId, stableRootId).stream()
+        .filter(instance -> instance.stableId().equals(stableId))
+        .findFirst()
+        .orElse(null);
   }
 
   private String executionOf(ProjectedWait wait) {

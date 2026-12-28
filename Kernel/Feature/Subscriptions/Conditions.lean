@@ -26,11 +26,18 @@ catch's condition on the catch's own execution, once its input parameters are th
 def homeScope (state : State) (item : OpenItem) : ScopeOccurrenceId :=
   state.ownScope (homeOwner item) item.scope
 
+/-- What the condition of an open item reads from its `homeScope`: a boundary Event stands outside its host and reads none
+of the host's items (`State.outsideContext`), any other item reads its home scope. -/
+def homeContext (ctx : Ctx) (state : State) (item : OpenItem) : EvalContext :=
+  match item.attachedTo.bind state.occurrence? with
+  | some host => state.outsideContext ctx.program host.element (homeScope state item)
+  | none => state.evalContext ctx.program (homeScope state item)
+
 /-- A predicate's reading. An unknown variable or property makes it false where the read is reached, as CIB's
 `UelExpressionCondition.tryEvaluate` swallows `PropertyNotFoundException` (`:57-67`); a non-Boolean result, `null`
 included (`:51`), and any other failure roll the input back. -/
-def predicateHolds (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (condition : Expression) : Except Failure Bool :=
-  match ctx.evaluate (state.evalContext ctx.program scope) condition with
+def predicateHolds (ctx : Ctx) (context : EvalContext) (condition : Expression) : Except Failure Bool :=
+  match ctx.evaluate context condition with
   | .value result => do
     match ← result.asBool with
     | some value => .ok value
@@ -46,7 +53,7 @@ enqueued once the evaluation's contests are resolved (`resolveContests`). -/
 def evaluateItem (ctx : Ctx) (item : OpenItem) (trigger : ConditionTrigger) (state : State) :
     Except Failure (State × Bool) := do
   let some detail := item.kind.view.conditional | .ok (state, false)
-  let value ← predicateHolds ctx state (homeScope state item) trigger.condition
+  let value ← predicateHolds ctx (homeContext ctx state item) trigger.condition
   match ctx.program.options.conditionalRetrigger with
   | .eachWrite => .ok (state, value)
   | .edge =>
@@ -252,11 +259,21 @@ def depth (state : State) (item : OpenItem) : Nat :=
     | fuel + 1, some parent => go fuel parent (levels + 1)
   go state.scopeMap.size item.scope (if item.passive then 0 else 1)
 
-/-- The trigger of an open Conditional item a write is offered to: its filters pass the write and its home scope
-(`homeScope`) lies in the subtree of the scope occurrence that owns the variable (`inSubtree`). -/
+/-- Whether `write` set an item of the Scope `item` is attached to: a boundary Event stands outside its host and reads none
+of the host's items (`homeContext`), so such a write is none it could read. Only the host's own frame holds its items,
+not the frame of a Multi-Instance body. -/
+def hostItem (ctx : Ctx) (state : State) (write : WriteEvent) (item : OpenItem) : Bool :=
+  (item.attachedTo.bind state.occurrence?).any fun host =>
+    !host.role.isBody && write.scope == homeScope state item && ctx.program.itemScope? write.name == some host.element
+
+/-- The trigger of an open Conditional item a write is offered to: its filters pass the write, its home scope
+(`homeScope`) lies in the subtree of the scope occurrence that owns the variable (`inSubtree`), and the variable is no
+item of its host (`hostItem`). -/
 def offer (ctx : Ctx) (state : State) (write : WriteEvent) (item : OpenItem) : Option (OpenItem × ConditionTrigger) :=
   (itemCondition? ctx item).bind fun trigger =>
-    if passes trigger write && state.inSubtree write.scope (homeScope state item) then some (item, trigger) else none
+    if passes trigger write && state.inSubtree write.scope (homeScope state item) && !hostItem ctx state write item then
+      some (item, trigger)
+    else none
 
 /-- The keys of the open items of each element whose Conditional trigger passes `write`, keyed within the write's scope
 occurrence: one key range of the element index (DC21) per such element. The fold visits one entry per element that holds an

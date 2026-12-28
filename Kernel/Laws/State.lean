@@ -1139,10 +1139,11 @@ theorem ownScope_eq (state : State) (host : OccurrenceId) (scope : ScopeOccurren
     state.ownScope host scope = (((state.ownedBy host).find? (·.calledInstance.isNone)).map (·.id)).getD scope := by
   simp only [State.ownScope, State.localScope?]
 
-/-- A frame shows every name but an item of a Scope other than its own element. -/
-theorem shows_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) :
-    state.shows program scope name =
-      (program.itemScope? name).all fun declaring => ((state.scopeOf? scope).bind (·.element)) == some declaring := by
+/-- A frame shows every name but an item of a Scope that encloses the reader and is not the frame's own element. -/
+theorem shows_eq (state : State) (program : Program) (reader scope : ScopeOccurrenceId) (name : String) :
+    state.shows program reader scope name =
+      (program.itemScope? name).all fun element =>
+        ((state.scopeOf? scope).bind (·.element)) == some element || (state.declaring? reader element).isNone := by
   unfold State.shows
   cases program.itemScope? name <;> rfl
 
@@ -1158,11 +1159,12 @@ theorem find_parent (state : State) (x : ScopeOccurrenceId) :
 /-- A search by key, given fuel one step at a time: the shape `Kernel.Laws.State.Chain` reasons over. The executable
 searches climb the key itself, so each needs exactly one step per segment and one more; a run with that much fuel is
 the search (`visible_go`, `owner?_go`, `declaring?_go`, `instanceRoot_go`). -/
-private def visibleWalk (state : State) (program : Program) : Nat → Option ScopeOccurrenceId → List (String × Value)
+private def visibleWalk (state : State) (program : Program) (reader : ScopeOccurrenceId) :
+    Nat → Option ScopeOccurrenceId → List (String × Value)
   | 0, _ => []
   | _ + 1, none => []
-  | fuel + 1, some id => state.frame program id ++
-      if state.calledRoot id then [] else visibleWalk state program fuel ((state.scopeOf? id).bind (·.parent))
+  | fuel + 1, some id => state.frame program reader id ++
+      if state.calledRoot id then [] else visibleWalk state program reader fuel ((state.scopeOf? id).bind (·.parent))
 
 private def ownerWalk (state : State) (name : String) : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
   | 0, _ => none
@@ -1184,23 +1186,24 @@ private def rootWalk (state : State) : Nat → ScopeOccurrenceId → ScopeOccurr
     if state.calledRoot current then current
     else ((state.scopeOf? current).bind (·.parent)).elim State.root (rootWalk state fuel)
 
-private theorem visibleWalk_none (state : State) (program : Program) (fuel : Nat) : visibleWalk state program fuel none = [] := by
+private theorem visibleWalk_none (state : State) (program : Program) (reader : ScopeOccurrenceId) (fuel : Nat) :
+    visibleWalk state program reader fuel none = [] := by
   cases fuel <;> simp [visibleWalk]
 
 /-- A search's step at a key with no segment: the key is the root, which has no parent. -/
 private theorem root_of_nil {scope : ScopeOccurrenceId} (same : scope.segments = []) : scope = State.root :=
   ScopeOccurrenceId.ext (by simp [same, State.root, ScopeOccurrenceId.ofSegments_segments])
 
-private theorem visible_walk (state : State) (program : Program) :
+private theorem visible_walk (state : State) (program : Program) (reader : ScopeOccurrenceId) :
     ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments) fuel, segments.length < fuel →
-      State.visible.go state program segments scope same = visibleWalk state program fuel (some scope)
+      State.visible.go state program reader segments scope same = visibleWalk state program reader fuel (some scope)
   | [], scope, same, fuel + 1, _ => by
     cases root_of_nil same
     simp [State.visible.go, visibleWalk, find_parent, visibleWalk_none, State.root]
   | segment :: rest, scope, same, fuel + 1, enough => by
     simp only [State.visible.go, visibleWalk, find_parent, ScopeOccurrenceId.parent?_up same]
     by_cases stands : state.stands scope <;>
-      simp [stands, visible_walk state program rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega), visibleWalk_none]
+      simp [stands, visible_walk state program reader rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega), visibleWalk_none]
 
 private theorem owner_walk (state : State) (name : String) :
     ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments) fuel, segments.length < fuel →
@@ -1238,14 +1241,14 @@ private theorem root_walk (state : State) :
     by_cases stands : state.stands scope <;>
       simp [stands, root_walk state rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega)]
 
-/-- `State.visible`: each frame's shown bindings, innermost first, up to and including a called root. -/
-theorem visible_go (state : State) (program : Program) :
+/-- `State.visible`: the bindings each frame shows the reader, innermost first, up to and including a called root. -/
+theorem visible_go (state : State) (program : Program) (reader : ScopeOccurrenceId) :
     ∃ go : Nat → Option ScopeOccurrenceId → List (String × Value),
-      (∀ scope, state.visible program scope = go (scope.segments.length + 1) (some scope)) ∧ (∀ current, go 0 current = []) ∧
+      state.visible program reader = go (reader.segments.length + 1) (some reader) ∧ (∀ current, go 0 current = []) ∧
       (∀ fuel, go (fuel + 1) none = []) ∧ ∀ fuel id, go (fuel + 1) (some id) =
-        (state.ownVariables id).filter (state.shows program id ·.1) ++
+        (state.ownVariables id).filter (state.shows program reader id ·.1) ++
           if state.calledRoot id then [] else go fuel ((state.scopeOf? id).bind (·.parent)) :=
-  ⟨visibleWalk state program, fun scope => visible_walk state program scope.segments scope rfl _ (by omega),
+  ⟨visibleWalk state program reader, visible_walk state program reader reader.segments reader rfl _ (by omega),
     fun _ => by rfl, fun _ => rfl, fun _ _ => by rfl⟩
 
 /-- `State.owner?`: the first scope occurrence whose frame binds the name, up to and including a called root. -/

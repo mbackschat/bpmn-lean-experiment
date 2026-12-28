@@ -174,7 +174,7 @@ def instancePriorities (ctx : Ctx) (loop : MultiInstance) (items : Array Value) 
   if ctx.program.stagesInstances run.element then
     let (entered, _, requests) := enterInstances ctx loop items run state
     requests.reverse.mapM fun request =>
-      jobPriority ctx (entered.evalContext ctx.program request.scope) (ctx.program.jobPrioritySource run.element true)
+      jobPriority ctx (entered.outsideContext ctx.program run.element request.scope) (ctx.program.jobPrioritySource run.element true)
   else .ok []
 
 /-- Whether an input collection is a String List (`MultiInstanceRun.strings`). -/
@@ -384,10 +384,12 @@ def evaluatesFinalCondition (ctx : Ctx) (loop : MultiInstance) : Bool :=
 /-- What a completion condition reads: the completing instance's scope occurrence, before it is left, so the item and
 the instance's result locals are visible (BPMN 2.0.2 §13.3.7), and under `cibLocals` CIB's counters (CIB-INT-0018):
 the instance's zero-based index; the count; the active instances, which CIB never lowers below
-1 in sequential mode (`SequentialMultiInstanceActivityBehavior:41`); the completed ones, this one included. -/
+1 in sequential mode (`SequentialMultiInstanceActivityBehavior:41`); the completed ones, this one included. An item the
+looping Scope declares is none of what BPMN 2.0.2 §13.3.7 lets the condition refer to, and the completed instance's is
+disposed (§10.4.1), so its name is the variable outside the Scope (`State.outsideContext`). -/
 def conditionContext (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
     (state : State) : EvalContext :=
-  let context := state.evalContext ctx.program scope
+  let context := state.outsideContext ctx.program run.element scope
   let counters := counterLocals ctx (instanceCounts index ++ bodyCounts loop run.iterations.size run.completed)
   { context with variables := counters ++ context.variables }
 
@@ -440,7 +442,7 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
       -- dynamic-only(extension CIB-LIM-0054): a removed or null collection leaves CIB's previous item in place
       -- (`MultiInstanceActivityBehavior.java:85-88`), a value the kernel does not reproduce.
       let removed : Except Failure (Array Value) := .error (.unsupported "multiInstance.collectionRemoved")
-      match ctx.evaluate { state.evalContext ctx.program scope with domainChecked := false } read, read with
+      match ctx.evaluate { state.outsideContext ctx.program run.element scope with domainChecked := false } read, read with
       | .unsupported code, _ => .error (.unsupported code)
       | .request request, _ => .error (.request request)
       | .failure "unknown-variable", .variable _ => removed
@@ -536,7 +538,8 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
     match completion with
     | .interrupted => .ok state
     | .counted => do
-      let priority ← jobPriority ctx (state.evalContext ctx.program occurrence.scope) (ctx.program.jobPrioritySource run.element true)
+      let priority ← jobPriority ctx (state.outsideContext ctx.program run.element occurrence.scope)
+        (ctx.program.jobPrioritySource run.element true)
       .ok (stand run index occurrence.scope writes priority state)
   else countOrCheck ctx loop run index occurrence.scope writes completion state
 

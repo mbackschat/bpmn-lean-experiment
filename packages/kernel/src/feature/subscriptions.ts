@@ -53,7 +53,6 @@ import { programJobPrioritySource, programStandingScopeStart, programStandsParen
   type ValueSource,
 } from "../il/types.js";
 import {
-  scopeOccurrenceParent,
   ContinuationTag,
   FailureTag,
   FiredTag,
@@ -113,7 +112,7 @@ import {
   type WriteEvent,
   calledRoot,
   childrenOf,
-  visible,
+  visibleAround,
   SemanticCause,
   semanticFailure,
   type OccurrenceId,
@@ -125,7 +124,7 @@ import {
 } from "../state.js";
 import { jobPriority,
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxInterruptInside, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxInterruptInside, disarm, outsideContext, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerCode, TimerKind, armAt as armTimer, classify, ctxRequireFrame, dynamicCode, nameWithinBound,
   MomentViewTag, TextViewTag, asMoment, asText,
 } from "../hooks.js";
@@ -256,12 +255,12 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
 }
 
 /**
- * What the variables visible from `scope`'s parent read, without `scope`'s own: none at a root or a called root, whose
+ * What the variables around `scope` read, without `scope`'s own (`visibleAround`): none at a root or a called root, whose
  * start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`).
  */
 function enclosingContext(program: Program, state: State, scope: ScopeOccurrenceId): EvalContext {
-  const parent = calledRoot(state, scope) ? null : scopeOccurrenceParent(scopeOf(state, scope));
-  return { variables: parent === null ? [] : visible(state, program, parent), nowMs: state.logicalTimeMs, bounds: program.options.bounds };
+  const variables = calledRoot(state, scope) ? [] : visibleAround(state, program, scope);
+  return { variables, nowMs: state.logicalTimeMs, bounds: program.options.bounds };
 }
 
 enum TimerValueTag { Text = "text", Instant = "instant" }
@@ -470,7 +469,7 @@ function openHost(ctx: Ctx, host: Occurrence, boundaries: boolean, state: State)
   }
   return inTurn(state, envelope.boundaries, (current, boundary) => {
     const arming = {
-      values: evalContext(current, ctx.program, ownScope(current, host.id, host.scope)),
+      values: outsideContext(current, ctx.program, host.element, ownScope(current, host.id, host.scope)),
       names: evalContext(current, ctx.program, host.scope), repeats: !boundary.interrupting,
       jobPriority: programJobPrioritySource(ctx.program, boundary.id, false),
     };
@@ -552,7 +551,7 @@ function conditionHolds(ctx: Ctx, input: StartInput, trigger: ConditionTrigger):
   const variableName = trigger.variableName;
   if (variableName !== null && !input.variables.some(([name]) => name === variableName)) return committed(false);
   const submitted: State = { ...initial(input.instanceId, input.variables, input.businessKey), logicalTimeMs: input.atMs ?? 0 };
-  return predicateHolds(ctx, submitted, root, trigger.condition);
+  return predicateHolds(ctx, evalContext(submitted, ctx.program, root), trigger.condition);
 }
 
 /**

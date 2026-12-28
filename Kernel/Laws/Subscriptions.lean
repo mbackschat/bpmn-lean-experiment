@@ -2259,7 +2259,7 @@ theorem offered_eq {program : Program} (ctx : Ctx) {s : State} (formed : WellFor
       split at selected
       · rename_i both
         simp only [Bool.and_eq_true] at both
-        exact ⟨trigger, rfl, both.1, both.2⟩
+        exact ⟨trigger, rfl, both.1.1, both.1.2⟩
       · simp at selected
   have byRange := fun (within : State.atOrBelow write.scope item.scope = true) =>
     conditionalWithin_offered (mem_conditionalWithin ready formed.elements found condition passed within)

@@ -246,8 +246,7 @@ def interruptedOutputs (ctx : Ctx) (occurrence : ScopeOccurrence) (parent : Scop
         else state.ownVariables occurrence.id
       let source := if called then (occurrence.occurrence.map state.occurrenceSource).getD (state.scopeSource occurrence.id)
         else state.scopeSource occurrence.id
-      let outer := (occurrence.parent.map (state.visible ctx.program)).getD []
-      let reads := ctx.outputReads state.logicalTimeMs own [] outer
+      let reads := ctx.outputReads state.logicalTimeMs own [] (state.visibleAround ctx.program occurrence.id)
       (ctx.requireMappingsWith reads mappings).map fun outputs =>
         state.signal (.write parent outputs { rule := .outward, source })
   | .none => .ok state

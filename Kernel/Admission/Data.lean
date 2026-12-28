@@ -147,9 +147,10 @@ def foldedAssociation (entry : Mapping) : Option String :=
 /-- A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
 collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
 §10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it. Its folded
-Data Associations come first (`foldedAssociation`). -/
+Data Associations come first (`foldedAssociation`). Without a `loopDataInputRef` the collection is `camunda:collection`'s,
+which names a variable, not an item. -/
 def loopItems (site : Site) (loop : MultiInstance) : Option String :=
-  let counted := match loop.count with
+  let counted := if loop.loopDataInputRef.isNone then [] else match loop.count with
     | .collection items => variableName items
     | .cardinality _ => []
     | .countAndCollection _ items => variableName items

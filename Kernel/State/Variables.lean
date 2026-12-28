@@ -4,7 +4,7 @@ public import Kernel.State
 
 /-! # Writing variables
 
-The frame a write lands in (`declaring?`, `owner?`) and the two write primitives, `setVariable` and `removeVariable`,
+The frame a write by name lands in (`owner?`) and the two write primitives, `setVariable` and `removeVariable`,
 which log each write for `Hooks.written`. Part of the State layer, above `Kernel.State`; its one caller,
 `Kernel.Feature.Data`, the only writer of variables (guard 17), imports it directly.
 -/
@@ -14,18 +14,6 @@ public section
 namespace Kernel
 
 namespace State
-
-/-- The nearest occurrence of the Scope `element` from `scope` outward, up to the root of its process instance: the
-occurrence whose frame holds the items `element` declares for a site in `scope`. -/
-def declaring? (state : State) (scope : ScopeOccurrenceId) (element : ElementId) : Option ScopeOccurrenceId :=
-  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
-      Option ScopeOccurrenceId
-    | [], _, _ => if ((state.scopeOf? root).bind (·.element)) == some element then some root else none
-    | _ :: rest, scope, segments =>
-      if ((state.scopeOf? scope).bind (·.element)) == some element then some scope
-      else if state.calledRoot scope then none
-      else if state.stands scope then go rest (scope.up segments) rfl else none
-  go scope.segments scope rfl
 
 /-- Whether the own variables of `scope` bind `name`. -/
 def bindsOwn (state : State) (scope : ScopeOccurrenceId) (name : String) : Bool :=

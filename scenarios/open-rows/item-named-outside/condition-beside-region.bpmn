@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ConditionBesideRegion"
+  targetNamespace="urn:bpmn-lean:scenarios:item-named-outside">
+  <bpmn:process id="Process_Condition" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:subProcess id="Region">
+      <bpmn:property id="x" name="Region note" />
+      <bpmn:startEvent id="Start_Region" />
+      <bpmn:userTask id="Fill" name="Fill" />
+      <bpmn:endEvent id="End_Region" />
+      <bpmn:sequenceFlow id="Flow_Start_Region_Fill" sourceRef="Start_Region" targetRef="Fill" />
+      <bpmn:sequenceFlow id="Flow_Fill_End_Region" sourceRef="Fill" targetRef="End_Region" />
+    </bpmn:subProcess>
+    <bpmn:intermediateCatchEvent id="Wait">
+      <bpmn:conditionalEventDefinition id="Definition_Wait">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${x == 5}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Reached" name="Reached" />
+    <bpmn:endEvent id="End_Beside" />
+    <bpmn:endEvent id="End_Reached" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Region" sourceRef="Fork" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Fork_Wait" sourceRef="Fork" targetRef="Wait" />
+    <bpmn:sequenceFlow id="Flow_Region_End_Beside" sourceRef="Region" targetRef="End_Beside" />
+    <bpmn:sequenceFlow id="Flow_Wait_Reached" sourceRef="Wait" targetRef="Reached" />
+    <bpmn:sequenceFlow id="Flow_Reached_End_Reached" sourceRef="Reached" targetRef="End_Reached" />
+  </bpmn:process>
+</bpmn:definitions>

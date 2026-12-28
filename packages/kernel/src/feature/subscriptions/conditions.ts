@@ -21,6 +21,7 @@ import {
   programChildren,
   programElement,
   programInitiatorOf,
+  programItemScope,
   programPublicId,
   triggerCondition,
   type ConditionTrigger,
@@ -39,6 +40,8 @@ import {
   ownScope,
   scopeOccurrenceParent,
   signal,
+  activationRoleIsBody,
+  type EvalContext,
   type OpenItem,
   type Outcome,
   type Result,
@@ -54,8 +57,8 @@ import {
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
-  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inSubtree, inside, itemKeysWithin, ownItems, subscriptionOf, withdrawHost,
-  withdrawInside, withdrawOccurrence, type Ctx,
+  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inSubtree, inside, itemKeysWithin, outsideContext, ownItems,
+  subscriptionOf, withdrawHost, withdrawInside, withdrawOccurrence, type Ctx,
   asBool,
 } from "../../hooks.js";
 
@@ -69,12 +72,23 @@ function homeScope(state: State, item: OpenItem): ScopeOccurrenceId {
 }
 
 /**
+ * Lean's `homeContext`: what the condition of an open item reads from its `homeScope`: a boundary Event stands outside its
+ * host and reads none of the host's items (`outsideContext`), any other item reads its home scope.
+ */
+function homeContext(ctx: Ctx, state: State, item: OpenItem): EvalContext {
+  const attached = openItemAttachedTo(item);
+  const host = attached === null ? null : occurrenceOf(state, attached);
+  const home = homeScope(state, item);
+  return host === null ? evalContext(state, ctx.program, home) : outsideContext(state, ctx.program, host.element, home);
+}
+
+/**
  * A predicate's reading. An unknown variable or property makes it false where the read is reached, as CIB's
  * `UelExpressionCondition.tryEvaluate` swallows `PropertyNotFoundException` (`:57-67`); a non-Boolean result, `null`
  * included (`:51`), and any other failure roll the input back.
  */
-export function predicateHolds(ctx: Ctx, state: State, scope: ScopeOccurrenceId, condition: Expression): Result<boolean> {
-  const evaluation = ctx.evaluate(evalContext(state, ctx.program, scope), condition);
+export function predicateHolds(ctx: Ctx, context: EvalContext, condition: Expression): Result<boolean> {
+  const evaluation = ctx.evaluate(context, condition);
   switch (evaluation.tag) {
     case EvaluationTag.Value: {
       const held = asBool(evaluation.result);
@@ -101,7 +115,7 @@ export function predicateHolds(ctx: Ctx, state: State, scope: ScopeOccurrenceId,
 export function evaluateItem(ctx: Ctx, item: OpenItem, condition: ConditionTrigger, state: State): Result<readonly [State, boolean]> {
   const detail = openKindView(item.kind).conditional;
   if (detail === null) return committed([state, false]);
-  const value = predicateHolds(ctx, state, homeScope(state, item), condition.condition);
+  const value = predicateHolds(ctx, homeContext(ctx, state, item), condition.condition);
   if (!value.ok) return failedWith(value.failure);
   switch (ctx.program.options.conditionalRetrigger) {
     case ConditionalRetrigger.EachWrite:
@@ -438,17 +452,29 @@ function candidateKeys(ctx: Ctx, state: State, write: WriteEvent): ItemKey[] {
 }
 
 /**
+ * Lean's `hostItem`: whether `write` set an item of the Scope `item` is attached to: a boundary Event stands outside its
+ * host and reads none of the host's items (`homeContext`), so such a write is none it could read. Only the host's own frame
+ * holds its items, not the frame of a Multi-Instance body.
+ */
+function hostItem(ctx: Ctx, state: State, write: WriteEvent, item: OpenItem): boolean {
+  const attached = openItemAttachedTo(item);
+  const host = attached === null ? null : occurrenceOf(state, attached);
+  return host !== null && !activationRoleIsBody(host.role) && write.scope === homeScope(state, item) &&
+    programItemScope(ctx.program, write.name) === host.element;
+}
+
+/**
  * Lean's `writeCandidates`: the open Conditional items a write is offered to, with their triggers, in key order, read
  * off the element and attachment indexes (`candidateKeys`) without a pass over the open items, and each kept only if its
- * filters pass the write and its home scope lies in the subtree of the write's scope occurrence
- * (`Laws.Subscriptions.offered_eq`).
+ * filters pass the write, its home scope lies in the subtree of the write's scope occurrence and the variable is no item of
+ * its host (`hostItem`; `Laws.Subscriptions.offered_eq`).
  */
 function writeCandidates(ctx: Ctx, state: State, write: WriteEvent): Array<readonly [OpenItem, ConditionTrigger]> {
   return candidateKeys(ctx, state, write).flatMap((key): Array<readonly [OpenItem, ConditionTrigger]> => {
     const item = orderedGet(state.openItems, key, compareItemKey);
     const condition = item === undefined ? null : conditionOf(ctx, item);
     return item !== undefined && condition !== null && passes(condition, write) &&
-      inSubtree(state, write.scope, homeScope(state, item))
+      inSubtree(state, write.scope, homeScope(state, item)) && !hostItem(ctx, state, write, item)
       ? [[item, condition]]
       : [];
   });

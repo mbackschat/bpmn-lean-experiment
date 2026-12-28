@@ -185,11 +185,10 @@ def subscribe (ctx : Ctx) (arming : Arming) (state : State) (subscription : Subs
   | none => pure state
   | some kind => pure (state.openSubscription kind element scope site).1
 
-/-- What the variables visible from `scope`'s parent read, without `scope`'s own: none at a root or a called root,
-whose start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`). -/
+/-- What the variables around `scope` read, without `scope`'s own (`State.visibleAround`): none at a root or a called
+root, whose start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`). -/
 def enclosingContext (program : Program) (state : State) (scope : ScopeOccurrenceId) : EvalContext :=
-  let parent := if state.calledRoot scope then none else (state.scopeOf? scope).bind (·.parent)
-  { variables := (parent.map (state.visible program)).getD [], nowMs := state.logicalTimeMs,
+  { variables := if state.calledRoot scope then [] else state.visibleAround program scope, nowMs := state.logicalTimeMs,
     bounds := program.options.bounds }
 
 /-- Open an Event-Based Gateway's arms inside the begin of its occurrence `host`: one subscription per arm, the catch
@@ -218,7 +217,7 @@ def openHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State)
   | some envelope =>
     envelope.boundaries.foldlM (init := state) fun state boundary =>
       let arming : Arming :=
-        { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
+        { values := state.outsideContext ctx.program host.element (state.ownScope host.id host.scope),
           names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting,
           jobPriority := ctx.program.jobPrioritySource boundary.id false }
       subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id)
@@ -274,7 +273,7 @@ def conditionHolds (ctx : Ctx) (input : StartInput) (trigger : ConditionTrigger)
   else
     let submitted := { State.initial input.instanceId input.variables input.businessKey with
       logicalTimeMs := input.atMs.getD 0 }
-    predicateHolds ctx submitted State.root trigger.condition
+    predicateHolds ctx (submitted.evalContext ctx.program State.root) trigger.condition
 
 /-- Whether `input`'s trigger fires a start with `subscription` (`Kernel.Feature.Starts`, through `StartsHooks.fires`). A none trigger names its start by identifier and
 consumes its trigger itself. -/

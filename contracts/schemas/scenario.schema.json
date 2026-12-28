@@ -953,7 +953,7 @@
           "$ref": "#/$defs/transients"
         }
       },
-      "description": "A command addresses an occurrence by its public identity or a process instance by its identifier, exactly one; only a variable command acts on a process instance, which the kernel refuses as unsupported `variable-subject-instance` until its stage (H3).",
+      "description": "A command addresses an occurrence by its public identity or a process instance by its identifier, exactly one; of the actions on variables, tasks and incidents only a variable command acts on a process instance (CIB-EXT-0079).",
       "oneOf": [
         {
           "properties": {
@@ -1048,7 +1048,7 @@
               "$ref": "#/$defs/bindings"
             },
             "local": {
-              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; the kernel refuses it as unsupported (`variable-local` until H3, `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099).",
+              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; at an occurrence the kernel refuses it as unsupported (`variable-local`, CIB-LIM-0214; `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099), at a process instance it is the other form.",
               "type": "boolean"
             }
           }
@@ -1071,7 +1071,7 @@
               }
             },
             "local": {
-              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; the kernel refuses it as unsupported (`variable-local` until H3, `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099).",
+              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; at an occurrence the kernel refuses it as unsupported (`variable-local`, CIB-LIM-0214; `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099), at a process instance it is the other form.",
               "type": "boolean"
             }
           }

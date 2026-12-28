@@ -64,7 +64,7 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   release: { model: models.releaseModel, perAdd: 16, probe: setValue("probe", "Instance_1", "CWork", 1, "Property_Ctx", 1) },
   ordered: { model: models.orderedModel, perAdd: 16, probe: complete("probe", "Instance_1", "SWork", 1), profile: catalogProfile([], ["CIB-OP-0016"]) },
   rekind: { model: models.rekindModel, perAdd: 1, probe: fail("probe", "Instance_1", "Cell", 1) },
-  elements: { model: models.elementsModel, perAdd: 16, probe: setValue("probe", "Instance_1", "SWait", 1, "loopCounter", 5) },
+  elements: { model: models.elementsModel, perAdd: 16, probe: setValue("probe", "Instance_1", "SWait", 1, "Property_Own", 5) },
   reach: { model: models.reachModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },
   retained: { model: models.retainedModel, perAdd: 1, probe: complete("probe", "Instance_1", "CWork", 1) },
   queue: null,

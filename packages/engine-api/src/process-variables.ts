@@ -10,8 +10,9 @@ import { requireOccurrence, submitCommand, type EngineCommandResult } from "./pr
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 
 /**
- * Where a variable command starts: an open wait or an open Sub-Process, also one of a called instance, or a whole
- * instance, which the kernel refuses as `unsupported variable-subject-instance`.
+ * Where a variable command starts: an open wait or an open Sub-Process, also one of a called instance, or a running
+ * instance, the started one or one it called. An instance's command acts at its top level alone: an inner variable of the
+ * same name is untouched, and a called instance's caller is never reached.
  */
 export type EngineVariableSubject = Readonly<{ occurrence: EngineOccurrenceId }> | Readonly<{ processInstanceId: string }>;
 
@@ -22,8 +23,9 @@ export type EngineVariableCommandRequest = Readonly<{
   commandId: string;
   subject: EngineVariableSubject;
   /**
-   * CIB's `…Local` forms, which never search outward. The kernel refuses them: `unsupported variable-local`, and
-   * `variable-local-without-scope` where the step has no scope of its own (CIB-LIM-0099).
+   * CIB's `…Local` forms, which never search outward. At an instance they are the same as the others. At a step the kernel
+   * refuses them (CIB-LIM-0214): `unsupported variable-local`, and `variable-local-without-scope` where the step has no
+   * scope of its own (CIB-LIM-0099).
    */
   local?: boolean;
 }>;

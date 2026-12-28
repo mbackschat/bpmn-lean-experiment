@@ -32,17 +32,32 @@ def InstanceRoot (s : State) (scope root : ScopeOccurrenceId) : Prop :=
 
 /-! ## Congruence -/
 
+/-- Which occurrence of a Scope encloses a scope occurrence reads only the scope occurrences. -/
+theorem declaring?_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (scope : ScopeOccurrenceId) (element : ElementId) :
+    t.declaring? scope element = s.declaring? scope element := by
+  have found : t.scopeOf? = s.scopeOf? := funext (scopeOf?_congr scopes)
+  have called : t.calledRoot = s.calledRoot := by
+    funext id; simp only [calledRoot_eq, found]
+  obtain ⟨later, laterStart, laterZero, laterStep⟩ := declaring?_go t element
+  obtain ⟨earlier, earlierStart, earlierZero, earlierStep⟩ := declaring?_go s element
+  have go : ∀ fuel, later fuel = earlier fuel := by
+    intro fuel
+    induction fuel with
+    | zero => funext current; rw [laterZero, earlierZero]
+    | succ fuel ih => funext current; rw [laterStep, earlierStep, found, called, ih]
+  rw [laterStart, earlierStart, go]
+
 /-- What a scope occurrence sees reads only the scope occurrences and the variable sets. -/
 theorem visible_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (variables : t.variables = s.variables)
     (program : Program) (scope : ScopeOccurrenceId) : t.visible program scope = s.visible program scope := by
   have found : t.scopeOf? = s.scopeOf? := funext (scopeOf?_congr scopes)
   have shows : t.shows program = s.shows program := by
-    funext id name; simp only [shows_eq, found]
+    funext reader id name; simp only [shows_eq, found, declaring?_congr scopes]
   have called : t.calledRoot = s.calledRoot := by
     funext id; simp only [calledRoot_eq, found]
-  obtain ⟨later, laterStart, laterSteps⟩ := visible_go t program
+  obtain ⟨later, laterStart, laterSteps⟩ := visible_go t program scope
   obtain ⟨laterZero, laterNone, laterStep⟩ := laterSteps
-  obtain ⟨earlier, earlierStart, earlierSteps⟩ := visible_go s program
+  obtain ⟨earlier, earlierStart, earlierSteps⟩ := visible_go s program scope
   obtain ⟨earlierZero, earlierNone, earlierStep⟩ := earlierSteps
   have go : ∀ fuel current, later fuel current = earlier fuel current := by
     intro fuel
@@ -457,13 +472,13 @@ theorem declaring?_spec (formed : WellFormed program s) {scope root : ScopeOccur
   simp only [occurs]
 
 /-- Every binding `State.visible` shows from `scope` is one its process instance's frames on the way outward holds
-and shows. -/
+and shows its reader. -/
 theorem visible_spec (formed : WellFormed program s) {scope root : ScopeOccurrenceId}
     (inInstance : InstanceRoot s scope root) {reading : Program} {binding : String × Value}
     (seen : binding ∈ s.visible reading scope) :
     ∃ frame entries, s.variables[frame]? = some entries ∧ Within s scope frame ∧ Within s frame root ∧
-      binding ∈ entries.toList ∧ s.shows reading frame binding.1 = true := by
-  obtain ⟨go, start, ⟨zero, ended, step⟩⟩ := visible_go s reading
+      binding ∈ entries.toList ∧ s.shows reading scope frame binding.1 = true := by
+  obtain ⟨go, start, ⟨zero, ended, step⟩⟩ := visible_go s reading scope
   have absent : ∀ fuel, go fuel none = [] := fun fuel => by cases fuel <;> simp [zero, ended]
   have onward : ∀ current, Within s current root → s.calledRoot current = false → ∀ parent,
       (s.scopeOf? current).bind (·.parent) = some parent → Within s parent root := by
@@ -479,7 +494,7 @@ theorem visible_spec (formed : WellFormed program s) {scope root : ScopeOccurren
   rw [start] at seen
   suffices walk : ∀ fuel current, Within s scope current → Within s current root → binding ∈ go fuel (some current) →
       ∃ frame entries, s.variables[frame]? = some entries ∧ Within s scope frame ∧ Within s frame root ∧
-        binding ∈ entries.toList ∧ s.shows reading frame binding.1 = true from
+        binding ∈ entries.toList ∧ s.shows reading scope frame binding.1 = true from
     walk _ scope (.refl _) inInstance.1 seen
   intro fuel
   induction fuel with
@@ -534,8 +549,35 @@ theorem visible_enterScope {frame : Bool} (formed : WellFormed program s) {scope
       entered_unissued parent element formed.issuer.next (same ▸ formed.issued.scopes entry member)
     simp only [ownVariables_eq]
     rw [variables, Std.ExtTreeMap.getD_insert, ite_eq_right (by rwa [Std.LawfulEqCmp.compare_eq_iff_eq])]
-  obtain ⟨later, laterStart, ⟨laterZero, laterEnded, laterStep⟩⟩ := visible_go t reading
-  obtain ⟨earlier, earlierStart, ⟨earlierZero, earlierEnded, earlierStep⟩⟩ := visible_go s reading
+  have enclosing : ∀ sought, t.declaring? scope sought = s.declaring? scope sought := by
+    intro sought
+    obtain ⟨later, laterStart, laterZero, laterStep⟩ := declaring?_go t sought
+    obtain ⟨earlier, earlierStart, earlierZero, earlierStep⟩ := declaring?_go s sought
+    have walk : ∀ current n, Depth s current n → ∀ first second, n < first → n < second →
+        later first current = earlier second current := by
+      intro current n depth
+      induction depth with
+      | root =>
+        intro first second lt lt'
+        obtain ⟨first, rfl⟩ : ∃ k, first = k + 1 := ⟨first - 1, by omega⟩
+        obtain ⟨second, rfl⟩ : ∃ k, second = k + 1 := ⟨second - 1, by omega⟩
+        obtain ⟨entry, member, named⟩ := List.mem_map.mp formed.rooted.1
+        have parentless := (formed.rooted.2.1 entry member).mpr named
+        rw [laterStep, earlierStep, ← named, calledRoot_eq, calledRoot_eq, record entry member,
+          find?_record formed.distinct.scopesKeyed member]
+        simp [parentless]
+      | child child parent m member link _ ih =>
+        intro first second lt lt'
+        obtain ⟨first, rfl⟩ : ∃ k, first = k + 1 := ⟨first - 1, by omega⟩
+        obtain ⟨second, rfl⟩ : ∃ k, second = k + 1 := ⟨second - 1, by omega⟩
+        rw [laterStep, earlierStep, calledRoot_eq, calledRoot_eq, record child member,
+          find?_record formed.distinct.scopesKeyed member]
+        simp only [Option.bind_some, link, ih first second (by omega) (by omega)]
+    obtain ⟨n, depth, lt⟩ := depth_of formed present
+    rw [laterStart, earlierStart]
+    exact walk scope n depth _ _ lt lt
+  obtain ⟨later, laterStart, ⟨laterZero, laterEnded, laterStep⟩⟩ := visible_go t reading scope
+  obtain ⟨earlier, earlierStart, ⟨earlierZero, earlierEnded, earlierStep⟩⟩ := visible_go s reading scope
   have laterAbsent : ∀ fuel, later fuel none = [] := fun fuel => by cases fuel <;> simp [laterZero, laterEnded]
   have earlierAbsent : ∀ fuel, earlier fuel none = [] := fun fuel => by
     cases fuel <;> simp [earlierZero, earlierEnded]
@@ -550,8 +592,8 @@ theorem visible_enterScope {frame : Bool} (formed : WellFormed program s) {scope
       obtain ⟨entry, member, named⟩ := List.mem_map.mp formed.rooted.1
       have parentless := (formed.rooted.2.1 entry member).mpr named
       rw [laterStep, earlierStep, ← named, calledRoot_eq, calledRoot_eq, record entry member, frame entry member]
-      have shows : t.shows reading entry.id = s.shows reading entry.id := by
-        funext name; rw [shows_eq, shows_eq, record entry member]
+      have shows : t.shows reading scope entry.id = s.shows reading scope entry.id := by
+        funext name; simp only [shows_eq, record entry member, enclosing]
       rw [shows, find?_record formed.distinct.scopesKeyed member]
       simp [parentless, laterAbsent, earlierAbsent]
     | child child parent m member link _ ih =>
@@ -559,8 +601,8 @@ theorem visible_enterScope {frame : Bool} (formed : WellFormed program s) {scope
       obtain ⟨first, rfl⟩ : ∃ k, first = k + 1 := ⟨first - 1, by omega⟩
       obtain ⟨second, rfl⟩ : ∃ k, second = k + 1 := ⟨second - 1, by omega⟩
       rw [laterStep, earlierStep, calledRoot_eq, calledRoot_eq, record child member, frame child member]
-      have shows : t.shows reading child.id = s.shows reading child.id := by
-        funext name; rw [shows_eq, shows_eq, record child member]
+      have shows : t.shows reading scope child.id = s.shows reading scope child.id := by
+        funext name; simp only [shows_eq, record child member, enclosing]
       rw [shows, find?_record formed.distinct.scopesKeyed member]
       simp only [Option.bind_some, link, ih first second (by omega) (by omega)]
   obtain ⟨n, depth, lt⟩ := depth_of formed present

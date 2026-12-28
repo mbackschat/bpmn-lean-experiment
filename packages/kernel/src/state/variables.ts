@@ -1,28 +1,14 @@
 /**
- * Writing variables, transcribed from `Kernel/State/Variables.lean`: the frame a write lands in (`declaring`, `owner`),
- * the two write primitives, `setVariable` and `removeVariable`, which log each write for `Hooks.written`, and the variables
- * the transaction alone holds. Part of the State layer, above `state.ts`: `feature/data.ts`, the only writer of variables
+ * Writing variables, transcribed from `Kernel/State/Variables.lean`: the frame a write by name lands in (`owner`), the two
+ * write primitives, `setVariable` and `removeVariable`, which log each write for `Hooks.written`, and the variables the
+ * transaction alone holds. Part of the State layer, above `state.ts`: `feature/data.ts`, the only writer of variables
  * (guard 17), imports it directly, as does `step/commit.ts` for the commit's drop.
  */
-import { compareStrings, type ElementId, type Value, VariableEvent } from "../il/types.js";
+import { compareStrings, type Value, VariableEvent } from "../il/types.js";
 import {
   calledRoot, compareScopeOccurrenceId, insertVariable, type ScopeOccurrenceId, scopeParent, type State, stands,
   orderedErase, orderedHas, orderedInsert, orderedModify, ownVariableSet,
-  scopeOf,
 } from "../state.js";
-
-/**
- * The nearest occurrence of the Scope `element` from `scope` outward, up to the root of its process instance: the
- * occurrence whose frame holds the items `element` declares for a site in `scope`.
- */
-export function declaring(state: State, scope: ScopeOccurrenceId, element: ElementId): ScopeOccurrenceId | null {
-  for (let current: ScopeOccurrenceId | null = scope; current !== null; current = scopeParent(current)) {
-    const frame = current;
-    if (scopeOf(state, frame)?.element === element) return frame;
-    if (calledRoot(state, frame) || !stands(state, frame)) return null;
-  }
-  return null;
-}
 
 /** Whether the own variables of `scope` bind `name`. */
 export function bindsOwn(state: State, scope: ScopeOccurrenceId, name: string): boolean {

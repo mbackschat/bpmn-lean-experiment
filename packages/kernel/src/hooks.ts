@@ -96,6 +96,7 @@ import {
   jobPhaseView,
   signal,
   visible,
+  visibleOutside,
   type Binding,
   type IncidentDetail,
   type Issuer,
@@ -297,6 +298,14 @@ export enum InstanceCompletion {
 /** What an expression evaluated from `scope` reads. */
 export function evalContext(state: State, program: Program, scope: ScopeOccurrenceId): EvalContext {
   return { variables: visible(state, program, scope), nowMs: state.logicalTimeMs, bounds: program.options.bounds };
+}
+
+/**
+ * What an expression of a site that belongs to `element` but stands outside it reads from `scope`, the element's own frame
+ * or its loop's (`visibleOutside`).
+ */
+export function outsideContext(state: State, program: Program, element: ElementId, scope: ScopeOccurrenceId): EvalContext {
+  return { variables: visibleOutside(state, program, element, scope), nowMs: state.logicalTimeMs, bounds: program.options.bounds };
 }
 
 /** How a catch trigger catches a raised event: its precedence, lower first, and the variables it writes. */

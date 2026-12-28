@@ -38,9 +38,12 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         match item? ctx state ref (·.userTask) with
         | none => .error (.rejected "unknown-user-task")
         | some item => act item
-      let variables (isLocal : Bool) (act : ScopeOccurrenceId → Signal) : Outcome :=
+      let variables (isLocal : Bool) (names : List String) (act : ScopeOccurrenceId → Signal) : Outcome :=
         match data.subject with
-        | .processInstance _ => .error (.unsupported "variable-subject-instance")
+        | .processInstance id =>
+          match namedInstanceRoot? state id with
+          | none => .error (.rejected "unknown-process-instance")
+          | some scope => .ok (state.signal (act scope))
         | .occurrence ref =>
           match occurrenceOf? ctx state ref with
           | none => .error (.rejected "unknown-occurrence")
@@ -48,6 +51,8 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
             if isLocal then
               if (state.localScope? occurrence.id).isSome then .error (.unsupported "variable-local")
               else .error (.unsupported "variable-local-without-scope")
+            else if names.any (reachesLoopCounter ctx state (state.ownScope occurrence.id occurrence.scope)) then
+              .error (.unsupported "variable-loop-counter")
             else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
       let suspension : Outcome :=
         match data.subject with
@@ -82,9 +87,9 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         else if cancellable then hooks.cancelIncidentProcess ctx state
         else .error (.rejected "incident-process-cancellation-unavailable")
       | .setVariables values isLocal =>
-        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope =>
+        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal (values.map (·.1)) fun scope =>
           .write scope values { rule := .outward, source := .command }
-      | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names .command
+      | .removeVariables names isLocal => variables isLocal names fun scope => .remove scope names .command
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
       | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
       | .suspend | .activate => suspension
@@ -491,8 +496,15 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | setVariables values isLocal =>
       simp only [subject, action] at ran
       obtain ⟨_, _, ran⟩ := bind_ok ran
-      simp at ran
-    | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
+      split at ran
+      · simp at ran
+      · exact .write (Except.ok.inj ran).symm
+    | removeVariables names isLocal =>
+      simp only [subject, action] at ran
+      split at ran
+      · simp at ran
+      · exact .remove (Except.ok.inj ran).symm
+    | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | raiseError _ _ _
     | raiseEscalation _ _ | suspend | activate | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
     | createIncident _ _ _ | resolveIncident _ | updateUserTask _ | migrate _ => simp [subject, action] at ran
     | modify _ _ _ _ =>
@@ -535,14 +547,18 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       · simp at ran
       · split at ran
         · split at ran <;> simp at ran
-        · exact .write (Except.ok.inj ran).symm
+        · split at ran
+          · simp at ran
+          · exact .write (Except.ok.inj ran).symm
     | removeVariables names isLocal =>
       simp only [subject, action] at ran
       split at ran
       · simp at ran
       · split at ran
         · split at ran <;> simp at ran
-        · exact .remove (Except.ok.inj ran).symm
+        · split at ran
+          · simp at ran
+          · exact .remove (Except.ok.inj ran).symm
     | raiseError code message variables =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran

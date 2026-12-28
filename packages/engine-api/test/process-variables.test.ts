@@ -105,6 +105,19 @@ test("an open Sub-Process and any open wait are addresses too, and a removal sea
   assert.equal(await root(host, "amount"), undefined);
 });
 
+test("a command at the instance acts at its top level, a local one alike, and fires the condition that waits there", async () => {
+  for (const local of [undefined, true]) {
+    const host = await started();
+    const whole = { processInstanceId: instance };
+    assert.equal(await verdict(set(host, whole, [integer("amount", 30), { name: "ready", value: { kind: "boolean", value: true } }, text("remark", "new")], local)), "committed null");
+    assert.deepEqual([await payment(host), await root(host, "amount"), await root(host, "remark")],
+      [[integer("amount", 10)], integer("amount", 30), text("remark", "new")]);
+    assert.deepEqual((await state(host)).openWaits.map(({ id }) => id.elementId).sort(), ["Announce", "Check", "Pack"]);
+    assert.equal(await verdict(remove(host, whole, ["amount", "never set"], local)), "committed null");
+    assert.deepEqual([await payment(host), await root(host, "amount")], [[integer("amount", 10)], undefined]);
+  }
+});
+
 test("a write fires the condition that waits for it, and a service under way keeps the value it was given", async () => {
   const host = await started();
   await completeWork({ host, locator, hostingProcessInstanceId: instance, completion: { commandId: "pack", taskId: { processInstanceId: instance, elementId: "Pack", activation: 1 }, values: [] } }, Infinity);
@@ -163,6 +176,9 @@ test("a step of a called instance is an address too, and a new name stays in tha
   assert.equal(await verdict(set(host, { occurrence }, [integer("amount", 20)])), "committed null");
   assert.deepEqual(await root(host, "amount"), integer("amount", 10));
   assert.match(JSON.stringify((await state(host)).scopes), /"name":"amount","value":\{"kind":"integer","value":20\}/u);
+  assert.equal(await verdict(set(host, { processInstanceId: occurrence.processInstanceId }, [integer("amount", 30)])), "committed null");
+  assert.deepEqual(await root(host, "amount"), integer("amount", 10));
+  assert.match(JSON.stringify((await state(host)).scopes), /"name":"amount","value":\{"kind":"integer","value":30\}/u);
 });
 
 test("a refused command writes nothing, and says why by a code", async () => {
@@ -176,8 +192,7 @@ test("a refused command writes nothing, and says why by a code", async () => {
     ["negative zero", /^rejected malformed-stimulus: stimulus: codec\.valueOutsideDomain: /u, set(host, at("Pack"), [good, { name: "zero", value: { kind: "double", bits: "9223372036854775808" } }])],
     ["an integer beyond the range", /^rejected malformed-stimulus: stimulus: codec\.valueOutsideDomain: /u, set(host, at("Pack"), [integer("amount", 2 ** 53)])],
     ["a name given twice", /^rejected malformed-stimulus: stimulus: codec\.bindingOrder: /u, set(host, at("Pack"), [good, good])],
-    ["the whole instance", /^unsupported variable-subject-instance$/u, set(host, { processInstanceId: instance }, [good])],
-    ["the whole instance, removing", /^unsupported variable-subject-instance$/u, remove(host, { processInstanceId: instance }, ["amount"])],
+    ["an instance this one did not call", /^rejected unknown-process-instance$/u, set(host, { processInstanceId: "another" }, [good])],
     ["a local write at a scope", /^unsupported variable-local$/u, set(host, at("Payment"), [good], true)],
     ["a local removal at a step without a scope", /^unsupported variable-local-without-scope$/u, remove(host, at("Pack"), ["amount"], true)],
   ];

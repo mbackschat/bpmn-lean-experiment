@@ -216,8 +216,8 @@ and no due date are accepted (`Step.command`), since the kernel holds no job's r
 A variable command's `isLocal` is CIB's `setVariablesLocal`/`removeVariablesLocal` (`AbstractVariableScope.java:327-345`
 is the non-local search): a local write targets the addressed occurrence's own scope occurrence, never a per-path frame.
 `raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
-`variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `Step.command` refuses every
-form but a current one until its stage (H3).
+`variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `Step.command` refuses both
+until their stage (H3), and a local variable command at an occurrence (CIB-LIM-0214).
 
 `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
 (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;

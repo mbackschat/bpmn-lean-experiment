@@ -2103,6 +2103,27 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/instance-variable-command/parallel-loop-count-lowered.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/instance-variable-command/sequential-loop-count-lowered.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/instance-variable-command/sequential-loop-count-removed.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0020"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/interchange-reference-forms/event-definition-ref-start-message-start.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2128,6 +2149,27 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0008"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/item-named-outside/caller-value-meets-condition.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[1].detail.assignee",
+    "owners": [
+      "CIB-LIM-0213"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/item-named-outside/submitted-value-meets-condition.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0213"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/item-named-outside/submitted-value-read-after-region.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.name",
+    "owners": [
+      "CIB-LIM-0213"
     ]
   },
   {

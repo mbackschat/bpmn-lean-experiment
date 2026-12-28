@@ -526,7 +526,7 @@ theorem select_lists {ctx : Ctx} {occurrence : Occurrence} {leave chosen : Leave
   · split at picked
     · cases picked
     · rename_i element found
-      cases selected : Feature.Flow.ownFlows ctx element (state.evalContext ctx.program
+      cases selected : Feature.Flow.ownFlows ctx element (state.outsideContext ctx.program occurrence.element
           (state.ownScope occurrence.id occurrence.scope)) with
       | error failure => simp [selected, bind, Except.bind] at picked
       | ok flows =>
@@ -551,7 +551,7 @@ theorem select_eq {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state :
         | some element => (do
           let inside := ((state.scopes.find? fun entry => entry.occurrence == some occurrence.id &&
             entry.calledInstance.isNone).map (·.id)).getD occurrence.scope
-          .ok (.flows (← Feature.Flow.ownFlows ctx element (state.evalContext ctx.program inside)))) := by
+          .ok (.flows (← Feature.Flow.ownFlows ctx element (state.outsideContext ctx.program occurrence.element inside)))) := by
   unfold Feature.Flow.select
   simp only [Laws.State.ownScope_eq, Laws.State.ownedBy_find? indexed]
   rfl

@@ -483,6 +483,42 @@ test("a cancelled task's end listener's write into a removed frame is read by it
   assert.deepEqual(payload.bindings.filter(([name]) => name === "loc"), [["loc", kernelInt(9)]]);
 });
 
+/**
+ * `S -> P -> B -> E`: the Sub-Process `P` (`PS -> T -> PE`) with the local `loc = a`, the interrupting Conditional boundary
+ * `Hit` (`${hit}`) and end listeners on itself and on its User Task `T`; the Sub-Process `B` after it. `items` are the
+ * Properties `P` and `B` declare.
+ */
+function besideDeclaring(items: { P?: string[]; B?: string[] }): Program {
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  return decodedCib(model([
+    start("S"), scope("P", "embedded", { items: items.P ?? [] }, { boundaries: [hit], inputs: items.P === undefined ? [mapping("loc", variable("a"))] : [], listeners: [handler("end")] }),
+    scope("B", "embedded", { items: items.B ?? [] }), end("E"), end("HE"), start("PS", null, [], "P"),
+    activity("T", userWork(), { listeners: [handler("end")] }, "P"), end("PE", "none", "P"), start("BS", null, [], "B"), end("BE", "none", "B"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "B"), flow("f3", "B", "E"), flow("b1", "Hit", "HE"), flow("p1", "PS", "T"), flow("p2", "T", "PE"),
+    flow("i1", "BS", "BE")])(base()));
+}
+/** What the listener request `step` ended in shows of `name`. */
+function requested(outcome: ReturnType<typeof step>, name: string): [string, unknown[]] {
+  assert.ok(!outcome.ok && outcome.failure.tag === "request", JSON.stringify(outcome));
+  const { holder, bindings } = (outcome.failure as unknown as { request: { payload: { holder: string; bindings: [string, Json][] } } }).request.payload;
+  return [holder, bindings.filter(([bound]) => bound === name).map(([, value]) => value)];
+}
+
+test("a cancelled end listener outside a Sub-Process that declares its local's name as an item reads and writes the local", () => {
+  const keyed = besideDeclaring({ B: ["loc"] });
+  assert.deepEqual(requested(step(keyed, started(keyed), completeT([answerAt(0, ranHit)])), "loc"), ["T", [kernelInt(1)]]);
+  const wrote9 = cancelAnswer(0, { kind: "ran", operations: [setOp("loc", integer(9))] });
+  assert.deepEqual(requested(step(keyed, started(keyed), completeT([answerAt(0, ranHit), wrote9])), "loc"), ["P", [kernelInt(9)]]);
+});
+
+test("a cancelled end listener inside the declaring Sub-Process sees no outer variable of the item's name while the item is unset", () => {
+  // The start gives the process `a = 1`, and `P` declares the item `a`: the removed `P` still hides the process's `a`.
+  const keyed = besideDeclaring({ P: ["a"] });
+  const wrote9 = cancelAnswer(0, { kind: "ran", operations: [setOp("a", integer(9))] });
+  assert.deepEqual(requested(step(keyed, started(keyed), completeT([answerAt(0, ranHit)])), "a"), ["T", []]);
+  assert.deepEqual(requested(step(keyed, started(keyed), completeT([answerAt(0, ranHit), wrote9])), "a"), ["P", [kernelInt(9)]]);
+});
+
 /** The answers a run asks for, each `ran` without operations, and the input's outcome once none is missing. */
 function answering(keyed: Program, state: State | null, raw: Json, writes: (holder: string, event: string) => Json[] = () => []):
   { asked: string[][]; outcome: ReturnType<typeof step> } {

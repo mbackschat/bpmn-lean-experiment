@@ -5,7 +5,7 @@
  */
 import { assertNever, elementEnvelope, programElement } from "../il/types.js";
 import {
-  OutputsTag, committed, compareScopeOccurrenceId, orderedHas, ownVariables, scopeOccurrenceParent, scopeOf, visible,
+  OutputsTag, committed, compareScopeOccurrenceId, orderedHas, ownVariables, visibleAround,
   type Binding, type Occurrence, type Outputs, type Result, type State,
 } from "../state.js";
 import { ctxActivityScope, ctxCompletionOutputs, ctxOutputReads, ctxRequireMappingsWith, type Ctx } from "../hooks.js";
@@ -27,9 +27,8 @@ export function resolveOutputs(ctx: Ctx, occurrence: Occurrence, outputs: Output
         ctxActivityScope(ctx, state, occurrence.id, occurrence.scope), outputs.installed, outputs.values);
     case OutputsTag.Scope: {
       if (orderedHas(state.interrupted, outputs.scope, compareScopeOccurrenceId)) return committed([]);
-      const parent = scopeOccurrenceParent(scopeOf(state, outputs.scope));
-      const outer = parent === null ? [] : visible(state, ctx.program, parent);
-      return ctxRequireMappingsWith(ctx, ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, outputs.scope), [], outer),
+      const around = visibleAround(state, ctx.program, outputs.scope);
+      return ctxRequireMappingsWith(ctx, ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, outputs.scope), [], around),
         mappings);
     }
   }
