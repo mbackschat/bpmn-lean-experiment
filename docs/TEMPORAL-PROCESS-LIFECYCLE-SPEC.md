@@ -384,7 +384,7 @@ A population's own Workflows can fail in the same way, and then more than one in
 
 ### What the ingress says of itself
 
-The same report asks the ingress whether it stands, by the Query `populationStanding` (`PopulationHost.standing`). It answers from what its Run keeps in memory: the code with which it stands, since when it does what it does now, and since when the deployment under way is. The Query adds no Event, and nothing of it is carried to the next Run. The reader judges the time by its own clock, with the limit after which a waiting caller hears that the population stands: 15 minutes.
+The same report asks the ingress whether it stands, by the Query `populationStanding` (`PopulationHost.standing`). It answers from what its Run keeps in memory: the codes with which it stands, since when it does what it does now, and since when the deployment under way is. The Query adds no Event, and nothing of it is carried to the next Run. The reader judges the time by its own clock, with the limit after which a waiting caller hears that the population stands: 15 minutes.
 
 | Cause | When it is told | Since when |
 |---|---|---|
@@ -394,9 +394,11 @@ The same report asks the ingress whether it stands, by the Query `populationStan
 | `stepWaits` | its present step takes 15 minutes or longer, or it has waited that long to continue as new | the beginning of that step |
 | `deploymentWaits` | the deployment under way takes 15 minutes or longer | its beginning |
 
-- **What it finds.** A deployment, a key shard or a registry shard that no Worker can replay, by the step or the deployment that waits for it. Which one it is, the pending Activity of the ingress shows in Temporal; the report names none.
-- **No answer.** The Query takes a Worker. An ingress that does not answer within five seconds is reported as not known, and the instances and the failing parts are told all the same. One whose own Workflow Task fails answers no Query, and its mark tells it.
-- **What stays silent.** The first 15 minutes of a step that waits. A broken Workflow that no command and no deployment has asked yet. A registration of an instance's waits that hangs at its registry shard, before the shard's mark comes or a command asks the shard. A direct start that waits for the record or the program of its version, which it reads without the ingress; its caller waits. A step that is slow for another reason is told as well: the time is all the reader has.
+- **What it finds.** A deployment, a key shard or a registry shard that no Worker can replay, by the step or the deployment that waits for it. The report names none. In Temporal the failure of the ingress's pending Activity names the Workflow that did not answer; a write that hangs until its attempt ends tells the time alone, and there the Activity's input names the number of the shard.
+- **No answer.** The Query takes a Worker. An ingress that does not answer within five seconds is reported as not known, and the instances and the failing parts are told all the same. One whose own Workflow Task fails answers no Query, and its mark tells it. An idle ingress that no Worker can replay has no such Task: its Query fails at once and leaves no mark, so it is not known until the first command or deployment reaches it.
+- **What stays silent.** The first 15 minutes of a step that waits. A broken Workflow that no command and no deployment has asked yet. A registration of an instance's waits that hangs at its registry shard, before the shard's mark comes or a command asks the shard. A direct start that waits for the record or the program of its version, which it reads without the ingress; its caller waits.
+- **What is told although nothing is broken.** The time is all the reader has, so a step that is slow for another reason is told as well. After an outage of all Workers of more than 15 minutes, what the ingress was doing is told until its next attempt succeeds, at most about a minute.
+- **Several causes.** Each is told beside the others, since a step may wait for the lost shard or the failing call that is told with it, or for something else.
 
 ## Message and Signal ingress
 

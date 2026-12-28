@@ -212,7 +212,8 @@ async function atShard<T>({ kind, shard }: ShardName, call: () => Promise<T | nu
  */
 function askShard<Answer, Args extends unknown[]>(client: Client, population: string, name: ShardName,
   query: QueryDefinition<Answer | null, Args>, ...args: Args): Promise<Answer | LostShard> {
-  return atShard(name, () => askOpenChain(client, shardWorkflowId({ population, ...name }), query, ...args));
+  const workflowId = shardWorkflowId({ population, ...name });
+  return atShard(name, () => answeredBy(workflowId, () => askOpenChain(client, workflowId, query, ...args)));
 }
 
 const registryShard = (shard: number): ShardName => ({ kind: "registry", shard });
@@ -854,27 +855,31 @@ export function createPopulationActivities(clock: () => number = () => performan
       throw new Error(`the ${request.kind} shard ${String(request.shard)} of population ${request.population} is lost: no Workflow ${workflowId} runs that its ingress opened; ` +
         "one that ended comes back by a Reset to its last Workflow Task that leaves no Update out, but only while Temporal retains it: afterwards the population stands for good");
     },
-    registerAtShard: async (request) => atShard(registryShard(request.shard), () => Context.current().client.workflow
-      .getHandle(registryShardWorkflowId(request.population, request.shard)).executeUpdate(registryRegisterUpdate, {
-        args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
-        updateId: registrationUpdateId(request.registration),
-      })),
+    registerAtShard: async (request) => {
+      const workflowId = registryShardWorkflowId(request.population, request.shard);
+      return answeredBy(workflowId, () => atShard(registryShard(request.shard), () => Context.current().client.workflow
+        .getHandle(workflowId).executeUpdate(registryRegisterUpdate, {
+          args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
+          updateId: registrationUpdateId(request.registration),
+        })));
+    },
     findDeploymentRequest: async (request) => {
       const found = await askShard(Context.current().client, request.population, keyShard(keyShardOf("request", request.deploymentRequestId)),
         keyShardRequestQuery, request.deploymentRequestId);
       return isLost(found) ? found : found.record;
     },
-    readDeployment: async (request) => (await askDeployment(Context.current().client, request.population, request.deploymentId,
-      (deployment) => deployment.query(deploymentSummaryQuery)))?.answer ?? null,
+    readDeployment: async (request) => (await answeredBy(deploymentWorkflowId(request.population, request.deploymentId), () =>
+      askDeployment(Context.current().client, request.population, request.deploymentId, (deployment) => deployment.query(deploymentSummaryQuery))))?.answer ?? null,
     readShardRecords: async (request) => askShard(Context.current().client, request.population, keyShard(request.shard), keyShardReadQuery, request.ask),
     measureKeyShard: async (request) => {
       const found = await askShard(Context.current().client, request.population, keyShard(request.shard), keyShardRoomQuery, request.writes);
       return isLost(found) ? found : found.refused;
     },
     writeShardRecords: async (request) => {
+      const workflowId = keyShardWorkflowId(request.population, request.shard);
       // Boxed, so that `null`, by which the shard took the records, is not read as gone.
-      const written = await atShard(keyShard(request.shard), async () => ({ refused: await Context.current().client.workflow
-        .getHandle(keyShardWorkflowId(request.population, request.shard)).executeUpdate(keyShardWriteUpdate, { args: [request.writes] }) }));
+      const written = await answeredBy(workflowId, () => atShard(keyShard(request.shard), async () => ({ refused: await Context.current().client.workflow
+        .getHandle(workflowId).executeUpdate(keyShardWriteUpdate, { args: [request.writes] }) })));
       return isLost(written) ? written : written.refused;
     },
     readCommandRecord: async (request) => readCommandRecord(Context.current().client, request.population, request.commandId),

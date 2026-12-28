@@ -19,7 +19,7 @@ import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
 const { textPage } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
-const { deliveryUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { deliveryUpdateId, deploymentWorkflowId, keyShardWorkflowId, registryShardWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
 /**
@@ -485,6 +485,21 @@ test("a scan leaves out a chain that is closed for good and answers nothing for 
       }
       assert.deepEqual(asked.map(({ workflowId, rejectsClosed }) => [workflowId, rejectsClosed]), [["chain", true]]);
     }
+  }
+});
+
+test("a write that a shard's Workflow does not take, and a deployment that does not answer, fail with the Workflow's name", async () => {
+  const failing = (error: Error) => ({ withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    workflow: { getHandle: () => ({ executeUpdate: () => Promise.reject(error), query: () => Promise.reject(error) }) } }) as unknown as Client;
+  const run = (name: keyof PopulationActivities, error: Error) => new MockActivityEnvironment(undefined, { client: failing(error) })
+    .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
+  for (const [name, workflowId, gone] of [["registerAtShard", registryShardWorkflowId("p", 0), { lostShard: { kind: "registry", shard: 0 } }],
+    ["writeShardRecords", keyShardWorkflowId("p", 0), { lostShard: { kind: "keys", shard: 0 } }],
+    ["readDeployment", deploymentWorkflowId("p", requests.readDeployment.deploymentId), null]] as const) {
+    const cause = new ServiceError("Failed to reach the Workflow");
+    await assert.rejects(run(name, cause), (error: unknown) => error instanceof ApplicationFailure && !error.nonRetryable && error.cause === cause &&
+      error.message === `${workflowId} did not answer: Failed to reach the Workflow`, name);
+    assert.deepEqual(await run(name, new WorkflowNotFoundError("closed", workflowId, undefined)), gone, `${name}: a Workflow that is gone is no silent one`);
   }
 });
 
