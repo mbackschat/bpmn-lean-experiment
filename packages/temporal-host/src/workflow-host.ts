@@ -239,12 +239,13 @@ export function effectFailureCause(error: unknown): HoldCause {
 /**
  * What an Activity left that ended because no Worker took it while its slot was lent, `null` for any other end. Its
  * `handlerErrors` are `null` if none took an attempt before either. The server names the end of that attempt as the timeout's cause
- * (`AddActivityTaskTimedOutEvent`, Temporal Server 1.31.2), which the SDK's error has in its `failure` alone (1.27.0).
+ * (`AddActivityTaskTimedOutEvent`, Temporal Server 1.31.2), which the SDK's error has in its `failure` alone (1.27.0). A count in
+ * the heartbeat details proves such an attempt as well, so that it is not lost with a server that names no cause.
  */
-function untaken(error: unknown): { readonly handlerErrors: number | null } | null {
+export function untaken(error: unknown): { readonly handlerErrors: number | null } | null {
   const end = error instanceof ActivityFailure ? error.cause : undefined;
   if (!(end instanceof TimeoutFailure) || end.timeoutType !== "SCHEDULE_TO_START") return null;
-  return { handlerErrors: (end.failure?.cause ?? null) === null ? null : attemptRecord(end.lastHeartbeatDetails)?.handlerErrors ?? 0 };
+  return { handlerErrors: attemptRecord(end.lastHeartbeatDetails)?.handlerErrors ?? ((end.failure?.cause ?? null) === null ? null : 0) };
 }
 
 /**

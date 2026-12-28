@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { ActivityFailure, TimeoutFailure, type ProtoFailure } from "@temporalio/client";
+
 import type { HandlerRequest } from "../src/handler-contract.ts";
 import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult } from "../src/port.ts";
@@ -13,7 +15,7 @@ import { flows, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { createRunProcess } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
+const { createRunProcess, untaken } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
 const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
@@ -321,4 +323,15 @@ test("a released step that no Worker takes keeps a Run that must continue as new
   run.state.rolls = false;
   await run.pass(1);
   assert.deepEqual([run.temporal.run("W")!.ordinal, run.under(), run.snapshot().slots.givenBack.length], [2, 1, 1]);
+});
+
+test("an untaken Activity had an attempt before if the server names its end or if it left a count, so no count is lost with a server that names none", () => {
+  const ended = (details: unknown, failure?: ProtoFailure, timeout: "SCHEDULE_TO_START" | "START_TO_CLOSE" = "SCHEDULE_TO_START"): ActivityFailure => {
+    const cause = new TimeoutFailure("activity timeout", details, timeout);
+    if (failure !== undefined) cause.failure = failure;
+    return new ActivityFailure("Activity task failed", "executeEffect", "1", "TIMEOUT", undefined, cause);
+  };
+  const named: ProtoFailure = { cause: { message: "the attempt before" } };
+  const cases = [ended({ handlerErrors: 3 }, named), ended({ handlerErrors: 3 }), ended({ handlerErrors: 3 }, {}), ended(undefined, named), ended(undefined, {}), ended({ handlerErrors: 3 }, named, "START_TO_CLOSE")];
+  assert.deepEqual(cases.map(untaken), [{ handlerErrors: 3 }, { handlerErrors: 3 }, { handlerErrors: 3 }, { handlerErrors: 0 }, { handlerErrors: null }, null]);
 });
