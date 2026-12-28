@@ -68,7 +68,7 @@ async function planned(workload: Workload, plan: Plan): Promise<Outcome> {
 
 /** The known run `id`, as the host makes it. */
 async function hosted(id: string, verdict: Verdict): Promise<readonly [Workload, Outcome]> {
-  const { workload, plan } = await known.find((entry) => entry.id === id)!.shows.failing!();
+  const { workload, plan } = await known.find((entry) => entry.id === id)!.shows.failing();
   const outcome = await planned(workload, plan);
   passes(workload, outcome, verdict);
   return [workload, outcome];

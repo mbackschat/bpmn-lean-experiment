@@ -1,14 +1,12 @@
 /**
  * What the host is known to do otherwise than the kernel would in any order of its inputs, each with a short run that
- * shows it. A cure makes its entry's run right, which fails the test until the entry is gone. F changes neither an answer
- * nor a final state, so no random run finds it.
+ * shows it. A cure makes its entry's run right, which fails the test until the entry is gone.
  */
 import type { Workload as Runnable } from "./host-interleavings.ts";
-import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
+import { nothing, type Json, type Plan } from "./host-interleavings.ts";
 import { Verdict } from "./interleaving-oracle.ts";
 import { replay, type Failing } from "./interleaving-shrink.ts";
 import { complete, ownWorkload, publish, relaying, start, throwingToEachOther } from "./interleaving-workloads.ts";
-import { TemporalStandIn, inOrder } from "../../temporal-host/test/temporal-stand-in.ts";
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
@@ -16,7 +14,7 @@ export interface Known {
   readonly id: string;
   readonly what: string;
   /** Whether the host still shows it. */
-  readonly shows: (() => Promise<boolean>) & { readonly failing?: () => Promise<Failing> };
+  readonly shows: (() => Promise<boolean>) & { readonly failing: () => Promise<Failing> };
 }
 
 const moving = (event: "message" | "signal"): Promise<JsonValue> => boundarySequence(event, true, ["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []]);
@@ -27,36 +25,7 @@ const judged = (verdict: Verdict, workload: () => Promise<Runnable>, plan: Parti
 };
 const signal: Json = { kind: "broadcast", commandId: "send", address: { name: "M" }, variables: [] };
 
-const startOf = (instanceId: string): JsonValue => ({ kind: "start", commandId: "start", instanceId, variables: [] });
-const completing = (instanceId: string, elementId: string): JsonValue => complete("", instanceId, elementId)["stimulus"] as JsonValue;
-
-/** One instance alone, its Run always told to continue as new, and its client. */
-function alone(program: JsonValue) {
-  const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, suggests: () => true },
-    activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) } });
-  const client = new ProcessClient(temporal.client(), "q");
-  /** What `call` answers, once it did. */
-  const answered = async <T>(call: () => Promise<T>): Promise<T> => {
-    let answer: { readonly value: T } | undefined;
-    void temporal.as("a client", call).then((value) => { answer = { value }; });
-    if (!await temporal.settle(() => answer !== undefined)) throw new Error("no answer");
-    return answer!.value;
-  };
-  const config = { scheduling: "external", historyEventBudget: null } as Parameters<typeof client.start>[0]["config"];
-  return { temporal, client, answered, start: () => answered(() => client.start({ workflowId: "W", program, config, start: startOf("W") })) };
-}
-
 export const known: readonly Known[] = [
-  {
-    id: "F", what: "a reader of an instance's publication that had not read a Run's revisions when it continued as new finds a gap",
-    shows: async () => {
-      const { client, answered, start: begin, temporal } = alone(await moving("message"));
-      await begin();
-      await answered(() => client.command("W", completing("W", "H1")));
-      await temporal.settle();
-      return (await answered(() => client.publication("W", 0))).kind === "gap";
-    },
-  },
   {
     id: "CIB-LIM-0205", what: "a fan-out reads its receivers at different instants",
     shows: judged(Verdict.MixedInstants, async () => ownWorkload("CIB-LIM-0205", { moving: await moving("signal") },

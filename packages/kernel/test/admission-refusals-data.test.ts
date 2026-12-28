@@ -109,8 +109,8 @@ const inputScope = (inputs: Json[]) => (program: Json): Json =>
     start("TS", null, [], "T"), activity("W", userWork(), {}, "T"), end("TE", "none", "T")), flow("t1", "TS", "W"), flow("t2", "W", "TE"));
 const reviewWith = (env: Json): Json => activity("W", userWork(), env, "T");
 const review = reviewWith({});
-const collection = (name: string): Json =>
-  ({ multiInstance: loop({ count: { collection: { items: variable(name) } }, outputDataItem: null }) });
+const collection = (name: string, loopDataInputRef: string | null): Json =>
+  ({ multiInstance: loop({ count: { collection: { items: variable(name) } }, loopDataInputRef, outputDataItem: null }) });
 
 /** The root process declares `declarations` (`Program.declarations`). */
 const declares = (...declarations: Json[]) => (program: Json): Json => ({ ...program, declarations });
@@ -153,10 +153,11 @@ export const rows: readonly Row[] = [
     control: declaring(["P"], review, { inputs: [association("x", "P", "ioParameter")] }),
   },
   {
+    // `camunda:collection` names a variable, not the item: the control keeps the name and changes the dialect.
     code: "data.itemInaccessible",
-    description: "a Multi-Instance Sub-Process's collection naming its own Data Object",
-    mutate: declaring(["P"], review, collection("P")),
-    control: declaring(["P"], review, collection("Q")),
+    description: "a Multi-Instance Sub-Process's loopDataInputRef naming its own Data Object",
+    mutate: declaring(["P"], review, collection("P", "P")),
+    control: declaring(["P"], review, collection("P", null)),
   },
   {
     code: "data.scopedItem",
