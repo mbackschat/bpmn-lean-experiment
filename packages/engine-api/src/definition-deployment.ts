@@ -184,11 +184,13 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
         evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
 }
 
+const otherFilesEvidence =
+  "The version is registered with other DMN files than the ones sent, and it keeps those. Changed files need a new version.";
+
 /** What a record of the version answers to a sending with `files`, whose digests their bytes were found to have. */
 async function decidedWith(host: EngineHost, answer: DeploymentAnswer, files: readonly EngineResourceIdentity[]): Promise<EngineDeploymentResult> {
   return "deploymentId" in answer && await otherDecisionFiles(host, answer.deploymentId, files)
-    ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.IdentityDrift,
-        evidence: "The version is registered with other DMN files than the ones sent, and it keeps those. Changed files need a new version." } }
+    ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.IdentityDrift, evidence: otherFilesEvidence } }
     : decided(answer);
 }
 
@@ -316,11 +318,16 @@ export function programSha256(compiled: CompiledDefinition): string {
   return sha256Hex(canonicalJson(compiled.program));
 }
 
-/** Why a start of the program with digest `compiledSha256` may not run under a deployment: it registered another one. */
-export function programChanged(registered: Readonly<{ programSha256: string }>, compiledSha256: string): EngineFailure | null {
-  return registered.programSha256 === compiledSha256 ? null : {
+/**
+ * Why a start of `compiled` may not run under a deployment: it registered another program, because other DMN files were sent
+ * than the version has, or because the engine compiles the same ones otherwise since.
+ */
+export async function programChanged(host: EngineHost, registered: Readonly<{ deploymentId: number; programSha256: string }>,
+  compiled: CompiledDefinition, compiledSha256 = programSha256(compiled)): Promise<EngineFailure | null> {
+  if (registered.programSha256 === compiledSha256) return null;
+  return {
     code: engineProgramChangedCode,
-    evidence: "The engine now compiles the definition version to another program than the registered one, so it refused " +
+    evidence: await otherDecisionFiles(host, registered.deploymentId, compiled.compilation.resources) ? otherFilesEvidence : "The engine now compiles the definition version to another program than the registered one, so it refused " +
       "this request. Deploy the document again and start the new version. What the version started or scheduled before " +
       "keeps running the registered program.",
   };
@@ -330,7 +337,7 @@ export function programChanged(registered: Readonly<{ programSha256: string }>, 
 export async function registeredDeployment(host: EngineHost, compiled: CompiledDefinition):
   Promise<EngineRegisteredDeployment | EngineFailure> {
   const deployment = await engineDeployment(host, compiled.compilation.definition);
-  return "code" in deployment ? deployment : programChanged(deployment, programSha256(compiled)) ?? deployment;
+  return "code" in deployment ? deployment : await programChanged(host, deployment, compiled) ?? deployment;
 }
 
 /**

@@ -150,13 +150,20 @@ export function snapshotOverlay(selection: EngineSourceOverlaySelection | null |
   };
 }
 
-/** The files in the order of their names, which the program's digest depends on and a caller's order must not. */
+/** The order of two texts by their UTF-16 code units, which no language setting changes. */
+export const ordinal = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+/**
+ * The files in the order of their digests. The program's digest depends on their order, and neither a caller's order nor the
+ * names may decide it, since a version is what its files hold. Two files with the same bytes stand by name, which changes no
+ * program: the reader keeps nothing of a name. Whatever names several files names them in the order of their names.
+ */
 export function snapshotResources(selections: readonly EngineResourceSelection[] | undefined): readonly EngineResourceSelection[] {
   return (selections ?? []).map((selection) => ({
     name: requireWireString(selection.name, "resources.name"),
     sha256: requireWireString(selection.sha256, "resources.sha256"),
     bytes: requireBytes(selection.bytes, "resources.bytes"),
-  })).sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  })).sort((left, right) => ordinal(left.sha256, right.sha256) || ordinal(left.name, right.name));
 }
 
 export function snapshotProfile(profile: EngineProfile): EngineProfile {

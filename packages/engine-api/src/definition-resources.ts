@@ -7,7 +7,7 @@ import { DecisionLogicTag, type Decision, type DecisionResource, type DecisionRu
 import { decisionResource } from "@bpmn-lean/kernel/admission";
 import { shortened } from "@bpmn-lean/bpmn-source";
 
-import type { EngineFailure, EngineResourceSelection } from "./common.js";
+import { ordinal, type EngineFailure, type EngineResourceSelection } from "./common.js";
 
 /** How many files one deployment may bring: each may take the parser's whole deadline of the time a request has. */
 export const engineResourceLimit = 16;
@@ -15,18 +15,34 @@ export const engineResourceLimit = 16;
 /** The refusal of a file that is no DMN file by its name: the engine would do nothing with it, so it says so. */
 export const engineResourceKindCode = "source.resourceKind";
 
+/** The refusal of a file whose name is too long or holds what no file name of a modeller does, since pages and messages show it. */
+export const engineResourceNameCode = "source.resourceName";
+
+/** The most characters of a file's name, as many as common file systems take. */
+const longestFileName = 255;
+
+/** Control characters, a line's or a paragraph's end among them. */
+const unprintable = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+
 /** The refusal of two files of one name, by which a refusal and the version's page tell them apart. */
-export const engineResourceNameCode = "source.duplicateResourceName";
+export const engineDuplicateResourceNameCode = "source.duplicateResourceName";
 
 /** A little narrower than CIB, which also takes these endings without the dot (`DecisionDefinitionDeployer.java`, `DMN_RESOURCE_SUFFIXES`). */
 const decisionFileName = /\.dmn(?:11\.xml)?$/u;
 
-/** Why the files, in the order of their names, are not read beside a source of `sourceBytes`; `sizeCode` refuses their number and size. */
-export function resourcesRefusal(resources: readonly EngineResourceSelection[], sourceBytes: number, maxBytes: number, sizeCode: string):
+/** Why the files are not read beside a source of `sourceBytes`; `sizeCode` refuses their number and size. */
+export function resourcesRefusal(files: readonly EngineResourceSelection[], sourceBytes: number, maxBytes: number, sizeCode: string):
   EngineFailure | null {
-  if (resources.length === 0) return null;
+  if (files.length === 0) return null;
+  const resources = [...files].sort((left, right) => ordinal(left.name, right.name));
   if (resources.length > engineResourceLimit) {
     return { code: sizeCode, evidence: `${String(resources.length)} DMN files, more than the ${String(engineResourceLimit)} a deployment may have.` };
+  }
+  for (const { name } of resources) {
+    const length = [...name].length;
+    const why = name.search(unprintable) >= 0 ? "the name holds a control character or a line break"
+      : length > longestFileName ? `the name has ${String(length)} characters, more than the ${String(longestFileName)} allowed` : null;
+    if (why !== null) return { code: engineResourceNameCode, evidence: `${shortened(name.replace(unprintable, "\ufffd"))}: ${why}.` };
   }
   const other = resources.find(({ name }) => !decisionFileName.test(name));
   if (other !== undefined) {
@@ -34,7 +50,7 @@ export function resourcesRefusal(resources: readonly EngineResourceSelection[], 
       evidence: `${shortened(other.name)}: only DMN files are deployed with a process, and their names end in .dmn or .dmn11.xml, in small letters.` };
   }
   const repeated = resources.find(({ name }, index) => resources[index + 1]?.name === name);
-  if (repeated !== undefined) return { code: engineResourceNameCode, evidence: `${shortened(repeated.name)}: two files of the deployment have this name.` };
+  if (repeated !== undefined) return { code: engineDuplicateResourceNameCode, evidence: `${shortened(repeated.name)}: two files of the deployment have this name.` };
   const bytes = resources.reduce((sum, resource) => sum + resource.bytes.byteLength, sourceBytes);
   return bytes <= maxBytes ? null
     : { code: sizeCode, evidence: `The BPMN file and its DMN files have ${String(bytes)} bytes together, more than the ${String(maxBytes)} allowed.` };
@@ -82,8 +98,9 @@ export function* decisionRefusals(program: Program, files: readonly string[]): G
       const earlier = fileOf.get(id);
       fileOf.set(id, file);
       if (earlier === undefined) continue;
-      yield { code: duplicateDecisionCode, file: earlier,
-        evidence: `decision "${shortened(id)}" is there twice${earlier === file ? "" : `, also in ${shortened(file)}`}` };
+      const [first, second] = ordinal(earlier, file) <= 0 ? [earlier, file] : [file, earlier];
+      yield { code: duplicateDecisionCode, file: first,
+        evidence: `decision "${shortened(id)}" is there twice${first === second ? "" : `, also in ${shortened(second)}`}` };
     }
   }
 }
@@ -123,24 +140,30 @@ function* decisionPlaces(check: (decision: Decision) => string | null, decision:
     yield { code: header, evidence: "" };
     return;
   }
-  const columns = [
+  const inputs = [
     ...table.inputs.map((input, at) => ({ place: `input ${String(at + 1)}`, only: { inputs: [input], outputs: [] },
       cell: (rule: DecisionRule) => ({ ...rule, inputs: rule.inputs.slice(at, at + 1), outputs: [] }) })),
-    ...table.outputs.map((output, at) => ({ place: `output ${String(at + 1)}`, only: { inputs: [], outputs: [output] },
+  ];
+  const outputs = [
+    ...table.outputs.map((output, at) => ({ place: `output ${String(at + 1)}`, only: { inputs: [], outputs: [{ ...output, name: output.name ?? "unnamed" }] },
       cell: (rule: DecisionRule) => ({ ...rule, inputs: [], outputs: rule.outputs.slice(at, at + 1) }) })),
   ];
-  const sound: typeof columns = [];
-  for (const column of columns) {
-    const code = refusal({ ...column.only, rules: [] });
-    if (code === null) sound.push(column);
-    else yield { code, evidence: `: ${column.place}` };
+  const sound: (typeof inputs | typeof outputs)[number][] = [];
+  function* refusedColumns(columns: typeof inputs | typeof outputs): Generator<EngineFailure> {
+    for (const column of columns) {
+      const code = refusal({ ...column.only, rules: [] });
+      if (code === null) sound.push(column);
+      else yield { code, evidence: `: ${column.place}` };
+    }
   }
-  // Two outputs of one name are refused only side by side, and every rule beside them.
-  const together = sound.length < columns.length ? null : refusal({ rules: [] });
-  if (together !== null) {
-    yield { code: together, evidence: "" };
-    return;
+  yield* refusedColumns(inputs);
+  // The kernel judges the names of all outputs before the type of any, so they are asked about without their types.
+  const names = refusal({ inputs: [], outputs: table.outputs.map((output) => ({ ...output, typeRef: null })), rules: [] });
+  if (names !== null) {
+    const unnamed = outputs.filter((_, at) => table.outputs[at]?.name === null);
+    for (const place of unnamed.length > 0 ? unnamed.map((column) => `: ${column.place}`) : [""]) yield { code: names, evidence: place };
   }
+  yield* refusedColumns(outputs);
   for (const [index, rule] of table.rules.entries()) {
     const place = `: rule ${String(index + 1)} (${shortened(rule.id)})`;
     const count = miscounted(rule.inputs.length, table.inputs.length, "inputs") + miscounted(rule.outputs.length, table.outputs.length, "outputs");

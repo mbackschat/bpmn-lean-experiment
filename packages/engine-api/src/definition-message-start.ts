@@ -148,7 +148,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
     return integrityFailure(EngineDefinitionMessageStartFailureCode.ConstructorDrift,
       "The recomputed Message start differs from the prepared intent.");
   }
-  const start = sendableStart(host, prepared, deployment);
+  const start = await sendableStart(host, prepared, deployment);
   if ("failure" in start) return refusedDispatch(start);
   return {
     send: async () => {

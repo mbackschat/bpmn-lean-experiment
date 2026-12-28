@@ -16,6 +16,7 @@ import { programAdmission, type AdmissionReporter } from "@bpmn-lean/temporal-ho
 import { admissionNoVerdictCode } from "@bpmn-lean/temporal-host/host";
 
 import {
+  ordinal,
   overlayIdentity,
   requireBytes,
   requireWireString,
@@ -73,7 +74,7 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   status: EngineDefinitionCompilationStatus.Accepted;
   source: EngineSourceIdentity;
   definition: EngineDefinitionIdentity;
-  /** The DMN files read with the source, by name; a caller stores them with the version, since `definition` does not name them. */
+  /** The DMN files read with the source, in the order of their names; a caller stores them with the version, since `definition` does not name them. */
   resources: readonly EngineResourceIdentity[];
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
@@ -119,6 +120,7 @@ export type ReadDefinition = Readonly<{
   source: EngineSourceIdentity;
   profile: EngineProfile;
   overlay: ReturnType<typeof snapshotOverlay>;
+  /** In the order in which the program holds their tables. */
   resources: readonly EngineResourceIdentity[];
   refusedTimesToLive: Extract<KernelRead, { kind: "read" }>["refusedTimesToLive"];
   program: JsonValue;
@@ -211,7 +213,7 @@ function admissionDiagnostics(read: ReadDefinition, refusals: readonly Admission
   const answers = refusals.map((refusal) => {
     const { places, complete } = refusal.element !== null ? none : refusal.code === refusedTimeToLiveCode ? times
       : refusal.code === inFiles.places[0]?.code ? inFiles : none;
-    const located = places.map(({ code, file, evidence }): EngineDiagnostic =>
+    const located = [...places].sort((left, right) => ordinal(left.file, right.file)).map(({ code, file, evidence }): EngineDiagnostic =>
       ({ code, element: null, evidence: `Kernel admission refused the definition: ${code}; ${shortened(file)}: ${evidence}.` }));
     return { diagnostics: located.length > 0 ? located : [admissionDiagnostic(refusal)], complete };
   });
@@ -245,7 +247,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
         profile: profile.id,
         sourceOverlay: overlayIdentity(overlay),
       },
-      resources,
+      resources: [...resources].sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
       notices,

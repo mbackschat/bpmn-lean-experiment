@@ -23,6 +23,7 @@ import {
   observeOpenWork,
   prepareBpmnDefinitionMessageStart,
   prepareBpmnDefinitionVersionStart,
+  readyBpmnDefinitionMessageStart,
   registerEngineDeployment,
   startBpmnDefinitionVersion,
   type EngineDiagnostic,
@@ -180,11 +181,64 @@ test("the order in which a caller names the files changes neither the program no
   assert.equal(intents[0], intents[1]);
 });
 
+test("the names of the files have no part in the version: two files that swap them register and start as before", async () => {
+  const host = testHost();
+  const [a, b] = [dmn(decision({ id: "a" }), "A"), dmn(decision({ id: "b" }), "B")];
+  const first = await stored(host, ruleProcess(["a", "b"]), "P", [await file("1.dmn", a), await file("2.dmn", b)]);
+  const registered = await registerEngineDeployment(first);
+  assert.equal(registered.status, EngineDeploymentStatus.Registered);
+  const swapped = { ...first, resources: [await file("1.dmn", b), await file("2.dmn", a)] };
+  assert.deepEqual(await registerEngineDeployment(swapped), registered);
+  assert.equal((await start(swapped, "swapped", "gold")).status, EngineDefinitionStartStatus.Started);
+  // The answers name the files in the order of their names, whatever order their digests give the program.
+  for (const [one, two] of [[a, b], [b, a]] as const) {
+    const wrong = (text: string) => text.replace("<text>1</text>", "<text></text>");
+    assert.deepEqual((await refusals([await file("2.dmn", wrong(two)), await file("1.dmn", wrong(one))], ["a", "b"])).map((text) => text.split(":")[0]),
+      ["decision.blankOutput| 1.dmn", "decision.blankOutput| 2.dmn"]);
+    const compiled = await compileBpmnDefinition({ ...first, resources: [await file("2.dmn", two), await file("1.dmn", one)] });
+    assert.deepEqual(compiled.status === EngineDefinitionCompilationStatus.Accepted && compiled.resources.map(({ name }) => name), ["1.dmn", "2.dmn"]);
+  }
+  // Two files with the same bytes have no order of their own, and need none: their decisions are there twice.
+  assert.deepEqual((await refusals([await file("2.dmn", a), await file("1.dmn", a)], ["a"]))[0], `decision.duplicateId| 1.dmn: decision "a" is there twice, also in 2.dmn.`);
+});
+
+test("a start with other files than the version's is told so, and not that the engine changed", async () => {
+  const host = testHost();
+  const table = await file("t.dmn", dmn(decision({})));
+  const request = await deployed(await stored(host, ruleProcess(["d"]), "P", [table]));
+  const other = [await file("t.dmn", dmn(decision({ rules: [["-", "2"]] })))];
+  const refused = await start({ ...request, resources: other }, "other", "gold");
+  assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
+  if (!("failure" in refused)) return;
+  assert.equal(refused.failure.code, "host.deployment.programChanged");
+  assert.match(refused.failure.evidence, /^The version is registered with other DMN files than the ones sent/u);
+  // A Message start is prepared without the registration, so only its dispatch finds the other files.
+  const bytes = ruleProcess(["d"], `<messageEventDefinition id="MD" messageRef="M"/>`, `<message id="M" name="order"/>`, "ByMessage");
+  const byMessage = { ...await deployed(await stored(host, bytes, "ByMessage", [table])), resources: other };
+  const compiled = await compileBpmnDefinition(byMessage);
+  if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) throw new Error(JSON.stringify(compiled));
+  const [offered] = compiled.capabilities.starts;
+  if (offered?.trigger.kind !== "message") throw new Error("no Message start");
+  const sending = { ...byMessage, expectedByteLength: bytes.byteLength, expectedStarts: compiled.capabilities.starts, processInstanceId: "m", commandId: "c",
+    messageStart: { startEventId: "S", channel: offered.trigger.channel }, workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "m") };
+  const prepared = await prepareBpmnDefinitionMessageStart(sending);
+  if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error(JSON.stringify(prepared));
+  const ready = await readyBpmnDefinitionMessageStart({ ...sending, expectedIntent: prepared.intent });
+  assert.deepEqual("failure" in ready && ready.failure, refused.failure);
+});
+
 test("a file is refused by its name, by its number, by its size with the source and by its digest", async () => {
   const good = dmn(decision({}));
   for (const name of ["rules.DMN", "rules.xml", "other.bpmn", "dmn", "rules.dmn.txt"]) {
     const [refusal] = await refusals([await file(name, good)]);
     assert.ok(refusal?.startsWith(`source.resourceKind| ${name}: `), refusal);
+  }
+  const longest = `${"n".repeat(251)}.dmn`;
+  const named = await compileBpmnDefinition({ bytes: ruleProcess(["d"]), sourceId: "s", profile, resources: [await file(longest, good)], limits });
+  assert.equal(named.status, EngineDefinitionCompilationStatus.Accepted);
+  assert.match((await refusals([await file(`n${longest}`, good)]))[0]!, /^source\.resourceName\| n+\.\.\.n+\.dmn: the name has 256 characters, more than the 255 allowed\.$/u);
+  for (const character of ["\n", "\u0000", "\u007f", "\u2028"]) {
+    assert.deepEqual(await refusals([await file(`a${character}b.dmn`, good)]), ["source.resourceName| a\ufffdb.dmn: the name holds a control character or a line break."]);
   }
   assert.match((await refusals([await file("a.dmn", good), await file("a.dmn", dmn(decision({ id: "e" }), "E"))]))[0]!, /^source\.duplicateResourceName\| a\.dmn: /u);
   const seventeen = await Promise.all(Array.from({ length: 17 }, (_, at) => file(`${String(at)}.dmn`, dmn(decision({ id: `d${String(at)}` }), `D${String(at)}`))));
@@ -246,7 +300,12 @@ test("a refused column, table, decision, file and pair of decisions is named as 
     [`decision.typeRef| t.dmn: decision "d": input 1.`, `decision.blankOutput| t.dmn: decision "d": rule 1 (Rule_d_0), output 1.`]);
   assert.deepEqual(await one(decision({}).replace("FIRST", "PRIORITY")), [`decision.hitPolicy| t.dmn: decision "d".`]);
   const output = `<output id="O_d" name="o" typeRef="integer"/>`;
-  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="o" typeRef="integer"/>`)), [`decision.outputName| t.dmn: decision "d".`]);
+  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="o" typeRef="integer"/>`)), 
+    [`decision.outputName| t.dmn: decision "d".`, `decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 1 of 2 outputs.`]);
+  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="o" typeRef="money"/>`)),
+    [`decision.outputName| t.dmn: decision "d".`, `decision.typeRef| t.dmn: decision "d": output 2.`, `decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 1 of 2 outputs.`]);
+  const unnamed = decision({}).replace(output, `<output id="O_d" name="o" typeRef="money"/><output id="O2" typeRef="integer"/>`);
+  assert.deepEqual((await one(unnamed)).slice(0, 2), [`decision.outputName| t.dmn: decision "d": output 2.`, `decision.typeRef| t.dmn: decision "d": output 1.`]);
   assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="p" typeRef="integer"/>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 1 of 2 outputs.`]);
   assert.deepEqual(await one(decision({}).replace("</rule>", `<outputEntry id="More"><text>1</text></outputEntry></rule>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), 2 outputs instead of 1.`]);
   assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="p" typeRef="integer"/>`).replace(/<inputEntry .*?<\/inputEntry>/u, "")),
