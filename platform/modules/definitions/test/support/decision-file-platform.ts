@@ -25,7 +25,8 @@ export const ruleProcess = (id: string, trigger = "", root = ""): Uint8Array => 
 <process id="${id}" isExecutable="true"><startEvent id="S">${trigger}</startEvent><sequenceFlow id="F1" sourceRef="S" targetRef="R"/>
 <businessRuleTask id="R" camunda:decisionRef="rate" camunda:mapDecisionResult="singleEntry" camunda:resultVariable="r"/>
 <sequenceFlow id="F2" sourceRef="R" targetRef="E"/><endEvent id="E"/></process></definitions>`);
-export const byMessage = ruleProcess("ByMessage", `<messageEventDefinition id="MD" messageRef="M"/>`, `<message id="M" name="order"/>`);
+export const byMessage = ruleProcess("ByMessage", `<messageEventDefinition id="MD" messageRef="M"><operationRef>Receive</operationRef></messageEventDefinition>`,
+  `<message id="M" name="order"/><interface id="Orders" name="Orders"><operation id="Receive" name="receive"><inMessageRef>M</inMessageRef></operation></interface>`);
 export const byTimer = ruleProcess("ByTimer", `<timerEventDefinition id="TD"><timeDuration>PT1H</timeDuration></timerEventDefinition>`);
 
 export const table = (rate: string, decision = "rate"): Uint8Array => text(`<?xml version="1.0" encoding="UTF-8"?>
@@ -33,6 +34,16 @@ export const table = (rate: string, decision = "rate"): Uint8Array => text(`<?xm
 <decisionTable id="T_${decision}" hitPolicy="FIRST"><output id="O_${decision}" name="o" typeRef="integer"/>
 <rule id="Rule_${decision}"><outputEntry id="OE_${decision}"><text>${rate}</text></outputEntry></rule></decisionTable></decision></definitions>`);
 export const files = [{ name: "rate.dmn", bytes: table("5") }, { name: "a-second.dmn", bytes: table("7", "discount") }] as const;
+
+/** With `dies` the server dies between the row and the dispatch, so only the row tells what to start. */
+class ReservedInstances extends InMemoryConfirmedProcessInstanceRepository {
+  dies = false;
+  override async reserveDirect(...reservation: Parameters<InMemoryConfirmedProcessInstanceRepository["reserveDirect"]>) {
+    const reserved = await super.reserveDirect(...reservation);
+    if (this.dies) throw new Error("the server died");
+    return reserved;
+  }
+}
 
 /** `engineHost` is another platform's, for two stores over one engine. */
 export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host) {
@@ -55,7 +66,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
   const deployment = new DefinitionDeploymentService(engine, artifacts, definitions);
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
-  const instances = new InMemoryConfirmedProcessInstanceRepository();
+  const instances = new ReservedInstances();
   const confirmed = new ConfirmedProcessInstancePublicationService({
     reportFailure: (error) => { throw error; }, repository: instances,
     operate: { recordConfirmedProcessInstance: async () => undefined }, work: { recordConfirmedProcessInstance: async () => undefined },

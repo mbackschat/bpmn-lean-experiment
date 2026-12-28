@@ -94,11 +94,12 @@ test("an installation without a time searches everything, and each instance with
   assert.deepEqual(await repository.due(at.now, 10), [{ processInstanceId: "lost-1", committed: false, definition: orderVersion(4) }], "one with a record gets no row");
   await round();
   const version = (number: number, held: string) => ({ processId: "Order_Process", version: number, sourceSha256: "5f".repeat(32), state: held, instances: 1 });
+  // The engine tells one foreign Workflow with each of the four pages.
   assert.deepEqual(await told(), {
     looking: false, searchedAt: new Date(at.now - 20 * minute).toISOString(), versions: [version(4, "replaced"), version(5, "replaced"), version(6, "missing"), version(7, "replaced"), version(8, "missing")],
-    moreVersions: false, startedByEngine: 1, undecided: 0, takenUp: 0, foreign: 3,
+    moreVersions: false, startedByEngine: 1, undecided: 0, takenUp: 0, foreign: 4,
   });
-  assert.deepEqual(at.listed, [null, null, null]);
+  assert.deepEqual(at.listed, [null, null, null, null]);
   assert.deepEqual([(await state())?.searchedToEpochMs, (await state())?.restsUntilEpochMs], [at.now, at.now + 10 * minute]);
 });
 

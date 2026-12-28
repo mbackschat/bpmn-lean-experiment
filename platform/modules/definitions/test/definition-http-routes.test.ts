@@ -150,6 +150,7 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
     semanticProfile: "test/profile",
     expectedSha256: undefined,
     sourceOverlay: null,
+    resources: [],
   }]);
   assert.deepEqual(await responseJson(response), {
     status: "deployed",

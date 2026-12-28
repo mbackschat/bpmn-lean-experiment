@@ -134,7 +134,7 @@ test("sends each DMN file as a part of its own, and reads a version's files only
   const decisionFiles = [{ name: "b \u{1f680}.dmn", bytes: encoder.encode("<b/>") }, { name: "a.dmn", bytes: encoder.encode("<a/>") }];
   const { definition } = deployedResult(bytes);
   let received: FormData | undefined;
-  let answered = { processId: definition.processId, version: definition.version, files: [] };
+  let answered = { processId: definition.processId, version: definition.version as number, files: [] };
   const client = new DefinitionApiClient("https://platform.test/", async (url, init) => {
     if (init?.method !== "POST") return jsonResponse(200, answered);
     received = await new Request(String(url), init).formData();

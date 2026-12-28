@@ -375,6 +375,7 @@ test("the shared worker registers no version past one it cannot read, whose proc
     const artifacts = new MemoryArtifacts();
     await artifacts.put({ sha256: rows[0]!.source_sha256, bytes });
     const runtime = { query: async ({ text, values }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      if (text.includes("definition_decision_files")) return { rowCount: 0, rows: [] };
       const [processId, version] = values ?? [];
       const found = text.includes("NOT EXISTS")
         ? rows.filter((each) => processId == null || Buffer.from(processId as Uint8Array).equals(each.process_id))

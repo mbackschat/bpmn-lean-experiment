@@ -21,7 +21,6 @@ import {
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
   DefinitionScheduleService,
-  DefinitionStartService,
   MessageStartPublicationService,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDirectStartRecoveryStep,
@@ -56,25 +55,20 @@ test("a refused deployment stores neither the source nor a file", async () => {
 });
 
 test("a direct start and its recovery send the version's own files", async () => {
-  const { deploy, starts, instances, artifacts, definitions, engine, confirmed } = decisionPlatform();
+  const { deploy, starts, instances } = decisionPlatform();
   await deploy(ruleProcess("P"));
   await deploy(ruleProcess("P"), [{ name: "rate.dmn", bytes: table("6") }]);
   for (const version of [1, 2]) {
     assert.equal((await starts.start({ processId: "P", version, startId: "a" }, { initialVariables: [] })).status, "started");
   }
-  // The server dies between the row and the dispatch, so only the row tells what to start.
-  const dying = new DefinitionStartService({
-    prepareDefinitionVersion: (request) => engine.prepareDefinitionVersion(request),
-    readyDefinitionVersionStart: async () => { throw new Error("the server died"); },
-    describeDefinitionVersionStart: (request) => engine.describeDefinitionVersionStart(request),
-    startDefinitionVersion: (request) => engine.startDefinitionVersion(request),
-  }, artifacts, definitions, ({ startId }) => startId, confirmed);
-  await dying.start({ processId: "P", version: 1, startId: "left" }, { initialVariables: [] }).catch(() => undefined);
-  assert.equal((await instances.get("left"))?.state, "reserved");
+  instances.dies = true;
+  await assert.rejects(starts.start({ processId: "P", version: 1, startId: "left" }, { initialVariables: [] }), /the server died/u);
+  const left = JSON.stringify(["P", 1, "left"]);
+  assert.equal((await instances.get(left))?.state, "reserved");
   const runtime = recoveryRuntime(instances);
-  await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: starts.directStartRecoveryHost() }), runtime, "left",
+  await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: starts.directStartRecoveryHost() }), runtime, left,
     PostgresqlDefinitionsRecoveryStepKind.Complete);
-  assert.equal((await instances.get("left"))?.state, "confirmed");
+  assert.equal((await instances.get(left))?.state, "confirmed");
 });
 
 test("a Message start and its recovery by the worker send the version's files", async () => {

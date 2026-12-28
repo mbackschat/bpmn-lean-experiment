@@ -76,6 +76,7 @@ test("discovers target-free capabilities from exact stored definition bytes", as
   assert.deepEqual(fixture.describes, [{
     bytes,
     sourceOverlay: null,
+    resources: [],
     definition: {
       processId: definition.processId,
       version: definition.version,

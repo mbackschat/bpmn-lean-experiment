@@ -74,6 +74,7 @@ test("starts the exact requested stored version instead of the latest version", 
     version: 1,
     processInstanceId: "instance-1",
     initialVariables: command.initialVariables,
+    resources: [],
   }]);
   assert.deepEqual(result, {
     status: DefinitionVersionStartStatus.Started,
@@ -190,6 +191,7 @@ test("snapshots the selected metadata and returned artifact before the starter y
       name: "items",
       value: { kind: "stringList", value: ["captured"] },
     }],
+    resources: [],
   });
   assert.equal(result.instance.definition.source.id, "snapshot-source");
   assert.equal(result.instance.definition.semanticProfile, "profile-v1");
