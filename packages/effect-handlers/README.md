@@ -29,7 +29,9 @@ The [example Worker](../../examples/effect-worker/README.md) is a whole process 
 
 It is a whole number of milliseconds from a second to a day. A changed one holds as soon as you restart your Worker, also for the next call of a step that is open already. When the time is over, `cancellationSignal` aborts and the handler is called again, without an error counted.
 
-**A handler may be called again beside itself.** The Worker cannot end your code, so a call whose time is over may still be running when the next one begins. The same happens to a handler that holds its thread for more than about a minute, whatever its `timeoutMs`: its Worker seems lost then.
+**A handler may be called again beside itself.** The Worker cannot end your code, so a call whose time is over may still be running when the next one begins. The same happens to a handler that holds its thread for more than about a minute, whatever its `timeoutMs`, and to every call under way when the connection to Temporal breaks for that long: the Worker seems lost then.
+
+**Do not let one call last for hours.** A busy instance may have to wait for it before it starts any other step, and its callers may be refused meanwhile. Start the long work with a short call, and let a Message tell the process that it is done.
 
 ### What it answers
 

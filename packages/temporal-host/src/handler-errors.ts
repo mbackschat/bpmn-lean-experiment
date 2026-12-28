@@ -13,8 +13,8 @@
  * The count therefore travels in the Activity's heartbeat details. A failure carries the last ones to the server, which hands
  * them to the next attempt, whichever Worker takes it (SDK 1.27.0, `fail_activity_task` in its Core; Server 1.31.2,
  * `service/history/api/respondactivitytaskfailed/api.go`). Where no Worker takes that attempt in time, the Workflow gets them, and
- * the run's next Activity begins with the count, though without the handler's own details (`effect-slots.ts`). An error whose report the server no longer takes is not counted, so
- * the count can be too low and never too high.
+ * the run's next Activity begins with the count, though without the handler's own details (`effect-slots.ts`). An error whose
+ * report the server no longer takes is not counted, so the count can be too low and never too high.
  */
 // `asyncLocalStorage` is exported and typed, but the SDK documents it nowhere (1.27.0), so an upgrade must look at this use.
 import { ApplicationFailure, CancelledFailure, CompleteAsyncError, Context, asyncLocalStorage } from "@temporalio/activity";
