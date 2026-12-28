@@ -201,7 +201,7 @@ test("a refused registration halts the chain and withdraws the addresses registe
   assert.deepEqual((run.ended() as { halt: unknown }).halt, { commandId: "host:population", outcome: "unsupported", code: registry.addressKeyCapacityCode });
 });
 
-// A new instance under the identity of an earlier one that was terminated, whose entry stands at a later revision: the shard
+// A new instance under the identity of an earlier one that ended outside the engine, whose entry stands at a later revision: the shard
 // keeps that entry, and no command would find the new one's wait.
 test("an instance whose waits the registry does not take for an entry another left halts, and one that keeps no wait goes on", async () => {
   const code = registry.registrationSupersededCode;
