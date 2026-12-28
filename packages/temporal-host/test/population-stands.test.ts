@@ -8,10 +8,12 @@ import { test } from "node:test";
 
 import { PopulationStandCause, type PopulationStand } from "@bpmn-lean/temporal-host/host";
 
-import { hosted, ingressId, withInstance } from "./fixtures/standing-host.ts";
+import { startedBy } from "./fixtures/boundary-sequence.ts";
+import { config, hosted, ingressId, withInstance } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { keyShardWorkflowId, registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { deploymentWorkflowId, keyShardWorkflowId, registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { keyShardOf } = await load("population-keys") as typeof import("../src/population-keys.ts");
 
 const minute = 60_000;
@@ -49,6 +51,25 @@ test("an ingress that lost a shard says so at once", async () => {
   assert.deepEqual(await stands(host), [{ cause: PopulationStandCause.ShardLost, sinceMs: null }]);
 });
 
+test("an ingress that lost a shard while another call fails for good tells both, and its step once that takes too long", async () => {
+  const host = await withInstance();
+  const shard = registryShardWorkflowId("P", 0);
+  host.temporal.breaks(shard);
+  const began = host.temporal.now;
+  host.publishing("m1");
+  host.breaks("registerAtShard");
+  host.starting("Two");
+  await host.failed(1);
+  host.temporal.terminate(shard);
+  await passes(host, 2);
+  const both = [{ cause: PopulationStandCause.ShardLost, sinceMs: null }, { cause: PopulationStandCause.ActionFailed, sinceMs: null }];
+  assert.deepEqual(await stands(host), both);
+  await passes(host, 15);
+  const [step, ...codes] = [...await stands(host)].reverse();
+  assert.deepEqual([step?.cause, codes.reverse()], [PopulationStandCause.StepWaits, both], "and since when the Message waits");
+  assert.ok(step!.sinceMs! < began + minute, String(step?.sinceMs));
+});
+
 test("a step that waits for a shard nobody can replay is told after fifteen minutes, with its beginning", async () => {
   const host = await withInstance();
   host.temporal.breaks(registryShardWorkflowId("P", 0));
@@ -59,10 +80,27 @@ test("a step that waits for a shard nobody can replay is told after fifteen minu
   await passes(host, 2);
   const [stand, ...others] = await stands(host);
   assert.deepEqual([stand?.cause, others], [PopulationStandCause.StepWaits, []]);
+  assert.ok(host.lastFailure().startsWith(`askReceivers: ${registryShardWorkflowId("P", 0)} did not answer: `), host.lastFailure());
   assert.ok(stand!.sinceMs! >= began && stand!.sinceMs! < began + minute, String(stand?.sinceMs));
   host.temporal.mends(registryShardWorkflowId("P", 0));
   await host.temporal.settle();
   assert.deepEqual(await stands(host), []);
+});
+
+test("a Message that waits for a deployment nobody can replay is told, and starts its instance once somebody can", async () => {
+  const host = await hosted();
+  assert.ok("deploymentId" in await host.settled(host.deploying("started", await startedBy("message", "N")), true));
+  const deployment = deploymentWorkflowId("P", 1);
+  host.temporal.breaks(deployment);
+  host.publishing("m1", "N");
+  await passes(host, 16);
+  assert.deepEqual((await stands(host)).map(({ cause }) => cause), [PopulationStandCause.StepWaits]);
+  assert.ok(host.lastFailure().startsWith(`askReceivers: ${deployment} did not answer: `), host.lastFailure());
+  host.temporal.mends(deployment);
+  await host.temporal.settle();
+  const told = await host.settled(host.calling(() => host.population.result("m1")));
+  const { kind, entries } = (told.kind === "settled" ? told.answer.resolution : assert.fail(told.kind)) as { readonly kind: string; readonly entries: readonly { readonly kind: string; readonly deploymentId: number }[] };
+  assert.deepEqual([kind, entries.map((entry) => [entry.kind, entry.deploymentId])], ["fanOut", [["started", 1]]]);
 });
 
 test("a deployment that waits for a key shard nobody can replay is told, though no command waits for it", async () => {
@@ -74,6 +112,7 @@ test("a deployment that waits for a key shard nobody can replay is told, though 
   await passes(host, 16);
   const [stand, ...others] = await stands(host);
   assert.deepEqual([stand?.cause, others], [PopulationStandCause.DeploymentWaits, []]);
+  assert.ok(host.lastFailure().endsWith(`: the Worker cannot run the chain`) && host.lastFailure().includes(`: ${shard} did not answer: `), host.lastFailure());
   assert.ok(stand!.sinceMs! >= began && stand!.sinceMs! < began + minute, String(stand?.sinceMs));
   host.temporal.mends(shard);
   await passes(host, 16);
@@ -86,5 +125,8 @@ test("a population whose ingress ended, or that nobody created, is told as gone,
   await assert.rejects(stands(host));
   host.temporal.mends(ingressId);
   host.temporal.terminate(ingressId);
-  assert.deepEqual(await stands(host), [{ cause: PopulationStandCause.Gone, sinceMs: null }]);
+  const gone = [{ cause: PopulationStandCause.Gone, sinceMs: null }];
+  assert.deepEqual(await stands(host), gone);
+  const { calling, settled, temporal } = host;
+  assert.deepEqual(await settled(calling(() => new PopulationClient(temporal.client(), "never created", config).standing())), gone);
 });

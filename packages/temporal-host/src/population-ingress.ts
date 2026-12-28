@@ -401,8 +401,10 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
   /** The shards that are lost, by their names, each with the wait for its return. */
   const lost = new Map<string, Promise<void>>();
-  /** The code with which the ingress stands, `null` while it goes on. */
-  const standsWith = (): string | null => lost.size > 0 ? shardLostCode : standing > 0 ? actionFailedCode : null;
+  /** The codes with which the ingress stands, none while it goes on. */
+  const standings = (): readonly string[] => [...lost.size > 0 ? [shardLostCode] : [], ...standing > 0 ? [actionFailedCode] : []];
+  /** The one its callers are told, `null` while it goes on. */
+  const standsWith = (): string | null => standings()[0] ?? null;
   /** What `work` under way for the shard of `name` comes to, begun once however many wait for it. */
   const once = (under: Map<string, Promise<void>>, { kind, shard }: ShardName, work: () => Promise<void>): Promise<void> => {
     const name = `${kind} ${String(shard)}`;
@@ -539,7 +541,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   setHandler(populationShardQuery, (name) => opened ? shards.opened(name) : null);
   setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
   setHandler(populationStandingQuery, () => opened ? {
-    standing: standsWith(),
+    standing: standings(),
     // A Run about to end does nothing but wait for its handlers, and takes nothing meanwhile.
     stepSinceMs: rolling || state.queue.length > 0 || itemsInFlight(state).length > 0 ? steppedMs : null,
     deploymentSinceMs,

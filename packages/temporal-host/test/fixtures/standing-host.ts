@@ -36,13 +36,15 @@ const invalid = () => ApplicationFailure.create({ message: "broken", type: "Temp
 export async function hosted() {
   let broken: { readonly name: Name; readonly late: boolean } | null = null;
   let failures = 0;
+  let lastFailure = "";
   const before = new Map<string, () => void>();
   const real = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
   const breakable = Object.fromEntries(Object.entries(real).map(([name, activity]) => [name, async (...given: unknown[]) => {
     const first = before.get(name);
     before.delete(name);
     first?.();
-    const answered = broken?.name === name && !broken.late ? undefined : await (activity as (...args: unknown[]) => Promise<unknown>)(...given);
+    const answered = broken?.name === name && !broken.late ? undefined : await (activity as (...args: unknown[]) => Promise<unknown>)(...given)
+      .catch((error: unknown) => { lastFailure = `${name}: ${error instanceof Error ? error.message : String(error)}`; throw error; });
     if (broken?.name !== name) return answered;
     failures += 1;
     throw invalid();
@@ -68,6 +70,8 @@ export async function hosted() {
     start: { kind: "start", commandId: "start", instanceId: workflowId, variables: [] } }));
   return {
     temporal, population, settled, calling, deploying, publishing, starting, failures: () => failures,
+    /** How the last attempt ended that failed by itself, as an operator reads it at a pending Activity. */
+    lastFailure: () => lastFailure,
     breaks: (name: Name, late = false) => { broken = { name, late }; },
     mends: () => { broken = null; },
     /** Has `happens` happen right before the next attempt of the Activity `name`. */

@@ -629,6 +629,19 @@ test("a broadcast under way reaches every receiver though commands behind it len
   for (const each of after) assert.ok(each === true || each === "noMatch", String(each));
 });
 
+// The time of a step counts from its own beginning, so a healthy fan-out may take longer than a step that waits for nobody.
+test("a fan-out that reaches a receiver every fifty seconds is not told as standing, however long it takes", async () => {
+  const recalled = 30;
+  const { temporal, call, settled, until, gate, calls } = await ingress(serverPlaces, recalled);
+  Object.defineProperty(gate, "opened", { get: () => new Promise((resolve) => { setTimeout(resolve, 50_000); }) });
+  const began = temporal.now;
+  const broadcast = call((client) => client.command("broadcast", recall)).catch((error: unknown) => error);
+  await until("most receivers", () => calls.deliveries === recalled - 2);
+  assert.ok(temporal.now - began > 20 * 60_000, String(temporal.now - began));
+  assert.deepEqual(await settled([call((client) => client.standing())]), [[]]);
+  assert.ok(!((await settled([broadcast]))[0] instanceof Error));
+});
+
 test("a receiver not yet reached registers once while the ingress turns others away", async () => {
   const { call, settled, until, backlog, standing, hold, register, chains } = await ingress(serverPlaces, 30, boundWith(60_000), { idLength: 12_000 });
   const open = hold();
