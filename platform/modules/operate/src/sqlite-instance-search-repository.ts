@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import type { InstanceSearchChange, InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole } from "./instance-search-storage.js";
+import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 /** What is told of: each instance without those that were registered since. */
@@ -76,7 +76,8 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
 
   async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
     const counts = this.#database.prepare(`
-      SELECT count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= ?) AS unasked,
+      SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,
+        count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= ?) AS unasked,
         count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
         count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
     `).get(unaskedSinceEpochMs);
@@ -85,6 +86,6 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
       GROUP BY definition_json
       ORDER BY definition_json ->> '$.ref.definitionKey', definition_json ->> '$.ref.version', definition_json LIMIT ?
     `).all(versions);
-    return { unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
   }
 }

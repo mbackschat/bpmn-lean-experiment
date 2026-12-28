@@ -12,8 +12,8 @@ export const instanceSearchEveryMs = 600_000;
 const dailyMs = 86_400_000;
 
 /**
- * How far that round looks back, for a list that was behind and for clocks that differ. Twice the time between two of them, or
- * what is listed late and began shortly before one of them would be left out by it and by the next.
+ * How far that round looks back behind where the search stands, for a list that was behind and for clocks that differ. Twice the
+ * time between two of them, or what is listed late and began shortly before one of them would be left out by it and by the next.
  */
 const dailyBackMs = 2 * dailyMs;
 
@@ -21,8 +21,8 @@ const dailyBackMs = 2 * dailyMs;
 const behindMs = 3 * instanceSearchEveryMs;
 
 /**
- * How far behind the last round everything is certain. What began in the ten minutes before a round is asked for only after the
- * next one, so at the end of that one twenty minutes are open until the question is through.
+ * How far everything is certain behind the last round, and behind the time the first instance not asked for is due: that one began
+ * up to ten minutes before a round and is due ten minutes after it.
  */
 const certainAfterMs = 2 * instanceSearchEveryMs;
 
@@ -76,6 +76,8 @@ export type InstanceSearchChange = Readonly<{
 }>;
 
 export type UnrecordedInstancesReading = Readonly<{
+  /** When the first of all those not asked yet is due, `null` where each was asked. */
+  firstUnaskedAtEpochMs: number | null;
   /** Those that were to be asked by the time given and were not. */
   unasked: number;
   undecided: number;
@@ -161,13 +163,13 @@ export class InstanceSearchService {
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
-    const { unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
+    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
     return {
       looking: away || behind || unasked > leftOut,
-      searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, searchedToEpochMs - certainAfterMs)).toISOString(),
+      searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
       versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;
         const held = await version(processId, number);
@@ -266,9 +268,9 @@ function roundIsDue({ round, away, searchedToEpochMs }: InstanceSearchState, now
 }
 
 function begunRound({ searchedToEpochMs, dailyAtEpochMs }: InstanceSearchState, nowEpochMs: number): InstanceSearchRound {
-  const back = searchedToEpochMs === null ? null : Math.min(searchedToEpochMs, nowEpochMs) - instanceSearchEveryMs;
+  const from = searchedToEpochMs === null ? null : Math.min(searchedToEpochMs, nowEpochMs) - instanceSearchEveryMs;
   const daily = dailyAtEpochMs === null || nowEpochMs - dailyAtEpochMs >= dailyMs;
-  return { beganAtEpochMs: nowEpochMs, fromEpochMs: back === null ? null : Math.max(0, daily ? Math.min(back, nowEpochMs - dailyBackMs) : back), page: null, foreign: 0 };
+  return { beganAtEpochMs: nowEpochMs, fromEpochMs: from === null ? null : Math.max(0, daily ? from - dailyBackMs : from), page: null, foreign: 0 };
 }
 
 /** The definition a start retains, `null` for one of another form, which another client's Workflow may have. */

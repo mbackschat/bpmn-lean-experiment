@@ -3,7 +3,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 
 import { encodePostgresqlText } from "./flow-node-occurrence-storage.js";
 import { instanceSearchEveryMs, type InstanceSearchChange, type InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole } from "./instance-search-storage.js";
+import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 
 const searchTable = "bpmn_platform.operate_instance_search";
 const instancesTable = "bpmn_platform.operate_unrecorded_instances";
@@ -95,7 +95,8 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
   async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
     const { rows: [counts] } = await this.runtime.query({
       text: `
-        SELECT count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= $1::bigint) AS unasked,
+        SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,
+          count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= $1::bigint) AS unasked,
           count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
           count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
       `,
@@ -110,6 +111,6 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
       `,
       values: [versions],
     });
-    return { unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
   }
 }

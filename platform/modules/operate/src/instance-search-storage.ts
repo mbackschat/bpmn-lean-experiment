@@ -56,7 +56,7 @@ export function whole(value: unknown): number {
   return number;
 }
 
-function wholeOrNull(value: unknown): number | null {
+export function wholeOrNull(value: unknown): number | null {
   return value === null ? null : whole(value);
 }
 

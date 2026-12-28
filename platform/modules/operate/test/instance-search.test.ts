@@ -97,18 +97,28 @@ test("a time that a backup put back finds what began since, and the rounds look 
     at.now += 10 * minute;
   }
   const last = at.now - 10 * minute;
-  assert.deepEqual(at.listed.slice(1), [100 * day - 10 * minute, last - 20 * minute]);
+  assert.deepEqual(at.listed.slice(1), [98 * day - 10 * minute, last - 20 * minute]);
   await repository.write((await repository.read()).revision, { state: backup });
   assert.equal((await told()).looking, true, "a store that was put back says so before the first round");
   at.held = [direct("since", at.now - 2 * day)];
   await round();
-  assert.equal(at.listed.at(-1), 100 * day - 10 * minute);
+  assert.equal(at.listed.at(-1), 98 * day - 10 * minute, "a daily round, two days behind the time of the backup and not behind the clock");
   assert.deepEqual((await told()).versions.map(({ instances }) => instances), [1]);
   at.now += day;
   at.listed.length = 0;
   await repository.write((await repository.read()).revision, { state: { ...(await state())!, searchedToEpochMs: at.now - 10 * minute } });
   await round();
-  assert.deepEqual(at.listed, [at.now - 2 * day]);
+  assert.deepEqual(at.listed, [at.now - 2 * day - 20 * minute]);
+});
+
+test("a clock of Temporal that is hours behind hides nothing after an old backup either", async () => {
+  const { at, round, told } = platform();
+  await round();
+  const backup = at.now;
+  at.now += 5 * day;
+  at.held = [direct("since the backup", backup + 30 * minute - 120 * minute)];
+  await round();
+  assert.deepEqual((await told()).versions.map(({ instances }) => instances), [1]);
 });
 
 test("an instance that Temporal lists hours late is found, whenever in the day it began", async () => {
@@ -229,6 +239,17 @@ test("no answer says that everything before a time was found while an instance f
     if ((await state())!.restsUntilEpochMs <= at.now) await step();
   }
   assert.equal((await told()).versions.length, 1);
+});
+
+test("the time that is told stays behind an instance not asked for yet, also where two rounds lie further apart", async () => {
+  const { at, step, round, told } = platform();
+  at.held = [direct("lost", at.now - 5 * minute)];
+  await round();
+  at.now += 16 * minute;
+  await step();
+  const { looking, searchedAt, undecided, versions } = await told();
+  assert.deepEqual({ looking, undecided, versions }, { looking: false, undecided: 0, versions: [] });
+  assert.ok(Date.parse(searchedAt!) <= at.held[0]!.startedAtEpochMs, searchedAt!);
 });
 
 test("an older instance is looked for until it was asked, and only then told as one that could not be", async () => {

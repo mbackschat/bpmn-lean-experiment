@@ -406,7 +406,7 @@ After Product 2's own database is restored from a backup, instances run in the e
 type PublicInstanceSearch = DeepReadonly<{
   /** Whether instances may exist that the search has not met yet. */
   looking: boolean;
-  /** Everything that began before this moment was searched for, null before the first search came through. It lies 20 minutes before the last round. */
+  /** Everything that began before this moment was searched for, null before the first search came through. It lies at least 20 minutes before the last round. */
   searchedAt: string | null;
   /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others. */
   versions: {
@@ -440,7 +440,7 @@ Instances that the engine began by itself have no record here either, whether or
 
 How far the search came stands in the same database. A restored database therefore goes on from its own older time and finds what began since; a database without that time, as after the update that brings the search, searches everything that Temporal still keeps.
 
-- A round begins every ten minutes, in shared mode by the recovery Workers and in local mode by the server, which begins one at its start too. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now. One round a day looks back two days, twice the time between two of them, so that a list or a clock that is up to a day behind hides nothing.
+- A round begins every ten minutes, in shared mode by the recovery Workers and in local mode by the server, which begins one at its start too. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now. One round a day looks two days further back than where the search stands, twice the time between two of them, so that a list or a clock that is up to a day behind hides nothing.
 - An instance that began less than ten minutes before its round is asked for with the next round, and told only then. So neither a start whose record is just being written nor an instance that the engine began by itself is an alarm.
 - An instance whose start cannot be told, as while no engine Worker runs it, is asked again in every round. It holds back neither the round nor the time.
 - A look without an answer leaves a round where it is. Another engine, or a list that Temporal does not give, begins it again.
