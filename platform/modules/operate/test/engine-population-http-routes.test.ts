@@ -21,16 +21,16 @@ async function ask(finding: () => Promise<EnginePopulationFinding>, { permitted 
   }).handle(new Request(url, init));
   return response === null ? null : { status: response.status, body: await response.json() as { error?: { code: string } }, reports: internal.reports.length };
 }
-const found = async (): Promise<EnginePopulationFinding> => ({ look: "same", known: knownEngine, failure: null });
+const found = async (): Promise<EnginePopulationFinding> => ({ look: "same", bound: true, known: knownEngine, failure: null });
 
 test("an operator is told whether the engine is the known one and since when, and nothing of what Temporal calls it", async () => {
-  assert.deepEqual(await ask(found), { status: 200, body: { look: "same", known: shown }, reports: 0 });
-  assert.deepEqual(await ask(async () => ({ look: "absent", known: null, failure: null })), { status: 200, body: { look: "absent", known: null }, reports: 0 });
+  assert.deepEqual(await ask(found), { status: 200, body: { look: "same", hasRegisteredVersion: true, known: shown }, reports: 0 });
+  assert.deepEqual(await ask(async () => ({ look: "absent", bound: false, known: null, failure: null })), { status: 200, body: { look: "absent", hasRegisteredVersion: false, known: null }, reports: 0 });
 });
 
 test("a Temporal that does not answer is an answer, whose cause only the log tells", async () => {
-  const answered = await ask(async () => ({ look: "unanswered", known: knownEngine, failure: { error: new Error("private engine detail") } }));
-  assert.deepEqual(answered, { status: 200, body: { look: "unanswered", known: shown }, reports: 1 });
+  const answered = await ask(async () => ({ look: "unanswered", bound: true, known: knownEngine, failure: { error: new Error("private engine detail") } }));
+  assert.deepEqual(answered, { status: 200, body: { look: "unanswered", hasRegisteredVersion: true, known: shown }, reports: 1 });
 });
 
 test("only the operations group is told, by the exact request, and a store that fails is an internal failure", async () => {

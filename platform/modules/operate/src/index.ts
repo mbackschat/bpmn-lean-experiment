@@ -163,6 +163,19 @@ export {
 } from "./engine-population.js";
 export { PostgresqlEnginePopulationRepository } from "./postgresql-engine-population-repository.js";
 export { SqliteEnginePopulationRepository } from "./sqlite-engine-population-repository.js";
+export {
+  instanceSearchEveryMs,
+  InstanceSearchService,
+  type InstanceSearchChange,
+  type InstanceSearchEngine,
+  type InstanceSearchRepository,
+  type InstanceSearchState,
+  type InstanceSearchStep,
+  type UnrecordedInstance,
+} from "./instance-search.js";
+export { InstanceSearchHttpRoutes } from "./instance-search-http-routes.js";
+export { PostgresqlInstanceSearchRepository } from "./postgresql-instance-search-repository.js";
+export { SqliteInstanceSearchRepository } from "./sqlite-instance-search-repository.js";
 export { HistoryLossesHttpRoutes, type HistoryInstancesReading, type HistoryLossesReading } from "./history-losses-http-routes.js";
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";

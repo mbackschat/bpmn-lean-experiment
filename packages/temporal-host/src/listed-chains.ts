@@ -1,0 +1,45 @@
+/**
+ * The process chains of an engine as the server lists them, for a caller that lost its own record of them. The list is the
+ * server's visibility store: it is written after the Workflow, mostly within seconds, so a caller looks again at what began
+ * shortly before. It takes no Worker.
+ */
+import type { Client } from "@temporalio/client";
+
+import { workflowType } from "./host-contract.js";
+import type { JsonValue } from "./port.js";
+import { listedChainsAtOnce, type ListedChain, type ListedChains } from "./process-port.js";
+import { decodedPayload } from "./run-history.js";
+
+/**
+ * One page of the chains on `taskQueue` whose last Run began at `sinceMs` or later, from the first on with `null`, ended ones
+ * included for as long as the server keeps them.
+ */
+export async function listChains(client: Client, taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
+  const { namespace } = client.options;
+  const query = `TaskQueue = "${taskQueue.replaceAll(/["\\]/gu, "\\$&")}" AND WorkflowType = "${workflowType}" AND ExecutionStatus != "ContinuedAsNew"` +
+    (sinceMs === null ? "" : ` AND StartTime >= "${new Date(sinceMs).toISOString()}"`);
+  const { executions, nextPageToken } = await client.workflowService.listWorkflowExecutions({
+    namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),
+  });
+  const chains = await Promise.all((executions ?? []).map(async ({ execution, startTime, memo }): Promise<ListedChain> => {
+    const workflowId = execution?.workflowId;
+    if (!workflowId || startTime?.seconds == null) throw new TypeError("the server lists a Workflow without its ID or start");
+    return {
+      workflowId, startedMs: startTime.seconds.toNumber() * 1_000 + Math.floor((startTime.nanos ?? 0) / 1_000_000),
+      memo: await decodedMemo(client, workflowId, memo?.fields ?? {}),
+    };
+  }));
+  return { chains, next: nextPageToken == null || nextPageToken.length === 0 ? null : Buffer.from(nextPageToken).toString("base64") };
+}
+
+type Fields = Readonly<Record<string, Parameters<typeof decodedPayload>[2]>>;
+
+async function decodedMemo(client: Client, workflowId: string, fields: Fields): Promise<ListedChain["memo"]> {
+  const context = { type: "workflow", namespace: client.options.namespace, workflowId } as const;
+  try {
+    const members = await Promise.all(Object.entries(fields).map(async ([name, payload]) => [name, await decodedPayload<JsonValue>(client, context, payload)] as const));
+    return members.length === 0 ? null : Object.fromEntries(members);
+  } catch {
+    return null;
+  }
+}

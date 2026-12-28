@@ -1,0 +1,115 @@
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+
+import { encodePostgresqlText } from "./flow-node-occurrence-storage.js";
+import { instanceSearchEveryMs, type InstanceSearchChange, type InstanceSearchRepository } from "./instance-search.js";
+import { definitionText, instanceSearchColumns, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole } from "./instance-search-storage.js";
+
+const searchTable = "bpmn_platform.operate_instance_search";
+const instancesTable = "bpmn_platform.operate_unrecorded_instances";
+
+/** Finds a row while a step of the search is due. A rest that ends later than the longest one counts as none, or a clock put back would stop the search. */
+export const instanceSearchDueSql = `
+  SELECT 1 WHERE NOT EXISTS (
+    SELECT 1 FROM ${searchTable}, (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS now_epoch_ms) AS clock
+    WHERE rests_until_epoch_ms > now_epoch_ms AND rests_until_epoch_ms <= now_epoch_ms + ${instanceSearchEveryMs}
+  )
+`;
+
+/** What is told of: each instance without those that were registered since. */
+const told = `
+  FROM ${instancesTable} AS unrecorded
+  WHERE NOT EXISTS (
+    SELECT 1 FROM bpmn_platform.operate_process_instances AS registered WHERE registered.process_instance_id = unrecorded.process_instance_id
+  )
+`;
+
+/** The shared store's search for instances without a record, in the time of the database. */
+export class PostgresqlInstanceSearchRepository implements InstanceSearchRepository {
+  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction" | "databaseClockEpochMs">) {}
+
+  async read(): ReturnType<InstanceSearchRepository["read"]> {
+    const nowEpochMs = await this.runtime.databaseClockEpochMs();
+    const { rows: [row] } = await this.runtime.query({ text: `SELECT * FROM ${searchTable}` });
+    return { ...readInstanceSearchRow(row), nowEpochMs };
+  }
+
+  async write(revision: number, { state, anew = false, found = [], answered = [], settled = [] }: InstanceSearchChange): Promise<boolean> {
+    return await this.runtime.transaction(async (session) => {
+      const { rowCount } = await session.query({
+        text: `
+          INSERT INTO ${searchTable} AS stored (revision, ${instanceSearchColumns})
+          VALUES ($1::bigint + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          ON CONFLICT (singleton) DO UPDATE SET ${replacedInstanceSearchSql}
+          WHERE stored.revision = $1::bigint
+        `,
+        values: [revision, ...storedInstanceSearch(state, (value) => value)],
+      });
+      if (rowCount !== 1) return false;
+      if (anew) await session.query({ text: `DELETE FROM ${instancesTable}` });
+      if (found.length > 0) {
+        await session.query({
+          text: `
+            INSERT INTO ${instancesTable} (process_instance_id, definition_json, deployment_id, start_state, asks_at_epoch_ms)
+            SELECT process_instance_id, definition_json, deployment_id, 'unasked', asks_at_epoch_ms
+            FROM unnest($1::bytea[], $2::text[], $3::bigint[], $4::bigint[]) AS one (process_instance_id, definition_json, deployment_id, asks_at_epoch_ms)
+            ON CONFLICT (process_instance_id) DO NOTHING
+          `,
+          values: [
+            found.map(({ processInstanceId }) => encodePostgresqlText(processInstanceId)), found.map(({ definition }) => definitionText(definition)),
+            found.map(({ deploymentId }) => deploymentId), found.map(({ asksAtEpochMs }) => asksAtEpochMs),
+          ],
+        });
+      }
+      if (answered.length > 0) {
+        await session.query({
+          text: `
+            UPDATE ${instancesTable} AS stored
+            SET start_state = CASE WHEN one.committed THEN 'committed' ELSE 'undecided' END, asks_at_epoch_ms = one.asks_at_epoch_ms
+            FROM unnest($1::bytea[], $2::boolean[], $3::bigint[]) AS one (process_instance_id, committed, asks_at_epoch_ms)
+            WHERE stored.process_instance_id = one.process_instance_id
+          `,
+          values: [
+            answered.map(({ processInstanceId }) => encodePostgresqlText(processInstanceId)), answered.map(({ committed }) => committed),
+            answered.map(({ asksAtEpochMs }) => asksAtEpochMs),
+          ],
+        });
+      }
+      if (settled.length > 0) {
+        await session.query({ text: `DELETE FROM ${instancesTable} WHERE process_instance_id = ANY($1::bytea[])`, values: [settled.map(encodePostgresqlText)] });
+      }
+      return true;
+    });
+  }
+
+  async due(nowEpochMs: number, limit: number): ReturnType<InstanceSearchRepository["due"]> {
+    const { rows } = await this.runtime.query({
+      text: `SELECT process_instance_id, start_state FROM ${instancesTable} WHERE asks_at_epoch_ms <= $1 ORDER BY asks_at_epoch_ms, process_instance_id LIMIT $2`,
+      values: [nowEpochMs, limit],
+    });
+    return rows.map((row) => ({
+      processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), committed: row.start_state === "committed",
+    }));
+  }
+
+  async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
+    const { rows: [counts] } = await this.runtime.query({
+      text: `
+        SELECT count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= $1::bigint) AS unasked,
+          count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
+          count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine ${told}
+      `,
+      values: [unaskedSinceEpochMs],
+    });
+    const { rows } = await this.runtime.query({
+      text: `
+        SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL
+        GROUP BY definition_json
+        ORDER BY definition_json::json #>> '{ref,definitionKey}' COLLATE "C", (definition_json::json #>> '{ref,version}')::bigint, definition_json COLLATE "C"
+        LIMIT $1
+      `,
+      values: [versions],
+    });
+    return { unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), versions: rows.map(readVersionRow) };
+  }
+}

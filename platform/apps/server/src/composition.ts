@@ -63,6 +63,8 @@ import {
   IncidentAggregationService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
+  InstanceSearchHttpRoutes,
+  InstanceSearchService,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
@@ -78,6 +80,7 @@ import {
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
   SqliteEnginePopulationRepository,
+  SqliteInstanceSearchRepository,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteStepStatisticsRepository,
@@ -117,6 +120,7 @@ import {
   createStderrServiceFailureReporter,
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import { startInstanceSearch } from "./local-instance-search.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
 import {
   NodePlatformServerRuntime,
@@ -274,6 +278,15 @@ async function createLocalPlatformServer(
       hasRegisteredVersion: async () => await repository.hasRegisteredVersion(),
       ...enginePopulationLines(snapshot, writeEngineLine),
     });
+    const instanceSearchRepository = new SqliteInstanceSearchRepository(processInstanceDatabaseFile, now);
+    resources.push(instanceSearchRepository);
+    const instanceSearch = new InstanceSearchService({
+      repository: instanceSearchRepository,
+      engine: engineRuntime.processOperations,
+      population: enginePopulation,
+      recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
+      version: async (processId, version) => await repository.get({ processId, version }),
+    });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
     );
@@ -384,7 +397,7 @@ async function createLocalPlatformServer(
       repository,
       { project: projectHumanTaskCatalog },
     );
-    // Nothing looks for the engine in local mode but this and a request of the page.
+    // The search for instances looks for the engine too, but only once the server is composed.
     const { failure: unseen } = await enginePopulation.look();
     if (unseen !== null) reportServiceFailure(ServiceFailureFamily.Engine, unseen.error);
     // Every start, Schedule and publication reconciled below needs its version registered with the engine; one whose
@@ -508,6 +521,12 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       population: enginePopulation,
+      reportInternalFailure,
+    });
+    const instanceSearchRoutes = new InstanceSearchHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      search: instanceSearch,
       reportInternalFailure,
     });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
@@ -644,6 +663,7 @@ async function createLocalPlatformServer(
         (request) => failingInstanceRoutes.handle(request),
         (request) => historyLossRoutes.handle(request),
         (request) => enginePopulationRoutes.handle(request),
+        (request) => instanceSearchRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),
@@ -655,6 +675,7 @@ async function createLocalPlatformServer(
         ...staticAssets,
       ],
     });
+    resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
     return new NodePlatformServerRuntime(
       server,
       resources,

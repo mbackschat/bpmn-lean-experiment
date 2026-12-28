@@ -114,6 +114,19 @@ export type PublicationReading =
   | (Extract<PublicationPage, { readonly kind: PageKind.Gap }> & { readonly headRevision: number; readonly early: boolean })
   | { readonly kind: "pending"; readonly paused: boolean };
 
+/** How many chains one page holds; the server allows 1,000 (`frontend.visibilityMaxPageSize`, Server 1.31.2). */
+export const listedChainsAtOnce = 500;
+
+/**
+ * A chain as its last Run stands in the list. `startedMs` is the start of that Run, so a chain that began after some time is
+ * always among those listed from that time on, while one listed there may have begun long before. `memo` is `null` where the
+ * chain has none and where it does not decode, which another client's may not.
+ */
+export type ListedChain = Readonly<{ workflowId: string; memo: Readonly<Record<string, JsonValue>> | null; startedMs: number }>;
+
+/** `next` asks for the page behind this one and holds only for the same question; `null` on the last page. */
+export type ListedChains = Readonly<{ chains: readonly ListedChain[]; next: string | null }>;
+
 /** What a release is told: its receipt, or the code its chain refused it with, whose hold it left as it was. */
 export type ReleaseAnswer = ReleaseReceipt | { readonly kind: "refused"; readonly code: string };
 
@@ -158,6 +171,8 @@ export interface ProcessHost {
    * Workflows (`failing-chains.ts`). It takes no Worker.
    */
   failing(taskQueue: string): Promise<FailingChains>;
+  /** One page of the chains on `taskQueue`, ended ones included, whose last Run began at `sinceMs` or later (`listed-chains.ts`). It takes no Worker. */
+  instancesSince(taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains>;
   /** For how long Temporal keeps a Run that ended, `null` where it does not say; it takes no Worker. */
   retentionMs(): Promise<number | null>;
 }

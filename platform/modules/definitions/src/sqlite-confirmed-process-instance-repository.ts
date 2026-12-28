@@ -67,6 +67,19 @@ export class SqliteConfirmedProcessInstanceRepository
     return this.#database.isOpen;
   }
 
+  /**
+   * Which of `processInstanceIds` the platform has any record of: a start in whatever state, or an identity that a schedule or a
+   * Message start keeps for the instance it begins.
+   */
+  async recordedInstances(processInstanceIds: readonly string[]): Promise<ReadonlySet<string>> {
+    const recorded = this.#database.prepare(`
+      SELECT 1 WHERE EXISTS (SELECT 1 FROM confirmed_process_instances WHERE process_instance_id = ?1)
+        OR EXISTS (SELECT 1 FROM definition_schedules WHERE process_instance_id = ?1)
+        OR EXISTS (SELECT 1 FROM message_start_publications WHERE process_instance_id = ?1)
+    `);
+    return new Set(processInstanceIds.filter((processInstanceId) => recorded.get(processInstanceId) !== undefined));
+  }
+
   async confirm(
     publication: ConfirmedProcessInstancePublication,
   ): Promise<ConfirmedProcessInstanceReservationResult> {

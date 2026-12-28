@@ -23,7 +23,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, loading: false, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, loading: false, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -36,6 +36,18 @@ test("old losses are no incident, and what an operator can still act on is not p
   assert.equal(says(atRisk), false);
   assert.equal(says({ ...whole, recovery: { ...recovery, unknown: { ...one, since: "2026-12-28T00:00:00.000Z" } } }), false);
   assert.match(render({ losses: { ...whole, withGap: one } }), /No current incidents\.[\s\S]*Incomplete histories/u);
+});
+
+test("instances without a record keep the page from calling itself empty and stand before the incidents", () => {
+  const nothing = { looking: false, searchedAt: "2026-12-28T00:00:00.000Z", versions: [], moreVersions: false, startedByEngine: 2, undecided: 0, foreign: 1 };
+  for (const quiet of [null, "unknown", nothing]) assert.match(render({ search: quiet }), /No current incidents\./u);
+  for (const search of [{ ...nothing, looking: true }, { ...nothing, undecided: 1 }]) {
+    const html = render({ search, incidents: [incident] });
+    assert.doesNotMatch(render({ search }), /No current incidents\./u);
+    assert.ok(html.indexOf("Instances without a record") < html.indexOf("Charge"));
+  }
+  const html = render({ search: nothing, incidents: [incident] });
+  assert.ok(html.indexOf("Instances without a record") > html.indexOf("Charge"));
 });
 
 test("the losses with a deadline stand before the incidents, and those without one behind what goes wrong now", () => {
@@ -52,15 +64,15 @@ test("the losses with a deadline stand before the incidents, and those without o
 test("another engine than the known one is told before everything it makes doubtful, and the known one last", () => {
   const known = { recordedAt: "2026-12-28T00:00:00.000Z", sameSince: null, seenAt: "2026-12-28T00:00:00.000Z", olderSince: null };
   const order = (look: string, sameSince: string | null): readonly number[] => {
-    const html = render({ engine: { look, known: { ...known, sameSince } }, losses: atRisk, incidents: [incident], failing });
+    const html = render({ engine: { look, hasRegisteredVersion: true, known: { ...known, sameSince } }, losses: atRisk, incidents: [incident], failing });
     return ["The engine of this environment", "Incomplete histories", "Steps the engine fails to carry out"].map((text) => html.indexOf(text));
   };
   const [foreign, losses] = order("other", null);
   assert.ok(0 < foreign! && foreign! < losses!);
   const [same, , failed] = order("same", known.seenAt);
   assert.ok(0 < failed! && failed! < same!);
-  assert.equal(render({ engine: { look: "absent", known: null } }).includes("No current incidents."), false);
-  assert.equal(render({ engine: { look: "unanswered", known: null } }).includes("No current incidents."), true);
+  assert.equal(render({ engine: { look: "absent", hasRegisteredVersion: false, known: null } }).includes("No current incidents."), false);
+  assert.equal(render({ engine: { look: "unanswered", hasRegisteredVersion: false, known: null } }).includes("No current incidents."), true);
 });
 
 /** Builds the page without the detail of one incident, whose diagram needs a browser. */

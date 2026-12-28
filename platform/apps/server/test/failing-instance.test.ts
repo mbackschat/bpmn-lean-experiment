@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionVersionStartPath, enginePopulationPath, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionVersionStartPath, enginePopulationPath, failingInstancesPath, historyLossesPath, instanceSearchPath } from "@bpmn-lean/platform-contracts";
 import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
@@ -52,6 +52,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     failing: async () => ({ more: false, population: { more: false, parts: failing ? [{ part: EnginePart.Ingress, reason: EngineFailingReason.Failed, sinceMs: 500 }] : [] }, chains: !failing ? [] : await Promise.all([...chains].map(async (workflowId, index) => ({
       workflowId, memo: (await processes.describe(workflowId))?.memo ?? null, reason: EngineFailingReason.Failed, sinceMs: 1_000 + index,
     }))) }),
+    instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given),
     retentionMs: async () => 604_800_000,
   } } };
   const runtime = await createPlatformServer({
@@ -85,7 +86,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     assert.equal(engineOf.status, 200, JSON.stringify(engineOf.body));
     const { look, known } = decodePublicEnginePopulation(engineOf.body);
     assert.deepEqual([look, known?.olderSince], ["same", null]);
-    for (const path of [failingInstancesPath(), historyLossesPath(), enginePopulationPath()]) {
+    for (const path of [failingInstancesPath(), historyLossesPath(), enginePopulationPath(), instanceSearchPath()]) {
       assert.deepEqual(privateFactPaths((await send("GET", path)).body), [], path);
     }
 

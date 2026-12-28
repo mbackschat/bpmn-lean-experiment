@@ -29,6 +29,8 @@ export interface EnginePopulationRepository {
 
 export type EnginePopulationFinding = Readonly<{
   look: EnginePopulationLook;
+  /** Whether the engine has answered for any version that the store holds. */
+  bound: boolean;
   known: KnownEnginePopulation | null;
   /** The error that left the question unanswered, `null` for every other look. */
   failure: Readonly<{ error: unknown }> | null;
@@ -79,6 +81,11 @@ export class EnginePopulationService {
 
   constructor(private readonly options: EnginePopulationServiceOptions) {}
 
+  /** The engine the store belongs to by the last look, without another one. */
+  async known(): Promise<KnownEnginePopulation | null> {
+    return (await this.options.repository.read()).known;
+  }
+
   look(): Promise<EnginePopulationFinding> {
     return this.#look(false);
   }
@@ -105,16 +112,16 @@ export class EnginePopulationService {
       } catch (error: unknown) {
         // The time 0 leaves a look due at once.
         if (forgetsUnanswered && !bound && !await repository.replace(revision, null, 0) && looks < looksAtMost) continue;
-        return { look: EnginePopulationLook.Unanswered, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
+        return { look: EnginePopulationLook.Unanswered, bound, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
       }
       const found = judged(known, sighting, bound, nowEpochMs);
-      this.#tellOther(found, sighting);
-      if (await repository.replace(revision, found.known, nowEpochMs)) {
-        if (found.known !== null && found.known.firstRunId !== known?.firstRunId) recorded?.(found.known);
-        return { ...found, failure: null };
+      const written = await repository.replace(revision, found.known, nowEpochMs);
+      if (written && found.known !== null && found.known.firstRunId !== known?.firstRunId) recorded?.(found.known);
+      // After the last look the others wrote what they saw, and this answer is as true as theirs.
+      if (written || looks === looksAtMost) {
+        this.#tellOther(found, sighting);
+        return { ...found, bound, failure: null };
       }
-      // The others wrote what they saw, and this answer is as true as theirs.
-      if (looks === looksAtMost) return { ...found, failure: null };
     }
   }
 

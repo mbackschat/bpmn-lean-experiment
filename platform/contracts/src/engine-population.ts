@@ -4,6 +4,7 @@ import { readOwn, requireExactKeys, requireObject } from "./decoder-primitives.j
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** What the platform finds at the engine's address, held against the engine it knows. */
 export const EnginePopulationLook = {
@@ -27,6 +28,8 @@ export type EnginePopulationLook = typeof EnginePopulationLook[keyof typeof Engi
  */
 export type PublicEnginePopulation = DeepReadonly<{
   look: EnginePopulationLook;
+  /** Whether an engine has registered a version of this store, so that the store needs that very engine and no new one. */
+  hasRegisteredVersion: boolean;
   known: {
     recordedAt: string;
     /** Since when it is found without another finding between, `null` where the last answer was another one. */
@@ -64,16 +67,18 @@ const looks: readonly EnginePopulationLook[] = Object.values(EnginePopulationLoo
 export function decodePublicEnginePopulation(value: unknown): PublicEnginePopulation {
   const label = "engine population";
   requireObject(value, label);
-  requireExactKeys(value, label, ["known", "look"]);
+  requireExactKeys(value, label, ["hasRegisteredVersion", "known", "look"]);
   const look = looks.find((one) => one === readOwn(value, "look"));
   if (look === undefined) throw new TypeError(`${label}.look is not public`);
+  const hasRegisteredVersion = requireBoolean(readOwn(value, "hasRegisteredVersion"), `${label}.hasRegisteredVersion`);
   const known = decodeKnown(readOwn(value, "known"), `${label}.known`);
   const found = look === EnginePopulationLook.Same;
+  // Until a version is registered the store follows the engine it meets, so no other one is lost.
   if (known === null ? found || look === EnginePopulationLook.Other
-    : look !== EnginePopulationLook.Unanswered && (known.sameSince !== null) !== found) {
+    : look !== EnginePopulationLook.Unanswered && ((known.sameSince !== null) !== found || (!found && !hasRegisteredVersion))) {
     throw new TypeError(`${label}.look contradicts what is known`);
   }
-  return { look, known };
+  return { look, hasRegisteredVersion, known };
 }
 
 export function decodeEnginePopulationApiResponse(
