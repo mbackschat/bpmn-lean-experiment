@@ -216,6 +216,35 @@ test("parts whose readers do not come back stop the line for a quarter of an hou
   for (const chain of ["C64", "C65"]) assert.equal(await ask(chain), 90);
 });
 
+test("one reader that comes back after hours lets nobody else wait for hours, and a part nobody comes for shortens the time again", async () => {
+  const server = temporal(behind(300, 90));
+  const runs = server.reader();
+  let next = 0;
+  const ask = async (chain: string) => {
+    const told = await runs.read(chain, 0, 100);
+    await settled();
+    return through(told);
+  };
+  /** 64 readers that do not come back, and how many minutes the next one waits then. */
+  const waited = async (): Promise<number> => {
+    for (let gone = 0; gone < 64; gone += 1) await ask(`C${String(next += 1)}`);
+    const newcomer = `C${String(next += 1)}`;
+    for (let minutes = 0; ; minutes += 1) {
+      if (await ask(newcomer) === 90) return minutes;
+      server.state.now += minute;
+    }
+  };
+  await ask("C0");
+  assert.equal(await waited(), 16);
+  server.state.now += 6 * 60 * minute;
+  assert.equal(await ask("C0"), undefined, "its part is gone");
+  assert.equal(await ask("C0"), 90);
+  server.state.now += 6 * 60 * minute;
+  assert.equal(await waited(), 31);
+  server.state.now += 60 * minute;
+  assert.equal(await waited(), 16);
+});
+
 test("a part is no longer held once a reader of its chain stands at its end, whoever told it", async () => {
   const server = temporal({ V: threeRuns.W, W: threeRuns.W });
   const runs = server.reader({ partsKept: 1 });

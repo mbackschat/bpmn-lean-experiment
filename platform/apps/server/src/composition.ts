@@ -153,6 +153,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   reportServiceFailure?: ServiceFailureReporter;
   /** How long a request may wait for its answer (`defaultAnswerLimitMs`). */
   answerLimitMs?: number;
+  /** By which local mode measures how long one request has read on in a history; the system's clock when absent. */
+  now?: () => number;
 }>;
 
 /** Selects exactly one complete local or shared storage composition. */
@@ -166,7 +168,7 @@ export async function createPlatformServer(
   const answerLimitMs = overrides.answerLimitMs ?? defaultAnswerLimitMs;
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now)))(snapshot);
     case PlatformStorageMode.Shared:
       return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs })))(snapshot);
   }
@@ -179,6 +181,7 @@ async function createLocalPlatformServer(
   reportInternalFailure: InternalFailureReporter,
   reportServiceFailure: ServiceFailureReporter,
   answerLimitMs: number,
+  now: () => number,
 ): Promise<PlatformServerRuntime> {
   const staticAssets = snapshot.webAssetDirectory === null
     ? []
@@ -290,18 +293,21 @@ async function createLocalPlatformServer(
         publications: executionPublicationRepository,
         gateway: engineRuntime.processExecution,
         reconciliationMs: answerLimitMs * historyShare,
+        now,
       });
     const flowNodeOccurrenceReconciliation =
       new FlowNodeOccurrenceReconciliationService({
         publications: flowNodeOccurrenceRepository,
         gateway: engineRuntime.processFlowNodeOccurrences,
         reconciliationMs: answerLimitMs * historyShare,
+        now,
       });
     const flowNodeMetrics = new FlowNodeMetricsAggregationService({
       definitions: repository,
       statistics: stepStatisticsRepository,
       executions: executionPublicationReconciliation,
       occurrences: flowNodeOccurrenceReconciliation,
+      now,
     });
     const auditOutbox = new WorkAuditOutboxService(work, auditRepository);
     await auditOutbox.reconcileAll();

@@ -20,10 +20,8 @@ const source = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100
   </bpmn:process>
 </bpmn:definitions>`;
 
-const answerLimitMs = 1_500;
-
-test("a history that is merely long is not available yet, and each request goes on where the last one ended", { timeout: 60_000 }, async () => {
-  await withSilenceableServer(async ({ engine, send, deploy, restart }) => {
+test("a history that is merely long is not available yet, and each request goes on where the last one ended", async () => {
+  await withSilenceableServer(async ({ engine, send, deploy }) => {
     await deploy("long.bpmn", "cibseven-2.2.0", source);
     const started = await send("PUT", definitionVersionStartPath(processId, 1, "first"), JSON.stringify({ initialVariables: [] }));
     assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -37,17 +35,22 @@ test("a history that is merely long is not available yet, and each request goes 
       assert.ok(completed.status !== undefined && completed.status < 300, JSON.stringify(completed));
     }
 
-    await restart(answerLimitMs);
-    engine.readSlowly(160);
+    engine.readSlowly(2_500);
+    const read = async (path: string) => {
+      const [beganMs, before] = [engine.now(), engine.pagesRead()];
+      const { status, body } = await send("GET", path);
+      return { status, pages: engine.pagesRead() - before, tookMs: engine.now() - beganMs, body: JSON.stringify(body) };
+    };
+    // Ten pages each: the first request reads the executions, the second one only the occurrences, since the executions are stored to their end by then.
     for (const [path, code] of [
       [`/api/v1/process-instances/${processInstanceId}/execution?afterRevision=0`, "executionPublicationUnavailable"],
       [`/api/v1/definitions/${processId}/versions/1/flow-node-metrics`, "flowNodeMetricsUnavailable"],
     ] as const) {
-      const first = await send("GET", path);
-      assert.deepEqual([first.status, JSON.stringify(first.body).includes(code)], [503, true], JSON.stringify(first));
-      let status = first.status;
-      for (let asked = 0; asked < 4 && status === 503; asked += 1) ({ status } = await send("GET", path));
-      assert.equal(status, 200, path);
+      const first = await read(path);
+      assert.deepEqual([first.status, first.pages, first.body.includes(code)], [503, 8, true], first.body);
+      assert.ok(first.tookMs + engine.earlierPublicationWaitMs()! < defaultAnswerLimitMs, "one more part that is read back still fits");
+      const { status, pages } = await read(path);
+      assert.deepEqual([status, pages], [200, 2], path);
     }
   });
 });

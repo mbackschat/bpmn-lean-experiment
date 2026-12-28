@@ -55,6 +55,8 @@ export interface EarlierRunTerms {
   /** How long a part is held for its reader at first, and the longest that readers who come back later can make it. */
   readonly partHeldMs: number;
   readonly longestHeldMs: number;
+  /** The dropped parts of which it is kept that nobody had come for them. */
+  readonly lostKept: number;
   /** The parts that wait to be read. */
   readonly partsWaiting: number;
   /** The Runs whose beginning is kept, a few hundred bytes each. */
@@ -75,8 +77,8 @@ export interface EarlierRunTerms {
 }
 
 export const earlierRunTerms: EarlierRunTerms = {
-  waitMs: 0, partMs: 30_000, partsKept: 64, partHeldMs: 900_000, longestHeldMs: 14_400_000, partsWaiting: 32, runsKept: 50_000,
-  beginningsPerReading: 100, shortestPauseMs: 1_000, longestPauseMs: 300_000, toldPauseMs: 60_000, failuresKept: 1_000, secondLookMs: 60_000, goneEarlyMs: 86_400_000,
+  waitMs: 0, partMs: 30_000, partsKept: 64, partHeldMs: 900_000, longestHeldMs: 14_400_000, lostKept: 1_000, partsWaiting: 32,
+  runsKept: 50_000, beginningsPerReading: 100, shortestPauseMs: 1_000, longestPauseMs: 300_000, toldPauseMs: 60_000, failuresKept: 1_000, secondLookMs: 60_000, goneEarlyMs: 86_400_000,
 };
 
 /** One Query's answer from a closed Run: the inputs after `after`, through the revision `through`. */
@@ -98,6 +100,12 @@ interface Wanted {
   readonly end: number;
   readonly read: Promise<void>;
   readonly settle: () => void;
+}
+
+/** A part that was dropped before its reader came back: how long it was held, and until when nobody missing it shows that to be too long. */
+interface Lost {
+  readonly heldMs: number;
+  readonly untilMs: number;
 }
 
 /** Why the last reading of a Run failed, until a reader was told, and when the next one may begin. */
@@ -133,8 +141,8 @@ export class EarlierRuns {
   readonly #failures = new Map<string, Failure>();
   /** When Temporal first said of a Run that it holds none such. */
   readonly #missing = new Map<string, number>();
-  /** By their names, the parts that were dropped before their reader came back, with the time since when they had been held. */
-  readonly #lost = new Map<string, number>();
+  /** By their names, the parts that were dropped before their reader came back. */
+  readonly #lost = new Map<string, Lost>();
   #heldMs: number;
   #reading = false;
   #toldRetention = false;
@@ -269,10 +277,10 @@ export class EarlierRuns {
    */
   #want(workflowId: string, runId: string, end: number, after: number): Wanted | null {
     const name = partName(runId, after);
-    const lostMs = this.#lost.get(name);
-    if (lostMs !== undefined) {
+    const lost = this.#lost.get(name);
+    if (lost !== undefined) {
       this.#lost.delete(name);
-      this.#heldMs = Math.min(this.#terms.longestHeldMs, Math.max(this.#heldMs, 2 * (this.#now() - lostMs)));
+      this.#heldMs = Math.max(this.#heldMs, Math.min(this.#terms.longestHeldMs, 2 * lost.heldMs));
     }
     if (!this.#wanted.has(name) && this.#wanted.size < this.#terms.partsWaiting) {
       const { promise: read, resolve: settle } = Promise.withResolvers<void>();
@@ -287,15 +295,22 @@ export class EarlierRuns {
    * readers than places each would find its part gone and have it read again, all of them without end. Who does not come
    * back would stop the line, so a part is held for a time only, which runs out for all places together. That time cannot be
    * right for every number of readers, whose turn comes the later the more they are. So one that comes back for a part it
-   * lost makes it twice as long as it was away: from then on its like are in time, and each part read is a part told.
+   * lost doubles the time that part was held, until its like are in time; how long it was away says nothing, since a person
+   * may come back after days. A part that nobody has come for as long again halves the time, if that is still the present one.
    */
   #hasPlace(): boolean {
     if (this.#parts.size < this.#terms.partsKept) return true;
+    for (const [name, lost] of this.#lost) {
+      if (this.#now() < lost.untilMs) continue;
+      if (lost.heldMs >= this.#heldMs) this.#heldMs = Math.max(this.#terms.partHeldMs, lost.heldMs / 2);
+      // Its reader may still come, and then shows the opposite.
+      this.#lost.set(name, { ...lost, untilMs: Infinity });
+    }
     const longestUnused = [...this.#parts];
     const [name, part] = longestUnused.find(([, { heldSinceMs }]) => heldSinceMs === null)
       ?? longestUnused.find(([, { heldSinceMs }]) => this.#now() - heldSinceMs! >= this.#heldMs) ?? [];
     if (name === undefined) return false;
-    if (part!.heldSinceMs !== null) keep(this.#lost, name, part!.heldSinceMs, this.#terms.runsKept);
+    if (part!.heldSinceMs !== null) keep(this.#lost, name, { heldMs: this.#heldMs, untilMs: this.#now() + this.#heldMs }, this.#terms.lostKept);
     this.#parts.delete(name);
     return true;
   }
