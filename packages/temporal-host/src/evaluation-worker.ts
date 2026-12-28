@@ -77,7 +77,7 @@ function integersOf([command, ...given]: readonly string[], ...options: readonly
   const values = options.map((_option, index) => given[2 * index + 1] ?? "");
   if (given.length !== 2 * options.length || options.some((option, index) => option !== given[2 * index])
     || values.some((value) => !/^[1-9][0-9]*$/u.test(value) || !Number.isSafeInteger(Number(value)))) {
-    throw new TypeError(`${String(command)} requires ${options.join(" and ")}, each with a positive safe decimal integer; ${usage}`);
+    throw new TypeError(`${String(command)} requires exactly its options, in the order of the usage and each with a positive safe decimal integer; ${usage}`);
   }
   return values.map(Number);
 }
