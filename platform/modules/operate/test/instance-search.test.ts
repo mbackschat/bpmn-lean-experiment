@@ -24,7 +24,7 @@ const direct = (processInstanceId: string, startedAtEpochMs: number, version = 4
 /** A search over a store in memory at day 100, whose engine holds `at.held` in pages of `pageSize` and answers starts by `at.starts`, committed unless named. */
 function platform({ pageSize = 500 } = {}) {
   const at = {
-    now: 100 * day, run: "run-1" as string | null, look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(),
+    now: 100 * day, run: "run-1" as string | null, look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(), open: new Set<string>(),
     starts: new Map<string, Start>(), versions: new Map<number, string>(), listed: [] as (number | null)[], pages: [] as (string | null)[], broken: false, asked: [] as string[],
     /** Told after each request to the engine, as something that happens meanwhile. */
     meanwhile: () => {},
@@ -51,7 +51,9 @@ function platform({ pageSize = 500 } = {}) {
         return at.starts.get(id) ?? "committed";
       },
     },
-    recordedInstances: async (ids) => new Set(ids.filter((id) => at.recorded.has(id))),
+    recordedInstances: async (ids) => ({
+      recorded: new Set(ids.filter((id) => at.recorded.has(id))), open: new Set(ids.filter((id) => !at.recorded.has(id) && at.open.has(id))),
+    }),
     version: async (processId, version) => {
       const sha256 = at.versions.get(version);
       return sha256 === undefined ? null : { processId, version, source: { sha256 }, semanticProfile: "cibseven-2.2.0", sourceOverlay: null } as DeployedDefinitionVersion;
@@ -206,6 +208,60 @@ test("one that began just now is left alone until the next round, by when it is 
   at.now += 10 * minute;
   await round();
   assert.deepEqual([at.asked, (await told()).versions.length], [["never recorded"], 1]);
+});
+
+test("an old instance is found though a start that is no record of it stands in its row while the list is read", async () => {
+  const { at, step, round, told } = platform();
+  at.held = [direct("lost", at.now - 5 * day)];
+  at.open.add("lost");
+  await step();
+  at.open.clear();
+  await round();
+  for (let days = 0; days < 3; days += 1) {
+    at.now += 10 * minute;
+    await round();
+    assert.deepEqual((await told()).versions.map(({ instances }) => instances), [1], `day ${String(days)}`);
+    at.now += day;
+  }
+});
+
+test("an old instance stays found though such a start stands in its row when it is to be asked for", async () => {
+  for (const toldBefore of [false, true]) {
+    const { at, step, round, told } = platform();
+    at.held = [direct("lost", at.now - 5 * day)];
+    if (toldBefore) {
+      await round();
+      at.now += day;
+    }
+    await step();
+    at.open.add("lost");
+    const asked = at.asked.length;
+    await round();
+    assert.deepEqual([at.asked.length, (await told()).versions.length, (await told()).undecided], [asked, toldBefore ? 1 : 0, 0], "what was told stays told, and nothing else is");
+    at.open.clear();
+    at.now += 10 * minute;
+    await round();
+    assert.deepEqual((await told()).versions.map(({ instances }) => instances), [1]);
+  }
+});
+
+test("a start of the platform that is under way is told at no moment", async () => {
+  for (const openRounds of [1, 2, 5]) {
+    const { at, repository, step, round, told, state } = platform();
+    await round();
+    at.held = [direct("own", at.now + minute)];
+    at.open.add("own");
+    for (let passed = 1; passed <= 80; passed += 1) {
+      at.now += minute;
+      if (passed === openRounds * 10 + 5) at.recorded.add("own");
+      while ((await state())!.restsUntilEpochMs <= at.now) {
+        await step();
+        const { looking, undecided, versions } = await told();
+        assert.deepEqual({ looking, undecided, versions }, { looking: false, undecided: 0, versions: [] }, `${String(openRounds)} rounds, minute ${String(passed)}`);
+      }
+    }
+    assert.deepEqual([at.asked, await repository.due(at.now + day, 10)], [[], []]);
+  }
 });
 
 test("what the engine begins by itself is no warning at any moment, before it is asked for or while it is", async () => {

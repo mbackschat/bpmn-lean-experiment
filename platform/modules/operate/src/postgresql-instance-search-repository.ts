@@ -65,7 +65,7 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
         await session.query({
           text: `
             UPDATE ${instancesTable} AS stored
-            SET start_state = CASE WHEN one.committed THEN 'committed' ELSE 'undecided' END, asks_at_epoch_ms = one.asks_at_epoch_ms
+            SET start_state = CASE one.committed WHEN true THEN 'committed' WHEN false THEN 'undecided' ELSE stored.start_state END, asks_at_epoch_ms = one.asks_at_epoch_ms
             FROM unnest($1::bytea[], $2::boolean[], $3::bigint[]) AS one (process_instance_id, committed, asks_at_epoch_ms)
             WHERE stored.process_instance_id = one.process_instance_id
           `,

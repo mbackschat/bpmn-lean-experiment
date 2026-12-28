@@ -1,0 +1,92 @@
+/** Migration 0037 over a database that holds a direct start and a Message start in every state from before it. */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
+import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
+import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
+
+import { confirmedPublication, messageMetadata, messagePublication, sourceBytes, sourceSha256 } from "../support/definitions-repository-contract.ts";
+
+const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
+  .map((owner) => fileURLToPath(new URL(`../../../../${owner}/migrations`, import.meta.url)));
+
+if (baseUrl === undefined) {
+  test("the upgrade of the starts requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
+} else {
+  const databaseName = `bpmn_taken_address_upgrade_${randomUUID().replaceAll("-", "")}`;
+  const databaseUrl = new URL(baseUrl);
+  databaseUrl.pathname = `/${databaseName}`;
+  const connectionString = databaseUrl.toString();
+  const connect = (target: string, applicationName: string) => createPostgresqlRuntime({
+    connectionString: target, applicationName, maxConnections: 4, connectionTimeoutMs: 2_000, idleTimeoutMs: 2_000, queryTimeoutMs: 5_000,
+    statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000,
+  });
+  const admin = connect(baseUrl, "taken-address-upgrade-admin");
+  const runtime = connect(connectionString, "taken-address-upgrade");
+
+  before(async () => {
+    await admin.query({ text: `CREATE DATABASE "${databaseName}"` });
+    const prefix = await mkdtemp(join(tmpdir(), "taken-address-upgrade-prefix-"));
+    try {
+      for (const directory of migrationDirectories) for (const name of await readdir(directory)) {
+        if (Number(name.slice(0, 4)) <= 36) await copyFile(join(directory, name), join(prefix, name));
+      }
+      await runPostgresqlMigrations({ connectionString, migrationDirectories: [prefix] });
+    } finally { await rm(prefix, { recursive: true, force: true }); }
+  });
+
+  after(async () => {
+    try { await runtime.close(); } finally {
+      try { await admin.query({ text: `DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)` }); }
+      finally { await admin.close(); }
+    }
+  });
+
+  test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken", async () => {
+    const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const messages = new PostgresqlMessageStartPublicationRepository(runtime);
+    await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
+    const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(messageMetadata());
+
+    await direct.confirm(confirmedPublication("by schedule"));
+    for (const path of [[], ["starting"], ["starting", "indeterminate"], ["starting", "confirmed"], ["starting", "integrityFailure"]] as const) {
+      const id = `direct ${path.at(-1) ?? "reserved"}`;
+      await direct.reserveDirect({
+        ...confirmedPublication(id), intent: { protocol: "direct-v1", intentSha256: "4".repeat(64) }, startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
+      });
+      for (const state of path) assert.ok(await direct.compareAndSetState((await direct.get(id))!, state) !== null, `${id}: ${state}`);
+    }
+    for (const [index, path] of ([[], ["starting"], ["starting", "indeterminate"], ["starting", "accepted"], ["starting", "integrityFailure"]] as const).entries()) {
+      const id = `message ${path.at(-1) ?? "reserved"}`;
+      await messages.reserve(messagePublication(definition, id, index));
+      for (const state of path) assert.ok(await messages.compareAndSet((await messages.get(id))!, state) !== null, `${id}: ${state}`);
+    }
+
+    const stored = async () => (await runtime.query({
+      text: `
+        SELECT 'direct' AS kind, state, to_jsonb(one)::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
+        UNION ALL SELECT 'message', state, to_jsonb(one)::text FROM bpmn_platform.message_start_publications AS one
+        ORDER BY kind, stored
+      `,
+    })).rows;
+    const earlier = await stored();
+    const states = (kind: string) => new Set(earlier.filter((row) => row.kind === kind).map(({ state }) => state));
+    assert.deepEqual([states("direct").size, states("message").size, earlier.length], [5, 5, 11]);
+    const [directOpen, messageOpen] = [(await direct.get("direct indeterminate"))!, (await messages.get("message indeterminate"))!];
+    await assert.rejects(direct.compareAndSetState(directOpen, "addressTaken"));
+    await assert.rejects(messages.compareAndSet(messageOpen, "addressTaken"));
+
+    await runPostgresqlMigrations({ connectionString, migrationDirectories });
+    assert.deepEqual(await stored(), earlier);
+    assert.equal((await direct.compareAndSetState(directOpen, "addressTaken"))?.state, "addressTaken");
+    assert.equal((await messages.compareAndSet(messageOpen, "addressTaken"))?.state, "addressTaken");
+  });
+}
