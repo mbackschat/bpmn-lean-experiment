@@ -748,3 +748,17 @@ test("an external Service Task's topic is its handler key, and one without a top
     form: "attribute",
   }]);
 });
+
+test("a text that looks like a comment hides no element from the count of single children, and costs no more than its length", async () => {
+  const quoting = (text: string, body: string): string => model(`<bpmn:documentation><![CDATA[${text}]]></bpmn:documentation>${body}`);
+  const doubled = timer().replace("</bpmn:timerEventDefinition>",
+    `<bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT2S</bpmn:timeDuration></bpmn:timerEventDefinition>`);
+  const waiting = (definition: string): string => `<bpmn:startEvent id="S"/><bpmn:intermediateCatchEvent id="C">${definition}</bpmn:intermediateCatchEvent><!-- a real one -->`;
+  assert.equal((await read({ xml: quoting("<!-- ", waiting(timer())) })).kind, "read");
+  const refused = await read({ xml: quoting("<!-- ", waiting(doubled)) });
+  assert.equal(refused.kind === "refused" && refused.code, "source.containmentCardinality");
+  const before = process.cpuUsage();
+  assert.equal((await read({ xml: quoting("<!--".repeat(40_000), waiting(timer())) })).kind, "read");
+  // 160 KB took 2.6 s when each of them looked for its end (2026-12-28); the walk over the tags takes a few milliseconds.
+  assert.ok(process.cpuUsage(before).user < 1_000_000);
+});
