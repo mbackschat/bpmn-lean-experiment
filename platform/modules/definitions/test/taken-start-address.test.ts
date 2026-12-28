@@ -33,10 +33,10 @@ const started = (created: boolean, contentCompared = true) => ({ status: "starte
 async function engine() {
   const host = createMemoryEngineHostRuntime({ taskQueue: "taken-start-address", now: () => 1_000 }).host;
   const gateway = new BpmnEngineGateway({ host, maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000, profileRelations: () => [] });
-  const compiled = await gateway.compileDefinition({ bytes, sourceId: "source", expectedSha256: undefined, semanticProfile: profile });
+  const compiled = await gateway.compileDefinition({ bytes, resources: [], sourceId: "source", expectedSha256: undefined, semanticProfile: profile });
   if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error(JSON.stringify(compiled.diagnostics));
   const definition: DefinitionMetadata = { processId, version: 1, source: compiled.source, semanticProfile: profile, startCapabilities: compiled.startCapabilities, sourceOverlay: null };
-  await gateway.registerDefinitionVersion({ bytes, sourceId: "source", expectedSha256: compiled.source.sha256, semanticProfile: profile, expectedProcessId: processId, version: 1 });
+  await gateway.registerDefinitionVersion({ bytes, resources: [], sourceId: "source", expectedSha256: compiled.source.sha256, semanticProfile: profile, expectedProcessId: processId, version: 1 });
   return { host, gateway, definition };
 }
 
@@ -58,7 +58,7 @@ function platform({ gateway, definition }: Engine, rows = new InMemoryConfirmedP
   });
   const service = new DefinitionStartService(starter, { put: async () => ({ status: ArtifactPutStatus.Stored }), get: async () => bytes }, {
     allocateNext: async () => { throw new Error("deployment is outside this fixture"); },
-    listLatest: async () => [], listVersions: async () => [], get: async () => definition,
+    listLatest: async () => [], decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [], get: async () => definition,
   }, () => instanceId, publications);
   return {
     rows, delivered,

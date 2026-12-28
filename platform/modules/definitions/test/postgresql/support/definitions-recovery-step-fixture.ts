@@ -253,7 +253,7 @@ export async function seedDefinition(
       }],
     },
     sourceOverlay: sourceOverlay === null ? null : { id: sourceOverlay.id, sha256: sourceOverlay.sha256 },
-  });
+  }, null, []);
 }
 export function confirmedPublication(
   processInstanceId: string,
@@ -361,6 +361,7 @@ export async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.confirmed_process_instances,
         bpmn_platform.definition_diagram_presentations,
         bpmn_platform.definition_engine_registrations,
+        bpmn_platform.definition_decision_files,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
         bpmn_platform.exact_artifacts

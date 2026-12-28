@@ -368,7 +368,8 @@ function createFixture(
       throw new Error("deployment is outside this fixture");
     },
     listLatest: async () => [],
-    listVersions: async () => [],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
+    engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => true,
     listPendingEngineRegistrations: async () => {
       throw new Error("deployment is outside this fixture");
@@ -482,6 +483,7 @@ function createFixture(
       source: { ...storedDefinition.source },
       diagnostics: [],
       notices: [],
+      resources: [],
       definition: {
       sourceOverlay: null,
         processId: storedDefinition.processId,

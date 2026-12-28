@@ -92,6 +92,7 @@ test("persists the exact accepted catalog atomically with its definition version
 
     const result = await service.deploy({
       bytes: source,
+      decisionFiles: [],
       sourceId: "expense-exception-review.bpmn",
       semanticProfile: profile,
       expectedSha256: sourceSha256,
@@ -135,6 +136,7 @@ test("deploys a source without the structured rendering under the standards prof
 
     const result = await service.deploy({
       bytes: source,
+      decisionFiles: [],
       sourceId: "expense-exception-review.bpmn",
       semanticProfile: profile,
       expectedSha256: sourceSha256,
@@ -164,6 +166,7 @@ test("refuses an invalid structured catalog before artifact or metadata writes",
 
       const result = await service.deploy({
         bytes: source,
+        decisionFiles: [],
         sourceId: "expense-exception-review.bpmn",
         semanticProfile: profile,
         expectedSha256: sourceSha256,
@@ -201,6 +204,7 @@ function acceptedCompiler(): DefinitionCompiler & DefinitionVersionRegistrar {
         },
         diagnostics: [],
         notices: [],
+        resources: [],
         definition: {
         sourceOverlay: null,
           processId: catalog.processId,

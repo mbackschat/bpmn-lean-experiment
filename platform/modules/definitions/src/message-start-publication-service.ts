@@ -217,8 +217,8 @@ export class MessageStartPublicationService {
   async #prepare(
     { definition, messageStart, identity }: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
   ): Promise<PreparedStart | Readonly<{ refused: "rejected" | "integrityFailure"; evidence: string }>> {
-    const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
-    const request = () => messageStartPublicationHostRequest(bytes, definition, messageStart, identity, sourceOverlay);
+    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, definition);
+    const request = () => messageStartPublicationHostRequest(retained, definition, messageStart, identity);
     const preparation = await this.#dependencies.host.prepare(request());
     switch (preparation.status) {
       case "admitted":
@@ -235,8 +235,8 @@ export class MessageStartPublicationService {
   async #hostRequest(
     { definition, messageStart, identity }: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
   ): Promise<MessageStartPublicationHostRequest> {
-    const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
-    return messageStartPublicationHostRequest(bytes, definition, messageStart, identity, sourceOverlay);
+    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, definition);
+    return messageStartPublicationHostRequest(retained, definition, messageStart, identity);
   }
 
   async #loadDefinition(
@@ -479,7 +479,7 @@ function unreadyPublication({ status, failure }: Exclude<MessageStartPublication
     case definitionUnregisteredCode:
       return new MessageStartPublicationUnregisteredError();
     case definitionProgramChangedCode:
-      return new MessageStartPublicationProgramChangedError();
+      return new MessageStartPublicationProgramChangedError(failure.evidence);
     default:
       return status === "integrityFailure"
         ? new MessageStartPublicationIntegrityError(failure.evidence)

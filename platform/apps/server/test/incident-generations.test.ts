@@ -233,7 +233,7 @@ async function startPlatform(directory: string) {
   const definitions = new BpmnEngineGateway({
     maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000, host, profileRelations: (id) => id === semanticProfile ? relations : null,
   });
-  const version = { bytes: source, sourceId: "repair", expectedSha256: sha256, semanticProfile, expectedProcessId: processId, version: 1 };
+  const version = { bytes: source, resources: [], sourceId: "repair", expectedSha256: sha256, semanticProfile, expectedProcessId: processId, version: 1 };
   assert.equal((await definitions.registerDefinitionVersion(version)).status, DefinitionRegistrationStatus.Registered);
   const started = await definitions.startDefinitionVersion({ ...version, processInstanceId: "repaired", initialVariables: [] });
   assert.equal(started.status, DefinitionStartStatus.Started);

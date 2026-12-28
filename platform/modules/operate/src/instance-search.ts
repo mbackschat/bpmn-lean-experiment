@@ -143,8 +143,8 @@ type InstanceSearchServiceOptions = Readonly<{
   engine: InstanceSearchEngine;
   population: Pick<EnginePopulationService, "look" | "known">;
   recordedInstances(processInstanceIds: readonly string[]): Promise<RecordedInstances>;
-  /** The version of this process and number, `null` where there is none. */
-  version(processId: string, version: number): Promise<DeployedDefinitionVersion | null>;
+  /** The version of this process and number, `null` where there is none, and what the engine answered to its registration. */
+  version(processId: string, version: number): Promise<Readonly<{ definition: DeployedDefinitionVersion; registration: "registered" | "refused" | "pending" }> | null>;
   /** Records the instance as one that the platform found and says whether it is recorded; it may be asked again after a part was done. */
   takeUp(found: InstanceToTakeUp): Promise<boolean>;
 }>;
@@ -255,12 +255,18 @@ export class InstanceSearchService {
 
   /** What the platform has of the version, and the version itself where it is that one. */
   async #held(definition: PublicationDefinitionIdentity): Promise<
-    | Readonly<{ state: "present"; version: DeployedDefinitionVersion }> | Readonly<{ state: "missing" | "replaced" }>
+    | Readonly<{ state: "present"; version: DeployedDefinitionVersion }> | Readonly<{ state: "missing" | "replaced" | "unconfirmed" }>
   > {
     const held = await this.options.version(definition.ref.definitionKey, definition.ref.version);
+    // An instance does not tell its DMN files. The engine refuses to register the version with others, so its answer is needed
+    // before an instance is taken for one of the version.
     if (held === null) return { state: UnrecordedVersionState.Missing };
-    return samePublicationDefinition(publicationDefinition(held), definition)
-      ? { state: UnrecordedVersionState.Present, version: held } : { state: UnrecordedVersionState.Replaced };
+    if (!samePublicationDefinition(publicationDefinition(held.definition), definition)) return { state: UnrecordedVersionState.Replaced };
+    switch (held.registration) {
+      case "registered": return { state: UnrecordedVersionState.Present, version: held.definition };
+      case "pending": return { state: UnrecordedVersionState.Unconfirmed };
+      case "refused": return { state: UnrecordedVersionState.Replaced };
+    }
   }
 
   /** The versions that the platform has by now of instances that wait for theirs. */

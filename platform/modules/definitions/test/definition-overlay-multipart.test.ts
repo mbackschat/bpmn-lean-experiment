@@ -10,7 +10,7 @@ const endpoint = "http://test/api/v1/definitions?sourceId=source&semanticProfile
 const source = new TextEncoder().encode("<bpmn/>");
 const overlay = new TextEncoder().encode("{}");
 const refuseServiceEntry = async (): Promise<never> => { assert.fail("transport refusal must precede service entry"); };
-const repository = { allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
+const repository = { allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, decisionFiles: async () => [], engineRegistration: refuseServiceEntry, decisionsElsewhere: async () => [], listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
 const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
 const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);
@@ -82,7 +82,7 @@ for (const query of ["&unknown=value", "&sourceId=duplicate"]) {
 test("multipart counts actual received envelope bytes despite a smaller Content-Length", async () => {
   const body = new Request(endpoint, { method: "POST", body: form() });
   const envelope = new Uint8Array(await body.arrayBuffer());
-  const expanded = new Uint8Array(64 + 81920 + 1); expanded.set(envelope);
+  const expanded = new Uint8Array(64 + 98304 + 1); expanded.set(envelope);
   const request = new Request(endpoint, { method: "POST", headers: { "content-type": body.headers.get("content-type") ?? "", "content-length": "1" }, body: expanded });
   assert.equal((await routes.handle(request))?.status, 413);
 });

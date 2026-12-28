@@ -35,7 +35,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
-import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedies, type RefusedPlaces } from "./definition-resources.js";
+import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedy, type RefusedPlaces } from "./definition-resources.js";
 
 /** `Kernel.Host.Requirements`: what a program needs from its host. */
 export type EngineHostRequirements = ReturnType<typeof hostRequirements>;
@@ -70,12 +70,15 @@ export type EngineDefinitionCompilationRequest = Readonly<{
   limits: EngineLimits;
 }>;
 
+/** A DMN file of an accepted compilation with the ids of its decisions, by which Business Rule Tasks name them, in the file's order. */
+export type EngineDecisionFile = EngineResourceIdentity & Readonly<{ decisions: readonly string[] }>;
+
 export type EngineAcceptedDefinitionCompilation = Readonly<{
   status: EngineDefinitionCompilationStatus.Accepted;
   source: EngineSourceIdentity;
   definition: EngineDefinitionIdentity;
   /** The DMN files read with the source, in the order of their names; a caller stores them with the version, since `definition` does not name them. */
-  resources: readonly EngineResourceIdentity[];
+  resources: readonly EngineDecisionFile[];
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
   /** Empty when the engine executes everything it accepted. */
@@ -87,7 +90,8 @@ export type EngineRejectedDefinitionCompilation = Readonly<{
   source: EngineSourceIdentity;
   /**
    * Every refusal admission reports, one per check and element, in admission's order; the first is the deciding one. A refusal
-   * of the DMN files is there once for each refused part, up to `engineRefusedPlaceLimit`.
+   * of the DMN files is there once for each refused part, up to `engineRefusedPlaceLimit`, in the order of the files' names, so
+   * its first part need not be the one that decided.
    */
   diagnostics: readonly [EngineDiagnostic, ...EngineDiagnostic[]];
   /**
@@ -193,13 +197,13 @@ export async function readDefinition(
  * One admission refusal as a diagnostic: a refusal of a pair names its other elements, and one about a property its
  * expanded name, only in the evidence, so the diagnostic's shape stays one element.
  */
-function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
+function admissionDiagnostic(program: Program, refusal: AdmissionRefusal): EngineDiagnostic {
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
-  const help = taskRemedies.get(refusal.code);
+  const help = taskRemedy(program, refusal.code, refusal.element);
   return { code: refusal.code, element: refusal.element,
-    evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === undefined ? "" : `; ${help}`}.` };
+    evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === null ? "" : `; ${help}`}.` };
 }
 
 /** The code of the one deployment fact a DMN file can record, which names no element (`refusedTimesToLive`). */
@@ -217,7 +221,7 @@ function admissionDiagnostics(read: ReadDefinition, refusals: readonly Admission
       : refusal.code === inFiles.places[0]?.code ? inFiles : none;
     const located = [...places].sort((left, right) => ordinal(left.file, right.file)).map(({ code, file, evidence }): EngineDiagnostic =>
       ({ code, element: null, evidence: `Kernel admission refused the definition: ${code}; ${shortened(file)}: ${evidence}.` }));
-    return { diagnostics: located.length > 0 ? located : [admissionDiagnostic(refusal)], complete };
+    return { diagnostics: located.length > 0 ? located : [admissionDiagnostic(read.decoded, refusal)], complete };
   });
   return { diagnostics: answers.flatMap(({ diagnostics }) => diagnostics), complete: answers.every(({ complete }) => complete) };
 }
@@ -249,7 +253,8 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
         profile: profile.id,
         sourceOverlay: overlayIdentity(overlay),
       },
-      resources: [...resources].sort((left, right) => ordinal(left.name, right.name)),
+      resources: decoded.decisionResources.map(({ decisions }, index) => ({ ...resources[index]!, decisions: decisions.map(({ id }) => id) }))
+        .sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
       notices,

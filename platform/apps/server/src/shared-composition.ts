@@ -33,6 +33,7 @@ import {
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRepository,
   PostgresqlMessageStartPublicationRepository,
+  storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
   createBpmnEngineGatewayRuntime,
@@ -515,7 +516,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     engine: dependencies.processOperations,
     population: dependencies.enginePopulation,
     recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
-    version: async (processId, version) => await definitions.get({ processId, version }),
+    version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
     takeUp: async () => { throw new TypeError("a server takes up no instance"); },
   });
   const instanceSearchRoutes = new InstanceSearchHttpRoutes({

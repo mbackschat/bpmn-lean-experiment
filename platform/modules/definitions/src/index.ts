@@ -36,6 +36,7 @@ export type {
   RejectedDefinitionVersionStart,
   RejectedDefinitionDeployment,
   StartedDefinitionVersionStart,
+  StoredDecisionFile,
 } from "./contracts.js";
 export { DefinitionDeploymentService } from "./definition-deployment-service.js";
 export { announcingRegistrations } from "./definition-engine-registration.js";
@@ -257,3 +258,4 @@ export type {
   MessageStartPublicationPreparationResult,
   MessageStartPublicationServiceDependencies,
 } from "./message-start-publication-contracts.js";
+export { storedVersionRegistration } from "./definition-values.js";

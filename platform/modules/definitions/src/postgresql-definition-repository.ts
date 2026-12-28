@@ -5,6 +5,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type {
+  DecisionElsewhere,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
@@ -13,8 +14,10 @@ import type {
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
   PendingDefinitionReference,
+  StoredDecisionFile,
 } from "./contracts.js";
-import { storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
+import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import {
   decodeBoundHumanTaskCatalog,
   decodeDefinitionMetadata,
@@ -52,7 +55,9 @@ export class PostgresqlDefinitionRepository implements
   async allocateNext(
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata> {
+    const files = decisionFiles.map(decisionFileSqlValues);
     const exact = snapshotNewDefinitionMetadata(metadata);
     const catalogJson = encodeBoundHumanTaskCatalog(exact, humanTaskCatalog);
     return await this.#runtime.transaction(async (session) => {
@@ -77,8 +82,42 @@ export class PostgresqlDefinitionRepository implements
       if (row === undefined) {
         throw new TypeError("PostgreSQL definition insert returned no row");
       }
+      for (const file of files) {
+        await session.query({
+          text: `INSERT INTO bpmn_platform.definition_decision_files (process_id, version, ${decisionFileSqlColumns}) VALUES ($1, $2, $3, $4, $5, $6)`,
+          values: [encodePostgresqlText(exact.processId), version, ...file],
+        });
+      }
       return decodeDefinitionMetadata(row);
     });
+  }
+
+  async decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>> {
+    const { rows } = await this.#runtime.query({
+      text: `SELECT ${decisionFileSqlColumns} FROM bpmn_platform.definition_decision_files WHERE process_id = $1 AND version = $2`,
+      values: [encodePostgresqlText(reference.processId), reference.version],
+    });
+    return decodeDecisionFiles(rows);
+  }
+
+  async decisionsElsewhere({ processId, version }: DefinitionReference): Promise<ReadonlyArray<DecisionElsewhere>> {
+    const { rows } = await this.#runtime.query({
+      text: `
+      WITH own AS (
+        SELECT key.value AS decision, file.sha256 FROM bpmn_platform.definition_decision_files AS file, jsonb_array_elements_text(file.decisions_json::jsonb) AS key(value)
+        WHERE file.process_id = $1 AND file.version = $2
+      ), newest AS (
+        SELECT process_id, MAX(version) AS version FROM (${listedDefinitionsSql}) AS listed_version GROUP BY process_id
+      )
+      SELECT DISTINCT own.decision, file.process_id, file.version
+      FROM newest INNER JOIN bpmn_platform.definition_decision_files AS file ON file.process_id = newest.process_id AND file.version = newest.version, jsonb_array_elements_text(file.decisions_json::jsonb) AS key(value), own
+      WHERE own.decision = key.value AND own.sha256 <> file.sha256 AND file.process_id <> $1
+      `,
+      values: [encodePostgresqlText(processId), version],
+    });
+    return rows.map((row) => ({
+      decision: String(row.decision), processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version"),
+    })).sort(byDecisionThenProcess);
   }
 
   async listLatest(): Promise<ReadonlyArray<DefinitionMetadata>> {
@@ -131,6 +170,14 @@ export class PostgresqlDefinitionRepository implements
       processId: requireNonemptyByteText(row, "process_id"),
       version: storedVersionNumber(row.version),
     })));
+  }
+
+  async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
+    const { rows } = await this.#runtime.query({
+      text: "SELECT state, refusal_code FROM bpmn_platform.definition_engine_registrations WHERE process_id = $1 AND version = $2",
+      values: [encodePostgresqlText(processId), version],
+    });
+    return decodeEngineRegistration(rows[0]);
   }
 
   async hasRegisteredVersion(): Promise<boolean> {

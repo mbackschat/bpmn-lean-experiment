@@ -1,5 +1,5 @@
 /**
- * Recompiles a stored definition version from its exact bytes and checks that it is still what Product 2 stored:
+ * Recompiles a stored definition version from its exact bytes and DMN files and checks that it is still what Product 2 stored:
  * the same source, Process, profile, overlay and start capabilities. Schedules, Message starts and correlated Messages
  * act only on a definition that passes.
  */
@@ -7,6 +7,7 @@ import {
   EngineDefinitionCompilationStatus,
   compileStoredBpmnDefinition,
   type EngineAcceptedDefinitionCompilation,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
 
@@ -34,6 +35,7 @@ export async function recompileStoredDefinition(
   context: GatewayContext,
   bytes: Uint8Array,
   sourceOverlay: EngineSourceOverlaySelection | null,
+  resources: readonly EngineResourceSelection[],
   stored: StoredDefinitionVersion,
 ): Promise<StoredDefinitionResolution> {
   const result = await compileStoredBpmnDefinition({
@@ -43,6 +45,7 @@ export async function recompileStoredDefinition(
     expectedSha256: stored.source.sha256,
     profile: storedProfile(context, stored.semanticProfile),
     sourceOverlay,
+    resources,
     limits: context.limits,
   });
   if (result.status === EngineDefinitionCompilationStatus.Rejected) {

@@ -37,6 +37,7 @@ async function fixture() {
   const compiler: DefinitionCompiler & DefinitionVersionRegistrar = { ...registeringEngine(), compileDefinition: async (request) => ({
     status: DefinitionCompilationStatus.Accepted, source: { ...source, id: request.sourceId, sha256: digest(request.bytes), byteLength: request.bytes.length }, diagnostics: [], notices: [],
     definition: { processId: "Process", semanticProfile: request.semanticProfile, sourceOverlay: request.sourceOverlay === undefined || request.sourceOverlay === null ? null : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256 } }, startCapabilities: capabilities,
+    resources: request.resources.map(({ name, sha256 }) => ({ name, sha256, decisions: ["rate"] })),
   }) };
   const calls: DefinitionVersionStartRequest[] = [];
   const engineIdentity = (request: DefinitionVersionStartRequest) => ({
@@ -59,7 +60,7 @@ async function fixture() {
 }
 
 function request() {
-  return { bytes: Uint8Array.from(bytes), sourceId: source.id, semanticProfile: "profile", expectedSha256: source.sha256, sourceOverlay: { ...identity, bytes: Uint8Array.from(overlayBytes) } };
+  return { bytes: Uint8Array.from(bytes), decisionFiles: [], sourceId: source.id, semanticProfile: "profile", expectedSha256: source.sha256, sourceOverlay: { ...identity, bytes: Uint8Array.from(overlayBytes) } };
 }
 
 test("captures selected overlay before compiler yield and publishes exact detached identity and bytes", async () => {

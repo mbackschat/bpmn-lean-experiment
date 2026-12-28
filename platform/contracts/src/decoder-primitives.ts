@@ -56,6 +56,11 @@ export function requireNullableNonemptyString(
   return value === null ? null : requireNonemptyString(value, label);
 }
 
+export function requireArray(value: unknown, label: string): readonly unknown[] {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  return value;
+}
+
 export function requirePositiveSafeInteger(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new TypeError(`${label} must be a positive safe integer`);

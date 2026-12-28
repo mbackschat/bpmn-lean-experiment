@@ -12,6 +12,8 @@ import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 
+import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway";
+
 import { HeldStartAddress } from "./contracts.js";
 import {
   MessageStartPublicationConflictError,
@@ -112,7 +114,7 @@ export class MessageStartPublicationHttpRoutes {
       return errorResponse(
         422,
         PublicApiErrorCode.InvalidRequest,
-        "The engine now compiles this definition version to another program than the registered one (host.deployment.programChanged), so nothing was published. Deploy the document again and publish to the new version.",
+        `Nothing was published (${definitionProgramChangedCode}). ${error.message}`,
       );
     }
     if (error instanceof MessageStartPublicationValidationError) {

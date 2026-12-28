@@ -246,7 +246,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   const observedHost = { ...host, schedules, get served() { return served; } };
   const options = { maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000, host: observedHost, profileRelations: () => [] };
   const definitions = new BpmnEngineGateway(options);
-  const compiled = await definitions.compileDefinition({ bytes, sourceId: "timer.bpmn", expectedSha256: undefined, semanticProfile: profile });
+  const compiled = await definitions.compileDefinition({ bytes, resources: [], sourceId: "timer.bpmn", expectedSha256: undefined, semanticProfile: profile });
   if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error("the witness model must compile");
   const store = await open({
     processId: compiled.definition.processId, source: compiled.source, semanticProfile: profile,
@@ -254,7 +254,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   }, bytes);
   const { definition } = store;
   const registered = await definitions.registerDefinitionVersion({
-    bytes, sourceId: definition.source.id, expectedSha256: definition.source.sha256, semanticProfile: profile,
+    bytes, resources: [], sourceId: definition.source.id, expectedSha256: definition.source.sha256, semanticProfile: profile,
     expectedProcessId: definition.processId, version: definition.version,
   });
   if (registered.status !== DefinitionRegistrationStatus.Registered) throw new Error("the witness version must register");

@@ -52,6 +52,11 @@ A start no longer takes the shared lists of tasks and incidents away until they 
 - The answer of `GET /api/v1/work-tasks` has the new optional field `unrecordedInstances`, always `true`, while the platform knows of instances in the engine that it has not taken up. Their tasks may be missing in the list, and the inbox says so.
 - 503 `workSnapshotUnavailable` for a task that a list with this cause does not hold says to try again in a moment.
 
+Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A server or recovery Worker of the version before that is left running does not notice it: it would register a new version without its DMN files, which can end that version as refused for good. So stop all of them first. A local data directory of the version before is brought there at its first start. Callers of the API meet two changes with it:
+
+- `GET /api/v1/instance-search` can name the state `unconfirmed` for a version, which a strict reader of the former three refuses.
+- `POST /api/v1/definitions` answers 409 `conflict` where the engine holds the version's number with other DMN files, as after a restore. The number is used up then.
+
 ## Tests
 
 The ordinary package loop is database-free:

@@ -3,7 +3,9 @@
  * What a file may hold is the kernel's to say: admission names only the first thing it refuses in all of them, without a
  * place, so the same check is asked again about each part of a file alone, and every refused one is named.
  */
-import { DecisionLogicTag, type Decision, type DecisionResource, type DecisionRule, type DecisionTable, type Program } from "@bpmn-lean/kernel";
+import {
+  DecisionLogicTag, elementActivity, programElement, valueSourceLiteral, workReader, type Decision, type DecisionResource, type DecisionRule, type DecisionTable, type Program,
+} from "@bpmn-lean/kernel";
 import { decisionResource } from "@bpmn-lean/kernel/admission";
 import { shortened } from "@bpmn-lean/bpmn-source";
 
@@ -56,10 +58,25 @@ export function resourcesRefusal(files: readonly EngineResourceSelection[], sour
     : { code: sizeCode, evidence: `The BPMN file and its DMN files have ${String(bytes)} bytes together, more than the ${String(maxBytes)} allowed.` };
 }
 
-/** What helps against a refusal of a task whose cause stands in a DMN file, by the refusal's code. */
-export const taskRemedies: ReadonlyMap<string, string> = new Map([
-  ["work.rule.outputName", "the decision's only output has no name, and the variable would hold it under one; give the output a name, or store the result as singleEntry or collectEntries"],
-]);
+/** What helps against the refusal `code` of the task `id` whose cause stands in a DMN file, or `null`. */
+export function taskRemedy(program: Program, code: string, id: string | null): string | null {
+  switch (code) {
+    case "work.rule.outputName":
+      return "the decision's only output has no name, and the variable would hold it under one; give the output a name, or store the result as singleEntry or collectEntries";
+    case "work.rule.decisionMissing": {
+      const element = id === null ? null : programElement(program, id);
+      const activity = element === null ? null : elementActivity(element);
+      const rule = activity === null ? null : workReader(activity[1].work)?.rule ?? null;
+      const decision = rule === null ? null : valueSourceLiteral(rule.decision);
+      // Two files hold it, or one of another DMN version might: then that file's own refusal, beside this one, says what to do.
+      const elsewhere = program.decisionResources.some(({ decisions }) => decisions.length === 0 || decisions.some((held) => held.id === decision));
+      return decision === null || elsewhere ? null
+        : `no DMN file sent with the process holds the decision "${shortened(decision)}"; send the file that holds it together with the BPMN file`;
+    }
+    default:
+      return null;
+  }
+}
 
 /** The kernel's refusals of two decisions with one id, which no file shows alone, and of a rule that does not fill its columns. */
 const duplicateDecisionCode = "decision.duplicateId";
@@ -150,7 +167,7 @@ function* decisionPlaces(check: (decision: Decision) => string | null, decision:
       cell: (rule: DecisionRule) => ({ ...rule, inputs: rule.inputs.slice(at, at + 1), outputs: [] }) })),
   ];
   const outputs = [
-    ...table.outputs.map((output, at) => ({ place: `output ${String(at + 1)}`, only: { inputs: [], outputs: [{ ...output, name: output.name ?? "unnamed" }] },
+    ...table.outputs.map((output, at) => ({ place: `output ${String(at + 1)}`, only: { inputs: [], outputs: [output] },
       cell: (rule: DecisionRule) => ({ ...rule, inputs: [], outputs: rule.outputs.slice(at, at + 1) }) })),
   ];
   const sound: (typeof inputs | typeof outputs)[number][] = [];

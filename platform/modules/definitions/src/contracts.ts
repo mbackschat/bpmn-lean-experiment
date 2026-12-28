@@ -28,6 +28,8 @@ export type DefinitionDeploymentRequest = Readonly<{
   semanticProfile: string;
   expectedSha256: string | undefined;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  /** The DMN files deployed with the source, whose digests `deploy` computes. */
+  decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
 }>;
 
 export type DefinitionReference = Readonly<{
@@ -79,6 +81,18 @@ export type NewDefinitionMetadata = Readonly<{
   semanticProfile: string;
   startCapabilities: DefinitionStartCapabilities;
   sourceOverlay: PublicSourceOverlayIdentity | null;
+}>;
+
+/**
+ * A DMN file of a stored version, with the ids of its decisions in the file's order. It stands beside the metadata and
+ * not in it: neither the engine's identity of the version nor a copy of the metadata, as a schedule or an instance keeps
+ * one, names the files, so whoever compiles a stored version reads them by its process and number.
+ */
+export type StoredDecisionFile = Readonly<{
+  name: string;
+  sha256: string;
+  byteLength: number;
+  decisions: ReadonlyArray<string>;
 }>;
 
 type RejectedCompilation = Extract<
@@ -197,12 +211,22 @@ export interface ExactArtifactStore {
 export interface DefinitionRepository {
   allocateNext(
     metadata: NewDefinitionMetadata,
-    humanTaskCatalog?: HumanTaskCatalogV1 | null,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
   get(reference: DefinitionReference): Promise<DefinitionMetadata | null>;
+  /** The DMN files of a version in the order of their names; none for a version without any, or one not stored. */
+  decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>>;
+  /**
+   * For each decision of a version's files, the other processes whose newest listed version has a decision of the same id
+   * in a file with another digest, by decision and then process identifier.
+   */
+  decisionsElsewhere(reference: DefinitionReference): Promise<ReadonlyArray<DecisionElsewhere>>;
 }
+
+export type DecisionElsewhere = Readonly<{ decision: string; processId: string; version: number }>;
 
 /** The engine's recorded answer to registering a stored version: registered, or refused with the engine's code. */
 export type DefinitionEngineRegistration =
@@ -225,6 +249,8 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
+  /** The engine's recorded answer for one version, read without any other; `null` for one pending or not stored. */
+  engineRegistration(reference: DefinitionReference): Promise<DefinitionEngineRegistration | null>;
   /** Whether the engine has registered any stored version, so that the store belongs to that engine. */
   hasRegisteredVersion(): Promise<boolean>;
   /** Records the engine's answer for a stored version; an answer once recorded is kept. */

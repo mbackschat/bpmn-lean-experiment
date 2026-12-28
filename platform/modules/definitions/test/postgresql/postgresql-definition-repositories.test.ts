@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,7 @@ import {
   registerDefinitionsRepositoryContract,
   type DefinitionsRepositoryContractFactory,
   sidecar,
+  decisionFileContents,
   sourceBytes,
   sourceSha256,
   overlayBytes,
@@ -81,6 +83,7 @@ if (baseUrl === undefined) {
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     await artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
     await artifacts.put({ ...laterOverlayIdentity, bytes: laterOverlayBytes });
+    for (const bytes of decisionFileContents) await artifacts.put({ sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
     return {
       definitions: new PostgresqlDefinitionRepository(runtime),
       presentations: new PostgresqlDefinitionPresentationRepository(runtime),
@@ -97,20 +100,20 @@ if (baseUrl === undefined) {
     await resetDatabase(runtime);
     const repository = new PostgresqlDefinitionRepository(runtime);
     await assert.rejects(
-      repository.allocateNext(metadata("Missing_Artifact", "f".repeat(64))),
+      repository.allocateNext(metadata("Missing_Artifact", "f".repeat(64)), null, []),
       (error: unknown) => postgresqlCode(error) === "23503",
     );
     assert.deepEqual(await repository.listVersions("Missing_Artifact"), []);
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     assert.equal(
-      (await repository.allocateNext(metadata("Missing_Artifact"))).version,
+      (await repository.allocateNext(metadata("Missing_Artifact"), null, [])).version,
       1,
     );
-    await assert.rejects(repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity }),
+    await assert.rejects(repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity }, null, []),
       (error: unknown) => postgresqlCode(error) === "23503");
     assert.deepEqual(await repository.listVersions("Missing_Overlay"), []);
     await artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
-    assert.equal((await repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity })).version, 1);
+    assert.equal((await repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity }, null, [])).version, 1);
   });
 
   test("independent sessions allocate one gap-free process-local version order", async () => {
@@ -124,7 +127,7 @@ if (baseUrl === undefined) {
       const versions = await Promise.all(
         runtimes.map(async (independent) =>
           await new PostgresqlDefinitionRepository(independent)
-            .allocateNext(metadata("Concurrent_Process"))),
+            .allocateNext(metadata("Concurrent_Process"), null, [])),
       );
       assert.deepEqual(
         versions.map(({ version }) => version).sort((left, right) => left - right),
@@ -156,7 +159,7 @@ if (baseUrl === undefined) {
       /injected allocation rollback/u,
     );
     const stored = await new PostgresqlDefinitionRepository(runtime)
-      .allocateNext(metadata("Rollback_Process"));
+      .allocateNext(metadata("Rollback_Process"), null, []);
     assert.equal(stored.version, 1);
   });
 
@@ -164,7 +167,7 @@ if (baseUrl === undefined) {
     await resetDatabase(runtime);
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     const repository = new PostgresqlDefinitionRepository(runtime);
-    await repository.allocateNext(metadata("Locked_Process"));
+    await repository.allocateNext(metadata("Locked_Process"), null, []);
     let releaseLock: (() => void) | undefined;
     let reportLocked: (() => void) | undefined;
     const locked = new Promise<void>((resolve) => {
@@ -193,7 +196,7 @@ if (baseUrl === undefined) {
     await locked;
     try {
       const unrelated = await Promise.race([
-        repository.allocateNext(metadata("Unrelated_Process")),
+        repository.allocateNext(metadata("Unrelated_Process"), null, []),
         new Promise<never>((_resolve, reject) => {
           setTimeout(() => reject(new Error("unrelated allocation blocked")), 1_000);
         }),
@@ -210,11 +213,11 @@ if (baseUrl === undefined) {
     await resetDatabase(runtime);
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     const repository = new PostgresqlDefinitionRepository(runtime);
-    assert.equal((await repository.allocateNext(metadata("Damaged_Process"))).version, 1);
+    assert.equal((await repository.allocateNext(metadata("Damaged_Process"), null, [])).version, 1);
     const allocate = repository.allocateNext.bind(repository);
     const allocated: string[] = [];
-    repository.allocateNext = async (given, catalog) => {
-      const definition = await allocate(given, catalog);
+    repository.allocateNext = async (...given) => {
+      const definition = await allocate(...given);
       allocated.push(`${definition.processId}/${definition.version}`);
       await runtime.query({
         text: `
@@ -234,12 +237,13 @@ if (baseUrl === undefined) {
         source: { ...metadata(sourceId).source, id: sourceId },
         diagnostics: [],
         notices: [],
+        resources: [],
         definition: { processId: sourceId, semanticProfile, sourceOverlay: null },
         startCapabilities: { messageStarts: [], timerStarts: [] },
       }),
     }, artifacts, repository);
     const deploy = (processId: string) =>
-      service.deploy({ bytes: sourceBytes, sourceId: processId, semanticProfile: "profile-v1", expectedSha256: undefined });
+      service.deploy({ bytes: sourceBytes, decisionFiles: [], sourceId: processId, semanticProfile: "profile-v1", expectedSha256: undefined });
 
     await assert.rejects(deploy("Damaged_Process"), /a number no version can have/u);
     await assert.rejects(deploy("Damaged_Process"), /a number no version can have/u);
@@ -261,6 +265,7 @@ if (baseUrl === undefined) {
     await repository.allocateNext(
       metadata("Corrupt_Catalog"),
       catalog(metadata("Corrupt_Catalog")),
+      [],
     );
     await runtime.query({
       text: `
@@ -417,6 +422,7 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.confirmed_process_instances,
         bpmn_platform.definition_diagram_presentations,
         bpmn_platform.definition_engine_registrations,
+        bpmn_platform.definition_decision_files,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
         bpmn_platform.exact_artifacts

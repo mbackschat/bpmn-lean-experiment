@@ -45,7 +45,7 @@ test("the platform's own registration of a version with a population that nobody
     engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "gateway-test", created: false }),
   });
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
-  await assert.rejects(runtime.gateway.registerDefinitionVersion({ bytes, sourceId: "approval", semanticProfile: standardProfile,
+  await assert.rejects(runtime.gateway.registerDefinitionVersion({ bytes, resources: [], sourceId: "approval", semanticProfile: standardProfile,
     expectedSha256: await sha256(bytes), expectedProcessId: "Process_SequentialUserTask", version: 1 }), diagnosis(FailureDiagnosis.EnginePopulationGone));
 });
 

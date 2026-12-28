@@ -47,6 +47,10 @@ export const sourceBytes = new TextEncoder().encode("<exact-definition/>");
 export const sourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
 export const overlayBytes = new TextEncoder().encode('{"selection":"original"}');
 export const laterOverlayBytes = new TextEncoder().encode('{"selection":"later"}');
+/** What the DMN files of the contract's versions hold; PostgreSQL refuses a version whose bytes the artifact store does not have. */
+export const decisionFileContents = ["a", "b", "B", "changed", "x"].map((content) => new TextEncoder().encode(content));
+const decisionFileBytes = new TextEncoder().encode("<definitions/>");
+const laterDecisionFileBytes = new TextEncoder().encode("<definitions />");
 export const overlayIdentity = { id: "overlay-🚀\u0000", sha256: digest(overlayBytes) };
 export const laterOverlayIdentity = { id: overlayIdentity.id, sha256: digest(laterOverlayBytes) };
 
@@ -58,16 +62,53 @@ export function registerDefinitionsRepositoryContract(
   label: string,
   createFixture: DefinitionsRepositoryContractFactory,
 ): void {
+  test(`${label}: a version keeps its DMN files in the order of their names, and a version without any has none`, async () => {
+    const fixture = await createFixture();
+    try {
+      const { definitions } = fixture;
+      const file = (name: string, content: string, ...decisions: string[]) => ({ name, sha256: digest(new TextEncoder().encode(content)), byteLength: content.length, decisions });
+      const first = [file("b \u{1f680}.dmn", "b", "rate", "second"), file("B.dmn", "B"), file("a.dmn", "a", "discount")];
+      const metadataOf = metadata("Decision_Files");
+      await definitions.allocateNext(metadataOf, null, first);
+      await definitions.allocateNext(metadataOf, null, [file("a.dmn", "changed", "discount")]);
+      await definitions.allocateNext(metadataOf, null, []);
+      const held = async (version: number) => await definitions.decisionFiles({ processId: metadataOf.processId, version });
+      assert.deepEqual(await held(1), [first[1], first[2], first[0]]);
+      assert.deepEqual(await held(2), [file("a.dmn", "changed", "discount")]);
+      assert.deepEqual([await held(3), await held(4)], [[], []]);
+      await assert.rejects(definitions.allocateNext(metadataOf, null, [file("a.dmn", "a"), file("a.dmn", "a")]));
+      assert.equal((await definitions.listVersions(metadataOf.processId)).length, 3, "a refused file takes its version with it");
+      const holder = { ...metadataOf, processId: "Other_Holder" };
+      await definitions.allocateNext(holder, null, [file("x.dmn", "x", "second", "rate"), file("a.dmn", "a", "discount")]);
+      const elsewhere = async (version: number) => await definitions.decisionsElsewhere({ processId: metadataOf.processId, version });
+      assert.deepEqual(await elsewhere(1), ["rate", "second"].map((decision) => ({ decision, processId: "Other_Holder", version: 1 })));
+      await definitions.recordEngineRegistration({ processId: "Other_Holder", version: 1 }, { state: "refused", code: "x" });
+      assert.deepEqual(await elsewhere(1), [], "a refused version holds nothing");
+    } finally { await fixture.dispose(); }
+  });
+  test(`${label}: the engine's answer is read of one version alone`, async () => {
+    await usingFixture(createFixture, async ({ definitions }) => {
+      const { processId } = await definitions.allocateNext(metadata("Answers"), null, []);
+      await definitions.allocateNext(metadata(processId), null, []);
+      await definitions.allocateNext(metadata(processId), null, []);
+      await definitions.recordEngineRegistration({ processId, version: 1 }, { state: "registered" });
+      await definitions.recordEngineRegistration({ processId, version: 2 }, { state: "refused", code: "x" });
+      const answers = [];
+      for (const version of [1, 2, 3, 4]) answers.push(await definitions.engineRegistration({ processId, version }));
+      assert.deepEqual(answers, [{ state: "registered" }, { state: "refused", code: "x" }, null, null]);
+      assert.equal(await definitions.engineRegistration({ processId: "Other", version: 1 }), null);
+    });
+  });
   test(`${label}: nonnull overlay identities remain detached and distinct across exact versions and snapshots`, async () => {
     await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
       const candidate = { ...metadata("Overlay_Process"), sourceOverlay: { ...overlayIdentity } };
-      const first = await definitions.allocateNext(candidate);
+      const first = await definitions.allocateNext(candidate, null, []);
       Object.assign(candidate.sourceOverlay, { id: "changed", sha256: "f".repeat(64) });
       Object.assign(first.sourceOverlay!, { id: "changed", sha256: "f".repeat(64) });
       const retained = await definitions.get({ processId: first.processId, version: first.version });
       assert.ok(retained !== null);
       assert.deepEqual(retained.sourceOverlay, overlayIdentity);
-      const second = await definitions.allocateNext({ ...metadata(first.processId), sourceOverlay: { ...laterOverlayIdentity } });
+      const second = await definitions.allocateNext({ ...metadata(first.processId), sourceOverlay: { ...laterOverlayIdentity } }, null, []);
       assert.deepEqual((await definitions.listVersions(first.processId)).map(({ version, sourceOverlay }) => ({ version, sourceOverlay })), [
         { version: 1, sourceOverlay: overlayIdentity }, { version: 2, sourceOverlay: laterOverlayIdentity },
       ]);
@@ -76,11 +117,11 @@ export function registerDefinitionsRepositoryContract(
       await confirmed.confirm(publication);
       assert.deepEqual((await confirmed.get(publication.instance.processInstanceId))?.instance.definition.sourceOverlay, overlayIdentity);
       await assert.rejects(confirmed.confirm({ ...publication, instance: { ...publication.instance, definition: { ...retained, sourceOverlay: { ...laterOverlayIdentity } } } }), ConfirmedProcessInstanceIntegrityError);
-      const scheduled = await definitions.allocateNext({ ...timerMetadata(), sourceOverlay: { ...overlayIdentity } });
+      const scheduled = await definitions.allocateNext({ ...timerMetadata(), sourceOverlay: { ...overlayIdentity } }, null, []);
       const scheduleRecord = schedule(scheduled, "retained-overlay", 1);
       await schedules.reserve(scheduleRecord);
       assert.deepEqual((await schedules.get(scheduleRecord.reference))?.definition.sourceOverlay, overlayIdentity);
-      const messaged = await definitions.allocateNext({ ...messageMetadata(), sourceOverlay: { ...laterOverlayIdentity } });
+      const messaged = await definitions.allocateNext({ ...messageMetadata(), sourceOverlay: { ...laterOverlayIdentity } }, null, []);
       await messages.reserve(messagePublication(messaged, "retained-overlay", 1));
       assert.deepEqual((await messages.get("retained-overlay"))?.definition.sourceOverlay, laterOverlayIdentity);
       assert.equal(second.version, 2);
@@ -90,12 +131,12 @@ export function registerDefinitionsRepositoryContract(
   test(`${label}: definitions preserve process-local versions and canonical catalogs`, async () => {
     await usingFixture(createFixture, async ({ definitions }) => {
       const candidate = metadata("Process_🚀");
-      const first = await definitions.allocateNext(candidate, catalog(candidate));
+      const first = await definitions.allocateNext(candidate, catalog(candidate), []);
       Object.assign(candidate.source, { id: "mutated" });
-      const second = await definitions.allocateNext(metadata("Process_🚀"));
-      await definitions.allocateNext(metadata("A"));
-      await definitions.allocateNext(metadata("\ue000"));
-      await definitions.allocateNext(metadata("NUL\u0000Process"));
+      const second = await definitions.allocateNext(metadata("Process_🚀"), null, []);
+      await definitions.allocateNext(metadata("A"), null, []);
+      await definitions.allocateNext(metadata("\ue000"), null, []);
+      await definitions.allocateNext(metadata("NUL\u0000Process"), null, []);
 
       assert.equal(first.version, 1);
       assert.equal(first.source.id, "definition.bpmn");
@@ -132,6 +173,7 @@ export function registerDefinitionsRepositoryContract(
           definitions.allocateNext(
             candidateMetadata,
             { ...catalog(candidateMetadata), ...mismatch },
+            [],
           ),
           /catalog identity does not match/u,
         );
@@ -142,7 +184,7 @@ export function registerDefinitionsRepositoryContract(
 
   test(`${label}: engine registrations keep the first answer, list pending versions in order and hide refused ones`, async () => {
     await usingFixture(createFixture, async ({ definitions }) => {
-      for (const processId of ["B", "A", "A", "A"]) await definitions.allocateNext(metadata(processId));
+      for (const processId of ["B", "A", "A", "A"]) await definitions.allocateNext(metadata(processId), null, []);
       const pending = async (processId?: string) =>
         (await definitions.listPendingEngineRegistrations(processId)).map(({ processId: id, version }) => `${id}/${version}`);
       assert.deepEqual(await pending(), ["A/1", "A/2", "A/3", "B/1"]);
@@ -159,7 +201,7 @@ export function registerDefinitionsRepositoryContract(
       assert.deepEqual((await definitions.listLatest()).map(({ processId, version }) => `${processId}/${version}`), ["A/2"]);
       // A refused version stays stored and readable; only the listings omit it.
       assert.equal((await definitions.get({ processId: "A", version: 3 }))?.version, 3);
-      assert.equal((await definitions.allocateNext(metadata("A"))).version, 4);
+      assert.equal((await definitions.allocateNext(metadata("A"), null, [])).version, 4);
     });
   });
 
@@ -330,9 +372,9 @@ export function registerDefinitionsRepositoryContract(
       await confirmed.reserveDirect({
         ...confirmedPublication("reserved"), intent: { protocol: "direct-v1", intentSha256: "4".repeat(64) }, startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
       });
-      const byMessage = messagePublication(await definitions.allocateNext(messageMetadata()), "publication-a", 1);
+      const byMessage = messagePublication(await definitions.allocateNext(messageMetadata(), null, []), "publication-a", 1);
       await messages.reserve(byMessage);
-      const timed = await definitions.allocateNext(timerMetadata());
+      const timed = await definitions.allocateNext(timerMetadata(), null, []);
       await schedules.reserve({
         reference: { processId: timed.processId, version: timed.version, scheduleId: "timer" }, definition: timed, timerStart: timed.startCapabilities.timerStarts[0]!,
         dueAt: "2026-08-17T12:00:01.000Z", identity: { processInstanceId: "by schedule", hostScheduleId: "host" },
@@ -369,7 +411,7 @@ export function registerDefinitionsRepositoryContract(
 
   test(`${label}: Message Start preserves three private identities and closed CAS`, async () => {
     await usingFixture(createFixture, async ({ definitions, messages }) => {
-      const definition = await definitions.allocateNext(messageMetadata());
+      const definition = await definitions.allocateNext(messageMetadata(), null, []);
       const first = messagePublication(definition, "publication-a", 1);
       assert.equal((await messages.reserve(first)).inserted, true);
       const changedSameKey = messagePublication(definition, "publication-a", 9);
@@ -469,10 +511,12 @@ export function registerRetainedOverlayRecoveryContract(
     await fixture.artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     await fixture.artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
     await fixture.artifacts.put({ ...laterOverlayIdentity, bytes: laterOverlayBytes });
-    const definition = await fixture.definitions.allocateNext({ ...metadata("Retained_Overlay"), sourceOverlay: { ...overlayIdentity } });
+    for (const bytes of [decisionFileBytes, laterDecisionFileBytes]) await fixture.artifacts.put({ sha256: digest(bytes), bytes });
+    const table = (bytes: Uint8Array) => [{ name: "rate.dmn", sha256: digest(bytes), byteLength: bytes.byteLength, decisions: ["rate"] }];
+    const definition = await fixture.definitions.allocateNext({ ...metadata("Retained_Overlay"), sourceOverlay: { ...overlayIdentity } }, null, table(decisionFileBytes));
     const instance = { processInstanceId: "reserved-🚀\u0000", definition };
     await fixture.confirmed.reserveDirect({ instance, locator: "opaque", intent, startCommandBytes: new TextEncoder().encode(command) });
-    await fixture.definitions.allocateNext({ ...metadata(definition.processId), sourceOverlay: { ...laterOverlayIdentity } });
+    await fixture.definitions.allocateNext({ ...metadata(definition.processId), sourceOverlay: { ...laterOverlayIdentity } }, null, table(laterDecisionFileBytes));
     await fixture.reopen();
     assert.deepEqual((await fixture.definitions.get(definition))?.sourceOverlay, overlayIdentity);
     assert.deepEqual((await fixture.definitions.listLatest())[0]?.sourceOverlay, laterOverlayIdentity);
@@ -502,6 +546,7 @@ export function registerRetainedOverlayRecoveryContract(
       assert.equal(calls.length, 1);
       assert.deepEqual(calls[0]?.bytes, sourceBytes);
       assert.deepEqual(calls[0]?.sourceOverlay, { ...overlayIdentity, bytes: overlayBytes });
+      assert.deepEqual(calls[0]?.resources, [{ name: "rate.dmn", sha256: digest(decisionFileBytes), bytes: decisionFileBytes }]);
       assert.deepEqual(calls[0]?.initialVariables, JSON.parse(command).initialVariables);
       assert.deepEqual(calls[0]?.expectedIntent, intent);
       assert.deepEqual((await fixture.confirmed.get(instance.processInstanceId))?.instance, instance);
@@ -510,13 +555,15 @@ export function registerRetainedOverlayRecoveryContract(
       assert.equal(calls.length, 1);
     });
   });
-  for (const mutation of ["missing", "corrupt", "wrongDigest", "storeRejectsCorruption"] as const) {
+  for (const mutation of ["missing", "corrupt", "wrongDigest", "storeRejectsCorruption", "decision file missing", "decision file corrupt"] as const) {
     test(`${label}: reserved overlay ${mutation} refuses before SDK dispatch or describe`, async () => {
       await reserved(async ({ fixture, instance, calls, descriptions, host }) => {
         switch (mutation) {
           case "missing": await fixture.removeArtifact(overlayIdentity.sha256); break;
           case "corrupt": await fixture.corruptArtifact(overlayIdentity.sha256, new TextEncoder().encode("corrupt")); break;
           case "wrongDigest": await fixture.corruptArtifact(overlayIdentity.sha256, laterOverlayBytes); break;
+          case "decision file missing": await fixture.removeArtifact(digest(decisionFileBytes)); break;
+          case "decision file corrupt": await fixture.corruptArtifact(digest(decisionFileBytes), laterDecisionFileBytes); break;
           case "storeRejectsCorruption": fixture.artifacts.get = async () => { throw new ArtifactConflictError(overlayIdentity.sha256); }; break;
         }
         try { await fixture.recover(host, instance.processInstanceId); } catch (error) {

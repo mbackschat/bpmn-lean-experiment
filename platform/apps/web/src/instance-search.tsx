@@ -91,10 +91,12 @@ function Version({ version: { processId, version, sourceSha256, state, instances
   switch (state) {
     case "present":
       return <>{run} and {count === 1 ? "is" : "are"} still to be taken up.</>;
+    case "unconfirmed":
+      return <>{run}, which the platform has, but the engine has not confirmed that version yet. Once it does, {count === 1 ? "it is" : "they are"} taken up.</>;
     case "missing":
-      return <>{run}, which the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again; it must become version {String(version)}.</>;
+      return <>{run}, which the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any; it must become version {String(version)}.</>;
     case "replaced":
-      return <>{run}, but the platform has something else as version {String(version)}: another file, profile or overlay than the one with the checksum <code>{sourceSha256}</code>. It cannot show {count === 1 ? "this instance" : "these instances"}.</>;
+      return <>{run}, but the platform has something else as version {String(version)}: another file, profile or overlay than the one with the checksum <code>{sourceSha256}</code>, or other DMN files with it. It cannot show {count === 1 ? "this instance" : "these instances"}.</>;
   }
 }
 

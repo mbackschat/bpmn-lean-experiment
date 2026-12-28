@@ -58,6 +58,10 @@
   min-width: 0;
 }
 
+.deployForm p {
+  margin: 0;
+}
+
 .deployActions {
   display: flex;
   flex-wrap: wrap;

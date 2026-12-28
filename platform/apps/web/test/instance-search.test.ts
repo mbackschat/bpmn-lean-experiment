@@ -27,7 +27,7 @@ test("the instances found are told with the versions they run, and for a missing
   const html = render(restored);
   for (const text of ["The platform found 3 instances that it has no record of and cannot show, probably because its database was restored", "9 instances run version 3 of Order_Process and are still to be taken up.",
     "9 instances that the platform found in the engine are still to be taken up. Until then the lists do not show their tasks and incidents.",
-    `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again; it must become version 4.`,
+    `3 instances run version 4 of Order_Process, which the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again, together with the DMN files it had, if any; it must become version 4.`,
     "in the order of their numbers, before any other file of the same process", "3 more instances could not be asked yet whether they really began.",
     "The platform has searched for everything that began before", 'dateTime="2026-12-28T10:00:00.000Z"']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /still looking/u);
@@ -50,6 +50,12 @@ test("what was taken up is told with what is left of it, and is no alarm", () =>
   assert.match(all, /found one instance in the engine that it had no record of, and has taken it up: the lists show it/u);
   for (const html of [some, all]) assert.doesNotMatch(html, /role="alert"|lists[^.]*unavailable/u);
   assert.doesNotMatch(all, /still to be/u);
+});
+
+test("a version that the engine has not confirmed yet is told as waiting, and asks for no deployment", () => {
+  const html = render({ ...nothing, versions: [version(4, "unconfirmed", 2)] });
+  assert.match(html, /2 instances run version 4 of Order_Process, which the platform has, but the engine has not confirmed that version yet\. Once it does, they are taken up\./u);
+  assert.doesNotMatch(html, /Deploy|something else/u);
 });
 
 test("while the search is not through the page says that instances may be missing, and names no restore where none was found", () => {

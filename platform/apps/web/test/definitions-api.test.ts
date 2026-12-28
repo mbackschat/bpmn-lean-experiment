@@ -129,6 +129,26 @@ test("captures an explicit overlay triple in native multipart without rewriting 
   assert.deepEqual(new Uint8Array(await bpmn.arrayBuffer()), bytes);
 });
 
+test("sends each DMN file as a part of its own, and reads a version's files only as that version's", async () => {
+  const bytes = encoder.encode("<definitions/>");
+  const decisionFiles = [{ name: "b \u{1f680}.dmn", bytes: encoder.encode("<b/>") }, { name: "a.dmn", bytes: encoder.encode("<a/>") }];
+  const { definition } = deployedResult(bytes);
+  let received: FormData | undefined;
+  let answered = { processId: definition.processId, version: definition.version as number, files: [] };
+  const client = new DefinitionApiClient("https://platform.test/", async (url, init) => {
+    if (init?.method !== "POST") return jsonResponse(200, answered);
+    received = await new Request(String(url), init).formData();
+    return jsonResponse(201, deployedResult(bytes));
+  });
+  await client.deploy({ bytes, sourceId: "p.bpmn", semanticProfile: "profile", decisionFiles });
+  assert.deepEqual([...received!.keys()], ["bpmn", "dmn", "dmn"]);
+  assert.deepEqual(await Promise.all(received!.getAll("dmn").map(async (part) =>
+    part instanceof File ? { name: part.name, bytes: new Uint8Array(await part.arrayBuffer()) } : part)), decisionFiles);
+  assert.deepEqual(await client.listDecisionFiles(definition), answered);
+  answered = { ...answered, version: definition.version + 1 };
+  await assert.rejects(client.listDecisionFiles(definition), DefinitionProtocolError);
+});
+
 for (const [name, id] of [["bare LF", "literal\nID"], ["bare CR", "literal\rID"], ["paired CRLF", "literal\r\nID"]] as const) {
   test(`serialized deployment preserves an overlay ID containing ${name}`, async () => {
     const bytes = encoder.encode("<definitions>literal\r\nID</definitions>");

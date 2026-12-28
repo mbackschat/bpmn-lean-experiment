@@ -74,6 +74,7 @@ test("starts the exact requested stored version instead of the latest version", 
     version: 1,
     processInstanceId: "instance-1",
     initialVariables: command.initialVariables,
+    resources: [],
   }]);
   assert.deepEqual(result, {
     status: DefinitionVersionStartStatus.Started,
@@ -190,6 +191,7 @@ test("snapshots the selected metadata and returned artifact before the starter y
       name: "items",
       value: { kind: "stringList", value: ["captured"] },
     }],
+    resources: [],
   });
   assert.equal(result.instance.definition.source.id, "snapshot-source");
   assert.equal(result.instance.definition.semanticProfile, "profile-v1");
@@ -453,7 +455,7 @@ function createFixture(
     listLatest: async () => definitions.length === 0
       ? []
       : [definitions[definitions.length - 1]!],
-    listVersions: async (processId) => definitions.filter(
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async (processId) => definitions.filter(
       (candidate) => candidate.processId === processId,
     ),
     get: async (reference) => {

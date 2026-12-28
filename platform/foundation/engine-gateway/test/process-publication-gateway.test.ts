@@ -11,7 +11,7 @@ test("an instance without a committed step is asked for again, and only one the 
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   const version = {
-    bytes, sourceId: "s", expectedSha256: await sha256(bytes), semanticProfile: standardProfile,
+    bytes, resources: [], sourceId: "s", expectedSha256: await sha256(bytes), semanticProfile: standardProfile,
     expectedProcessId: "Process_SequentialUserTask", version: 1,
   };
   await register(engine, version);

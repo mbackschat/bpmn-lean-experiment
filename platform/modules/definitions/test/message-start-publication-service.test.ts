@@ -582,7 +582,7 @@ function unavailableAcceptedRecoveryDependencies() {
     listLatest: async () => {
       throw new Error("accepted recovery must not list definitions");
     },
-    listVersions: async () => {
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => {
       throw new Error("accepted recovery must not list versions");
     },
     get: async () => {
@@ -631,7 +631,7 @@ async function withDatabase(
   const definitions: DefinitionRepository = {
     allocateNext: async () => stored,
     listLatest: async () => [stored],
-    listVersions: async () => [stored],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [stored],
     get: async (reference) =>
       reference.processId === stored.processId &&
         reference.version === stored.version

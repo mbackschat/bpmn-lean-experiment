@@ -2,6 +2,7 @@
 import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionStartStatus,
+  EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
   EngineStartDescriptionStatus,
   EngineStartReadinessStatus,
@@ -25,6 +26,8 @@ import {
   type EngineHostRuntimeOptions,
   type EngineIntent,
   type EngineServedRequirements,
+  type EngineDecisionFile,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
   type EngineStartReadiness,
   type TemporalTls,
@@ -67,6 +70,10 @@ export const DefinitionStartStatus = EngineDefinitionStartStatus;
 export const DefinitionStartDescriptionStatus = EngineStartDescriptionStatus;
 
 export type DefinitionSourceOverlaySelection = EngineSourceOverlaySelection;
+/** A DMN file of a definition version: its name, its exact bytes and their digest. */
+export type DefinitionResourceSelection = EngineResourceSelection;
+/** A DMN file the engine read with a definition, with the ids of its decisions. */
+export type DefinitionDecisionFile = EngineDecisionFile;
 export type DefinitionStartIntent = EngineIntent;
 /** The deployment the engine registered a stored version under, as a start's preparation answers it; passed on unread. */
 export type DefinitionDeploymentScope = EngineDeploymentScope;
@@ -86,6 +93,8 @@ export type DefinitionCompilationResult =
       notices: readonly DefinitionNotice[];
       definition: DefinitionIdentity;
       startCapabilities: DefinitionStartCapabilities;
+      /** In the order of their names; `definition` does not tell them, so Product 2 stores them with the version. */
+      resources: readonly DefinitionDecisionFile[];
     }>
   | Readonly<{
       status: EngineDefinitionCompilationStatus.Rejected;
@@ -124,6 +133,8 @@ export type DefinitionCompilationRequest = Readonly<{
   semanticProfile: string;
   expectedSha256: string | undefined;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  /** The version's DMN files. */
+  resources: readonly DefinitionResourceSelection[];
 }>;
 
 export type DefinitionVersionStartRequest = Readonly<{
@@ -137,6 +148,8 @@ export type DefinitionVersionStartRequest = Readonly<{
   processInstanceId: string;
   initialVariables: readonly PlatformVariableBinding[];
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  /** The version's DMN files. */
+  resources: readonly DefinitionResourceSelection[];
 }>;
 
 /** A start prepared earlier, with the `deployment` its preparation read, or `null` to read it again. */
@@ -154,6 +167,9 @@ export type DefinitionVersionStartDescriptionRequest = Readonly<{
 export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRequest, "processInstanceId" | "initialVariables">;
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
+
+/** The code of a refused registration whose version the population holds with other DMN files. */
+export const definitionDecisionFilesDriftCode: string = EngineDeploymentIntegrityCode.DecisionFilesDrift;
 
 /** The code of an undecided registration whose population another version of the project made. */
 export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
@@ -229,6 +245,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       ...(request.expectedSha256 === undefined ? {} : { expectedSha256: request.expectedSha256 }),
       profile,
       sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
       limits: this.#context.limits,
     });
     return platformCompilationResult(result);
@@ -247,6 +264,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       expectedSha256: request.expectedSha256,
       profile,
       sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
       expectedProcessId: request.expectedProcessId,
       version: request.version,
       limits: this.#context.limits,
@@ -297,6 +315,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       expectedSha256: request.expectedSha256,
       profile: storedProfile(this.#context, request.semanticProfile),
       sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
       expectedProcessId: request.expectedProcessId,
       version: request.version,
       processInstanceId: request.processInstanceId,

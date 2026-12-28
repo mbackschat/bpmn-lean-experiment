@@ -23,6 +23,7 @@ async function request(): Promise<DefinitionVersionStartRequest> {
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
   return {
     bytes,
+    resources: [],
     sourceId: "approval",
     expectedSha256: await sha256(bytes),
     semanticProfile: standardProfile,

@@ -180,6 +180,10 @@ async function fulfillPublicRequest(
   ) {
     return json(route, { processId, versions: [definition] });
   }
+  const decisionFiles = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/decision-files$/u.exec(path);
+  if (request.method() === "GET" && decisionFiles !== null) {
+    return json(route, { processId: decodeURIComponent(decisionFiles[1]!), version: Number(decisionFiles[2]), files: [] });
+  }
   if (request.method() === "GET" && path.endsWith("/presentation")) {
     switch (options.presentation ?? FixturePresentationState.Generated) {
       case FixturePresentationState.Generated:

@@ -5,20 +5,28 @@ import { deploymentMediaType, HttpRequestFailure, readBoundedBody, requireDeploy
 const maxOverlayBytes = 65_536;
 const maxOverlayIdBytes = 1_024;
 const maxFramingBytes = 16_384;
-const maxEnvelopeExtraBytes = maxOverlayBytes + maxFramingBytes;
+/** The engine reads at most this many files with a source; each may take this much framing for its headers and name. */
+const maxDecisionFiles = 16;
+const maxDecisionFileFramingBytes = 1_024;
+const maxEnvelopeExtraBytes = maxOverlayBytes + maxFramingBytes + maxDecisionFiles * maxDecisionFileFramingBytes;
 const overlayDigest = /^[0-9a-f]{64}$/u;
 const multipartMediaType = /^multipart\/form-data(?:[ \t]*;|[ \t]*$)/iu;
 const partNames = new Set(["bpmn", "sourceOverlay", "sourceOverlayId", "sourceOverlaySha256"]);
+/** The one part that may come more than once, each with its own file name. */
+const decisionFilePart = "dmn";
+/** Browsers and curl know no media type for `.dmn` and send the general one; for a part that names none the multipart parser gives `text/plain`. */
+const decisionFileMediaType = /^(?:application\/dmn\+xml|application\/octet-stream|text\/plain)?$/iu;
 
 /** Bounds received bytes before the native multipart parser can allocate part values. */
 export async function readDefinitionDeploymentBody(request: Request, maxSourceBytes: number): Promise<Readonly<{
   bytes: Uint8Array;
   sourceOverlay: DefinitionSourceOverlaySelection | null;
+  decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
 }>> {
   const mediaType = request.headers.get("content-type");
   if (mediaType === null || !multipartMediaType.test(mediaType)) {
     requireDeploymentMediaType(request.headers);
-    return { bytes: await readBoundedBody(request, maxSourceBytes), sourceOverlay: null };
+    return { bytes: await readBoundedBody(request, maxSourceBytes), sourceOverlay: null, decisionFiles: [] };
   }
   const maxEnvelopeBytes = maxSourceBytes + maxEnvelopeExtraBytes;
   if (!Number.isSafeInteger(maxEnvelopeBytes)) throw new RangeError("multipart byte limit must be a safe integer");
@@ -33,7 +41,12 @@ export async function readDefinitionDeploymentBody(request: Request, maxSourceBy
     throw failure(400, PublicApiErrorCode.InvalidRequest, "The multipart deployment is malformed.");
   }
   const parts = new Map<string, string | File>();
+  const decisions: File[] = [];
   for (const [name, part] of form) {
+    if (name === decisionFilePart) {
+      decisions.push(requireDecisionFilePart(part));
+      continue;
+    }
     if (!partNames.has(name) || parts.has(name)) {
       throw failure(400, PublicApiErrorCode.InvalidRequest, "The multipart deployment has unknown or duplicate parts.");
     }
@@ -43,12 +56,21 @@ export async function readDefinitionDeploymentBody(request: Request, maxSourceBy
   if (!(bpmn instanceof File)) throw failure(400, PublicApiErrorCode.InvalidRequest, "Exactly one BPMN file is required.");
   if (!deploymentMediaType.test(bpmn.type)) throw unsupportedMedia("The BPMN file must use an XML media type.");
   requirePartSize(bpmn, maxSourceBytes);
+  if (decisions.length > maxDecisionFiles) {
+    throw failure(400, PublicApiErrorCode.InvalidRequest, `A deployment takes at most ${maxDecisionFiles} DMN files.`);
+  }
+  const decisionBytes = decisions.reduce((total, file) => total + file.size, 0);
+  if (bpmn.size + decisionBytes > maxSourceBytes) {
+    throw failure(413, PublicApiErrorCode.PayloadTooLarge, "The BPMN file and its DMN files together exceed the configured byte limit.");
+  }
+  const contentBytes = bpmn.size + decisionBytes;
+  const decisionFiles = await Promise.all(decisions.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));
   const sourceOverlay = parts.get("sourceOverlay");
   const idPart = parts.get("sourceOverlayId");
   const digestPart = parts.get("sourceOverlaySha256");
   if (sourceOverlay === undefined && idPart === undefined && digestPart === undefined) {
-    requireFramingSize(envelope, bpmn.size);
-    return { bytes: new Uint8Array(await bpmn.arrayBuffer()), sourceOverlay: null };
+    requireFramingSize(envelope, contentBytes, decisions.length);
+    return { bytes: new Uint8Array(await bpmn.arrayBuffer()), sourceOverlay: null, decisionFiles };
   }
   if (!(sourceOverlay instanceof File) || (typeof idPart !== "string" && !(idPart instanceof File)) || typeof digestPart !== "string") {
     throw failure(400, PublicApiErrorCode.InvalidRequest, "The source overlay file, ID and digest are required together.");
@@ -63,10 +85,11 @@ export async function readDefinitionDeploymentBody(request: Request, maxSourceBy
   if (!id.isWellFormed() || Array.from(id).length < 1 || Array.from(id).length > 256 || !overlayDigest.test(sha256)) {
     throw failure(400, PublicApiErrorCode.InvalidRequest, "The source overlay ID or digest is invalid.");
   }
-  requireFramingSize(envelope, bpmn.size + sourceOverlay.size + new TextEncoder().encode(id).byteLength + sha256.length);
+  requireFramingSize(envelope, contentBytes + sourceOverlay.size + new TextEncoder().encode(id).byteLength + sha256.length, decisions.length);
   return {
     bytes: new Uint8Array(await bpmn.arrayBuffer()),
     sourceOverlay: { id, sha256, bytes: new Uint8Array(await sourceOverlay.arrayBuffer()) },
+    decisionFiles,
   };
 }
 
@@ -99,8 +122,19 @@ function requirePartSize(file: File, limit: number): void {
   if (file.size > limit) throw failure(413, PublicApiErrorCode.PayloadTooLarge, "A deployment file exceeds its byte limit.");
 }
 
-function requireFramingSize(envelope: Uint8Array, contentBytes: number): void {
-  if (envelope.byteLength - contentBytes > maxFramingBytes) {
+/** A file by the name the engine reads it under; the parser replaces malformed UTF-8, which would change the name unseen. */
+function requireDecisionFilePart(part: string | File): File {
+  if (!(part instanceof File)) throw failure(400, PublicApiErrorCode.InvalidRequest, "A DMN part must be a file with its name.");
+  if (part.name.includes("\uFFFD")) throw failure(400, PublicApiErrorCode.InvalidRequest, "The name of a DMN file is not valid UTF-8.");
+  if (!decisionFileMediaType.test(part.type) && !deploymentMediaType.test(part.type)) {
+    throw unsupportedMedia("A DMN file must use an XML media type, application/dmn+xml, application/octet-stream, text/plain or none.");
+  }
+  if (part.size === 0) throw failure(400, PublicApiErrorCode.InvalidRequest, "Deployment files must not be empty.");
+  return part;
+}
+
+function requireFramingSize(envelope: Uint8Array, contentBytes: number, decisionFiles: number): void {
+  if (envelope.byteLength - contentBytes > maxFramingBytes + decisionFiles * maxDecisionFileFramingBytes) {
     throw failure(413, PublicApiErrorCode.PayloadTooLarge, "The multipart framing exceeds its byte limit.");
   }
 }

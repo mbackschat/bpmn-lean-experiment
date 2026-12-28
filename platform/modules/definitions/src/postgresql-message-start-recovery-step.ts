@@ -54,7 +54,7 @@ import {
 export type PostgresqlMessageStartRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
-  definitions: Pick<DefinitionRepository, "get">;
+  definitions: Pick<DefinitionRepository, "get" | "decisionFiles">;
   identities: MessageStartPublicationIdentityPolicy;
   host: Pick<MessageStartPublicationHost, "ready" | "describe">;
   locators: Pick<ProcessWorkLocatorFactory, "canonicalLocator">;
@@ -123,17 +123,16 @@ export class PostgresqlMessageStartRecoveryStep {
   ): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     let retained: RetainedDefinitionArtifacts;
     try {
-      retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, record.definition);
+      retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, this.#options.definitions, record.definition);
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
       return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
     }
     const request = messageStartPublicationHostRequest(
-      retained.bytes,
+      retained,
       record.definition,
       record.messageStart,
       record.identity,
-      retained.sourceOverlay,
     );
     let readiness: MessageStartPublicationReadiness;
     try {

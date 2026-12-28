@@ -12,6 +12,7 @@ import {
   SqliteDefinitionScheduleRepository,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
+import type { NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
 
 test("rejects a prior-epoch database before old definition or terminal schedule decoding", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-old-"));
@@ -76,7 +77,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 8);
+      assert.equal(row?.user_version, 9);
     } finally {
       database.close();
     }
@@ -162,9 +163,34 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 8);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 9);
     } finally {
       migrated.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("opens an epoch-8 store, whose versions list no DMN files, and keeps those of later ones", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-eight-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const metadata: NewDefinitionMetadata = { processId: "Process", semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+    source: { kind: "bpmnSource", id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" } };
+  const file = { name: "rate.dmn", sha256: "b".repeat(64), byteLength: 2, decisions: ["rate"] };
+  try {
+    const earlier = new SqliteDefinitionRepository(databaseFile);
+    const first = await earlier.allocateNext(metadata, null, []);
+    earlier.close();
+    const prior = new DatabaseSync(databaseFile);
+    prior.exec("DROP TABLE definition_decision_files; PRAGMA user_version = 8");
+    prior.close();
+    const definitions = new SqliteDefinitionRepository(databaseFile);
+    try {
+      assert.deepEqual([await definitions.get(first), await definitions.decisionFiles(first)], [first, []]);
+      assert.deepEqual(await definitions.decisionFiles(await definitions.allocateNext(metadata, null, [file])), [file]);
+    } finally {
+      definitions.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -202,7 +228,7 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 8);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 9);
       assert.deepEqual(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all()), before);
       const direct = await starts.get("direct");
       const publication = await publications.get("publication");

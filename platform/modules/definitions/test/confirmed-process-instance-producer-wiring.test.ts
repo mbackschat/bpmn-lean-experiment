@@ -376,6 +376,14 @@ class OneDefinitionRepository implements DefinitionRepository {
   async listLatest(): Promise<ReadonlyArray<DefinitionMetadata>> {
     return [structuredClone(definition)];
   }
+  async decisionsElsewhere(): Promise<readonly []> {
+    return [];
+  }
+
+  async decisionFiles(): Promise<readonly []> {
+    return [];
+  }
+
   async listVersions(
     _processId: string,
   ): Promise<ReadonlyArray<DefinitionMetadata>> {

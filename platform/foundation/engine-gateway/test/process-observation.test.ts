@@ -67,7 +67,7 @@ async function start(host: MemoryEngineHost, path: string | Uint8Array, processI
   const bytes = typeof path === "string" ? await scenarioBytes(path) : path;
   const sourceSha256 = await sha256(bytes);
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
-  const version = { bytes, sourceId: "s", expectedSha256: sourceSha256, semanticProfile: profile, expectedProcessId: processId, version: 2 };
+  const version = { bytes, resources: [], sourceId: "s", expectedSha256: sourceSha256, semanticProfile: profile, expectedProcessId: processId, version: 2 };
   await register(gateway, version);
   const started = await gateway.startDefinitionVersion({ ...version, processInstanceId, initialVariables: [] });
   assert.equal(started.status, DefinitionStartStatus.Started);
@@ -280,10 +280,10 @@ async function storedCorrelated(host: MemoryEngineHost) {
   const bytes = await scenarioBytes("message-key-correlation/process.bpmn");
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const compiled = await gateway.compileDefinition({
-    bytes, sourceId: "s", semanticProfile: correlationProfile, expectedSha256: undefined });
+    bytes, resources: [], sourceId: "s", semanticProfile: correlationProfile, expectedSha256: undefined });
   assert.equal(compiled.status, DefinitionCompilationStatus.Accepted);
   if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error("not accepted");
-  await register(gateway, { bytes, sourceId: "s", expectedSha256: compiled.source.sha256, semanticProfile: correlationProfile,
+  await register(gateway, { bytes, resources: [], sourceId: "s", expectedSha256: compiled.source.sha256, semanticProfile: correlationProfile,
     expectedProcessId: compiled.definition.processId, version: 1 });
   return {
     bytes,
@@ -308,13 +308,13 @@ test("a correlated Message is described from the definition and delivered to the
   const host = testHost();
   const { bytes, definition } = await storedCorrelated(host);
   const gateway = new BpmnDefinitionCorrelatedMessageGateway(testContext(host));
-  const described = await gateway.describe({ bytes, definition });
+  const described = await gateway.describe({ bytes, resources: [], definition });
   const message = { catchEventId: "MessageCatch_CorrelatedSettlement", channel: settlementChannel,
     correlationKeyId: "CorrelationKey_SettlementReference" };
   assert.deepEqual(described, { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [message] });
 
   const started = await new BpmnEngineGateway({ ...limits, host, profileRelations }).startDefinitionVersion({
-    bytes, sourceId: "s", expectedSha256: definition.source.sha256, semanticProfile: correlationProfile,
+    bytes, resources: [], sourceId: "s", expectedSha256: definition.source.sha256, semanticProfile: correlationProfile,
     expectedProcessId: definition.processId, version: 1, processInstanceId: "settlement-a", initialVariables: [] });
   assert.equal(started.status, DefinitionStartStatus.Started);
   const workflowId = decodeURIComponent(engineProcessLocatorForCanonicalProcess(host.population.population, "settlement-a").slice("bpmn-process:".length));
@@ -325,7 +325,7 @@ test("a correlated Message is described from the definition and delivered to the
   })).outcome, "committed");
 
   const publish = (commandId: string, value: string) =>
-    gateway.publish({ bytes, definition, message, commandId, payload: { kind: "string", value } });
+    gateway.publish({ bytes, resources: [], definition, message, commandId, payload: { kind: "string", value } });
   assert.deepEqual(await publish("message-1", "ref-1"), {
     status: DefinitionCorrelatedMessagePublicationStatus.Resolved,
     resolution: {
@@ -345,7 +345,7 @@ test("a correlated Message is described from the definition and delivered to the
     },
   });
   assert.deepEqual(await publish("message-1", "ref-2"), { status: DefinitionCorrelatedMessagePublicationStatus.IdentityConflict });
-  const drifted = await gateway.describe({ bytes, definition: { ...definition, processId: "Other" } });
+  const drifted = await gateway.describe({ bytes, resources: [], definition: { ...definition, processId: "Other" } });
   assert.equal(drifted.status, DefinitionCorrelatedMessageCapabilityStatus.IntegrityFailure);
 });
 
@@ -353,10 +353,10 @@ test("a deployment that serves no Messages answers correlated Messages as unavai
   const host = { ...testHost(), served: { timers: true, messages: false, effects: true, userTasks: true, calls: true } };
   const { bytes, definition } = await storedCorrelated(host);
   const gateway = new BpmnDefinitionCorrelatedMessageGateway(testContext(host));
-  const described = await gateway.describe({ bytes, definition });
+  const described = await gateway.describe({ bytes, resources: [], definition });
   assert.equal(described.status === DefinitionCorrelatedMessageCapabilityStatus.Unavailable && described.code, "host.messages");
   const published = await gateway.publish({
-    bytes, definition, commandId: "message-1", payload: { kind: "string", value: "ref-1" },
+    bytes, resources: [], definition, commandId: "message-1", payload: { kind: "string", value: "ref-1" },
     message: { catchEventId: "MessageCatch_CorrelatedSettlement", channel: settlementChannel,
       correlationKeyId: "CorrelationKey_SettlementReference" },
   });

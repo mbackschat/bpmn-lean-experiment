@@ -22,7 +22,7 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
   const workFile = join(root, "work.sqlite");
   try {
     let definitions = new SqliteDefinitionRepository(definitionsFile);
-    const definition = await definitions.allocateNext(metadata);
+    const definition = await definitions.allocateNext(metadata, null, []);
     definitions.close();
     let confirmed = new SqliteConfirmedProcessInstanceRepository(definitionsFile);
     for (const processInstanceId of ["reserved-🚀\u0000", "uncertain-🚀\u0000"]) {
@@ -41,6 +41,7 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
     const { sql } = oldDefinitions.prepare("SELECT sql FROM sqlite_schema WHERE name = 'confirmed_process_instances'").get() as { sql: string };
     const oldSql = sql.replace(", 'addressTaken'", "").replace("(direct_start_command IS NULL AND", "(direct_intent_json IS NULL AND direct_start_command IS NULL AND");
     oldDefinitions.exec(`ALTER TABLE confirmed_process_instances RENAME TO present; ${oldSql}; INSERT INTO confirmed_process_instances SELECT * FROM present; DROP TABLE present`);
+    oldDefinitions.exec("DROP TABLE definition_decision_files");
     oldDefinitions.exec("ALTER TABLE definition_versions DROP COLUMN source_overlay_id; ALTER TABLE definition_versions DROP COLUMN source_overlay_sha256; UPDATE confirmed_process_instances SET public_instance_json = json_remove(public_instance_json, '$.definition.sourceOverlay'); PRAGMA user_version = 4");
     const priorPrivate = oldDefinitions.prepare("SELECT direct_intent_json, direct_start_command FROM confirmed_process_instances ORDER BY process_instance_id").all(); oldDefinitions.close();
     const oldWork = new DatabaseSync(workFile);

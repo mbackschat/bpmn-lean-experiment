@@ -119,6 +119,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
       },
       diagnostics: [],
       notices: [ignoredArrow],
+      resources: [],
       definition: {
       sourceOverlay: null,
         processId: this.#processId,
@@ -171,6 +172,7 @@ test("snapshots bytes and every scalar before the compiler can yield", async () 
     const originalDigest = sha256(originalBytes);
     const request = {
       bytes: originalBytes,
+      decisionFiles: [],
       sourceId: "original-source",
       semanticProfile: "original-profile",
       expectedSha256: originalDigest,
@@ -343,6 +345,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
     });
     const rejectedCompilation = await runtime.gateway.compileDefinition({
       bytes: encoder.encode("<not-bpmn>"),
+      resources: [],
       sourceId: "rejected-source",
       semanticProfile: "test-profile",
       expectedSha256: undefined,
@@ -365,6 +368,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
 
     const result = await service.deploy({
       bytes: encoder.encode("ignored by fixed compiler"),
+      decisionFiles: [],
       sourceId: "request-source",
       semanticProfile: "request-profile",
       expectedSha256: undefined,
@@ -514,6 +518,7 @@ test("aborts metadata insertion when artifact publication conflicts", async () =
     await assert.rejects(
       service.deploy({
         bytes,
+        decisionFiles: [],
         sourceId: "conflict-source",
         semanticProfile: "test-profile",
         expectedSha256: undefined,
@@ -614,6 +619,7 @@ async function deployText(
 ) {
   return await service.deploy({
     bytes: encoder.encode(text),
+    decisionFiles: [],
     sourceId: text,
     semanticProfile: "test-profile",
     expectedSha256: undefined,

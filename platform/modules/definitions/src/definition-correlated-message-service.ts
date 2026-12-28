@@ -40,11 +40,7 @@ import type {
 import { cloneDefinitionMetadata } from "./definition-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
-type LoadedDefinition = Readonly<{
-  definition: DefinitionMetadata;
-  bytes: Uint8Array;
-  sourceOverlay: RetainedDefinitionArtifacts["sourceOverlay"];
-}>;
+type LoadedDefinition = RetainedDefinitionArtifacts & Readonly<{ definition: DefinitionMetadata }>;
 
 /** Reconstructs and publishes definition-scoped Message correlation without a target index. */
 export class DefinitionCorrelatedMessageService
@@ -138,7 +134,7 @@ export class DefinitionCorrelatedMessageService
       );
     }
     try {
-      const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
+      const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.repository, definition);
       return { definition, ...retained };
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
@@ -169,6 +165,7 @@ function hostDescribeRequest(
   return {
     bytes: Uint8Array.from(loaded.bytes),
     sourceOverlay: loaded.sourceOverlay,
+    resources: loaded.resources,
     definition: {
       processId: loaded.definition.processId,
       version: loaded.definition.version,

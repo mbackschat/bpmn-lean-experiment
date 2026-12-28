@@ -416,7 +416,7 @@ type PublicInstanceSearch = DeepReadonly<{
     processId: string;
     version: number;
     sourceSha256: string;
-    state: "present" | "missing" | "replaced";
+    state: "present" | "unconfirmed" | "missing" | "replaced";
     instances: number;
   }[];
   moreVersions: boolean;
@@ -436,14 +436,15 @@ An instance counts as recorded when a confirmed direct start, a Timer start or a
 | What the page says of a version | What to do |
 |---|---|
 | the platform has it (`present`) | Nothing: its instances are [being taken up](#taking-an-instance-up), at the latest with the next round. |
-| the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay. The next round takes its instances up. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. |
-| the platform has something else under this number (`replaced`) | Another file, profile or overlay took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
+| the platform has it, but the engine has not confirmed it (`unconfirmed`) | Nothing in shared mode: Product 2 asks the engine again by itself, and the round after the answer takes the instances up. In local mode it asks when the server starts, so restart it. If it stays so, the log tells why the registration fails. |
+| the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay and the DMN files it had. The next round takes its instances up. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. Several of them can have the same SHA-256, since it is that of the BPMN file and a changed DMN file is a new version, too. **A deployment with other DMN files than the version had uses up its number for good:** it is answered with 409, the version becomes `replaced`, and its instances can never be shown. |
+| the platform has something else under this number (`replaced`) | Another file, profile or overlay, or the same file with other DMN files, took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
 
 Instances that the engine began by itself have no record here either, whether or not the database was restored. The engine names only their deployment and not their version, so they are one number of their own, are no alarm, and stay counted until Temporal removes them.
 
 #### Taking an instance up
 
-An instance is taken up when the engine says that its start went through, Product 2 has its version with the same file, profile and overlay, and a second look at the engine still finds [the known one](#the-engine-of-this-environment). From then on it is an instance like any other: it stands in the lists, its tasks and incidents are shown, and its history is read from the engine, with a [marked gap](#incomplete-histories) where Temporal has removed steps.
+An instance is taken up when the engine says that its start went through, Product 2 has its version with the same file, profile and overlay, [the engine has registered that version](#the-dmn-files-of-an-instance-taken-up), and a second look at the engine still finds [the known one](#the-engine-of-this-environment). From then on it is an instance like any other: it stands in the lists, its tasks and incidents are shown, and its history is read from the engine, with a [marked gap](#incomplete-histories) where Temporal has removed steps.
 
 - **It stays recognizable.** The page of the instance says that Product 2 found it in the engine and does not know who started it and when. `takenUp` of the [instance search](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#public-contract) names it. The mark is never removed.
 - **Its start is confirmed without its command.** The engine retained the digest of a direct start and not its values. A [repeat](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) is compared by that digest and brings the values.
@@ -453,6 +454,12 @@ An instance is taken up when the engine says that its start went through, Produc
 - An instance that cannot be recorded is reported in the log and tried again in the next round. The others go on, but after each step with a failure the search pauses, up to five minutes in shared mode and one in local mode.
 
 **While instances are taken up, the shared lists of tasks and incidents stay readable.** Each names the ones taken up since it was read as [not read yet](#instances-a-list-could-not-read), until a later reading has asked for them. An instance that is still to be taken up is in neither list, and [both pages say so](#instances-that-are-in-no-list-yet). Two things still make a list unavailable. Right after a restore it is too old until its first reading is through, and that can happen again where one reading of all open instances takes longer than the permitted age. Where more instances run than a list can hold, it stays unavailable until fewer do, and says so itself. Local mode reads its lists on demand.
+
+##### The DMN files of an instance taken up
+
+An instance does not name the DMN files of its version, so the same BPMN file proves nothing about them. The engine's registration does: the engine keeps one registration for each version number with the same BPMN file, profile and overlay, never replaces it, and refuses the same again with other DMN files. So Product 2 takes an instance up only under a version that the engine has registered. A version that the engine refused counts as `replaced`, and one whose registration is still open as `unconfirmed`.
+
+One case cannot be told apart. Where Temporal no longer holds the registered program, because somebody deleted or terminated its Workflow, the engine cannot compare the files and confirms the number all the same. If the number was deployed after the restore with other DMN files, its page then shows those, while the instance goes on with the ones it started with. That version counts as registered, but a direct start of it is refused as `host.deployment.programChanged`, whose text gives a changed engine as the cause. Deploying the files once more makes a version that starts.
 
 ##### Instances that are in no list yet
 

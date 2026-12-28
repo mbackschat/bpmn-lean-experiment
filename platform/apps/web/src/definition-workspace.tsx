@@ -10,6 +10,7 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
+import { DefinitionDecisionFiles } from "./definition-decision-files.tsx";
 import { DefinitionDiagram } from "./definition-diagram";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import { CorrelatedMessagePanel } from "./correlated-message-panel.tsx";
@@ -120,8 +121,8 @@ export function DefinitionWorkspace({
         <Button variant={ButtonVariant.Secondary} onPress={() => setDeployOpen(true)}>Add BPMN definition</Button>
       </section>
       <ModalDialog isOpen={deployOpen} title="Add BPMN definition" isDismissable={!deploying} onCancel={() => setDeployOpen(false)}>
-        <p>Choose a BPMN file and the semantic profile it uses. Deployment adds the definition; it does not start a process.</p>
         <form className={styles.deployForm} onSubmit={(event) => { void submitDeployment(event); }}>
+          <p>Choose a BPMN file and the semantic profile it uses. If it has business rule tasks, choose all their DMN files in one selection. Deployment adds the definition; it does not start a process.</p>
           <label>
             BPMN XML file
             <input autoFocus disabled={deploying} name="source" type="file" accept=".bpmn,application/bpmn+xml,application/xml,text/xml" required />
@@ -130,6 +131,10 @@ export function DefinitionWorkspace({
             Semantic profile ID
             {/* guard-exception(7): PLAN P1: a placeholder naming the standards profile, which P1, whose exit extends guard 7 to the platform, replaces */}
             <input disabled={deploying} name="semanticProfile" type="text" placeholder="bpmn-2.0.2" required />
+          </label>
+          <label>
+            DMN files (optional)
+            <input disabled={deploying} name="decisionFiles" type="file" accept=".dmn,.xml,application/dmn+xml,application/xml,text/xml" multiple />
           </label>
           <label>
             Source overlay JSON file (optional)
@@ -219,6 +224,7 @@ function DefinitionDetails({
         {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
       />
       <DefinitionDiagram api={api} definition={definition} />
+      <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
         <InlineDisclosure title="Triggers" isExpanded={triggersOpen} onExpandedChange={(expanded) => {
           if (navigation === undefined) setLocalTriggers(expanded);
@@ -259,10 +265,15 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the step and does not make it wait.</>;
     case "reader.outputArrowIgnored":
       return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
+    case "reader.valueListIgnored":
+      return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
 }
+
+/** The most findings shown of a refusal, since a large DMN file can have a hundred. */
+const shownFindings = 20;
 
 /** The engine's one diagnostic that judges nothing of the model. */
 const noVerdictCode = "host.admission.noVerdict";
@@ -287,7 +298,7 @@ function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult 
               : <>The engine returned {result.diagnostics.length} admission finding{result.diagnostics.length === 1 ? "" : "s"}.</>}
           </p>
           <ol>
-            {result.diagnostics.map((diagnostic, index) => (
+            {result.diagnostics.slice(0, shownFindings).map((diagnostic, index) => (
               <li key={`${diagnostic.code}:${index}`}>
                 <code>{diagnostic.code}</code>: {diagnostic.evidence}
                 {diagnostic.element === null ? null : (
@@ -296,6 +307,7 @@ function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult 
               </li>
             ))}
           </ol>
+          {result.diagnostics.length <= shownFindings ? null : <p>and {result.diagnostics.length - shownFindings} more</p>}
         </section>
       );
   }

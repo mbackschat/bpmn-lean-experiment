@@ -42,6 +42,7 @@ test("the list of Timer firings says that some may be missing where the history 
 test("the page of an instance that was taken up says that the platform did not start it and what is not known", () => {
   const html = renderToStaticMarkup(createElement(TakenUpNote)).replaceAll(/\s+/gu, " ");
   assert.match(html, /found this instance in the engine and took it up[\s\S]*Who started it and when is not known here[\s\S]*History tab names them/u);
+  assert.doesNotMatch(html, /DMN/u, "what is nearly always right gets no doubt");
 });
 
 /** Builds the page without the tabs, whose diagram and links need a browser. */

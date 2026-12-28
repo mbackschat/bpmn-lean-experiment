@@ -82,6 +82,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
       },
       diagnostics: [],
       notices: [],
+      resources: [],
       definition: { sourceOverlay: null, processId: request.sourceId.split(":")[0]!, semanticProfile: request.semanticProfile },
       startCapabilities: { messageStarts: [], timerStarts: [] },
     };
@@ -158,7 +159,7 @@ async function withService(
 /** Deploys the source `<processId>:<label>`. */
 async function deploy(service: DefinitionDeploymentService, processId: string, label: string) {
   const text = `${processId}:${label}`;
-  return await service.deploy({ bytes: encoder.encode(text), sourceId: text, semanticProfile: "test-profile", expectedSha256: undefined });
+  return await service.deploy({ bytes: encoder.encode(text), decisionFiles: [], sourceId: text, semanticProfile: "test-profile", expectedSha256: undefined });
 }
 
 async function listedVersions(service: DefinitionDeploymentService, processId: string): Promise<number[]> {
@@ -374,6 +375,7 @@ test("the shared worker registers no version past one it cannot read, whose proc
     const artifacts = new MemoryArtifacts();
     await artifacts.put({ sha256: rows[0]!.source_sha256, bytes });
     const runtime = { query: async ({ text, values }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      if (text.includes("definition_decision_files")) return { rowCount: 0, rows: [] };
       const [processId, version] = values ?? [];
       const found = text.includes("NOT EXISTS")
         ? rows.filter((each) => processId == null || Buffer.from(processId as Uint8Array).equals(each.process_id))
@@ -559,7 +561,7 @@ test("a version the engine took is announced before it is recorded, on a deploym
     const recordedBefore: boolean[] = [];
     const service = new DefinitionDeploymentService(
       announcingRegistrations(engine, async () => { recordedBefore.push(await repository.hasRegisteredVersion()); }), new MemoryArtifacts(), repository);
-    const deploy = (sourceId: string) => service.deploy({ bytes: encoder.encode(sourceId), sourceId, semanticProfile: "profile", expectedSha256: undefined });
+    const deploy = (sourceId: string) => service.deploy({ bytes: encoder.encode(sourceId), decisionFiles: [], sourceId, semanticProfile: "profile", expectedSha256: undefined });
     engine.answer("A/1", "refuse");
     await assert.rejects(deploy("A:1"), DefinitionEngineRegistrationError);
     assert.deepEqual(recordedBefore, []);

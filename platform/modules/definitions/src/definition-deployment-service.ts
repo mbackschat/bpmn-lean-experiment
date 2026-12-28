@@ -4,6 +4,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionCompiler,
+  DefinitionDecisionFile,
+  DefinitionResourceSelection,
   DefinitionVersionRegistrar,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -20,6 +22,7 @@ import {
   DefinitionDeploymentIntegrityError,
 } from "./contracts.js";
 import type {
+  DecisionElsewhere,
   DefinitionDeploymentRequest,
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
@@ -30,6 +33,7 @@ import type {
   DefinitionReference,
   DefinitionRepository,
   ExactArtifactStore,
+  StoredDecisionFile,
 } from "./contracts.js";
 import {
   cloneDefinitionMetadata,
@@ -38,7 +42,7 @@ import {
   equalSourceOverlayIdentity,
 } from "./definition-values.js";
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
-import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
+import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
@@ -93,6 +97,10 @@ export class DefinitionDeploymentService {
     const sourceOverlay = request.sourceOverlay === undefined || request.sourceOverlay === null
       ? null
       : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256, bytes: Uint8Array.from(request.sourceOverlay.bytes) };
+    const resources = request.decisionFiles.map(({ name, bytes }): DefinitionResourceSelection => {
+      const captured = Uint8Array.from(bytes);
+      return { name, sha256: createHash("sha256").update(captured).digest("hex"), bytes: captured };
+    });
     const capturedSourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
     const compilation = await this.#compiler.compileDefinition({
       bytes: Uint8Array.from(sourceBytes),
@@ -100,6 +108,7 @@ export class DefinitionDeploymentService {
       semanticProfile,
       expectedSha256,
       sourceOverlay: sourceOverlay === null ? null : { ...sourceOverlay, bytes: Uint8Array.from(sourceOverlay.bytes) },
+      resources: resources.map((resource) => ({ ...resource, bytes: Uint8Array.from(resource.bytes) })),
     });
 
     switch (compilation.status) {
@@ -109,6 +118,7 @@ export class DefinitionDeploymentService {
           !equalSourceOverlayIdentity(compilation.definition.sourceOverlay, sourceOverlay)) {
           throw new DefinitionDeploymentIntegrityError();
         }
+        const decisionFiles = storedDecisionFiles(resources, compilation.resources);
         const source = cloneDefinitionSource(compilation.source);
         const processId = compilation.definition.processId;
         const acceptedSemanticProfile = compilation.definition.semanticProfile;
@@ -136,6 +146,7 @@ export class DefinitionDeploymentService {
         if (sourceOverlay !== null) {
           await this.#artifacts.put({ sha256: sourceOverlay.sha256, bytes: sourceOverlay.bytes });
         }
+        for (const { sha256, bytes } of resources) await this.#artifacts.put({ sha256, bytes });
         const definition = await this.#repository.allocateNext(
           {
             processId,
@@ -145,6 +156,7 @@ export class DefinitionDeploymentService {
             sourceOverlay: cloneSourceOverlayIdentity(sourceOverlay),
           },
           catalog.catalog,
+          decisionFiles,
         );
         const registration = await this.#registerThrough(definition);
         if (registration.state === "refused") {
@@ -222,6 +234,22 @@ export class DefinitionDeploymentService {
     return Uint8Array.from(bytes);
   }
 
+  /** The DMN files of a stored version with the other holders of their decisions; `null` for a version not stored. */
+  async getDecisionFiles(reference: DefinitionReference): Promise<Readonly<{
+    files: ReadonlyArray<StoredDecisionFile>; elsewhere: ReadonlyArray<DecisionElsewhere>;
+  }> | null> {
+    if (await this.#repository.get(reference) === null) return null;
+    const files = await this.#repository.decisionFiles(reference);
+    return { files, elsewhere: files.length === 0 ? [] : await this.#repository.decisionsElsewhere(reference) };
+  }
+
+  /** The exact deployed bytes of one DMN file of a version; `null` where the version has none of that name. */
+  async getDecisionFile(reference: DefinitionReference, name: string): Promise<DefinitionResourceSelection | null> {
+    const file = (await this.#repository.decisionFiles(reference)).find((stored) => stored.name === name);
+    return file === undefined ? null
+      : { name, sha256: file.sha256, bytes: await readRetainedDecisionFile(this.#artifacts, reference, file) };
+  }
+
   /**
    * Registers the earlier pending versions of `definition`'s process, then `definition` itself, and answers its
    * registration. It registers even when a concurrent deploy of a later version registered it first, since the engine
@@ -238,7 +266,7 @@ export class DefinitionDeploymentService {
 
   /** Registers one stored version from its retained exact bytes and records the engine's answer. */
   async #register(definition: DefinitionMetadata, unproducible: UnproducibleVersion): Promise<DefinitionEngineRegistration> {
-    const retained = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
+    const retained = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
     const registration = await registerRetainedDefinitionVersion(this.#compiler, definition, retained, unproducible);
     await this.#repository.recordEngineRegistration(
       { processId: definition.processId, version: definition.version },
@@ -290,6 +318,18 @@ export class DefinitionDeploymentService {
         return catalogRejection(`Human Task catalog is invalid: ${projection.evidence}`);
     }
   }
+}
+
+/** What the store keeps of the files sent: each the engine answered to have read, with its decisions, and no other. */
+function storedDecisionFiles(
+  sent: ReadonlyArray<DefinitionResourceSelection>, read: ReadonlyArray<DefinitionDecisionFile>,
+): ReadonlyArray<StoredDecisionFile> {
+  if (read.length !== sent.length) throw new DefinitionDeploymentIntegrityError();
+  return read.map(({ name, sha256, decisions }) => {
+    const file = sent.find((resource) => resource.name === name);
+    if (file?.sha256 !== sha256) throw new DefinitionDeploymentIntegrityError();
+    return { name, sha256, byteLength: file.bytes.byteLength, decisions: [...decisions] };
+  });
 }
 
 function catalogRejection(

@@ -3,7 +3,10 @@ import type { HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 
 import { HeldStartAddress } from "./contracts.js";
 import type {
+  DefinitionEngineRegistration,
+  DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  DefinitionRepository,
   DefinitionSourceIdentity,
   DefinitionStartCapabilities,
   PendingDefinitionReference,
@@ -69,6 +72,29 @@ export function equalDefinitionMetadata(
       left.startCapabilities,
       right.startCapabilities,
     );
+}
+
+/**
+ * A stored version with the engine's answer to its registration, `null` for one not stored. The engine refuses a version that it
+ * holds with the same BPMN file, profile and overlay and other DMN files, as after a restore, so no instance it has is one of a
+ * version refused, nor surely one of a version pending.
+ */
+export async function storedVersionRegistration(
+  definitions: Pick<DefinitionRepository, "get"> & Pick<DefinitionEngineRegistrationRepository, "engineRegistration">,
+  processId: string, version: number,
+): Promise<Readonly<{ definition: DefinitionMetadata; registration: "registered" | "refused" | "pending" }> | null> {
+  const definition = await definitions.get({ processId, version });
+  if (definition === null) return null;
+  return { definition, registration: (await definitions.engineRegistration({ processId, version }))?.state ?? "pending" };
+}
+
+/** A recorded answer of the engine as both stores keep it; no row is a version it has not answered. */
+export function decodeEngineRegistration(row: Readonly<Record<string, unknown>> | undefined): DefinitionEngineRegistration | null {
+  if (row === undefined) return null;
+  const { state, refusal_code: code } = row;
+  if (state === "registered" && code === null) return { state };
+  if (state === "refused" && typeof code === "string" && code.length > 0) return { state, code };
+  throw new TypeError("a stored engine registration is invalid");
 }
 
 /** Whether the start that holds an address runs another definition under the number of `definition`. */

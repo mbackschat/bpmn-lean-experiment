@@ -435,7 +435,7 @@ function readerDependencies(started: string[], sent: () => Promise<void> = async
     artifacts: { put: async () => ({ status: "stored" as const }), get: async () => new Uint8Array(messageDefinition.source.byteLength) },
     definitions: {
       allocateNext: async () => { throw new Error("deployment is outside this test"); },
-      listLatest: async () => [], listVersions: async () => [],
+      listLatest: async () => [], decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
       get: async (reference: Readonly<{ processId: string; version: number }>) => ({ ...messageDefinition, ...reference }),
     },
     host: {

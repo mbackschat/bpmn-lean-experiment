@@ -165,6 +165,13 @@ export const rows: readonly Row[] = [
     refused: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(5000)}${"</camunda:list>".repeat(5000)}</camunda:inputParameter>`) },
   },
   {
+    // The importer skips such a declaration and reads on, so what stands behind it must not go uncounted.
+    code: "parser.failure",
+    description: "a source with a declaration whose quote never closes, before 1,200 levels",
+    evidence: "never closes",
+    refused: { xml: parameterOn(`<!x '><camunda:inputParameter name="i">${"<camunda:list>".repeat(1200)}${"</camunda:list>".repeat(1200)}</camunda:inputParameter>`) },
+  },
+  {
     code: "source.overlay",
     description: "an overlay whose digest is not the declared one",
     evidence: "digest mismatch",

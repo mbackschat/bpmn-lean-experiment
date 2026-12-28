@@ -150,6 +150,7 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
     semanticProfile: "test/profile",
     expectedSha256: undefined,
     sourceOverlay: null,
+    resources: [],
   }]);
   assert.deepEqual(await responseJson(response), {
     status: "deployed",
@@ -539,6 +540,7 @@ function createFixture(
         source,
         diagnostics: [],
         notices: [ignoredArrow],
+        resources: [],
         definition: { sourceOverlay: null, processId, semanticProfile: request.semanticProfile },
         startCapabilities: { messageStarts: [], timerStarts: [] },
       } as const satisfies DefinitionCompilationResult;
@@ -578,7 +580,7 @@ function createFixture(
       definitions.forEach((definition) => latest.set(definition.processId, definition));
       return [...latest.values()];
     },
-    listVersions: async (requestedProcessId) => {
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async (requestedProcessId) => {
       versionListProcessIds.push(requestedProcessId);
       return definitions.filter(
         (definition) => definition.processId === requestedProcessId,
@@ -589,6 +591,7 @@ function createFixture(
         definition.processId === reference.processId &&
         definition.version === reference.version,
     ) ?? null,
+    engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => definitions.length > 0,
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&

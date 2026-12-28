@@ -68,7 +68,7 @@ const artifacts = (stored: ReadonlyMap<string, Stored>) => ({
 const catalog = (stored: ReadonlyMap<string, Stored>): DefinitionRepository => ({
   allocateNext: async () => { throw new Error("deployment is outside this fixture"); },
   listLatest: async () => [],
-  listVersions: async () => [],
+  decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
   get: async ({ processId }) => structuredClone(stored.get(processId)?.definition ?? null),
 });
 
@@ -183,13 +183,13 @@ async function deployed(model: string) {
   const deploy = async (text: string): Promise<string> => {
     const bytes = new TextEncoder().encode(text);
     const gateway = gatewayOf(good);
-    const compiled = await gateway.compileDefinition({ bytes, sourceId: "source", expectedSha256: undefined, semanticProfile: profile });
+    const compiled = await gateway.compileDefinition({ bytes, resources: [], sourceId: "source", expectedSha256: undefined, semanticProfile: profile });
     if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error(JSON.stringify(compiled.diagnostics));
     const { processId } = compiled.definition;
     stored.set(processId, { bytes, definition: {
       processId, version: 1, source: compiled.source, semanticProfile: profile, startCapabilities: compiled.startCapabilities, sourceOverlay: null,
     } });
-    const registered = await gateway.registerDefinitionVersion({ bytes, sourceId: "source", expectedSha256: compiled.source.sha256,
+    const registered = await gateway.registerDefinitionVersion({ bytes, resources: [], sourceId: "source", expectedSha256: compiled.source.sha256,
       semanticProfile: profile, expectedProcessId: processId, version: 1 });
     assert.equal(registered.status, "registered");
     return processId;

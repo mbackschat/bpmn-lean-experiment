@@ -606,6 +606,7 @@ async function engineStartFixture(
   const registrar = new BpmnEngineGateway({ ...limits, host: runtime.host, profileRelations });
   const compiled = await registrar.compileDefinition({
     bytes,
+    resources: [],
     sourceId: "direct-recovery-engine-source",
     expectedSha256: undefined,
     semanticProfile: "direct-recovery-standard",
@@ -624,6 +625,7 @@ async function engineStartFixture(
   const register = async (): Promise<void> => {
     const registered = await registrar.registerDefinitionVersion({
       bytes,
+      resources: [],
       sourceId: stored.source.id,
       expectedSha256: stored.source.sha256,
       semanticProfile: stored.semanticProfile,
@@ -667,7 +669,7 @@ async function engineStartFixture(
             throw new Error("deployment is outside this fixture");
           },
           listLatest: async () => [structuredClone(stored)],
-          listVersions: async () => [structuredClone(stored)],
+          decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [structuredClone(stored)],
           get: async () => structuredClone(stored),
         },
         processInstanceId,
@@ -887,7 +889,7 @@ function definitionRepository(): DefinitionRepository {
       throw new Error("deployment is outside this fixture");
     },
     listLatest: async () => [structuredClone(definition)],
-    listVersions: async () => [structuredClone(definition)],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [structuredClone(definition)],
     get: async (selected) =>
       selected.processId === definition.processId &&
         selected.version === definition.version
