@@ -209,7 +209,7 @@ test("start results stay with the exact version that was started", async ({ page
   await page.route("**/versions/7/starts/*", async (route) => {
     requested.resolve();
     await pending.promise;
-    await route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "instance-version-7", definition } } });
+    await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "instance-version-7", definition } } });
   });
   await page.goto("/");
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Definitions", exact: true }).click();
@@ -307,7 +307,7 @@ for (const destination of Object.values(GuidedStartDestination)) {
       starts++;
       requested.resolve();
       await pending.promise;
-      await route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "guided-instance", definition: startedDefinition } } });
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "guided-instance", definition: startedDefinition } } });
     });
     await page.goto("/#/definitions?process=Prepared_Showcase&version=3");
     await expect(page.getByText("Automatic demonstration", { exact: true })).toBeVisible();

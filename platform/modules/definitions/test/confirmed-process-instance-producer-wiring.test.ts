@@ -487,6 +487,9 @@ class MemoryPublicationRepository implements MessageStartPublicationRepository {
     this.record = { ...judged, state: next };
     return structuredClone(this.record);
   }
+  async takeOver(): Promise<never> {
+    throw new Error("no start takes another one's place here");
+  }
 }
 
 function artifactStore(): ExactArtifactStore {

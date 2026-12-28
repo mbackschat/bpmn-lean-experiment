@@ -98,7 +98,7 @@ export class PostgresqlMessageStartRecoveryStep {
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
-    if (record.state === MessageStartPublicationState.IntegrityFailure) return completeWithoutDatabaseChange();
+    if (record.state === MessageStartPublicationState.IntegrityFailure || record.state === MessageStartPublicationState.AddressTaken) return completeWithoutDatabaseChange();
     const corrupt = messageStartRowFault(record, this.#options.identities);
     if (corrupt !== null) return refuse(record, corrupt);
     if (record.state === MessageStartPublicationState.Accepted) return apply(record, null, this.#confirmation(record));
@@ -171,6 +171,8 @@ export class PostgresqlMessageStartRecoveryStep {
         switch (result.status) {
           case "started":
             return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting));
+          case "addressTaken":
+            return endDispatched(starting, MessageStartPublicationState.AddressTaken, null);
           case "rejected":
           case "integrityFailure":
             return endDispatched(starting, MessageStartPublicationState.IntegrityFailure, null);
@@ -212,7 +214,7 @@ export class PostgresqlMessageStartRecoveryStep {
             })
           : undecidedStart();
       case "divergent":
-        return apply(record, MessageStartPublicationState.IntegrityFailure);
+        return apply(record, MessageStartPublicationState.AddressTaken);
       case "unavailable":
         return retryHostUnavailable(null);
       default:
@@ -243,7 +245,7 @@ function refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFau
  */
 function endDispatched(
   starting: MessageStartPublicationRecord,
-  next: typeof MessageStartPublicationState.Accepted | typeof MessageStartPublicationState.IntegrityFailure,
+  next: Exclude<MessageStartState, "reserved" | "starting" | "indeterminate">,
   confirmation: Parameters<typeof applyMessageStartRecovery>[3],
 ): PostgresqlDefinitionsRecoveryStepResult {
   const undecided = { ...starting, state: MessageStartPublicationState.Indeterminate };
@@ -253,7 +255,7 @@ function endDispatched(
     apply: async (session) => {
       const ended = await applyMessageStartRecovery(session, starting, next, confirmation) ||
         await applyMessageStartRecovery(session, undecided, next, confirmation);
-      if (ended && next === MessageStartPublicationState.IntegrityFailure) return startGivenUp;
+      if (ended && isGivenUp(next)) return startGivenUp;
     },
   };
 }
@@ -269,9 +271,13 @@ function apply(
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      if (await applyMessageStartRecovery(session, expected, next, publication) && next === MessageStartPublicationState.IntegrityFailure) return startGivenUp;
+      if (await applyMessageStartRecovery(session, expected, next, publication) && isGivenUp(next)) return startGivenUp;
     },
   };
+}
+
+function isGivenUp(next: MessageStartState | null): boolean {
+  return next === MessageStartPublicationState.IntegrityFailure || next === MessageStartPublicationState.AddressTaken;
 }
 
 function assertNever(value: never): never {

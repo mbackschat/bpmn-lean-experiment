@@ -27,7 +27,7 @@ const store = (
 ): MessageStartRowStore => ({
   definition,
   definitions: {
-    allocateNext: async () => definition,
+    allocateNext: async () => ({ ...definition, version: definition.version + 1 }),
     listLatest: async () => [definition],
     listVersions: async () => [definition],
     get: async () => structuredClone(definition),

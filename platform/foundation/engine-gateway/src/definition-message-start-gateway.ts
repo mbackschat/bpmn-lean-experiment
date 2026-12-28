@@ -4,6 +4,7 @@ import {
   EngineStartDescriptionStatus,
   EngineStartReadinessStatus,
   describeBpmnDefinitionMessageStart,
+  engineStartAddressTakenCode,
   prepareBpmnDefinitionMessageStart,
   readyBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartPreparationRequest,
@@ -15,7 +16,7 @@ import {
 } from "@bpmn-lean/engine-api";
 
 import type { DefinitionMessageStartCapability } from "./definition-capabilities.js";
-import { storedProfile, type GatewayContext } from "./gateway-context.js";
+import { storedProfile, withHolder, type GatewayContext, type HeldDefinition } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 export type DefinitionMessageStartIntent = EngineIntent;
@@ -44,6 +45,8 @@ export enum DefinitionMessageStartStatus {
   Started = "started",
   Rejected = "rejected",
   IntegrityFailure = "integrityFailure",
+  /** Another start holds the address. */
+  AddressTaken = "addressTaken",
 }
 
 export type DefinitionMessageStartPreparationResult =
@@ -53,11 +56,16 @@ export type DefinitionMessageStartPreparationResult =
 
 export type DefinitionMessageStartResult =
   | Readonly<{ status: DefinitionMessageStartStatus.Started }>
+  | Readonly<{ status: DefinitionMessageStartStatus.AddressTaken }>
   | Exclude<DefinitionMessageStartPreparationResult, { status: DefinitionMessageStartStatus.Admitted }>;
 
 export const DefinitionMessageStartDescriptionStatus = EngineStartDescriptionStatus;
 
-export type DefinitionMessageStartDescriptionResult = Readonly<{ status: EngineStartDescriptionStatus }>;
+export type DefinitionMessageStartDescriptionResult = Readonly<{
+  status: EngineStartDescriptionStatus;
+  /** Told with `divergent` alone, when the start that holds the address retained its definition. */
+  held?: HeldDefinition;
+}>;
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
@@ -91,13 +99,9 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
   }
 
   async describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult> {
-    return {
-      status: await describeBpmnDefinitionMessageStart({
-        host: this.#context.host,
-        workflowId: request.workflowId,
-        expectedIntent: request.expectedIntent,
-      }),
-    };
+    const { host } = this.#context;
+    const { workflowId, expectedIntent } = request;
+    return await withHolder(host, await describeBpmnDefinitionMessageStart({ host, workflowId, expectedIntent }), workflowId);
   }
 
   #engineRequest(request: DefinitionMessageStartRequest): Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> {
@@ -139,6 +143,8 @@ function mapStart(result: EngineDefinitionMessageStartResult): DefinitionMessage
     case EngineDefinitionMessageStartStatus.Rejected:
       return { status: DefinitionMessageStartStatus.Rejected, evidence: result.failure.evidence };
     case EngineDefinitionMessageStartStatus.IntegrityFailure:
-      return { status: DefinitionMessageStartStatus.IntegrityFailure, evidence: result.failure.evidence };
+      return result.failure.code === engineStartAddressTakenCode
+        ? { status: DefinitionMessageStartStatus.AddressTaken }
+        : { status: DefinitionMessageStartStatus.IntegrityFailure, evidence: result.failure.evidence };
   }
 }

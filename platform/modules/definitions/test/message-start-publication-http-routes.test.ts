@@ -11,6 +11,7 @@ import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 import {
+  HeldStartAddress,
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
   MessageStartPublicationHttpRoutes,
@@ -192,7 +193,7 @@ test("rejects malformed, unsupported, and query PUT input before service entry",
 test("maps changed-target conflict and all private failures without evidence leakage", async () => {
   const cases = [
     {
-      error: new MessageStartPublicationConflictError("changed Interface Operation"),
+      error: new MessageStartPublicationConflictError(HeldStartAddress.OtherValues),
       status: 409,
       code: PublicApiErrorCode.Conflict,
     },
@@ -248,6 +249,18 @@ test("maps changed-target conflict and all private failures without evidence lea
       recorded.reports.map((report) => report.error),
       code === PublicApiErrorCode.InternalFailure ? [error] : [],
     );
+  }
+});
+
+test("a conflict says what the identity names and what to do about it", async () => {
+  for (const [held, told] of [
+    [HeldStartAddress.OtherValues, /conflicts with an existing immutable request/u],
+    [HeldStartAddress.OtherFile, /when the definition version was another file.*Use a new publication identity/u],
+    [HeldStartAddress.Gone, /that the engine no longer keeps.*Use a new publication identity/u],
+  ] as const) {
+    const response = await createFixture({ putError: new MessageStartPublicationConflictError(held) }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    assert.match(await response!.text(), told);
   }
 });
 

@@ -9,7 +9,9 @@ import {
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCompilationStatus,
+  DefinitionStartDescriptionStatus,
   DefinitionStartReadinessStatus,
+  definitionStartAddressTakenCode,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -65,6 +67,7 @@ const StartBehavior = {
   IntegrityFailure: "integrityFailure",
   PrepareThrow: "prepareThrow",
   Throw: "throw",
+  AddressTaken: "addressTaken",
 } as const;
 
 type StartBehavior = typeof StartBehavior[keyof typeof StartBehavior];
@@ -84,6 +87,7 @@ test("starts an exact definition version and returns only the public instance id
   assert.equal(response?.headers.get("content-type"), "application/json; charset=utf-8");
   assert.deepEqual(await responseJson(response), {
     status: ProcessInstanceStartStatus.Started,
+    contentCompared: true,
     instance: {
       processInstanceId: "public-instance-1",
       definition: storedDefinition,
@@ -326,10 +330,29 @@ test("reports the caught start failure with the start route's route, method and 
   }]);
 });
 
+test("a start whose address another one holds is a conflict that says what the identity names and what to do about it", async () => {
+  const { processId, semanticProfile, version, source } = storedDefinition;
+  const holding = (sourceSha256: string) =>
+    ({ status: DefinitionStartDescriptionStatus.Divergent, held: { processId, semanticProfile, sourceOverlay: null, version, sourceSha256 } });
+  const { routes } = createFixture(StartBehavior.AddressTaken, [storedDefinition], unexpectedInternalFailure, [
+    holding(source.sha256), holding("c".repeat(64)), { status: DefinitionStartDescriptionStatus.Missing },
+  ]);
+  for (const told of [
+    /already names a start with other values/u,
+    /when version 1 of the definition was another file.*Use a new start identity/u,
+    /that the engine no longer keeps.*Use a new start identity/u,
+  ]) {
+    const response = await routes.handle(startRequest({ initialVariables: [] }));
+    assert.equal(response?.status, 409);
+    assert.match(await response!.text(), told);
+  }
+});
+
 function createFixture(
   behavior: StartBehavior = StartBehavior.Started,
   definitions: ReadonlyArray<DefinitionMetadata> = [storedDefinition],
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
+  descriptions: DefinitionStartDescriptionResult[] = [],
 ): Readonly<{
   repositoryGets: number;
   routes: DefinitionHttpRoutes;
@@ -383,6 +406,7 @@ function createFixture(
       switch (behavior) {
         case StartBehavior.Started:
         case StartBehavior.Throw:
+        case StartBehavior.AddressTaken:
           return {
             status: EngineDefinitionStartStatus.Admitted,
             ...common,
@@ -422,6 +446,15 @@ function createFixture(
         if (behavior === StartBehavior.Throw) {
           throw new Error("private start detail");
         }
+        if (behavior === StartBehavior.AddressTaken) {
+          return {
+            status: EngineDefinitionStartStatus.IntegrityFailure,
+            source: { ...storedDefinition.source },
+            definition: { sourceOverlay: null, processId: storedDefinition.processId, semanticProfile: storedDefinition.semanticProfile },
+            processInstanceId: request.processInstanceId,
+            failure: { code: definitionStartAddressTakenCode, evidence: "bounded opaque evidence" },
+          };
+        }
         return {
           status: EngineDefinitionStartStatus.Started,
           source: { ...storedDefinition.source },
@@ -434,9 +467,7 @@ function createFixture(
         };
       },
     }),
-    describeDefinitionVersionStart: async () => ({
-      status: "unavailable" as DefinitionStartDescriptionResult["status"],
-    }),
+    describeDefinitionVersionStart: async () => descriptions.shift() ?? { status: DefinitionStartDescriptionStatus.Unavailable },
     startDefinitionVersion: async () => {
       throw new Error("legacy direct start must not be used");
     },

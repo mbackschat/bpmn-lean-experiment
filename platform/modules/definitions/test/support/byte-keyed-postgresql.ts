@@ -66,8 +66,12 @@ export class ByteKeyedPostgresql {
     if (set !== null) {
       this.writes.push(text);
       for (const row of found) {
-        for (const [, column = "", term = ""] of (set[1] ?? "").matchAll(/(\w+) = (\$\d+|\(\$\d+ = '\w+'\))/gu)) row[column] = value(term);
+        for (const [, column = "", term = ""] of (set[1] ?? "").matchAll(/(\w+) = (\$\d+|\(\$\d+ = '\w+'\)|'\w+'|true|false)/gu)) row[column] = value(term);
       }
+    }
+    if (text.startsWith("DELETE")) {
+      this.writes.push(text);
+      for (const [key, row] of table) if (found.includes(row)) table.delete(key);
     }
     return this.#returned(found);
   }

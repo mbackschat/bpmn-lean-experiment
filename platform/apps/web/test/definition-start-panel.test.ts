@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -29,6 +29,7 @@ for (const dependency of dependencies) {
 }
 const module = await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{
   DefinitionStartPanel: ComponentType<Readonly<{ api: unknown; attempts: DefinitionStartAttempts; definition: DeployedDefinitionVersion }>>;
+  StartResult: ComponentType<Readonly<{ result: ProcessInstanceStartResult }>>;
 }>;
 const definition = {
   processId: "GenericProcess", version: 1,
@@ -44,6 +45,14 @@ test("offers explicit string input without creating a default row or model-speci
   assert.match(html, /Start version 1/u);
   assert.doesNotMatch(html, /<(?:input|textarea)\b/u);
   assert.doesNotMatch(html, /invoiceValidator|policyChecker|JSON editor/u);
+});
+
+test("asks to check the variables of an instance only where its start data could not be compared", () => {
+  for (const contentCompared of [true, false]) {
+    const html = renderToStaticMarkup(createElement(module.StartResult, { result: { status: "started", contentCompared, instance: { processInstanceId: "found", definition } } }));
+    assert.match(html, /Process instance started/u);
+    assert.equal(/check the variables of the instance/u.test(html), !contentCompared);
+  }
 });
 
 test("retains the exact Alpha input and does not offer generic edits for that preset", () => {

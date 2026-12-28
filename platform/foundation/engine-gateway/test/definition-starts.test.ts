@@ -78,6 +78,18 @@ test("a Message start is prepared, started at most once, and described as matchi
   assert.deepEqual(await ready.send(), { status: DefinitionMessageStartStatus.Started });
   assert.deepEqual(await gateway.describe({ workflowId: request.workflowId, expectedIntent: prepared.intent }),
     { status: DefinitionMessageStartDescriptionStatus.Matching });
+
+  const { source } = request.definition;
+  await register(new BpmnEngineGateway({ ...limits, host, profileRelations }), { bytes: request.bytes, sourceId: source.id, expectedSha256: source.sha256,
+    semanticProfile: standardProfile, expectedProcessId: request.definition.processId, version: 2 });
+  const other = { ...request, definition: { ...request.definition, version: 2 } };
+  const otherPrepared = await gateway.prepare(other);
+  if (otherPrepared.status !== DefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  const otherReady = await gateway.ready({ ...other, expectedIntent: otherPrepared.intent });
+  if (otherReady.status !== DefinitionStartReadinessStatus.Ready) throw new Error(otherReady.failure.evidence);
+  assert.deepEqual(await otherReady.send(), { status: DefinitionMessageStartStatus.AddressTaken });
+  const { status, held } = await gateway.describe({ workflowId: request.workflowId, expectedIntent: otherPrepared.intent });
+  assert.deepEqual([status, held?.version, held?.sourceSha256], [DefinitionMessageStartDescriptionStatus.Divergent, 1, source.sha256]);
 });
 
 test("a stored start is ready only at the host whose population holds the program it was prepared for", async () => {

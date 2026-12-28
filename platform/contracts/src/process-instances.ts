@@ -23,6 +23,12 @@ export type ProcessInstanceStartFailure = Readonly<{
 
 export type StartedProcessInstanceResult = Readonly<{
   status: typeof ProcessInstanceStartStatus.Started;
+  /**
+   * Whether the values of this request were compared with those the instance began with. `false` only where the platform found an
+   * instance under this start identity and does not know its values, as after a restored backup; the identity is unique for good,
+   * so the instance is the caller's own earlier start, and a caller who used the identity for other values too compares its variables.
+   */
+  contentCompared: boolean;
   instance: PublicProcessInstanceIdentity;
 }>;
 

@@ -1,5 +1,7 @@
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
+import type { HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 
+import { HeldStartAddress } from "./contracts.js";
 import type {
   DefinitionMetadata,
   DefinitionSourceIdentity,
@@ -67,6 +69,14 @@ export function equalDefinitionMetadata(
       left.startCapabilities,
       right.startCapabilities,
     );
+}
+
+/** Whether the start that holds an address runs another file under the number of `definition`. */
+export function heldStartAddress(held: HeldDefinition | undefined, definition: DefinitionMetadata): HeldStartAddress {
+  return held !== undefined && held.processId === definition.processId && held.version === definition.version &&
+      (held.sourceSha256 !== definition.source.sha256 || !equalSourceOverlayIdentity(held.sourceOverlay, definition.sourceOverlay))
+    ? HeldStartAddress.OtherFile
+    : HeldStartAddress.OtherValues;
 }
 
 export function equalDefinitionSource(

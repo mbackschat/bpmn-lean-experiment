@@ -1,9 +1,12 @@
-import { definitionSourceOverlaySqliteColumns, definitionSqliteTables, priorDefinitionSqliteTableSql } from "./definition-sqlite-tables.js";
+import {
+  definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+} from "./definition-sqlite-tables.js";
 import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
 
 const legacyDefinitionDatabaseSchemaEpoch = 3;
-const currentDefinitionDatabaseSchemaEpoch = 6;
+const addressTakenFreeDefinitionDatabaseSchemaEpoch = 6;
+const currentDefinitionDatabaseSchemaEpoch = 7;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -32,7 +35,7 @@ export const confirmedProcessInstancesTableSql = `
     direct_intent_json TEXT,
     direct_start_command BLOB,
     state TEXT NOT NULL CHECK (
-      state IN ('reserved', 'starting', 'indeterminate', 'confirmed', 'integrityFailure')
+      state IN ('reserved', 'starting', 'indeterminate', 'confirmed', 'integrityFailure', 'addressTaken')
     ),
     operate_pending INTEGER NOT NULL CHECK (operate_pending IN (0, 1)),
     work_pending INTEGER NOT NULL CHECK (work_pending IN (0, 1)),
@@ -67,6 +70,7 @@ export const definitionSqliteStore = Object.freeze({
   readableEpochs: Object.freeze([
     legacyDefinitionDatabaseSchemaEpoch,
     overlayFreeDefinitionDatabaseSchemaEpoch,
+    addressTakenFreeDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -74,7 +78,7 @@ export const definitionSqliteStore = Object.freeze({
 
 /**
  * Establishes the current epoch on an empty database or transactionally advances
- * the one exact supported prior Definitions schema. Every Product 2 repository
+ * an exact supported prior Definitions schema. Every Product 2 repository
  * calls this before creating or reading its own table.
  */
 export function requireDefinitionDatabaseSchemaEpoch(
@@ -88,9 +92,10 @@ export function requireDefinitionDatabaseSchemaEpoch(
       database.exec("COMMIT");
       return;
     }
-    if (epoch === legacyDefinitionDatabaseSchemaEpoch || epoch === overlayFreeDefinitionDatabaseSchemaEpoch) {
+    if (epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
-      migrateSourceOverlayIdentity(database);
+      if (epoch !== addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
+      admitAddressTaken(database);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );
@@ -131,7 +136,7 @@ function migrateLegacyConfirmedProcessInstances(database: DatabaseSync): void {
   database.exec(`
     ALTER TABLE confirmed_process_instances
       RENAME TO confirmed_process_instances_epoch_3;
-    ${confirmedProcessInstancesTableSql};
+    ${withoutAddressTaken(confirmedProcessInstancesTableSql)};
     INSERT INTO confirmed_process_instances (
       process_instance_id,
       public_instance_json,
@@ -183,7 +188,7 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
     return true;
   });
   const confirmed = database.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'confirmed_process_instances'").get();
-  if (confirmed !== undefined && (typeof confirmed.sql !== "string" || normalizeTableSql(confirmed.sql) !== normalizeTableSql(confirmedProcessInstancesTableSql))) {
+  if (confirmed !== undefined && (typeof confirmed.sql !== "string" || normalizeTableSql(confirmed.sql) !== normalizeTableSql(withoutAddressTaken(confirmedProcessInstancesTableSql)))) {
     throw new DefinitionSchemaResetRequiredError();
   }
   for (const table of retainedTables) {
@@ -195,6 +200,23 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
     if (row.overlay_type !== null || typeof row.migrated !== "string" || typeof row.process_instance_id !== "string") throw new DefinitionSchemaResetRequiredError();
     const instance = decodePublicProcessInstanceIdentity(JSON.parse(row.migrated));
     database.prepare("UPDATE confirmed_process_instances SET public_instance_json = ? WHERE process_instance_id = ?").run(JSON.stringify(instance), row.process_instance_id);
+  }
+}
+
+/** Rebuilds both tables of starts with every row, because SQLite cannot widen the states a column's CHECK admits. */
+function admitAddressTaken(database: DatabaseSync): void {
+  for (const [name, sql] of [
+    ["confirmed_process_instances", confirmedProcessInstancesTableSql],
+    ["message_start_publications", messageStartPublicationsTableSql],
+  ] as const) {
+    if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) === undefined) continue;
+    const columns = database.prepare(`PRAGMA table_info(${name})`).all().map((column) => `"${String(column.name)}"`).toString();
+    database.exec(`
+      ALTER TABLE ${name} RENAME TO ${name}_before;
+      ${sql};
+      INSERT INTO ${name} (${columns}) SELECT ${columns} FROM ${name}_before;
+      DROP TABLE ${name}_before;
+    `);
   }
 }
 

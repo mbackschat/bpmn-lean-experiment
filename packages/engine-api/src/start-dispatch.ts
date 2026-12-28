@@ -193,6 +193,9 @@ export function sendableStart(host: EngineHost, prepared: PreparedStart, deploym
     : { kind: StartDispatchKind.Rejected, failure: changed };
 }
 
+/** The code of a start refused because a chain with another intent, or none of the engine's, has its Workflow ID. */
+export const engineStartAddressTakenCode = "startAddressTaken";
+
 async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope): Promise<StartDispatch> {
   const result = await host.processes.start({
     workflowId: prepared.workflowId,
@@ -216,7 +219,7 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
   if (!holdsStart(host, described, prepared.intent)) {
     return {
       kind: StartDispatchKind.IntegrityFailure,
-      failure: { code: "startAddressTaken", evidence: "Another start already holds this process instance's host address." },
+      failure: { code: engineStartAddressTakenCode, evidence: "Another start already holds this process instance's host address." },
     };
   }
   const verdict = await retainedStartVerdict(host, described);
@@ -292,6 +295,20 @@ export async function describeStart(
   } catch (error) {
     reportUnanswered(host, error);
     return EngineStartDescriptionStatus.Unavailable;
+  }
+}
+
+/**
+ * The definition of the start that holds `workflowId`, for a caller whose own start does not; `null` when the chain there retains
+ * none, is gone, or did not answer.
+ */
+export async function engineStartAddressHolder(host: EngineHost, workflowId: string): Promise<EngineDefinitionIdentity | null> {
+  try {
+    const described = await host.processes.describe(workflowId);
+    return described === null ? null : retainedMemo(described.memo)?.definition ?? null;
+  } catch (error) {
+    reportUnanswered(host, error);
+    return null;
   }
 }
 

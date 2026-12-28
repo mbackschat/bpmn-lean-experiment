@@ -29,7 +29,7 @@ const definition = {
   source: { kind: "bpmnSource", id: "a.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
 } as const satisfies DeployedDefinitionVersion;
 const valued = (value: string) => ({ initialVariables: [{ name: "note", value: { kind: "string" as const, value } }] });
-const started: ProcessInstanceStartResult = { status: "started", instance: { processInstanceId: "I", definition } };
+const started: ProcessInstanceStartResult = { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } };
 const rejected: ProcessInstanceStartResult = { status: "rejected", definition, failure: { code: "definition-not-deployed", evidence: "not registered" } };
 
 /** One page whose server gives `answers` in turn, and the identities that it was sent. */

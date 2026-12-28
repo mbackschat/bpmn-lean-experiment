@@ -1,4 +1,5 @@
 import {
+  definitionStartAddressTakenCode,
   DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -24,8 +25,10 @@ import {
   DefinitionStartIntegrityError,
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
+  HeldStartAddress,
 } from "./contracts.js";
 import type {
+  ConflictingDefinitionVersionStart,
   DefinitionMetadata,
   DefinitionReference,
   DefinitionRepository,
@@ -35,7 +38,7 @@ import type {
 } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { cloneSourceOverlayIdentity, equalSourceOverlayIdentity, cloneDefinitionMetadata } from "./definition-values.js";
+import { cloneSourceOverlayIdentity, equalSourceOverlayIdentity, cloneDefinitionMetadata, heldStartAddress } from "./definition-values.js";
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstanceState,
@@ -112,7 +115,9 @@ export class DefinitionStartService {
       throw new DefinitionStartIntegrityError(selectedReference);
     }
     const held = await this.#confirmedInstances.find(processInstanceId);
-    if (held !== null) return await this.#repeat(held, startCommandBytes, selectedReference);
+    if (held !== null && answersByItself(held, startCommandBytes)) {
+      return await this.#repeat(held, startCommandBytes, definition, selectedReference);
+    }
     const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
 
     const request = {
@@ -136,6 +141,13 @@ export class DefinitionStartService {
 
     switch (prepared.status) {
       case EngineDefinitionStartStatus.Admitted: {
+        const reservation = {
+          instance: { processInstanceId, definition: toPublicDefinition(definition) },
+          locator: prepared.locator,
+          intent: prepared.intent,
+          startCommandBytes: Uint8Array.from(startCommandBytes),
+        } satisfies DirectProcessInstanceReservation;
+        if (held !== null) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
         const readiness = await this.#starter.readyDefinitionVersionStart({
           ...request,
@@ -158,27 +170,10 @@ export class DefinitionStartService {
           default:
             return assertNever(readiness);
         }
-        const instance = {
-          processInstanceId,
-          definition: toPublicDefinition(definition),
-        };
-        try {
-          return await this.#send({
-            instance,
-            locator: prepared.locator,
-            intent: prepared.intent,
-            startCommandBytes: Uint8Array.from(startCommandBytes),
-          }, {
-            ready: async () => directReadiness(readiness, processInstanceId, definition, selectedReference),
-            describe: this.#describe,
-          }, selectedReference);
-        } catch (error: unknown) {
-          if (!(error instanceof DefinitionStartIntegrityError)) throw error;
-          // Another request may have stored a start of this identity after this one looked.
-          const stored = await this.#confirmedInstances.find(processInstanceId);
-          if (stored === null || sameStartCommandBytes(stored.startCommandBytes, startCommandBytes)) throw error;
-          return { status: DefinitionVersionStartStatus.Conflict, reference: selectedReference };
-        }
+        return await this.#sendOrContest(reservation, {
+          ready: async () => directReadiness(readiness, processInstanceId, definition, selectedReference),
+          describe: this.#describe,
+        }, definition, selectedReference);
       }
       case EngineDefinitionStartStatus.Rejected:
         return {
@@ -193,26 +188,91 @@ export class DefinitionStartService {
     }
   }
 
+  /** Answers from a stored start that is `confirmed`, or that is this one and still open. */
   async #repeat(
     held: ConfirmedProcessInstanceRecord,
     startCommandBytes: Uint8Array,
+    definition: DefinitionMetadata,
     reference: DefinitionReference,
   ): Promise<DefinitionVersionStartResult> {
     const { instance, locator, intent } = held;
-    if (
-      intent === null || held.startCommandBytes === null ||
-      instance.definition.processId !== reference.processId || instance.definition.version !== reference.version
-    ) {
+    if (instance.definition.processId !== reference.processId || instance.definition.version !== reference.version) {
       throw new DefinitionStartIntegrityError(reference);
     }
-    if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) {
-      return { status: DefinitionVersionStartStatus.Conflict, reference };
+    if (intent === null || held.startCommandBytes === null) {
+      await this.#confirmedInstances.reconcileDelivery(instance.processInstanceId);
+      return startedBefore(held, false);
     }
-    return await this.#send(
+    if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) return conflict(HeldStartAddress.OtherValues, reference);
+    return await this.#sendOrContest(
       { instance, locator, intent, startCommandBytes: held.startCommandBytes },
       this.directStartRecoveryHost(),
+      definition,
       reference,
     );
+  }
+
+  async #sendOrContest(
+    reservation: DirectProcessInstanceReservation,
+    host: DirectProcessInstanceHost,
+    definition: DefinitionMetadata,
+    reference: DefinitionReference,
+  ): Promise<DefinitionVersionStartResult> {
+    try {
+      return await this.#send(reservation, host, reference);
+    } catch (error: unknown) {
+      if (!(error instanceof DefinitionStartIntegrityError)) throw error;
+      // The address turned out to be another start's, or another request stored a start of this identity after this one looked.
+      const stored = await this.#confirmedInstances.find(reservation.instance.processInstanceId);
+      if (
+        stored === null ||
+        (stored.state !== ConfirmedProcessInstanceState.AddressTaken && sameStartCommandBytes(stored.startCommandBytes, reservation.startCommandBytes))
+      ) {
+        throw error;
+      }
+      return await this.#contest(stored, reservation, definition, reference);
+    }
+  }
+
+  /**
+   * Decides between the stored start `held` and `own` by what the engine holds at their address, and sends nothing. Only a chain that
+   * retained the intent of `own` proves the address to be its, whatever a request stored there since: after a restored database lost
+   * a start, a wrong repeat of it may stand in its row. An address once seen with another start is never sent to again, because the
+   * engine forgets an ended instance and would begin a second one.
+   */
+  async #contest(
+    held: ConfirmedProcessInstanceRecord,
+    own: DirectProcessInstanceReservation,
+    definition: DefinitionMetadata,
+    reference: DefinitionReference,
+  ): Promise<DefinitionVersionStartResult> {
+    if (held.state === ConfirmedProcessInstanceState.Confirmed) return await this.#repeat(held, own.startCommandBytes, definition, reference);
+    const isOwn = sameStartCommandBytes(held.startCommandBytes, own.startCommandBytes);
+    const found = await this.#describe(own);
+    switch (found.status) {
+      case "matching": {
+        const taken = await this.#confirmedInstances.takeOver(held, own);
+        if (taken !== null) return startedBefore(taken, true);
+        const moved = await this.#confirmedInstances.find(own.instance.processInstanceId);
+        if (moved === null) throw new DefinitionStartIntegrityError(reference);
+        return await this.#contest(moved, own, definition, reference);
+      }
+      case "divergent":
+        if (isOwn && held.state === ConfirmedProcessInstanceState.IntegrityFailure) await this.#confirmedInstances.endAsAddressTaken(held);
+        return conflict(heldStartAddress(found.held, definition), reference);
+      case "missing":
+        if (held.state === ConfirmedProcessInstanceState.AddressTaken) return conflict(HeldStartAddress.Gone, reference);
+        if (!isOwn) return conflict(HeldStartAddress.OtherValues, reference);
+        throw new DefinitionStartIntegrityError(reference);
+      case "failing":
+        throw new DefinitionStartFailingError(reference);
+      case "pending":
+      case "notCommitted":
+      case "unavailable":
+        throw new DefinitionStartIntegrityError(reference);
+      default:
+        return assertNever(found.status);
+    }
   }
 
   /** Brings a start to its confirmation through its stored row; one that stays undecided throws. */
@@ -246,6 +306,7 @@ export class DefinitionStartService {
     return {
       status: DefinitionVersionStartStatus.Started,
       created,
+      contentCompared: true,
       instance: structuredClone(record.instance),
     };
   }
@@ -322,8 +383,33 @@ export class DefinitionStartService {
       processInstanceId: reservation.instance.processInstanceId,
       expectedIntent: { ...reservation.intent },
     });
-    return { status: result.status };
+    return result;
   };
+}
+
+/** Whether the stored start answers for its address: a confirmed one for every start there, an open one for itself. */
+function answersByItself(held: ConfirmedProcessInstanceRecord, startCommandBytes: Uint8Array): boolean {
+  switch (held.state) {
+    case ConfirmedProcessInstanceState.Confirmed:
+      return true;
+    case ConfirmedProcessInstanceState.Reserved:
+    case ConfirmedProcessInstanceState.Starting:
+    case ConfirmedProcessInstanceState.Indeterminate:
+      return sameStartCommandBytes(held.startCommandBytes, startCommandBytes);
+    case ConfirmedProcessInstanceState.IntegrityFailure:
+    case ConfirmedProcessInstanceState.AddressTaken:
+      return false;
+    default:
+      return assertNever(held.state);
+  }
+}
+
+function startedBefore({ instance }: ConfirmedProcessInstanceRecord, contentCompared: boolean): StartedDefinitionVersionStart {
+  return { status: DefinitionVersionStartStatus.Started, created: false, contentCompared, instance: structuredClone(instance) };
+}
+
+function conflict(held: HeldStartAddress, reference: DefinitionReference): ConflictingDefinitionVersionStart {
+  return { status: DefinitionVersionStartStatus.Conflict, held, reference };
 }
 
 /** The engine's readiness as the start's lifecycle reads it: a start that answers for another version or instance is not this one. */
@@ -356,7 +442,9 @@ function directReadiness(
           return { status: "started" };
         case EngineDefinitionStartStatus.Rejected:
         case EngineDefinitionStartStatus.IntegrityFailure:
-          return { status: result.status, evidence: result.failure.evidence };
+          return result.failure.code === definitionStartAddressTakenCode
+            ? { status: "addressTaken" }
+            : { status: result.status, evidence: result.failure.evidence };
         default:
           return assertNever(result);
       }

@@ -13,6 +13,9 @@ import {
   describeBpmnDefinitionVersionStart,
   engineDefinitionMessageStartWorkflowId,
   engineDirectStartProtocol,
+  engineProcessWorkflowId,
+  engineStartAddressHolder,
+  engineStartAddressTakenCode,
   prepareBpmnDefinitionVersionStart,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
@@ -152,6 +155,12 @@ test("a start whose content differs from its intent is refused, and so is a diff
   assert.equal((await startBpmnDefinitionVersion(await request(host))).status, EngineDefinitionStartStatus.Started);
   const other = await startBpmnDefinitionVersion({ ...await request(host), initialVariables: [] });
   assert.equal(other.status, EngineDefinitionStartStatus.IntegrityFailure);
+  if (other.status === EngineDefinitionStartStatus.IntegrityFailure) assert.equal(other.failure.code, engineStartAddressTakenCode);
+  const address = engineProcessWorkflowId(testPopulation, "instance-1");
+  assert.equal((await engineStartAddressHolder(host, address))?.ref.version, 3);
+  assert.equal(await engineStartAddressHolder(host, `${address}-free`), null);
+  const processes = { describe: async () => { throw new Error("no answer"); } } as unknown as EngineHost["processes"];
+  assert.equal(await engineStartAddressHolder({ ...host, processes }, address), null);
 });
 
 test("a deployment that does not serve the definition's needs refuses it with the host refusal code", async () => {

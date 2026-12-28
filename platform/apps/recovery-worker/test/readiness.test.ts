@@ -17,7 +17,7 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
       assert.match(text, /server_version_num/u);
       assert.match(text, /schema_epoch/u);
       return {
-        rows: [{ server_major: 18, epoch_rows: 1, schema_epoch: 36 }],
+        rows: [{ server_major: 18, epoch_rows: 1, schema_epoch: 37 }],
         rowCount: 1,
       };
     },
@@ -55,8 +55,8 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
 
 test("fails readiness for the wrong major, row cardinality, epoch, or lease result", async () => {
   for (const row of [
-    { server_major: 17, epoch_rows: 1, schema_epoch: 36 },
-    { server_major: 18, epoch_rows: 2, schema_epoch: 36 },
+    { server_major: 17, epoch_rows: 1, schema_epoch: 37 },
+    { server_major: 18, epoch_rows: 2, schema_epoch: 37 },
     { server_major: 18, epoch_rows: 1, schema_epoch: 18 },
     { server_major: 18, epoch_rows: 1, schema_epoch: 24 },
   ]) {
@@ -68,14 +68,14 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
   const fixture = readinessFixture({
     server_major: 18,
     epoch_rows: 1,
-    schema_epoch: 36,
+    schema_epoch: 37,
   }, LeaseMutationResult.LeaseLost);
   await assert.rejects(checkRecoveryWorkerReadiness(fixture.options), /readiness lease/u);
   assert.equal(fixture.engineCalls(), 0);
 });
 
 test("says that the engine refused the connection and which settings to look at, and shows nothing of the cause's text", async () => {
-  const { options } = readinessFixture({ server_major: 18, epoch_rows: 1, schema_epoch: 36 });
+  const { options } = readinessFixture({ server_major: 18, epoch_rows: 1, schema_epoch: 37 });
   const cause = new Error("SECRET-7f3a");
   const failure = await checkRecoveryWorkerReadiness({ ...options, engineRuntime: { ensureConnected: () => Promise.reject(cause) } })
     .then(() => assert.fail("it was ready"), (error: unknown) => error);

@@ -268,6 +268,7 @@ test("starts the selected exact version and rejects response identity drift", as
     await release.promise;
     return jsonResponse(201, {
       status: ProcessInstanceStartStatus.Started,
+      contentCompared: true,
       instance: {
         processInstanceId: "instance/start-001",
         definition: expectedDefinition,
@@ -290,6 +291,7 @@ test("starts the selected exact version and rejects response identity drift", as
 
   assert.deepEqual(await pending, {
     status: ProcessInstanceStartStatus.Started,
+    contentCompared: true,
     instance: {
       processInstanceId: "instance/start-001",
       definition: expectedDefinition,
@@ -311,6 +313,7 @@ test("starts the selected exact version and rejects response identity drift", as
     "https://platform.test/",
     async () => jsonResponse(201, {
       status: ProcessInstanceStartStatus.Started,
+      contentCompared: true,
       instance: {
         processInstanceId: "instance/start-002",
         definition: { ...expectedDefinition, version: 3 },
@@ -327,6 +330,7 @@ test("starts the selected exact version and rejects response identity drift", as
     "https://platform.test/",
     async () => jsonResponse(201, {
       status: ProcessInstanceStartStatus.Started,
+      contentCompared: true,
       instance: {
         processInstanceId: "instance/start-003",
         definition: {
@@ -364,6 +368,7 @@ test("starts the selected exact version and rejects response identity drift", as
     "https://platform.test/",
     async () => jsonResponse(201, {
       status: ProcessInstanceStartStatus.Started,
+      contentCompared: true,
       instance: {
         processInstanceId: "instance/start-004",
         definition: {
@@ -409,7 +414,7 @@ test("accepts closed start rejection and rejects private or status-inconsistent 
     rejection,
   );
 
-  const repeated = { status: ProcessInstanceStartStatus.Started, instance: { processInstanceId: "instance/start-001", definition } };
+  const repeated = { status: ProcessInstanceStartStatus.Started, contentCompared: true, instance: { processInstanceId: "instance/start-001", definition } };
   assert.deepEqual(
     await new DefinitionApiClient("https://platform.test/", async () => jsonResponse(200, repeated)).start(definition, "start/one", { initialVariables: [] }),
     repeated,
@@ -420,10 +425,12 @@ test("accepts closed start rejection and rejects private or status-inconsistent 
     [201, rejection],
     [422, {
       status: ProcessInstanceStartStatus.Started,
+      contentCompared: true,
       instance: { processInstanceId: "instance/status-drift", definition },
     }],
     [201, {
       status: ProcessInstanceStartStatus.Started,
+      contentCompared: true,
       instance: {
         processInstanceId: "instance/private-field",
         definition,
@@ -450,6 +457,7 @@ test("binds Start to the retained overlay digest even when its literal ID agrees
   };
   const client = new DefinitionApiClient("https://platform.test/", async () => jsonResponse(201, {
     status: ProcessInstanceStartStatus.Started,
+    contentCompared: true,
     instance: {
       processInstanceId: "overlay-instance",
       definition: { ...definition, sourceOverlay: { ...definition.sourceOverlay, sha256: "b".repeat(64) } },

@@ -69,16 +69,42 @@ const directOf = async ({ instances, definition }: JudgedRowStore, id: string) =
 const schedule = { table: "definition_schedules", key: "schedule_id", certain: "host_schedule_id" };
 const instance = { table: "confirmed_process_instances", key: "process_instance_id", certain: "work_locator" };
 
+const publicationOf = ({ definition }: JudgedRowStore, id: string, intent: string) => ({
+  publicationId: id, definition, messageStart,
+  identity: { processInstanceId: `instance:${id}`, commandId: `command:${id}`, workflowId: `workflow:${id}` },
+  intent: { protocol: "message-start-v1", intentSha256: intent.repeat(64) },
+});
+
 const writes: Readonly<Record<string, ConditionalWrite>> = {
   "a move of a Message start": {
     table: "message_start_publications", key: "publication_id", certain: "intent_sha256",
-    judge: async ({ publications, definition }, id) => {
-      const { record } = await publications.reserve({
-        publicationId: id, definition, messageStart,
-        identity: { processInstanceId: `instance:${id}`, commandId: `command:${id}`, workflowId: `workflow:${id}` },
-        intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) },
-      });
-      return () => publications.compareAndSet(record, "starting");
+    judge: async (store, id) => {
+      const { record } = await store.publications.reserve(publicationOf(store, id, "1"));
+      return () => store.publications.compareAndSet(record, "starting");
+    },
+  },
+  "the start that the engine holds, in the place of a wrong Message start": {
+    table: "message_start_publications", key: "publication_id", certain: "intent_sha256",
+    judge: async (store, id) => {
+      const { record } = await store.publications.reserve(publicationOf(store, id, "1"));
+      return async () => {
+        const taken = await store.publications.takeOver(record, publicationOf(store, id, "3"));
+        if (taken !== null) assert.deepEqual(taken, { ...publicationOf(store, id, "3"), state: "accepted" });
+        return taken;
+      };
+    },
+  },
+  "the start that the engine holds, in the place of a wrong direct start": {
+    ...instance,
+    judge: async (store, id) => {
+      const record = await directOf(store, id);
+      const held = { instance: record.instance, locator: `held:${id}`, intent: { protocol: "direct-start-v1", intentSha256: "3".repeat(64) },
+        startCommandBytes: new TextEncoder().encode('{"initialVariables":[{"name":"held","value":{"kind":"string","value":"one"}}]}') };
+      return async () => {
+        const taken = await store.instances.takeOver(record, held);
+        if (taken !== null) assert.deepEqual(taken, { ...held, state: "confirmed", operatePending: true, workPending: true });
+        return taken;
+      };
     },
   },
   "a move of a Schedule": {

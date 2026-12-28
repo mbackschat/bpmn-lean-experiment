@@ -1,3 +1,4 @@
+import type { HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -8,6 +9,8 @@ export const ConfirmedProcessInstanceState = {
   Indeterminate: "indeterminate",
   Confirmed: "confirmed",
   IntegrityFailure: "integrityFailure",
+  /** The engine holds another start at the address. The row is no record of that instance, and a start proven to be it takes the row's place. */
+  AddressTaken: "addressTaken",
 } as const;
 
 export type ConfirmedProcessInstanceState =
@@ -70,6 +73,14 @@ export interface ConfirmedProcessInstanceRepository {
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null>;
   /**
+   * Puts `held`, a start the engine confirmed under its address, in the place of `judged`, which is not `confirmed`, while the row is
+   * exactly that; `null` when it is another. The row is `confirmed` with it, and pending for both subscribers.
+   */
+  takeOver(
+    judged: ConfirmedProcessInstanceRecord,
+    held: DirectProcessInstanceReservation,
+  ): Promise<ConfirmedProcessInstanceRecord | null>;
+  /**
    * Ends the delivery of `delivered` to one subscriber; `null` when the row holds another start by now. Its pending markers
    * may differ, since the other subscriber's delivery ends by itself.
    */
@@ -104,10 +115,13 @@ export interface ProcessWorkLocatorFactory {
  */
 export type DirectProcessInstanceDescription = Readonly<{
   status: "matching" | "pending" | "failing" | "notCommitted" | "missing" | "divergent" | "unavailable";
+  /** With `divergent` alone: the version the start at the address runs, where it retained one. */
+  held?: HeldDefinition;
 }>;
 
 export type DirectProcessInstanceDispatchResult =
   | Readonly<{ status: "started" }>
+  | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";
       evidence: string;

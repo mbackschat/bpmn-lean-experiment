@@ -15,6 +15,7 @@ import {
 } from "./message-start-publication-contracts.js";
 import type {
   MessageStartPublicationRecord,
+  NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
@@ -51,8 +52,9 @@ export function projectMessageStartPublication(
         instance: null,
       };
     case MessageStartPublicationState.IntegrityFailure:
+    case MessageStartPublicationState.AddressTaken:
       throw new MessageStartPublicationIntegrityError(
-        "integrity-failed publication has no public projection",
+        "a failed publication has no public projection",
       );
     default:
       return assertNever(record.state);
@@ -101,6 +103,13 @@ export function equalMessageStart(
     left.channel.interfaceId === right.channel.interfaceId &&
     left.channel.interfaceOperationId === right.channel.interfaceOperationId &&
     left.channel.messageId === right.channel.messageId;
+}
+
+/** Refuses a take-over that no evidence can bring about: an accepted publication is final, and an identity has one address. */
+export function requireTakeOver(judged: MessageStartPublicationRecord, held: NewMessageStartPublicationRecord): void {
+  if (judged.state === MessageStartPublicationState.Accepted || judged.publicationId !== held.publicationId) {
+    throw new MessageStartPublicationIntegrityError("only another start of the same address takes the place of an unaccepted publication");
+  }
 }
 
 /** The row a store returned for `publicationId`; one stored under another identity may not be followed, moved or answered from. */

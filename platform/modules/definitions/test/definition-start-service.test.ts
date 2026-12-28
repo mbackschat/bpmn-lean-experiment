@@ -78,6 +78,7 @@ test("starts the exact requested stored version instead of the latest version", 
   assert.deepEqual(result, {
     status: DefinitionVersionStartStatus.Started,
     created: true,
+    contentCompared: true,
     instance: {
       processInstanceId: "instance-1",
       definition: versionOne,
@@ -321,6 +322,7 @@ for (const state of [ConfirmedProcessInstanceState.Reserved, ConfirmedProcessIns
     assert.deepEqual(result, {
       status: DefinitionVersionStartStatus.Started,
       created: state === ConfirmedProcessInstanceState.Reserved,
+      contentCompared: true,
       instance: { processInstanceId: "instance-1", definition: stored },
     });
     assert.deepEqual(fixture.startCalls, []);

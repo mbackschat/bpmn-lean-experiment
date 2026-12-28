@@ -14,6 +14,7 @@ import type {
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
   DirectProcessInstanceIntent,
+  DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 
 const sha256Pattern = /^[0-9a-f]{64}$/u;
@@ -184,6 +185,17 @@ export function requireAllowedTransition(
   }
 }
 
+/** The row `held` makes in the place of `judged`, which a `confirmed` one never leaves. */
+export function takenOver(judged: ConfirmedProcessInstanceRecord, held: DirectProcessInstanceReservation): ConfirmedProcessInstanceRecord {
+  if (judged.state === ConfirmedProcessInstanceState.Confirmed || judged.instance.processInstanceId !== held.instance.processInstanceId) {
+    throw new ConfirmedProcessInstanceIntegrityError(judged.instance.processInstanceId, "only another start of the same address takes the place of an unconfirmed one");
+  }
+  return snapshotRecord({
+    ...snapshotConfirmedPublication(held), intent: held.intent, startCommandBytes: held.startCommandBytes,
+    state: ConfirmedProcessInstanceState.Confirmed, operatePending: true, workPending: true,
+  });
+}
+
 export function snapshotRecord(
   record: ConfirmedProcessInstanceRecord,
 ): ConfirmedProcessInstanceRecord {
@@ -211,14 +223,18 @@ function nextState(
         ConfirmedProcessInstanceState.Confirmed,
         ConfirmedProcessInstanceState.Indeterminate,
         ConfirmedProcessInstanceState.IntegrityFailure,
+        ConfirmedProcessInstanceState.AddressTaken,
       ];
     case ConfirmedProcessInstanceState.Indeterminate:
       return [
         ConfirmedProcessInstanceState.Confirmed,
         ConfirmedProcessInstanceState.IntegrityFailure,
+        ConfirmedProcessInstanceState.AddressTaken,
       ];
-    case ConfirmedProcessInstanceState.Confirmed:
     case ConfirmedProcessInstanceState.IntegrityFailure:
+      return [ConfirmedProcessInstanceState.AddressTaken];
+    case ConfirmedProcessInstanceState.Confirmed:
+    case ConfirmedProcessInstanceState.AddressTaken:
       return [];
     default:
       return assertNever(state);

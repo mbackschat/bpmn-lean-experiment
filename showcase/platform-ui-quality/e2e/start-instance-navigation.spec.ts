@@ -35,7 +35,7 @@ test("diagram leads to explicit start and its exact instance without a search @r
   await page.route(`**${startsPath}*`, (route) => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({ initialVariables: [] });
-    return route.fulfill({ status: 201, json: { status: "started", instance } });
+    return route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance } });
   });
   const executionRequests: string[] = [];
   const searchRequests: string[] = [];

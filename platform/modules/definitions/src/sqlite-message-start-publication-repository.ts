@@ -24,7 +24,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
-import { requireOwnPublication } from "./message-start-publication-values.js";
+import { requireOwnPublication, requireTakeOver } from "./message-start-publication-values.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -61,7 +61,7 @@ implements MessageStartPublicationRepository {
         this.#database.exec("COMMIT");
         return { inserted: false, record: existing };
       }
-      this.#insert(record);
+      this.#insert(record, MessageStartPublicationState.Reserved);
       const inserted = this.#require(record.publicationId);
       this.#database.exec("COMMIT");
       return { inserted: true, record: inserted };
@@ -106,6 +106,19 @@ implements MessageStartPublicationRepository {
     });
   }
 
+  async takeOver(
+    judged: MessageStartPublicationRecord,
+    held: NewMessageStartPublicationRecord,
+  ): Promise<MessageStartPublicationRecord | null> {
+    requireTakeOver(judged, held);
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(judged.publicationId), judged)) return null;
+      this.#database.prepare("DELETE FROM message_start_publications WHERE publication_id = ?").run(judged.publicationId);
+      this.#insert(held, MessageStartPublicationState.Accepted);
+      return this.#require(judged.publicationId);
+    });
+  }
+
   close(): void {
     if (this.#database.isOpen) {
       this.#database.close();
@@ -130,7 +143,7 @@ implements MessageStartPublicationRepository {
     return record;
   }
 
-  #insert(record: NewMessageStartPublicationRecord): void {
+  #insert(record: NewMessageStartPublicationRecord, state: MessageStartPublicationState): void {
     this.#database.prepare(`
       INSERT INTO message_start_publications (
         publication_id, process_id, version, source_kind, source_id,
@@ -139,7 +152,7 @@ implements MessageStartPublicationRepository {
         message_start_event_id, message_interface_id,
         message_interface_operation_id, message_id, process_instance_id,
         command_id, workflow_id, intent_protocol, intent_sha256, state
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved')
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.publicationId,
       record.definition.processId,
@@ -162,6 +175,7 @@ implements MessageStartPublicationRepository {
       record.identity.workflowId,
       record.intent.protocol,
       record.intent.intentSha256,
+      state,
     );
   }
 }
@@ -250,7 +264,7 @@ function requireLegalTransition(
   next: MessageStartPublicationState,
 ): void {
   const legal = next === MessageStartPublicationState.IntegrityFailure
-    ? current !== MessageStartPublicationState.IntegrityFailure
+    ? current !== MessageStartPublicationState.IntegrityFailure && current !== MessageStartPublicationState.AddressTaken
     : legalNextStates(current).includes(next);
   if (!legal) {
     throw new MessageStartPublicationIntegrityError(
@@ -269,11 +283,14 @@ function legalNextStates(
       return [
         MessageStartPublicationState.Accepted,
         MessageStartPublicationState.Indeterminate,
+        MessageStartPublicationState.AddressTaken,
       ];
     case MessageStartPublicationState.Indeterminate:
-      return [MessageStartPublicationState.Accepted];
-    case MessageStartPublicationState.Accepted:
+      return [MessageStartPublicationState.Accepted, MessageStartPublicationState.AddressTaken];
     case MessageStartPublicationState.IntegrityFailure:
+      return [MessageStartPublicationState.AddressTaken];
+    case MessageStartPublicationState.Accepted:
+    case MessageStartPublicationState.AddressTaken:
       return [];
     default:
       return assertNever(state);

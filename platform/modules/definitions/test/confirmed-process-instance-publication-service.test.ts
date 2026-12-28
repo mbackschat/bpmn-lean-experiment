@@ -232,7 +232,7 @@ test("a direct start that answers although its host failed tells each failure, a
   assert.deepEqual(await started(() => undefined), states);
 });
 
-test("keeps divergent direct evidence as a stable integrity tombstone", async () => {
+test("keeps a start whose address another one holds as that, and sends it once", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
   const service = new ConfirmedProcessInstancePublicationService({
     reportFailure: () => undefined,
@@ -257,12 +257,12 @@ test("keeps divergent direct evidence as a stable integrity tombstone", async ()
     describe: async () => ({ status: "divergent" as const }),
   };
 
-  await assert.rejects(service.startDirect(direct, host), /integrity/u);
-  await assert.rejects(service.startDirect(direct, host), /integrity/u);
+  await assert.rejects(service.startDirect(direct, host), /another start at its address/u);
+  await assert.rejects(service.startDirect(direct, host), /another start at its address/u);
   assert.equal(starts, 1);
   assert.equal(
     (await repository.get("instance-1"))?.state,
-    ConfirmedProcessInstanceState.IntegrityFailure,
+    ConfirmedProcessInstanceState.AddressTaken,
   );
 });
 

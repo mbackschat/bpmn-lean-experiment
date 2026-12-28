@@ -10,6 +10,7 @@ import {
   SqliteConfirmedProcessInstanceRepository,
   SqliteDefinitionRepository,
   SqliteDefinitionScheduleRepository,
+  SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 
 test("rejects a prior-epoch database before old definition or terminal schedule decoding", async () => {
@@ -75,7 +76,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 6);
+      assert.equal(row?.user_version, 7);
     } finally {
       database.close();
     }
@@ -161,9 +162,55 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 6);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 7);
     } finally {
       migrated.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps every start of an epoch-6 store, and lets one end as one whose address another start holds", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-six-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const tables = ["confirmed_process_instances", "message_start_publications"] as const;
+  try {
+    new SqliteConfirmedProcessInstanceRepository(databaseFile).close();
+    new SqliteMessageStartPublicationRepository(databaseFile).close();
+    const prior = new DatabaseSync(databaseFile);
+    for (const table of tables) {
+      const { sql } = prior.prepare("SELECT sql FROM sqlite_schema WHERE name = ?").get(table) as { sql: string };
+      assert.ok(sql.includes(", 'addressTaken'"));
+      prior.exec(`DROP TABLE ${table}; ${sql.replace(", 'addressTaken'", "")}`);
+    }
+    const definition = { processId: "Process", version: 1, source: { kind: "bpmnSource", id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
+      semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null };
+    prior.prepare("INSERT INTO confirmed_process_instances VALUES (?, ?, ?, ?, ?, ?, 0, 0)").run("direct", JSON.stringify({ processInstanceId: "direct", definition }), "locator",
+      JSON.stringify({ protocol: "direct-start", intentSha256: "b".repeat(64) }), new TextEncoder().encode('{"initialVariables":[]}'), "starting");
+    prior.prepare(`INSERT INTO message_start_publications (publication_id, process_id, version, source_kind, source_id, source_sha256, source_byte_length, semantic_profile,
+      start_capabilities_json, message_start_event_id, message_interface_id, message_interface_operation_id, message_id, process_instance_id, command_id, workflow_id, intent_protocol, intent_sha256, state)
+      VALUES ('publication', 'Process', 1, 'bpmnSource', 'process.bpmn', ?, 1, 'profile', '{"messageStarts":[],"timerStarts":[]}', 'start', 'interface', 'operation', 'message', 'instance', 'command', 'workflow', 'message-start', ?, 'indeterminate')`)
+      .run("a".repeat(64), "b".repeat(64));
+    const before = tables.map((table) => prior.prepare(`SELECT * FROM ${table}`).all());
+    prior.exec("PRAGMA user_version = 6");
+    prior.close();
+
+    const starts = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+    const publications = new SqliteMessageStartPublicationRepository(databaseFile);
+    const migrated = new DatabaseSync(databaseFile, { readOnly: true });
+    try {
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 7);
+      assert.deepEqual(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all()), before);
+      const direct = await starts.get("direct");
+      const publication = await publications.get("publication");
+      assert.ok(direct !== null && publication !== null);
+      assert.equal((await starts.compareAndSetState(direct, "addressTaken"))?.state, "addressTaken");
+      assert.equal((await publications.compareAndSet(publication, "addressTaken"))?.state, "addressTaken");
+    } finally {
+      migrated.close();
+      publications.close();
+      starts.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true });

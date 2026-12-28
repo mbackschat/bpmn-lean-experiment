@@ -85,6 +85,7 @@ export class PostgresqlDirectStartRecoveryStep {
         return await this.#observe(record);
       case ConfirmedProcessInstanceState.Confirmed:
       case ConfirmedProcessInstanceState.IntegrityFailure:
+      case ConfirmedProcessInstanceState.AddressTaken:
         return completeWithoutDatabaseChange();
       default:
         return assertNever(record.state);
@@ -128,6 +129,8 @@ export class PostgresqlDirectStartRecoveryStep {
         switch (result.status) {
           case "started":
             return transition(starting, ConfirmedProcessInstanceState.Confirmed);
+          case "addressTaken":
+            return transition(starting, ConfirmedProcessInstanceState.AddressTaken);
           case "rejected":
           case "integrityFailure":
             return transition(starting, ConfirmedProcessInstanceState.IntegrityFailure);
@@ -162,7 +165,7 @@ export class PostgresqlDirectStartRecoveryStep {
             })
           : undecidedStart();
       case "divergent":
-        return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
+        return transition(record, ConfirmedProcessInstanceState.AddressTaken);
       case "unavailable":
         return retryHostUnavailable(null);
       default:
@@ -182,7 +185,8 @@ function transition(
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      if (await applyConfirmedRecoveryState(session, expected, next) && next === ConfirmedProcessInstanceState.IntegrityFailure) return startGivenUp;
+      const applied = await applyConfirmedRecoveryState(session, expected, next);
+      if (applied && (next === ConfirmedProcessInstanceState.IntegrityFailure || next === ConfirmedProcessInstanceState.AddressTaken)) return startGivenUp;
     },
   };
 }

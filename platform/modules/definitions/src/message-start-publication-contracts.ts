@@ -1,4 +1,4 @@
-import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionSourceOverlaySelection, HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   MessageStartPublication,
@@ -11,6 +11,7 @@ import type {
   DefinitionRepository,
   DefinitionStartCapabilities,
   ExactArtifactStore,
+  HeldStartAddress,
 } from "./contracts.js";
 import type {
   ProcessWorkLocatorFactory,
@@ -25,6 +26,8 @@ export const MessageStartPublicationState = {
   Accepted: "accepted",
   Indeterminate: "indeterminate",
   IntegrityFailure: "integrityFailure",
+  /** The engine holds another start at the address. The row is no publication, and one proven to be that start takes its place. */
+  AddressTaken: "addressTaken",
 } as const;
 
 export type MessageStartPublicationState =
@@ -75,6 +78,14 @@ export interface MessageStartPublicationRepository {
     judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null>;
+  /**
+   * Puts `held`, a start the engine confirmed under its address, as `accepted` in the place of `judged`, which is not `accepted`,
+   * while the row is exactly that; `null` when it is another.
+   */
+  takeOver(
+    judged: MessageStartPublicationRecord,
+    held: NewMessageStartPublicationRecord,
+  ): Promise<MessageStartPublicationRecord | null>;
 }
 
 export type MessageStartPublicationIdentityPolicy = Readonly<{
@@ -115,6 +126,7 @@ export type MessageStartPublicationPreparationResult =
 
 export type MessageStartPublicationHostStartResult =
   | Readonly<{ status: "started" }>
+  | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";
       evidence: string;
@@ -137,6 +149,8 @@ export type MessageStartPublicationReadiness =
  */
 export type MessageStartPublicationDescriptionResult = Readonly<{
   status: "matching" | "pending" | "failing" | "notCommitted" | "missing" | "divergent" | "unavailable";
+  /** With `divergent` alone: the version the start at the address runs, where it retained one. */
+  held?: HeldDefinition;
 }>;
 
 /**
@@ -179,9 +193,12 @@ export type PutMessageStartPublicationResult = Readonly<{
 }>;
 
 export class MessageStartPublicationConflictError extends Error {
-  constructor(message: string) {
-    super(message);
+  readonly held: HeldStartAddress;
+
+  constructor(held: HeldStartAddress) {
+    super("publication identity is already bound to another immutable request");
     this.name = "MessageStartPublicationConflictError";
+    this.held = held;
   }
 }
 

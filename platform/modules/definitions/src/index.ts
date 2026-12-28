@@ -8,6 +8,7 @@ export {
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionVersionStartStatus,
+  HeldStartAddress,
 } from "./contracts.js";
 export type {
   DeployedDefinitionDeployment,

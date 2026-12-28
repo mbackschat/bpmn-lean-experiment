@@ -8,11 +8,12 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 
+import { HeldStartAddress } from "./contracts.js";
 import type {
   DefinitionMessageStartCapability,
   DefinitionMetadata,
 } from "./contracts.js";
-import { cloneDefinitionMetadata } from "./definition-values.js";
+import { cloneDefinitionMetadata, heldStartAddress } from "./definition-values.js";
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
@@ -24,11 +25,13 @@ import {
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 import type {
+  MessageStartPublicationDescriptionResult,
   MessageStartPublicationHostRequest,
   MessageStartPublicationIntent,
   MessageStartPublicationReadiness,
   MessageStartPublicationRecord,
   MessageStartPublicationServiceDependencies,
+  NewMessageStartPublicationRecord,
   PutMessageStartPublicationResult,
 } from "./message-start-publication-contracts.js";
 import {
@@ -84,6 +87,21 @@ export class MessageStartPublicationService {
     if (previous !== null) {
       return { created: false, publication: await this.#answer(previous, request) };
     }
+    const { start, request: prepared } = await this.#prepareNew(publicationId, request);
+    const { definition, intent } = start;
+    // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
+    const readiness = await this.#dependencies.host.ready({ ...prepared, expectedIntent: { ...intent } });
+    if (readiness.status !== "ready") throw unreadyPublication(readiness);
+    const reservation = await this.#dependencies.publications.reserve(structuredClone(start));
+    return {
+      created: reservation.inserted,
+      publication: await this.#answer(reservation.record, request, { definition, intent, readiness }),
+    };
+  }
+
+  /** Prepares the start `request` asks for, throwing the engine's refusal. */
+  async #prepareNew(publicationId: string, request: PutMessageStartPublicationRequest):
+    Promise<Readonly<{ start: NewMessageStartPublicationRecord; request: MessageStartPublicationHostRequest }>> {
     const definition = await this.#loadDefinition(request);
     const messageStart = this.#requireSelectedMessageStart(definition, request);
     const identity = messageStartPrivateIdentity(publicationId, this.#dependencies.identities);
@@ -93,26 +111,20 @@ export class MessageStartPublicationService {
         ? new MessageStartPublicationValidationError(prepared.evidence)
         : new MessageStartPublicationIntegrityError(prepared.evidence);
     }
-    // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
-    const readiness = await this.#dependencies.host.ready({ ...prepared.request, expectedIntent: { ...prepared.intent } });
-    if (readiness.status !== "ready") throw unreadyPublication(readiness);
-    const reservation = await this.#dependencies.publications.reserve({
-      publicationId,
-      definition: cloneDefinitionMetadata(definition),
-      messageStart: cloneMessageStart(messageStart),
-      identity: { ...identity },
-      intent: { ...prepared.intent },
-    });
-    return {
-      created: reservation.inserted,
-      publication: await this.#answer(reservation.record, request, { definition, intent: prepared.intent, readiness }),
-    };
+    return { start: { publicationId, definition, messageStart, identity, intent: prepared.intent }, request: prepared.request };
   }
 
+  /** The publication as far as it can be told now; one whose address another start holds is none. */
   async get(publicationId: string): Promise<MessageStartPublication | null> {
     requirePublicationId(publicationId);
     const record = await this.#dependencies.publications.get(publicationId);
-    return record === null ? null : projectMessageStartPublication(await this.#settle(record));
+    if (record === null || record.state === MessageStartPublicationState.AddressTaken) return null;
+    try {
+      return projectMessageStartPublication(await this.#settle(record));
+    } catch (error: unknown) {
+      if (error instanceof MessageStartPublicationConflictError) return null;
+      throw error;
+    }
   }
 
   /**
@@ -133,6 +145,7 @@ export class MessageStartPublicationService {
     const current = await this.#dependencies.publications.get(publicationId);
     if (
       current !== null &&
+      current.state !== MessageStartPublicationState.AddressTaken &&
       !(
         current.state === MessageStartPublicationState.Accepted &&
         await this.#dependencies.confirmedInstances.isConfirmed(current.identity.processInstanceId)
@@ -150,15 +163,55 @@ export class MessageStartPublicationService {
     request: PutMessageStartPublicationRequest,
     fresh: FreshReading | null = null,
   ): Promise<MessageStartPublication> {
-    if (record.state === MessageStartPublicationState.IntegrityFailure) throw this.#integrityError();
+    if (record.state === MessageStartPublicationState.IntegrityFailure || record.state === MessageStartPublicationState.AddressTaken) {
+      return await this.#contest(record, request);
+    }
     // A row that contradicts itself says nothing about the request it once answered, so that is no conflict.
     const corrupt = messageStartRowFault(record, this.#dependencies.identities);
     if (corrupt?.proven === true) {
       await this.#invalidate(record, corrupt.evidence);
       return await this.#answer(await this.#requireCurrent(record.publicationId), request, fresh);
     }
-    this.#requireSamePublicRequest(record, request);
-    return projectMessageStartPublication(await this.#settle(record, fresh));
+    if (!asksFor(record, request)) return await this.#contest(record, request);
+    const settled = await this.#settle(record, fresh);
+    // The start that the engine holds may have taken the place of this one meanwhile.
+    if (!asksFor(settled, request)) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherValues);
+    return projectMessageStartPublication(settled);
+  }
+
+  /**
+   * Decides between the stored publication `held` and `request` by what the engine holds at their address, and sends nothing. Only a
+   * chain that retained the intent of `request` proves the address to be its, whatever was published there since: after a restored
+   * database lost a publication, a wrong repeat of it may stand in its row. An address once seen with another start is never sent to
+   * again, because the engine forgets an ended instance and would begin a second one.
+   */
+  async #contest(held: MessageStartPublicationRecord, request: PutMessageStartPublicationRequest): Promise<MessageStartPublication> {
+    if (held.state === MessageStartPublicationState.Accepted) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherValues);
+    const { start } = await this.#prepareNew(held.publicationId, request);
+    const isOwn = asksFor(held, request);
+    const found = await this.#describe(start);
+    switch (found.status) {
+      case "matching": {
+        const accepted = await this.#dependencies.publications.takeOver(held, start);
+        return accepted === null
+          ? await this.#answer(await this.#requireCurrent(held.publicationId), request)
+          : projectMessageStartPublication(await this.#publishAccepted(accepted));
+      }
+      case "divergent":
+        if (isOwn && held.state === MessageStartPublicationState.IntegrityFailure) await this.#move(held, MessageStartPublicationState.AddressTaken);
+        throw new MessageStartPublicationConflictError(heldStartAddress(found.held, start.definition));
+      case "missing":
+        if (held.state === MessageStartPublicationState.AddressTaken) throw new MessageStartPublicationConflictError(HeldStartAddress.Gone);
+        throw isOwn ? this.#integrityError() : new MessageStartPublicationConflictError(HeldStartAddress.OtherValues);
+      case "notCommitted":
+        throw this.#integrityError();
+      case "pending":
+      case "failing":
+      case "unavailable":
+        throw new MessageStartPublicationDeliveryUnavailableError();
+      default:
+        return assertNever(found.status);
+    }
   }
 
   async #prepare(
@@ -249,6 +302,7 @@ export class MessageStartPublicationService {
     fresh: FreshReading | null,
   ): Promise<MessageStartPublicationRecord | null> {
     if (record.state === MessageStartPublicationState.IntegrityFailure) throw this.#integrityError();
+    if (record.state === MessageStartPublicationState.AddressTaken) throw await this.#addressTaken(record);
     const corrupt = messageStartRowFault(record, this.#dependencies.identities);
     if (corrupt !== null) return await this.#refuse(record, corrupt);
     // An acceptance is final: neither the catalog nor the engine is asked about it again.
@@ -299,6 +353,9 @@ export class MessageStartPublicationService {
         const accepted = await this.#endDispatched(starting, MessageStartPublicationState.Accepted);
         return accepted === null ? null : await this.#publishAccepted(accepted);
       }
+      case "addressTaken":
+        if (await this.#endDispatched(starting, MessageStartPublicationState.AddressTaken) === null) return null;
+        throw await this.#addressTaken(starting);
       case "rejected":
       case "integrityFailure":
         if (await this.#endDispatched(starting, MessageStartPublicationState.IntegrityFailure) === null) return null;
@@ -314,7 +371,7 @@ export class MessageStartPublicationService {
    */
   async #endDispatched(
     starting: MessageStartPublicationRecord,
-    next: typeof MessageStartPublicationState.Accepted | typeof MessageStartPublicationState.IntegrityFailure,
+    next: Exclude<MessageStartPublicationState, "reserved" | "starting" | "indeterminate">,
   ): Promise<MessageStartPublicationRecord | null> {
     const ended = await this.#move(starting, next);
     if (ended !== null) return ended;
@@ -324,10 +381,7 @@ export class MessageStartPublicationService {
 
   /** Judges a start that may have been sent, by what the host retains of the stored intent alone. */
   async #observe(record: MessageStartPublicationRecord): Promise<MessageStartPublicationRecord | null> {
-    const result = await this.#dependencies.host.describe({
-      workflowId: record.identity.workflowId,
-      expectedIntent: { ...record.intent },
-    });
+    const result = await this.#describe(record);
     switch (result.status) {
       case "matching":
         return await this.#accept(record);
@@ -341,12 +395,21 @@ export class MessageStartPublicationService {
           ? record
           : await this.#move(record, MessageStartPublicationState.Indeterminate);
       case "divergent":
-        return await this.#invalidate(record, "retained host identity diverged");
+        if (await this.#move(record, MessageStartPublicationState.AddressTaken) === null) return null;
+        throw new MessageStartPublicationConflictError(heldStartAddress(result.held, record.definition));
       case "unavailable":
         throw new MessageStartPublicationDeliveryUnavailableError();
       default:
         return assertNever(result.status);
     }
+  }
+
+  async #describe({ identity, intent }: NewMessageStartPublicationRecord): Promise<MessageStartPublicationDescriptionResult> {
+    return await this.#dependencies.host.describe({ workflowId: identity.workflowId, expectedIntent: { ...intent } });
+  }
+
+  async #addressTaken(record: NewMessageStartPublicationRecord): Promise<MessageStartPublicationConflictError> {
+    return new MessageStartPublicationConflictError(heldStartAddress((await this.#describe(record)).held, record.definition));
   }
 
   async #accept(record: MessageStartPublicationRecord): Promise<MessageStartPublicationRecord | null> {
@@ -396,26 +459,18 @@ export class MessageStartPublicationService {
     return current;
   }
 
-  #requireSamePublicRequest(
-    record: MessageStartPublicationRecord,
-    request: PutMessageStartPublicationRequest,
-  ): void {
-    if (
-      record.definition.processId !== request.definition.processId ||
-      record.definition.version !== request.definition.version ||
-      !equalMessageStart(record.messageStart, request.messageStart)
-    ) {
-      throw new MessageStartPublicationConflictError(
-        "publication identity is already bound to another immutable request",
-      );
-    }
-  }
-
   #integrityError(): MessageStartPublicationIntegrityError {
     return new MessageStartPublicationIntegrityError(
       "Message Start publication has a durable integrity failure",
     );
   }
+}
+
+/** Whether the publication is the one `request` asks for. */
+function asksFor(record: MessageStartPublicationRecord, request: PutMessageStartPublicationRequest): boolean {
+  return record.definition.processId === request.definition.processId &&
+    record.definition.version === request.definition.version &&
+    equalMessageStart(record.messageStart, request.messageStart);
 }
 
 /** The refusal of a new publication, thrown before it is stored, as a refused preparation is. */
