@@ -84,6 +84,11 @@ export type EngineHostRuntimeOptions = Readonly<{
   namespace: string;
   taskQueue: string;
   connectTimeoutMs: number;
+  /**
+   * How long an observation of a publication waits while the engine reads an earlier part of it back, before it answers
+   * `unavailable`; 0 without it. A caller that asks again by itself needs none.
+   */
+  earlierPublicationWaitMs?: number;
   served: EngineServedRequirements;
   reportFailure: EngineHost["reportFailure"];
 }>;
@@ -102,6 +107,7 @@ export function createEngineHostRuntime(options: EngineHostRuntimeOptions): Engi
     namespace: options.namespace,
     taskQueue: requireWireString(options.taskQueue, "taskQueue"),
     connectTimeoutMs: options.connectTimeoutMs,
+    ...(options.earlierPublicationWaitMs === undefined ? {} : { earlierRunWaitMs: options.earlierPublicationWaitMs }),
   });
   return {
     host: {

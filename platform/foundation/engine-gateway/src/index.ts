@@ -21,6 +21,7 @@ import {
   type EngineDiagnostic,
   type EngineHost,
   type EngineHostRuntime,
+  type EngineHostRuntimeOptions,
   type EngineIntent,
   type EngineServedRequirements,
   type EngineSourceOverlaySelection,
@@ -315,6 +316,8 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   temporalNamespace: string;
   temporalTaskQueue: string;
   temporalConnectTimeoutMs: number;
+  /** `EngineHostRuntimeOptions.earlierPublicationWaitMs`. */
+  earlierPublicationWaitMs?: number;
   /** The deployment's profile catalog. */
   profileRelations: ProfileRelations;
   /** What the deployment's Workers serve; a definition needing more is refused before it starts. */
@@ -324,9 +327,9 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   /**
    * The engine host to run against instead of a Temporal connection opened from the options above, such as the
    * in-process host of `@bpmn-lean/platform-engine-gateway/testing`; it must serve `temporalTaskQueue`,
-   * and tells the reporter it was made with.
+   * and tells the reporter it was made with. A function makes it from the options the connection would be opened with.
    */
-  engineHostRuntime?: EngineHostRuntime;
+  engineHostRuntime?: EngineHostRuntime | ((options: EngineHostRuntimeOptions) => EngineHostRuntime);
 }>;
 
 /** Composition-facing owner of the gateway's collaborators and their shared lazy Temporal connection. */
@@ -343,18 +346,18 @@ export class BpmnEngineGatewayRuntime {
 
   constructor(options: BpmnEngineGatewayRuntimeOptions) {
     requireNonempty(options.temporalTaskQueue, "temporalTaskQueue");
-    if (options.engineHostRuntime !== undefined && options.engineHostRuntime.host.taskQueue !== options.temporalTaskQueue) {
-      throw new TypeError("engineHostRuntime must serve temporalTaskQueue");
-    }
-    this.#runtime = options.engineHostRuntime ?? createEngineHostRuntime({
+    const { engineHostRuntime: given = createEngineHostRuntime } = options;
+    this.#runtime = typeof given !== "function" ? given : given({
       address: options.temporalAddress,
       tls: options.temporalTls,
       namespace: options.temporalNamespace,
       taskQueue: options.temporalTaskQueue,
       connectTimeoutMs: options.temporalConnectTimeoutMs,
+      ...(options.earlierPublicationWaitMs === undefined ? {} : { earlierPublicationWaitMs: options.earlierPublicationWaitMs }),
       served: options.servedRequirements,
       reportFailure: options.reportFailure,
     });
+    if (this.#runtime.host.taskQueue !== options.temporalTaskQueue) throw new TypeError("engineHostRuntime must serve temporalTaskQueue");
     const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };
     const context = gatewayContext(options, host, options.profileRelations);
     this.gateway = new BpmnEngineGateway({ ...options, host });

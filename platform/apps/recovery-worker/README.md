@@ -40,7 +40,7 @@ An item that cannot come right by trying again is given up: no Worker takes it a
 | `missingArtifact` | the stored files of a definition are missing or are not the ones registered |
 | `hostIntegrityFailure` | the engine holds another schedule than the stored one, or contradicts itself about it |
 | `startIntegrityFailure` | the engine refused a start that was already accepted here, or holds another one in its place; the start's own row says `integrityFailure` |
-| `producerGap` | the engine's history of an instance has a gap, or does not go on from what is stored |
+| `producerGap` | Temporal no longer holds the part of an instance's history that comes after what is stored, or the stored history is marked as having a gap |
 | `impossibleAuthority` | the engine does not know a registered instance, or holds another one under its id |
 | `decoderDivergence` | what the engine published does not fit the definition of the instance |
 | `changedOverlap` | the engine published something else than before for the same place in the history |

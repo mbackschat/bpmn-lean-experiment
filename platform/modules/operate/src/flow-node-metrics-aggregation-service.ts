@@ -58,6 +58,7 @@ export type FlowNodeMetricsAggregationServiceOptions = Readonly<{
   statistics: Readonly<{ cut(definition: DeployedDefinitionVersion): Promise<StepStatisticsCut> }>;
   executions: Pick<ExecutionPublicationReconciliationService, "reconcile">;
   occurrences: Pick<FlowNodeOccurrenceReconciliationService, "reconcile" | "retained">;
+  now?: () => number;
 }>;
 
 /**
@@ -73,12 +74,13 @@ export class FlowNodeMetricsAggregationService {
     const resolved = await this.options.definitions.get(reference);
     if (resolved === null) return null;
     const definition = structuredClone(resolved);
+    const beganAtMs = (this.options.now ?? Date.now)();
     try {
       const { totals, open } = await this.options.statistics.cut(definition);
       if (open.length > maximumOpenInstances) return unavailableFlowNodeMetrics();
       const tally = new FlowNodeMetricsTally(totals);
       for (const registration of open) {
-        const read = await this.#read(registration);
+        const read = await this.#read(registration, beganAtMs);
         if ("unavailable" in read) return unavailableFlowNodeMetrics(read.unavailable);
         tally.add(read);
       }
@@ -89,9 +91,9 @@ export class FlowNodeMetricsAggregationService {
   }
 
   /** What one instance adds, or the cause why nobody can tell at the moment. */
-  async #read(registration: OperateProcessRegistration): Promise<Pick<StepContribution, "stopped" | "steps"> | Readonly<{ unavailable: unknown }>> {
+  async #read(registration: OperateProcessRegistration, beganAtMs: number): Promise<Pick<StepContribution, "stopped" | "steps"> | Readonly<{ unavailable: unknown }>> {
     const { processInstanceId } = registration.instance;
-    const execution = await this.options.executions.reconcile(processInstanceId);
+    const execution = await this.options.executions.reconcile(processInstanceId, beganAtMs);
     switch (execution.kind) {
       case ExecutionPublicationReconciliationKind.EndedOutside: {
         const retained = await this.options.occurrences.retained(processInstanceId);
@@ -110,7 +112,7 @@ export class FlowNodeMetricsAggregationService {
     }
     const { projection } = execution;
     const stopped = projection.current?.stopped ?? null;
-    const steps = await this.options.occurrences.reconcile(registration, isFinal(projection) ? projection.headRevision : undefined);
+    const steps = await this.options.occurrences.reconcile(registration, isFinal(projection) ? projection.headRevision : undefined, beganAtMs);
     switch (steps.kind) {
       case FlowNodeOccurrenceReconciliationKind.Available:
         return { stopped, steps: stepCounts(processInstanceId, steps.projection.occurrences) };

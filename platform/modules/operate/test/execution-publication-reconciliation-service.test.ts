@@ -13,6 +13,7 @@ import {
   SqliteExecutionPublicationRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationReconciliationServiceOptions } from "@bpmn-lean/platform-operate";
 import type {
   ExecutionPublicationPage,
 } from "@bpmn-lean/platform-contracts";
@@ -31,6 +32,20 @@ import {
   registration,
   secondPage,
 } from "./execution-publication-fixture.ts";
+
+test("a request reads no further page once its time is over, and the next one goes on from the retained head", async () => {
+  let now = 0;
+  await withService([{ kind: "available", page: firstPage(3) }, { kind: "available", page: secondPage() }], async ({ service, publications, calls, setBeforeObserve }) => {
+    setBeforeObserve(async () => { now += 20_000; });
+    assert.deepEqual(await service.reconcile("Instance_1"), { kind: ExecutionPublicationReconciliationKind.Unavailable });
+    assert.equal(calls.length, 1);
+    assert.equal((await publications.get("Instance_1"))?.headRevision, 2);
+    // A reconciliation that begins late in its request reads one page all the same.
+    const next = await service.reconcile("Instance_1", now - 60_000);
+    assert.equal(next.kind, ExecutionPublicationReconciliationKind.Available);
+    assert.deepEqual(calls.map((call) => (call as { afterRevision: number }).afterRevision), [0, 2]);
+  }, { reconciliationMs: 20_000, now: () => now });
+});
 
 test("re-reads a head without committed state to its bound, then classifies unavailable", async () => {
   await withService(
@@ -577,6 +592,7 @@ async function withService(
     retryAttempts: number[];
     setBeforeObserve: (callback: () => Promise<void>) => void;
   }>) => Promise<void>,
+  times: Pick<ExecutionPublicationReconciliationServiceOptions, "reconciliationMs" | "now"> = {},
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-execution-reconcile-"));
   const databaseFile = join(root, "operate.sqlite");
@@ -623,6 +639,7 @@ async function withService(
         },
       },
       currentReadAttempts: 3,
+      ...times,
       beforeCurrentReread: async (attempt) => {
         retryAttempts.push(attempt);
       },

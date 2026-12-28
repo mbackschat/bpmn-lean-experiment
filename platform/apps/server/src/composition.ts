@@ -54,7 +54,7 @@ import {
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
-import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
+import type { BpmnEngineGatewayRuntimeOptions } from "@bpmn-lean/platform-engine-gateway";
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
@@ -128,6 +128,15 @@ import {
 } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
+/**
+ * The shares of a request's time in which local mode reads on in a history, 20 of 30 seconds, and in which the engine may
+ * read one earlier part of it back, 5, which takes 3 to 4. So a history that is merely long is answered as not available
+ * yet, which a page asks for again by itself, and never as a request without an answer; what was read is kept.
+ */
+const historyShare = 2 / 3;
+const earlierPartShare = 1 / 6;
+
+type LocalEngine = NonNullable<BpmnEngineGatewayRuntimeOptions["engineHostRuntime"]>;
 
 export type PlatformServerCompositionOverrides = Readonly<{
   createLocalServer?: (
@@ -137,7 +146,7 @@ export type PlatformServerCompositionOverrides = Readonly<{
     config: ValidatedPlatformServerConfig,
   ) => Promise<PlatformServerRuntime>;
   /** The engine host the local composition runs against instead of the configured Temporal connection. */
-  engineHostRuntime?: EngineHostRuntime;
+  engineHostRuntime?: LocalEngine;
   /** Where every HTTP boundary reports an unexpected failure; one JSON line on stderr when absent. */
   reportInternalFailure?: InternalFailureReporter;
   /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
@@ -166,7 +175,7 @@ export async function createPlatformServer(
 /** Creates the single-node development composition with filesystem and SQLite owners. */
 async function createLocalPlatformServer(
   snapshot: ValidatedPlatformServerConfig,
-  engineHostRuntime: EngineHostRuntime | undefined,
+  engineHostRuntime: LocalEngine | undefined,
   reportInternalFailure: InternalFailureReporter,
   reportServiceFailure: ServiceFailureReporter,
   answerLimitMs: number,
@@ -184,6 +193,7 @@ async function createLocalPlatformServer(
     temporalNamespace: snapshot.temporalNamespace,
     temporalTaskQueue: snapshot.temporalTaskQueue,
     temporalConnectTimeoutMs: snapshot.temporalConnectTimeoutMs,
+    earlierPublicationWaitMs: answerLimitMs * earlierPartShare,
     ...engineDeploymentRuntimeOptions(snapshot.engineDeployment),
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
     ...(engineHostRuntime === undefined ? {} : { engineHostRuntime }),
@@ -279,11 +289,13 @@ async function createLocalPlatformServer(
         registrations: processInstanceRepository,
         publications: executionPublicationRepository,
         gateway: engineRuntime.processExecution,
+        reconciliationMs: answerLimitMs * historyShare,
       });
     const flowNodeOccurrenceReconciliation =
       new FlowNodeOccurrenceReconciliationService({
         publications: flowNodeOccurrenceRepository,
         gateway: engineRuntime.processFlowNodeOccurrences,
+        reconciliationMs: answerLimitMs * historyShare,
       });
     const flowNodeMetrics = new FlowNodeMetricsAggregationService({
       definitions: repository,

@@ -1,13 +1,14 @@
 /**
- * The typed detail Temporal Server gives a RESOURCE_EXHAUSTED status, read from the bytes of `grpc-status-details-bin`: a
- * `google.rpc.Status` whose one `Any` holds a `ResourceExhaustedFailure`. The SDK decodes such details for itself only
+ * The typed detail Temporal Server gives a status, read from the bytes of `grpc-status-details-bin`: a `google.rpc.Status`
+ * whose one `Any` holds the failure, such as a `ResourceExhaustedFailure`. The SDK decodes such details for itself only
  * (`@temporalio/client` 1.27.0 `helpers.js`, `getGrpcStatusDetails`) and exports neither that nor the messages, so the few
  * fields are read here. Whatever is not exactly this form is no such word: a reader that guessed would take a lost answer
- * for a refusal.
+ * for a refusal, or a server it could not ask for one that holds nothing.
  */
 
-const failureType = "type.googleapis.com/temporal.api.errordetails.v1.ResourceExhaustedFailure";
+const failureTypes = "type.googleapis.com/temporal.api.errordetails.v1.";
 const resourceExhausted = 8;
+const notFound = 5;
 /** The highest `temporal.api.enums.v1.ResourceExhaustedCause` of SDK 1.27.0; 0 is the unspecified one. */
 const lastCause = 13;
 
@@ -59,16 +60,32 @@ function onlyBytes(message: ReadonlyMap<number, readonly Field[]> | null, number
   return field instanceof Uint8Array && more.length === 0 ? field : null;
 }
 
-/** Whether `details`, the values of `grpc-status-details-bin`, say that the server had no room, and for which known cause. */
-export function saysExhausted(details: readonly (string | Uint8Array)[]): boolean {
+/** The fields of the failure `name` that `details`, the values of `grpc-status-details-bin`, give the status `code`, `null` for none. */
+function failureOf(details: readonly (string | Uint8Array)[], code: number, name: string): ReadonlyMap<number, readonly Field[]> | null {
   const [bytes, ...more] = details;
-  if (!(bytes instanceof Uint8Array) || more.length > 0) return false;
+  if (!(bytes instanceof Uint8Array) || more.length > 0) return null;
   const status = fieldsOf(bytes);
-  if (status?.get(1)?.at(-1) !== resourceExhausted) return false;
+  if (status?.get(1)?.at(-1) !== code) return null;
   const detail = onlyBytes(status, 3);
   const any = detail === null ? null : fieldsOf(detail);
-  const [type, value] = [onlyBytes(any, 1), onlyBytes(any, 2)];
-  if (type === null || value === null || new TextDecoder().decode(type) !== failureType) return false;
-  const cause = fieldsOf(value)?.get(1)?.at(-1);
+  const type = onlyBytes(any, 1);
+  if (type === null || new TextDecoder().decode(type) !== `${failureTypes}${name}`) return null;
+  // A message whose fields all have their default is written without a value.
+  if (any?.has(2) !== true) return new Map();
+  const value = onlyBytes(any, 2);
+  return value === null ? null : fieldsOf(value);
+}
+
+/** Whether `details` say that the server had no room, and for which known cause. */
+export function saysExhausted(details: readonly (string | Uint8Array)[]): boolean {
+  const cause = failureOf(details, resourceExhausted, "ResourceExhaustedFailure")?.get(1)?.at(-1);
   return typeof cause === "number" && cause > 0 && cause <= lastCause;
+}
+
+/**
+ * Whether `details` say that the server holds no such Run. A Namespace it does not hold has the same status with another
+ * detail, and a proxy that found nothing has none (measured on Server 1.31.2, 2026-12-28).
+ */
+export function saysNotFound(details: readonly (string | Uint8Array)[]): boolean {
+  return failureOf(details, notFound, "NotFoundFailure") !== null;
 }

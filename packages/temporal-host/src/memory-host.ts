@@ -75,8 +75,8 @@ import { registeredDeploymentIds } from "./population-registration.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
-import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
-import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { PageKind, initialCursor, openLog, readPage, type PublicationLog } from "./publication.js";
+import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -338,8 +338,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       slots: { waiting: 0, givenBack: [] } });
   }
 
-  async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationPage> {
-    return readPage(this.#chain(workflowId).log, afterRevision, limit);
+  async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationReading> {
+    const { log } = this.#chain(workflowId);
+    const page = readPage(log, afterRevision, limit);
+    return page.kind === PageKind.Gap ? { ...page, headRevision: log.cursor.revision } : page;
   }
 
   async describe(workflowId: string): Promise<ProcessDescription | null> {

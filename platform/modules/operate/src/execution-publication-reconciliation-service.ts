@@ -59,6 +59,9 @@ export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
   /** How many head pages without a committed state are read before the projection is classified unavailable. */
   currentReadAttempts?: number;
   maxPagesPerReconciliation?: number;
+  /** How long after its beginning a reconciliation still asks for a further page; without an end when absent. */
+  reconciliationMs?: number;
+  now?: () => number;
   beforeCurrentReread?: (attempt: number) => Promise<void>;
 }>;
 
@@ -79,6 +82,9 @@ export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
  * a contradiction. An answer without a page to compare counts only while the retained head is still the one it was asked
  * from and the instance is not retained to its end; otherwise the call goes on from what another call has retained, within
  * the same number of pages. A rebuild asks from revision 0 whatever is retained, so its marks name no head.
+ *
+ * A history longer than one call takes, by its pages or its time, is `unavailable` too, and the next call goes on from the
+ * retained head. Every call reads one page at least.
  */
 export class ExecutionPublicationReconciliationService {
   readonly #options: Required<
@@ -90,6 +96,8 @@ export class ExecutionPublicationReconciliationService {
       ...options,
       currentReadAttempts: options.currentReadAttempts ?? 3,
       maxPagesPerReconciliation: options.maxPagesPerReconciliation ?? 100,
+      reconciliationMs: options.reconciliationMs ?? Infinity,
+      now: options.now ?? Date.now,
     };
     requirePositive(this.#options.currentReadAttempts, "currentReadAttempts");
     requirePositive(
@@ -98,8 +106,10 @@ export class ExecutionPublicationReconciliationService {
     );
   }
 
+  /** `beganAtMs` is when the request began that this reconciliation is a part of. */
   async reconcile(
     processInstanceId: string,
+    beganAtMs: number = this.#options.now(),
   ): Promise<ExecutionPublicationReconciliationResult> {
     const registration = await this.#options.registrations.getRegistration(processInstanceId);
     if (registration === null) {
@@ -108,7 +118,8 @@ export class ExecutionPublicationReconciliationService {
     let currentReads = 0;
     let pageCount = 0;
     let retainedHead = 0;
-    while (pageCount < this.#options.maxPagesPerReconciliation) {
+    while (pageCount === 0 ||
+        (pageCount < this.#options.maxPagesPerReconciliation && this.#options.now() - beganAtMs < this.#options.reconciliationMs)) {
       const prior = await this.#options.publications.get(processInstanceId);
       // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
       if (prior !== null && isFinal(prior)) {

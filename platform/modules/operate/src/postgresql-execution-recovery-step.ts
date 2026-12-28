@@ -63,7 +63,8 @@ export type PostgresqlExecutionRecoveryStepOptions = Readonly<{
  * revalidates the prepared image before applying the suffix, so a stale lease or competing writer
  * cannot commit an obsolete page. Stored gaps, changed overlap and an engine integrity failure are
  * permanent failures, while gateway availability and a head page whose committed state the engine could
- * not read at a moving head are retryable. An instance that was ended outside the engine and can be read no more is marked
+ * not read at a moving head are retryable. Where the engine pauses before it tries to read an earlier part of the history
+ * again, it is asked again at growing intervals too. An instance that was ended outside the engine and can be read no more is marked
  * so and asked for again at growing intervals.
  */
 export class PostgresqlExecutionRecoveryStep {
@@ -144,9 +145,8 @@ export class PostgresqlExecutionRecoveryStep {
       case ExecutionPublicationResultKind.Available:
         return prepareAvailable(registration, image, structuredClone(result.page));
       case ExecutionPublicationResultKind.Unavailable:
-        return result.stopped === undefined
-          ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null)
-          : prepareEndedOutside(registration, image);
+        if (result.stopped !== undefined) return prepareEndedOutside(registration, image);
+        return result.paused === undefined ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null) : undecided(null);
       case ExecutionPublicationResultKind.Gap:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ProducerGap,

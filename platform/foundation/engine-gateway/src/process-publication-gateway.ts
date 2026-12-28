@@ -78,6 +78,7 @@ function withoutPage(result: Exclude<EnginePublicationResult<never>, { status: E
       return {
         kind: ExecutionPublicationResultKind.Unavailable,
         ...(result.stopped === undefined ? {} : { stopped: ProcessStop.EndedOutsideEngine }),
+        ...(result.paused === undefined ? {} : { paused: true as const }),
       };
     case EnginePublicationStatus.IntegrityFailure:
       return { kind: ExecutionPublicationResultKind.IntegrityFailure };

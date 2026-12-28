@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
-import { saysExhausted } from "./exhaustion-detail.js";
+import { saysExhausted } from "./status-detail.js";
 import { sendLimitEpochMs } from "./send-limit.js";
 
 type Interceptor = NonNullable<ConnectionOptions["interceptors"]>[number];

@@ -1,5 +1,7 @@
 /** One Run's Event History, read from the service page by page and only as far as its reader goes on, and the arguments its Events hold. */
-import type { Client } from "@temporalio/client";
+import { isGrpcServiceError, type Client } from "@temporalio/client";
+
+import { saysNotFound } from "./status-detail.js";
 
 type HistoryPage = Awaited<ReturnType<Client["workflowService"]["getWorkflowExecutionHistory"]>>;
 export type RunHistoryEvent = NonNullable<NonNullable<HistoryPage["history"]>["events"]>[number];
@@ -23,6 +25,28 @@ export async function* runHistoryEvents(client: Client, workflowId: string, runI
     yield* page.history?.events ?? [];
     nextPageToken = page.nextPageToken ?? null;
   } while (nextPageToken != null && nextPageToken.length > 0);
+}
+
+/** The gRPC status of a thing the server does not hold ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+const grpcNotFound = 5;
+
+/**
+ * The first Event of the Run `runId`, read alone, since that one may hold 448 KiB; `null` once the server says by its typed
+ * detail that it holds no such Run, as after the retention period. It says the same of a Run that never was, so the ID must
+ * come from the chain itself. Every other failure is thrown.
+ */
+export async function firstRunEvent(client: Client, workflowId: string, runId: string): Promise<RunHistoryEvent | null> {
+  try {
+    const { history } = await client.workflowService.getWorkflowExecutionHistory({
+      namespace: client.options.namespace, execution: { workflowId, runId }, maximumPageSize: 1,
+    });
+    const [event] = history?.events ?? [];
+    if (event === undefined) throw new TypeError(`a Run of ${workflowId} has no first Event`);
+    return event;
+  } catch (error) {
+    if (isGrpcServiceError(error) && error.code === grpcNotFound && saysNotFound(error.metadata.get("grpc-status-details-bin"))) return null;
+    throw error;
+  }
 }
 
 /** How far a Run's history was read backwards: the token of the page to read next, in base64. */

@@ -52,6 +52,9 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
   publications: FlowNodeOccurrenceRepository;
   gateway: FlowNodeOccurrenceGateway;
   maxPagesPerReconciliation?: number;
+  /** How long after its beginning a reconciliation still asks for a further page; without an end when absent. */
+  reconciliationMs?: number;
+  now?: () => number;
 }>;
 
 /**
@@ -74,6 +77,8 @@ export class FlowNodeOccurrenceReconciliationService {
     this.#options = {
       ...options,
       maxPagesPerReconciliation: options.maxPagesPerReconciliation ?? 100,
+      reconciliationMs: options.reconciliationMs ?? Infinity,
+      now: options.now ?? Date.now,
     };
     requirePositive(
       this.#options.maxPagesPerReconciliation,
@@ -84,10 +89,12 @@ export class FlowNodeOccurrenceReconciliationService {
   /**
    * With the final revision of an instance that is over, occurrences that reach it are answered without asking, also where
    * the engine was away when they were last asked for: nothing can follow them, and the engine may have forgotten it.
+   * `beganAtMs` is when the request began that this reconciliation is a part of.
    */
   async reconcile(
     registration: OperateProcessRegistration,
     finalRevision?: number,
+    beganAtMs: number = this.#options.now(),
   ): Promise<FlowNodeOccurrenceReconciliationResult> {
     if (finalRevision !== undefined) {
       const retained = await this.#options.publications.get(registration.instance.processInstanceId);
@@ -95,18 +102,19 @@ export class FlowNodeOccurrenceReconciliationService {
         return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained };
       }
     }
-    return await this.#reconcile(registration, false);
+    return await this.#reconcile(registration, false, beganAtMs + this.#options.reconciliationMs);
   }
 
   rebuild(
     registration: OperateProcessRegistration,
   ): Promise<FlowNodeOccurrenceReconciliationResult> {
-    return this.#reconcile(registration, true);
+    return this.#reconcile(registration, true, Infinity);
   }
 
   async #reconcile(
     registration: OperateProcessRegistration,
     rebuild: boolean,
+    untilMs: number,
   ): Promise<FlowNodeOccurrenceReconciliationResult> {
     const pages: FlowNodeOccurrencePage[] = [];
     let afterRevision = 0;
@@ -116,7 +124,7 @@ export class FlowNodeOccurrenceReconciliationService {
       afterRevision = retained;
     }
     let pageCount = 0;
-    while (pageCount < this.#options.maxPagesPerReconciliation) {
+    while (pageCount === 0 || (pageCount < this.#options.maxPagesPerReconciliation && this.#options.now() < untilMs)) {
       const askedFrom = rebuild ? undefined : afterRevision;
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === FlowNodeOccurrenceReconciliationKind.Unavailable) {

@@ -18,7 +18,7 @@ import {
   startBpmnDefinitionVersion,
   type EngineHost,
 } from "@bpmn-lean/engine-api";
-import { EndedUnreadableError, type ProcessHost } from "@bpmn-lean/temporal-host/host";
+import { EndedUnreadableError, PageKind, type ProcessHost } from "@bpmn-lean/temporal-host/host";
 
 import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
 
@@ -97,6 +97,18 @@ test("a command that finds its instance ended tells why the final status is miss
   assert.deepEqual(answer, { kind: "processClosed", commandId: "second", receipt: { processInstanceId: "read", status: null } });
   assert.equal(told.length, 1);
   assert.equal(told[0], lost);
+});
+
+test("a publication whose earlier part is being read, or is tried again only after a pause, is unavailable and nobody is told", async () => {
+  const { at, publication } = await started();
+  for (const observe of [observeEngineProcessExecution, observeEngineProcessFlowNodeOccurrences]) {
+    for (const [paused, expected] of [[false, {}], [true, { paused: true }]] as const) {
+      assert.deepEqual(await at({ publication: async () => ({ kind: "pending", paused }) }, async (host) => await observe({ ...publication, host })),
+        { answer: { status: EnginePublicationStatus.Unavailable, ...expected }, told: [] });
+    }
+    assert.deepEqual((await at({ publication: async () => ({ kind: PageKind.Gap, retainedAfterRevision: 3, headRevision: 9 }) }, async (host) => await observe({ ...publication, host }))).answer,
+      { status: EnginePublicationStatus.Gap, retainedAfterRevision: 3, headRevision: 9 });
+  }
 });
 
 test("an answer is no failure: neither a read that succeeds nor a terminated chain's missing publication is told", async () => {
