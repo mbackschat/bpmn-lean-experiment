@@ -1325,10 +1325,31 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/decision-files/bound-by-version.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0015"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/decision-files/default-output.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0216"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/decision-files/nameless-output-result-list.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/decision-files/nameless-output-single-result.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
     ]
   },
   {
