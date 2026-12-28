@@ -24,8 +24,8 @@ export type EngineVariableCommandRequest = Readonly<{
   subject: EngineVariableSubject;
   /**
    * CIB's `…Local` forms, which never search outward. At an instance they are the same as the others. At a step the kernel
-   * refuses them: `unsupported variable-local`, and `variable-local-without-scope` where the step has no scope of its own
-   * (CIB-LIM-0099).
+   * refuses them (CIB-LIM-0214): `unsupported variable-local`, and `variable-local-without-scope` where the step has no
+   * scope of its own (CIB-LIM-0099).
    */
   local?: boolean;
 }>;

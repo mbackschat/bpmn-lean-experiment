@@ -63,9 +63,8 @@ function reachesLoopCounter(ctx: Ctx, state: State, scope: ScopeOccurrenceId, na
  * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); one
  * addressed to a process instance, the root or a called one, starts at that instance's root scope occurrence
  * (`instanceScope`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are one
- * there. A local one addressed to an occurrence is refused until H3 (`variable-local`), which writes the occurrence's
- * own scope occurrence (`localScope`), refused for good where the occurrence owns none
- * (`variable-local-without-scope`, CIB-LIM-0099); one that would change a loop's counter is refused whole
+ * there. A local one addressed to an occurrence is refused, whether the occurrence owns the scope occurrence it would
+ * write (`variable-local`, `localScope`, CIB-LIM-0214) or none (`variable-local-without-scope`, CIB-LIM-0099); one that would change a loop's counter is refused whole
  * (`variable-loop-counter`, `reachesLoopCounter`), which an instance's never does, since no loop holds a counter at its top
  * level. A User Task's raised Error or Escalation is refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
  * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
@@ -107,7 +106,7 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     const occurrence = occurrenceOfRef(ctx, state, subject.ref);
     if (occurrence === null) return failed(FailureTag.Rejected, "unknown-occurrence");
     if (isLocal) {
-      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a local variable command is H3's
+      // dynamic-only(mechanism CIB-LIM-0214): an input, which no admission sees; it could hide an outer variable from the steps inside
       if (localScope(state, occurrence.id) !== null) return failed(FailureTag.Unsupported, "variable-local");
       // dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
       return failed(FailureTag.Unsupported, "variable-local-without-scope");
