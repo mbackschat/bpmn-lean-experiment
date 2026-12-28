@@ -1,6 +1,6 @@
 /**
- * The command forms carried in the shape and refused until their stage: a command addressed to a process instance
- * instead of an occurrence, a local variable command (CIB's `setVariablesLocal`), and a User Task's raised Error or
+ * A variable command addressed to a process instance instead of an occurrence, and the command forms carried in the shape
+ * and refused until their stage: a local variable command (CIB's `setVariablesLocal`), and a User Task's raised Error or
  * Escalation (CIB's `TaskService.handleBpmnError`/`handleEscalation`), each until H3; suspending or activating an
  * instance or a job until the owner scopes suspension; modifying an instance until its instructions run; and an operator's
  * job and incident operations (R-32), the forms that stay limits refused under their CIB-LIM. Each runs through lean-paired.ts, so the Lean kernel answers it
@@ -9,10 +9,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import type { State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, boundary, catchEvent, cycle, duration, end, flow, literalValue, mapping, serviceWork, task, userWork, wired, withFlows, withOptions,
+  activity, append, base, boundary, callWork, catchEvent, cycle, definitionRef, duration, end, flow, literalValue, mapping, serviceWork, start as startEvent,
+  task, text, userWork, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -43,12 +45,57 @@ test("a User Task's raised Error and Escalation are unsupported until H3, after 
     [["committed", null], ["rejected", "unknown-user-task"]]);
 });
 
-test("a variable command addressed to a process instance is unsupported until H3; another action names an occurrence", () => {
+/** Each frame's integers after `actions`, addressed to the process instance `id`; `root` is the root instance's top level. */
+function integersAfter(program: Json, id: string, ...actions: Json[]): Record<string, Record<string, unknown>> {
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, JSON.stringify(decoded));
+  let state: State | null = null;
+  for (const [index, raw] of [start, ...actions.map((action) => command(action, { processInstanceId: id }))].entries()) {
+    const input = stimulusFromJson({ ...raw, commandId: `c${String(index)}` });
+    assert.ok(input.ok, JSON.stringify(input));
+    const outcome = step(decoded.value, state, input.value[1]);
+    assert.ok(outcome.ok, JSON.stringify(outcome));
+    state = outcome.value;
+  }
+  const scopes = valuesOf(state!.scopes);
+  return Object.fromEntries(variablesOf(state!.variables).map(([scope, bindings]) => {
+    const holder = scopes.find((entry) => entry.id === scope);
+    return [holder?.calledInstance == null ? holder?.element ?? "root" : "called",
+      Object.fromEntries(bindings.map(([name, value]) => [name, (value as { value?: unknown }).value]))];
+  }));
+}
+
+test("a variable command addressed to a process instance acts at its top level, a local one alike, and passes an inner variable by", () => {
+  const program = withOptions(mappedTask, { undeclaredWrite: "atInstanceRoot" });
+  const set = (name: string, value: number, form: Json = {}): Json =>
+    ({ kind: "setVariables", values: [{ name, value: { kind: "integer", value } }], ...form });
+  const remove = (names: string[], form: Json = {}): Json => ({ kind: "removeVariables", names, ...form });
+  for (const form of [{}, { local: true }]) {
+    assert.deepEqual(integersAfter(program, "I", set("local", 5, form)), { root: { local: 5, x: 1 }, T: { local: 0 } });
+    assert.deepEqual(integersAfter(program, "I", set("x", 2, form), set("new", 3, form)), { root: { new: 3, x: 2 }, T: { local: 0 } });
+    assert.deepEqual(integersAfter(program, "I", remove(["local", "x", "x"], form)), { root: {}, T: { local: 0 } });
+  }
+});
+
+test("a variable command addressed to a called instance never reaches its caller", () => {
+  const program = withOptions({
+    ...withFlows(append(task(activity("T", callWork({ calledElement: text("Q") })))(base()), startEvent("QS"), activity("QT", userWork()), end("QE")),
+      flow("q1", "QS", "QT"), flow("q2", "QT", "QE")),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QT", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, { undeclaredWrite: "atInstanceRoot" });
+  const called = "call:1:I:1:T:1";
+  assert.deepEqual(integersAfter(program, called, { kind: "setVariables", values }), { root: { x: 1 }, called: { x: 1 } });
+  assert.deepEqual(integersAfter(program, called, { kind: "removeVariables", names: ["x"] }), { root: { x: 1 }, called: {} });
+});
+
+test("a variable command names a standing instance and, under the standards reading, a declared variable; another action names an occurrence", () => {
   const instance = { processInstanceId: "I" };
-  assert.deepEqual(outcomes(plainTask, command({ kind: "setVariables", values }, instance)),
-    [["committed", null], ["unsupported", "variable-subject-instance"]]);
-  assert.deepEqual(outcomes(plainTask, command({ kind: "removeVariables", names: ["x"], local: true }, instance)),
-    [["committed", null], ["unsupported", "variable-subject-instance"]]);
+  assert.deepEqual(outcomes(plainTask, command({ kind: "setVariables", values }, { processInstanceId: "J" })),
+    [["committed", null], ["rejected", "unknown-process-instance"]]);
+  assert.deepEqual(outcomes(plainTask, command({ kind: "removeVariables", names: ["x"] }, { processInstanceId: "J" })),
+    [["committed", null], ["rejected", "unknown-process-instance"]]);
+  assert.deepEqual(outcomes(plainTask, command({ kind: "setVariables", values: [{ name: "new", value: { kind: "integer", value: 1 } }], local: true }, instance)),
+    [["committed", null], ["semanticFailure", "undeclared-write"]]);
   assert.deepEqual(outcomes(plainTask, command({ kind: "completeUserTask", values: [] }, instance)),
     [["committed", null], ["rejected", "command-subject-instance"]]);
   assert.deepEqual(outcomes(plainTask, command({ kind: "raiseEscalation", code: "X" }, instance)),

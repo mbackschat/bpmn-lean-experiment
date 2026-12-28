@@ -40,7 +40,10 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         | some item => act item
       let variables (isLocal : Bool) (act : ScopeOccurrenceId → Signal) : Outcome :=
         match data.subject with
-        | .processInstance _ => .error (.unsupported "variable-subject-instance")
+        | .processInstance id =>
+          match instanceScope? state id with
+          | none => .error (.rejected "unknown-process-instance")
+          | some scope => .ok (state.signal (act scope))
         | .occurrence ref =>
           match occurrenceOf? ctx state ref with
           | none => .error (.rejected "unknown-occurrence")
@@ -491,8 +494,15 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | setVariables values isLocal =>
       simp only [subject, action] at ran
       obtain ⟨_, _, ran⟩ := bind_ok ran
-      simp at ran
-    | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
+      split at ran
+      · simp at ran
+      · exact .write (Except.ok.inj ran).symm
+    | removeVariables names isLocal =>
+      simp only [subject, action] at ran
+      split at ran
+      · simp at ran
+      · exact .remove (Except.ok.inj ran).symm
+    | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | raiseError _ _ _
     | raiseEscalation _ _ | suspend | activate | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
     | createIncident _ _ _ | resolveIncident _ | updateUserTask _ | migrate _ => simp [subject, action] at ran
     | modify _ _ _ _ =>

@@ -12,7 +12,7 @@ import {
 } from "../il/types.js";
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
-  continuationBody, instanceOf, instanceText, localScope, occurrenceOf, ownScope, scopeList,
+  continuationBody, instanceOf, instanceText, localScope, occurrenceOf, ownScope, root, scopeList,
   semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
@@ -32,12 +32,23 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
 }
 
 /**
+ * Lean's `instanceScope?`: the root scope occurrence of the running process instance `id`, the root instance or a called
+ * one; null for an identity no standing instance has.
+ */
+function instanceScope(state: State, id: string): ScopeOccurrenceId | null {
+  if (id === state.instanceId) return root;
+  return scopeList(state.scopes).find((scope) => scope.calledInstance !== null && instanceText(scope.calledInstance) === id)?.id ?? null;
+}
+
+/**
  * Lean's `command`: a command's transition. Every action but a variable command, a suspension and a modification names an
  * occurrence (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
- * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); its other
- * forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
- * (`variable-local`), which writes the occurrence's own scope occurrence (`localScope`), refused for good where the
- * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
+ * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); one
+ * addressed to a process instance, the root or a called one, starts at that instance's root scope occurrence
+ * (`instanceScope`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are one
+ * there. A local one addressed to an occurrence is refused until H3 (`variable-local`), which writes the occurrence's
+ * own scope occurrence (`localScope`), refused for good where the occurrence owns none
+ * (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
  * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
  * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
  * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification or a migration names a process instance
@@ -71,8 +82,10 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     return item === null ? failed(FailureTag.Rejected, "unknown-user-task") : act(item);
   });
   const variables = (isLocal: boolean, act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
-    // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; an instance's variable command is H3's
-    if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "variable-subject-instance");
+    if (subject.tag === CommandSubjectTag.ProcessInstance) {
+      const scope = instanceScope(state, subject.processInstanceId);
+      return scope === null ? failed(FailureTag.Rejected, "unknown-process-instance") : committed(enqueue(state, act(scope)));
+    }
     const occurrence = occurrenceOfRef(ctx, state, subject.ref);
     if (occurrence === null) return failed(FailureTag.Rejected, "unknown-occurrence");
     if (isLocal) {
