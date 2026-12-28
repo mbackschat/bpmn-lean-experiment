@@ -127,7 +127,7 @@ const hostRefusal = (code: unknown): string | null => typeof code === "string" &
   (code.startsWith("host.") || code.startsWith("host-") || ["workflow-unknown", "workflow-already-started"].includes(code)) ? code : null;
 
 const population = "P";
-const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[3];
+const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[2];
 /** How often a client sends a request again that brought an error, with the same command identifier. */
 const resends = 25;
 

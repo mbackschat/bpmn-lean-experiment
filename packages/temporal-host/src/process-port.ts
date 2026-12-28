@@ -175,7 +175,11 @@ export interface PopulationHost {
    * took and stands with (`PopulationStandsError`): it settles once the ingress goes on, and `result` tells it.
    */
   command(kind: string, command: JsonValue & { readonly commandId: string }): Promise<CommandAnswer | PopulationRefusal>;
-  /** A command's recorded answer, from a population that ended as well; `unknown` when never submitted or no longer retained. */
+  /**
+   * A command's recorded answer, from a population that ended as well; `unknown` when never submitted or no longer retained.
+   * A settled answer is read from its record and takes no Worker. Any other is the ingress's: while no Worker runs it, nobody
+   * can tell whether it holds the command, so the call fails after its client's deadline and never says `unknown`.
+   */
   result(commandId: string): Promise<PopulationResult>;
   /** How many commands and hand-offs the ingress has queued, in flight or waiting for room. */
   backlog(): Promise<number>;
