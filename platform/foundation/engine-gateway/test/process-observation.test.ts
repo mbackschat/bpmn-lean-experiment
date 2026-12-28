@@ -263,6 +263,11 @@ test("execution and occurrence pages read from revision 0 under Product 2's publ
     occurrences);
   assert.deepEqual(occurrences.page.batches[0]?.transitions[0]?.instances,
     [{ processInstanceId, definition: null, businessKey: null, caller: null }], "the start publishes the root instance's record");
+  const pausing = { ...host, processes: { describe: (id: string) => host.processes.describe(id),
+    publication: async () => ({ kind: "pending", paused: true }) } as unknown as MemoryEngineHost["processes"] };
+  for (const gateway of [new BpmnProcessExecutionPublicationGateway(pausing), new BpmnProcessFlowNodeOccurrenceGateway(pausing)]) {
+    assert.deepEqual(await gateway.observe(request), { kind: "unavailable", paused: true });
+  }
   const otherProfile = await new BpmnProcessExecutionPublicationGateway(host).observe({
     ...request, definition: { ...definition, profile: incidentProfile } });
   assert.equal(otherProfile.kind, "integrityFailure");

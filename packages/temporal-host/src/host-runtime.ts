@@ -20,6 +20,8 @@ export interface HostClientOptions extends TemporalServer {
   /** The engine's Task Queue, which a Worker must be able to serve (`engineQueueRefusal`). */
   readonly taskQueue: string;
   readonly connectTimeoutMs: number;
+  /** How long `publication` waits while an earlier Run is read, 0 without it: for a caller nobody makes ask again. */
+  readonly earlierRunWaitMs?: number;
 }
 
 /** Reads the files of `options.tls` at once, so a `TemporalSettingsError` comes before anything connects. Nothing does until the first call or `ensureConnected`; `close` is idempotent. */
@@ -39,7 +41,7 @@ export function createHostClientRuntime(options: HostClientOptions): HostClientR
   const client = new Client({ connection, namespace: options.namespace });
   let closing: Promise<void> | undefined;
   return {
-    processes: new ProcessClient(client, options.taskQueue),
+    processes: new ProcessClient(client, options.taskQueue, options.earlierRunWaitMs === undefined ? {} : { waitMs: options.earlierRunWaitMs }),
     schedules: new ScheduleClient(client, options.taskQueue),
     population: (name, config) => new PopulationClient(client, name, config),
     ensureConnected: () => connection.ensureConnected(),

@@ -185,6 +185,8 @@ export interface Run {
   readonly requestId: string | null;
   /** Its place among the Runs of its Workflow ID, from 1. */
   readonly ordinal: number;
+  /** The Run it continued, empty for one that continued none, as the server writes it. */
+  readonly continues: string;
   status: "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "TERMINATED" | "CONTINUED_AS_NEW";
   /** The result or the failure it closed with. */
   closed: Settled | null;
@@ -260,14 +262,16 @@ const serviceError = (message: string, code: number, details: readonly Uint8Arra
   new ServiceError(message, { cause: Object.assign(new Error(message), { code, details: message,
     metadata: { get: (key: string) => key === "grpc-status-details-bin" ? details : [] } }) });
 
-/** What the server answers an Update of a Run that continued as new without accepting it (`ErrWorkflowClosing`). */
-const closing = (): ServiceError => {
+/** The value of `grpc-status-details-bin` for the status `code` with the failure `name`. */
+const detailOf = (code: number, name: string, value: Uint8Array): Uint8Array => {
   const field = (number: number, content: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(number << 3 | 2, content.length), content]);
-  const cause = Uint8Array.of(8, 5, 16, 1);
-  const type = Buffer.from("type.googleapis.com/temporal.api.errordetails.v1.ResourceExhaustedFailure");
-  return serviceError("workflow operation can not be applied because workflow is closing", grpc.resourceExhausted,
-    [Buffer.concat([Buffer.of(8, grpc.resourceExhausted), field(3, Buffer.concat([field(1, type), field(2, cause)]))])]);
+  const type = field(1, Buffer.from(`type.googleapis.com/temporal.api.errordetails.v1.${name}`));
+  return Buffer.concat([Buffer.of(8, code), field(3, value.length === 0 ? type : Buffer.concat([type, field(2, value)]))]);
 };
+
+/** What the server answers an Update of a Run that continued as new without accepting it (`ErrWorkflowClosing`). */
+const closing = (): ServiceError => serviceError("workflow operation can not be applied because workflow is closing", grpc.resourceExhausted,
+  [detailOf(grpc.resourceExhausted, "ResourceExhaustedFailure", Uint8Array.of(8, 5, 16, 1))]);
 
 /** Whether the client repeats no request that brought `error` (`@temporalio/client` `grpc-retry.js`, `retryableCodes`). */
 const isFinal = (error: ServiceError): boolean => {
@@ -520,8 +524,9 @@ export class TemporalStandIn {
     /** The Events of a Run that a reader of its history looks for, in order. */
     const eventsOf = ({ workflowId, runId }: HistoryRequest["execution"]): readonly object[] => {
       const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
-      if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
-      const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]) } };
+      if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found",
+        metadata: { get: () => [detailOf(grpc.notFound, "NotFoundFailure", new Uint8Array())] } });
+      const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]), continuedExecutionRunId: run.continues } };
       if (!run.tasked) return [started];
       const scheduled = run.scheduled.map(([name, args, taskQueue]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, taskQueue: { name: taskQueue }, input: payloads(args) } }));
       const completed = run.closed !== null && "value" in run.closed ? [{ workflowExecutionCompletedEventAttributes: { result: payloads([run.closed.value]) } }] : [];
@@ -536,9 +541,10 @@ export class TemporalStandIn {
         const from = nextPageToken?.[0] ?? 0;
         return { outcome: { history: { events: events.slice(from, from + 1) }, nextPageToken: from + 1 < events.length ? Uint8Array.of(from + 1) : null } };
       }),
+      describeNamespace: async () => ({ config: { workflowExecutionRetentionTtl: null } }),
     };
     return {
-      workflow, workflowService, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(),
+      workflow, workflowService, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(), withDeadline: (_until: number, call: () => Promise<unknown>) => call(),
       options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
     } as unknown as Client;
   }
@@ -614,6 +620,11 @@ export class TemporalStandIn {
     const runs = this.executions.get(workflowId)!;
     this.executions.delete(workflowId);
     return () => { this.executions.set(workflowId, runs); };
+  }
+
+  /** The server removed the Run of `workflowId` with the place `ordinal`, a closed one, as each once its own retention passed. */
+  removeRun(workflowId: string, ordinal: number): void {
+    this.executions.set(workflowId, this.executions.get(workflowId)!.filter((run) => run.ordinal !== ordinal));
   }
 
   /** From now on the Worker cannot run the chain `workflowId`, as one whose new code does not replay its history. */
@@ -761,7 +772,7 @@ export class TemporalStandIn {
     const runId = `run-${String(this.ordinal)}`;
     const run: Run = {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
-      type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
+      type, args: copy(args), memo, requestId, ordinal: runs.length + 1, continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, scheduled: [], pending: new Set(), tasked: false, checks: false, now: this.read(),
     };

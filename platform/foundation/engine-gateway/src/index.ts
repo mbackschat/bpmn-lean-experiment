@@ -315,6 +315,8 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   temporalNamespace: string;
   temporalTaskQueue: string;
   temporalConnectTimeoutMs: number;
+  /** `EngineHostRuntimeOptions.earlierPublicationWaitMs`. */
+  earlierPublicationWaitMs?: number;
   /** The deployment's profile catalog. */
   profileRelations: ProfileRelations;
   /** What the deployment's Workers serve; a definition needing more is refused before it starts. */
@@ -352,6 +354,7 @@ export class BpmnEngineGatewayRuntime {
       namespace: options.temporalNamespace,
       taskQueue: options.temporalTaskQueue,
       connectTimeoutMs: options.temporalConnectTimeoutMs,
+      ...(options.earlierPublicationWaitMs === undefined ? {} : { earlierPublicationWaitMs: options.earlierPublicationWaitMs }),
       served: options.servedRequirements,
       reportFailure: options.reportFailure,
     });

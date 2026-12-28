@@ -1,7 +1,7 @@
 /**
  * Starts a process instance as one Workflow chain, submits its inputs as Updates, and reads its queries. A read
- * addresses the Workflow ID, never a Run ID, so it reaches whichever Run of the chain is current; an input is sent to one
- * Run by its ID (`submitUpdate`).
+ * addresses the Workflow ID, so it reaches whichever Run of the chain is current, but for what earlier Runs published
+ * (`earlier-runs.ts`); an input is sent to one Run by its ID (`submitUpdate`).
  *
  * A refused Update comes back as the kernel's `rejected` outcome with the validator's code, unless the chain only had no
  * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected`
@@ -27,12 +27,13 @@ import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
 import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import { inputUpdateId } from "./population-address.js";
+import { EarlierRuns, runReads, type EarlierRunTerms } from "./earlier-runs.js";
 import { failingReason, readFailingChains } from "./failing-chains.js";
 import type { FailingChains } from "./failing-step.js";
 import { pendingSteps } from "./pending-steps.js";
-import type { PublicationPage } from "./publication.js";
+import { PageKind } from "./publication.js";
 import type { JsonValue } from "./port.js";
-import { ChainState, type ProcessDescription, type ProcessHost, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { ChainState, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
@@ -318,7 +319,11 @@ async function refusedStart(run: WorkflowHandle<ProcessWorkflow>): Promise<Comma
 }
 
 export class ProcessClient implements ProcessHost {
-  constructor(private readonly client: Client, private readonly taskQueue: string) {}
+  private readonly earlierRuns: EarlierRuns;
+
+  constructor(private readonly client: Client, private readonly taskQueue: string, earlierRuns: Partial<EarlierRunTerms> = {}) {
+    this.earlierRuns = new EarlierRuns(runReads(client), earlierRuns);
+  }
 
   /**
    * Starts the chain and reports the start's verdict. A Workflow ID is one instance for good: a second start under it
@@ -415,8 +420,9 @@ export class ProcessClient implements ProcessHost {
     return await hostViewOf(this.handle(workflowId));
   }
 
-  publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationPage> {
-    return askChain(this.client, workflowId, (chain) => chain.query(publicationQuery, afterRevision, limit));
+  async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationReading> {
+    const page = await askChain(this.client, workflowId, (chain) => chain.query(publicationQuery, afterRevision, limit));
+    return page.kind === PageKind.Gap ? await this.earlierRuns.read(workflowId, afterRevision, limit) : page;
   }
 
   result(workflowId: string): Promise<ProcessResult> {

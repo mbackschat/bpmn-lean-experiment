@@ -251,6 +251,11 @@ if (baseUrl === undefined) {
         detail: PostgresqlOperateRecoveryRetryReason.GatewayUnavailable,
       },
       {
+        value: { kind: ExecutionPublicationResultKind.Unavailable, paused: true },
+        kind: PostgresqlOperateRecoveryStepKind.Undecided,
+        detail: null,
+      },
+      {
         value: { kind: ExecutionPublicationResultKind.Gap },
         kind: PostgresqlOperateRecoveryStepKind.Fail,
         detail: PostgresqlOperateRecoveryFailureCode.ProducerGap,
@@ -491,6 +496,9 @@ if (baseUrl === undefined) {
 
     await observeExecution(runtime, exactRegistration, firstPage());
     await observeOccurrence(runtime, exactRegistration, occurrenceFirstPage());
+    result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: {
+      observe: async () => ({ kind: FlowNodeOccurrencePublicationResultKind.Unavailable, paused: true }) } }).prepare(candidateKey(exactRegistration));
+    assert.deepEqual(result, { kind: PostgresqlOperateRecoveryStepKind.Undecided, cause: null }, "a history the engine cannot read back yet is asked for less and less often");
     await runtime.query({
       text: "UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET status = 'gap' WHERE process_instance_id = $1",
       values: [candidateKey(exactRegistration)],

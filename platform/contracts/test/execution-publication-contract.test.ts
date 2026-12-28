@@ -104,6 +104,14 @@ test("only an unavailable result tells that the instance ended outside the engin
   }
 });
 
+test("only an unavailable result tells that the engine pauses before it reads the history again", () => {
+  const paused = { kind: "unavailable", paused: true };
+  assert.deepEqual(decodeExecutionPublicationResult(paused, context), paused);
+  for (const refused of [{ ...paused, kind: "gap" }, { ...paused, paused: false }, { ...paused, stopped: "endedOutsideEngine" }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
 test("refuses a page on a non-available arm, a missing page and the retired notReady kind", () => {
   const page = executionPublicationPage();
   for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"]) {
