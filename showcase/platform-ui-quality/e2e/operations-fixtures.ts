@@ -14,6 +14,7 @@ export enum FixtureIncidentCollectionState {
   Unavailable = "unavailable",
   Unsupported = "unsupported",
   Held = "held",
+  Untaken = "untaken",
   Incomplete = "incomplete",
 }
 
@@ -205,6 +206,14 @@ async function fulfillIncidentCollection(
         id: { life: "life-000001", number: 1, occurrence: effectId },
         heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
       } }] });
+    }
+    case FixtureIncidentCollectionState.Untaken: {
+      const { hostingInstance, incident: { id: { effectId: { elementId } }, effect: { descriptor } } } = primaryIncident;
+      const { processId, version } = hostingInstance.definition;
+      return json(route, { incidents: [], untakenSteps: { moreHandlers: 0, unknownInstances: 1, handlers: [{
+        handler: descriptor, reason: "notTaken", steps: 4, instances: 2, since: "2026-12-28T00:00:00.000Z",
+        places: [{ processId, version, elementId, among: false }], morePlaces: 0, example: hostingInstance,
+      }] } });
     }
     case FixtureIncidentCollectionState.Incomplete: {
       const sinceEpochMs = 1_798_372_800_000;

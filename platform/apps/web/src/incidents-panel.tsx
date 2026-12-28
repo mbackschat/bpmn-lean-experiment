@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicHeldStep, PublicIncident, PublicIncidentSnapshot, PublicUnreadInstances, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicHeldStep, PublicIncident, PublicIncidentSnapshot, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -18,6 +18,7 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
 import { UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
+import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
 export type IncidentsPanelProps = Readonly<{
@@ -36,6 +37,7 @@ export function IncidentsPanel({
   const [incidents, setIncidents] = useState<readonly PublicIncident[]>([]);
   const [unsupported, setUnsupported] = useState<readonly PublicUnsupportedIncident[]>([]);
   const [held, setHeld] = useState<readonly PublicHeldStep[]>([]);
+  const [untaken, setUntaken] = useState<PublicUntakenSteps | null>(null);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
@@ -61,6 +63,7 @@ export function IncidentsPanel({
     setIncidents(snapshot.incidents);
     setUnsupported(snapshot.unsupportedIncidents ?? []);
     setHeld(snapshot.heldSteps ?? []);
+    setUntaken(snapshot.untakenSteps ?? null);
     setUnread(snapshot.unread ?? null);
   }, []);
 
@@ -242,8 +245,8 @@ export function IncidentsPanel({
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
-      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents and held steps" />}
-      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && unread === null
+      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
+      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {incidents.length === 0 ? null : (
@@ -264,6 +267,12 @@ export function IncidentsPanel({
         />
       )}
       <HeldSteps entries={held} releases={releases} />
+      {untaken === null ? null : (
+        <UntakenStepsSection
+          untaken={untaken}
+          {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
+        />
+      )}
       {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}
     </section>
   );
