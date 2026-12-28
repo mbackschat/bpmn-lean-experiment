@@ -3,8 +3,8 @@ import Lean
 /-!
 Guard 6's axiom check of the [kernel architecture](../docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation),
 read from the built environment because only the elaborated proof terms show what a theorem depends on: no theorem
-declared in a `Kernel.Laws.*` or `Kernel.Proofs.*` module depends on an axiom outside `propext`, `Quot.sound` and
-`Classical.choice`.
+declared in a `Kernel.Laws.*` or `Kernel.Proofs.*` module, or in `Kernel.State.Map`, whose `@[csimp]` theorems decide what
+compiled code runs, depends on an axiom outside `propext`, `Quot.sound` and `Classical.choice`.
 
 - `sorry` adds `sorryAx`, a project `axiom` adds itself, and `native_decide` adds one fresh axiom per use,
   `<theorem>._native.native_decide.ax_<n>`, that asserts the compiler's and the interpreter's verdict
@@ -14,7 +14,7 @@ declared in a `Kernel.Laws.*` or `Kernel.Proofs.*` module depends on an axiom ou
   the tokens `sorry`, `admit` and `axiom`, and guard 6's source scan reads a `native_decide` only in an executable
   module or one reducing `Step`, `Run` or a registry, so a `native_decide` or `bv_decide` in a law reaches this scan
   alone.
-- The scan reads every theorem a module of those two families declares, an auxiliary lemma a tactic generated and a
+- The scan reads every theorem a module of those families declares, an auxiliary lemma a tactic generated and a
   private theorem included, through `Lean.collectAxioms`, the query behind `#print axioms`. Lean v4.34.1 records the
   axioms of each exported declaration in its `.olean` (`exportedAxiomsExt`, `Lean/Util/CollectAxioms.lean`) and answers
   an imported one from that table, which is the cache every query shares; the scan therefore takes one query per
@@ -39,7 +39,7 @@ namespace KernelAxioms
 def allowed : List Name := [`propext, `Quot.sound, `Classical.choice]
 
 /-- The module families whose theorems are read; each must yield one, so a renamed family cannot empty the scan. -/
-def families : List Name := [`Kernel.Laws, `Kernel.Proofs]
+def families : List Name := [`Kernel.Laws, `Kernel.Proofs, `Kernel.State.Map]
 
 structure Config where
   /-- The module a declaration belongs to; the fixture maps by namespace, a real scan by the module table. -/
@@ -94,16 +94,20 @@ namespace Proofs.Seed
 theorem provedPlain : 2 + 2 = 4 := rfl
 theorem provedSorry : 1 = 2 := sorry
 end Proofs.Seed
+namespace State.Map
+theorem sharedPlain : 2 + 2 = 4 := rfl
+theorem sharedSorry : 1 = 2 := sorry
+end State.Map
 namespace Step
 theorem outsideSorry : 1 = 2 := sorry
 end Step
 end Kernel
 "
 
-/-- Which fixture namespace is a module: the one of `Laws.Seed` or `Proofs.Seed` that holds the declaration. -/
+/-- Which fixture namespace is a module: the one that holds the declaration. -/
 def fixtureModuleOf (declaration : Name) : Option Name :=
   let declaration := privateToUserName declaration
-  [`Kernel.Laws.Seed, `Kernel.Proofs.Seed, `Kernel.Step].find? (·.isPrefixOf declaration)
+  [`Kernel.Laws.Seed, `Kernel.Proofs.Seed, `Kernel.State.Map, `Kernel.Step].find? (·.isPrefixOf declaration)
 
 /-- The seeded violations, each as the scan reports it (`Lean.reduceBool` carries `Lean.trustCompiler` beside
 `Lean.ofReduceBool`); Lean names the axiom `native_decide` adds, so only its prefix is fixed. -/
@@ -115,7 +119,8 @@ def expected : List String := [
   "AX Kernel.Laws.Seed Kernel.Laws.Seed.usesOfReduceBool: depends on the axiom Lean.trustCompiler",
   "AX Kernel.Laws.Seed Kernel.Laws.Seed.usesProjectAxiom: depends on the axiom Kernel.Laws.Seed.projectAxiom",
   "AX Kernel.Laws.Seed Kernel.Laws.Seed.usesSorry: depends on the axiom sorryAx",
-  "AX Kernel.Proofs.Seed Kernel.Proofs.Seed.provedSorry: depends on the axiom sorryAx"]
+  "AX Kernel.Proofs.Seed Kernel.Proofs.Seed.provedSorry: depends on the axiom sorryAx",
+  "AX Kernel.State.Map Kernel.State.Map.sharedSorry: depends on the axiom sorryAx"]
 
 def selfTest : IO UInt32 := do
   let base ← importModules #[{ module := `Init }] {} (loadExts := true)

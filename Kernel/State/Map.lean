@@ -25,7 +25,9 @@ Lean compiles the library's `insert` and `erase` once more for every key type in
 balancing inlined: its table of specialized copies is private to a module (`specCacheExt`,
 `Lean/Compiler/LCNF/Specialize.lean:28` of v4.34.1). On 2026-12-25 that was 190 copies in 10 of the kernel's 51 MB of
 generated C. Compiled code therefore runs `insertInto` and `eraseFrom`, which are proved equal to the library's
-functions and call one copy of the balancing. Statements, proofs and the kernel's evaluation keep the library's own. -/
+functions and call one copy of the balancing. Statements, proofs and the kernel's evaluation keep the library's own.
+Write a map through `insert` and `erase` alone: the library's other writing functions (`alter`, `modify`, `filter`,
+`insertMany`, `mergeWith`) would be compiled again in every module that calls them. -/
 
 namespace SharedMap
 
