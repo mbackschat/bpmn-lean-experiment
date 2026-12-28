@@ -461,5 +461,5 @@ test("an Activity a Worker took is never ended by its schedule-to-start time, an
   t.diagnostic(`${String(answered.length)} of ${String(ends.length)} were taken`);
   assert.deepEqual(taken.toSorted((left, right) => left - right), answered);
   assert(answered.length > 0 && answered.length < ends.length);
-  for (const end of ends) if (end.kind === "ended") assert.deepEqual(end, { ...untaken, details: null });
+  for (const end of ends) if (end.kind === "ended") assert.deepEqual(end, { ...untaken, details: null, before: false } satisfies LentEnd);
 });
