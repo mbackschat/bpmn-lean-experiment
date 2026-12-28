@@ -775,7 +775,7 @@ function edges(c: Case, from: State): Edge[] {
           if (rules.marks !== "none") { if (v === "refused") w2.mark = { r, refused: true }; else delete w2.mark; }
           if (v === "current") w2.shard = a === 0 ? null : { r, a };
           if (by === "W" && w2.act?.t === "reg") Object.assign(w2.act, { r, a, ans: v });
-          if (by === "W" && s.i.cur?.joined) {
+          if (by === "W" && s.i.cur?.joined && s.i.cur.todo![0]!.to === k) {
             delete s.i.cur.joined;
             if (v === "current" && (rules.anyHeld || r >= s.i.cur.ans!.reg![0])) { if (a !== 0) w2.held = r; return delivered(s); }
           }
