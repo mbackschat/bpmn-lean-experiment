@@ -71,7 +71,7 @@ import {
   type TimerFiringRequest,
 } from "./population-contract.js";
 import { keyShardOf } from "./population-keys.js";
-import { Silences, isUnanswered, type Silence } from "./population-silent.js";
+import { Silences, type Silence } from "./population-silent.js";
 import { isLost, isOpen, type AtShard, type LostShard, type ShardName } from "./population-shards.js";
 import { areRecords, isCount, isRecord, type Attempt, type NotingAttempt } from "./population-attempt.js";
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
@@ -239,8 +239,8 @@ async function lostOr<T>(scan: () => Promise<T>): Promise<AtShard<T>> {
 
 /** Ends a command's scan at an instance that does not answer. */
 class NoAnswerInTime extends Error {
-  constructor(readonly silence: Silence) {
-    super(`${silence.workflowId} does not answer`);
+  constructor(readonly told: ReceiverUnanswered) {
+    super(`${told.unanswered} does not answer`);
   }
 }
 
@@ -249,7 +249,7 @@ async function unansweredOr<T>(scan: () => Promise<T>): Promise<T | ReceiverUnan
   try {
     return await scan();
   } catch (error) {
-    if (error instanceof NoAnswerInTime) return { unanswered: error.silence };
+    if (error instanceof NoAnswerInTime) return error.told;
     throw error;
   }
 }
@@ -272,7 +272,7 @@ function unlessCancelled(): void {
 }
 
 /** Where an attempt of a scan's page stood: the answers it gathered, the position after them, and the instance there if it did not answer. */
-interface ScanPlace extends Gathered, AskedDeployments {
+interface ScanPlace extends Gathered, AskedDeployments, Pick<ScanPage, "heard"> {
   readonly at: ScanCursor;
   readonly silence?: Silence;
 }
@@ -280,8 +280,12 @@ interface ScanPlace extends Gathered, AskedDeployments {
 function isScanPlace(left: unknown): left is ScanPlace {
   return isRecord(left) && isCount(left["asked"]) && areRecords(left["chains"]) && areRecords(left["starts"]) &&
     isRecord(left["at"]) && isCount(left["at"]["shard"]) && isCount(left["at"]["deployment"]) &&
+    (left["heard"] === undefined || Array.isArray(left["heard"]) && left["heard"].every(isCount)) &&
     (left["silence"] === undefined || isRecord(left["silence"]) && typeof left["silence"]["workflowId"] === "string" && isCount(left["silence"]["seenMs"]));
 }
+
+/** What `page` tells of the silent instances that answered. */
+const heardBy = ({ silences: { heard } }: Pick<OpenPage, "silences">): Pick<ScanPage, "heard"> => heard.length === 0 ? {} : { heard };
 
 /** A page under way: what it gathered, and how it leaves its place. */
 interface OpenPage {
@@ -295,15 +299,15 @@ interface OpenPage {
   readonly unheard: (at: ScanCursor, workflowId: string) => void;
 }
 
-function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, known: readonly Silence[]): OpenPage {
+function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, silent: readonly string[]): OpenPage {
   const [chains, starts] = [[...left?.chains ?? []], [...left?.starts ?? []]];
   const page: OpenPage = {
     fill: new PageFill(left), chains, starts, lost: left?.lost === undefined ? {} : { lost: left.lost },
     stand: (at) => { leave(place(at)); },
-    silences: new Silences([...known, ...left?.silence === undefined ? [] : [left.silence]], Context.current().info.currentAttemptScheduledTimestampMs),
+    silences: new Silences(silent, left?.heard ?? [], left?.silence ?? null, Context.current().info.currentAttemptScheduledTimestampMs),
     unheard: (at, workflowId) => { note({ ...place(at), silence: page.silences.found(workflowId) }); },
   };
-  const place = (at: ScanCursor): ScanPlace => ({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost });
+  const place = (at: ScanCursor): ScanPlace => ({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost, ...heardBy(page) });
   // The silence stands only once this attempt found it too: one that never came to ask the instance says nothing of it.
   if (left?.silence !== undefined) note(place(left.at));
   return page;
@@ -333,7 +337,7 @@ async function readChains(client: Client, { population, openShards }: ScanReques
         const asked = await page.fill.ask(page.silences.together(left), read, (workflowId) => { page.unheard(at, workflowId); }).catch((error: unknown): never => {
           // A step fails by its first question alone.
           const silence = page.silences.found(left[0]!);
-          throw isUnanswered(silence) ? new NoAnswerInTime(silence) : error;
+          throw page.silences.refuses(silence) ? new NoAnswerInTime({ unanswered: silence.workflowId, ...heardBy(page) }) : error;
         });
         for (const [workflowId, answer] of asked) {
           page.silences.answered(workflowId);
@@ -652,7 +656,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
   const settling = <Request, Result>(activity: (request: Request) => Promise<Result>) =>
     (request: Request): Promise<Result> => Promise.race([activity(request).catch(failingForGood), Context.current().cancelled]);
   return {
-    scanReceivers: settling(activities.scanReceivers),
+    askReceivers: settling(activities.askReceivers),
     readSnapshot: settling(activities.readSnapshot),
     findFirstReceiver: settling(activities.findFirstReceiver),
     deliverPopulation: settling(activities.deliverPopulation),
@@ -683,7 +687,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 /** The Activities; `clock` tells an attempt its time in milliseconds. */
 export function createPopulationActivities(clock: () => number = () => performance.now()): PopulationActivities {
   return settlingOnCancellation({
-    scanReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
+    askReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
       (action, from, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards }, page), attempt))),

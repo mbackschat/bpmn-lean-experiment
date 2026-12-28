@@ -25,7 +25,7 @@ const { canonicalBytes } = await load("capacity") as typeof import("../src/capac
 /** An ingress Activity's own minute, the native client's limit of a call (`OTHER_CALL_TIMEOUT`, Core of SDK 1.27.0), and how often it sends a heartbeat (`defaultHeartbeatThrottleInterval`). */
 const [attemptMs, callMs, heartbeatMs] = [60_000, 30_000, 30_000];
 
-type Name = "scanReceivers" | "readSnapshot" | "findFirstReceiver";
+type Name = "askReceivers" | "readSnapshot" | "findFirstReceiver";
 
 interface Slow {
   readonly client: Client;
@@ -118,7 +118,7 @@ const everyDeployment = Array.from({ length: deployments }, (_, index) => index 
 const nobody = { lookup: { kind: "signal", address: { name: "nobody" } }, address: { name: "nobody" }, variables: [], emitter: null } as const;
 const sent = { ...nobody, lookup: { kind: "signal", address: signal }, address: signal } as const;
 const requests: readonly (readonly [Name, unknown])[] = [
-  ["scanReceivers", { population, action: { kind: "scanSignal", ...sent, deployments: everyDeployment }, from: null }],
+  ["askReceivers", { population, action: { kind: "scanSignal", ...sent, deployments: everyDeployment }, from: null }],
   ["readSnapshot", { population, action: { kind: "scanSnapshot", ...sent, deployments: everyDeployment, reach: 99 }, from: null, want: 100 }],
   ["findFirstReceiver", { population, deployments: everyDeployment.slice(0, 5), signals: [nobody, nobody, sent] }],
 ];
@@ -181,10 +181,10 @@ const signalled = (starts: readonly number[]) => ({ population, action: { kind: 
 
 test("a page that asks its last Workflow as its attempt ends is the page of an unhurried attempt, and no further one follows", async () => {
   const client = populationClient(4_000, 0, new Set(), { registered: (index) => matching.has(index) });
-  const { answer: whole } = await answered("scanReceivers", signalled([]), { client, takes: quick });
+  const { answer: whole } = await answered("askReceivers", signalled([]), { client, takes: quick });
   assert.equal((whole as { readonly next: unknown }).next, null);
   // 256 shards of one chain each: 30.08 s, half a second into the attempt's second half.
-  const { answer, ends } = await answered("scanReceivers", signalled([]), { client, takes: (_workflowId, query) => query === "registryLookup" ? 1 : 116.5 });
+  const { answer, ends } = await answered("askReceivers", signalled([]), { client, takes: (_workflowId, query) => query === "registryLookup" ? 1 : 116.5 });
   assert.deepEqual(ends, ["PageContinues"]);
   same(answer, whole);
 });
@@ -197,10 +197,10 @@ for (const [name, chainCount, starts, options] of [
   ["fewer chains and deployments past the page's count", 200, Array.from({ length: 60 }, (_, index) => index + 1), {}],
   ["more chains than a page asks", 300, [], {}],
 ] as const) {
-  for (const activity of ["scanReceivers", "readSnapshot"] as const) {
+  for (const activity of ["askReceivers", "readSnapshot"] as const) {
     test(`${activity}, ${name}: attempts that end at every place they can leave answer the same page`, async () => {
       const client = populationClient(chainCount, starts.length, new Set(starts), options);
-      const request = activity === "scanReceivers" ? signalled(starts)
+      const request = activity === "askReceivers" ? signalled(starts)
         : { population, action: { ...signalled(starts).action, kind: "scanSnapshot", reach: 999 }, from: null, want: 1_000 };
       const { answer: whole } = await answered(activity, request, { client, takes: quick });
       const { answer, ends } = await answered(activity, request, { client, takes: quick, endsEverywhere: true, most: 1_000 });
@@ -252,7 +252,7 @@ for (const backwards of [false, true]) {
 test("no step puts more than sixteen Queries at once, whatever a page asks", async () => {
   const starts = Array.from({ length: 40 }, (_, index) => index + 1);
   const pages = [...requests, ...[{ kind: "scanMessageStarts", deployments: starts, message: { name: "M" } }, { kind: "scanConditionalStarts", deployments: starts }]
-    .map((action) => ["scanReceivers", { population, action, from: null }] as const)];
+    .map((action) => ["askReceivers", { population, action, from: null }] as const)];
   const inner = populationClient(chains, 40, new Set(starts));
   for (const [name, request] of pages) {
     let [open, most] = [0, 0];
@@ -271,7 +271,7 @@ test("deployments whose two Queries take 1.5 s each are all answered, of either 
   const starts = Array.from({ length: 40 }, (_, index) => index + 1);
   for (const action of [{ kind: "scanMessageStarts", deployments: starts, message: { name: "M" } }, { kind: "scanConditionalStarts", deployments: starts }]) {
     for (const backwards of [false, true]) {
-      const { answer, ends } = await answered("scanReceivers", { population, action, from: null }, { client: populationClient(0, 40), takes: () => 1_500, backwards, most: 100 });
+      const { answer, ends } = await answered("askReceivers", { population, action, from: null }, { client: populationClient(0, 40), takes: () => 1_500, backwards, most: 100 });
       assert.deepEqual((answer as { readonly answer: { readonly starts: readonly { readonly deploymentId: number }[] } }).answer.starts.map(({ deploymentId }) => deploymentId), starts);
       assert.deepEqual([...new Set(ends)], ["PageContinues"], action.kind);
     }
@@ -294,7 +294,7 @@ test("a Query that fails now and then costs a page nothing that was answered bef
 test("a Query its Workflow refuses is asked again without end, and those before it only once", async () => {
   const refused = chainId(100);
   const asked: string[] = [];
-  await assert.rejects(answered("scanReceivers", requests[0]![1], { client: world(), takes: quick, most: 20, fails: (workflowId) => {
+  await assert.rejects(answered("askReceivers", requests[0]![1], { client: world(), takes: quick, most: 20, fails: (workflowId) => {
     asked.push(workflowId);
     return workflowId === refused ? failure(3, "too long") : null;
   } }), /no answer in 20 attempts/u);
@@ -310,9 +310,9 @@ const silences: readonly (readonly [string, Pick<Slow, "takes" | "fails">])[] = 
 ];
 for (const [how, silent] of silences) {
   test(`a command's page ends at an instance whose answer ${how} ten minutes after it was found, and a cascade's asks on`, async () => {
-    const { answer, asked, took, attempts } = await answered("scanReceivers", requests[0]![1], { client: world(), ...silent, pauseMs: 60_000 });
+    const { answer, asked, took, attempts } = await answered("askReceivers", requests[0]![1], { client: world(), ...silent, pauseMs: 60_000 });
     const { unanswered } = answer as import("../src/population-contract.ts").ReceiverUnanswered;
-    assert.equal(unanswered.workflowId, chainId(100));
+    assert.equal(unanswered, chainId(100));
     assert.ok(took >= 10 * 60_000 && took <= 15 * 60_000, `${String(took)} ms, ${String(attempts)} attempts`);
     const instances = asked.filter((workflowId) => !workflowId.startsWith("bpmn-registry-"));
     assert.ok(instances.filter((workflowId, index) => instances.indexOf(workflowId) !== index).length <= 2 * 16, "only the group it stood in is asked again");

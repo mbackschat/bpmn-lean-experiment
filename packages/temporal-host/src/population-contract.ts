@@ -18,7 +18,6 @@ import type { CommandAnswer, CommandRecord } from "./population-record.js";
 import type { KeyedRegistration, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { AtShard, ShardName } from "./population-shards.js";
-import type { Silence } from "./population-silent.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
@@ -252,13 +251,13 @@ export interface ScanRequest {
   readonly from: ScanCursor | null;
   /** The registry shards' bits (`OpenShards`), without which a shard is not asked. */
   readonly openShards: string;
-  /** The instances that did not answer earlier scans of the Run. */
-  readonly silent: readonly Silence[];
+  /** The instances the Run refused commands for since they did not answer (`population-silent.ts`). */
+  readonly silent: readonly string[];
 }
 
-/** That a command's scan ended at an instance that did not answer for `silenceLimit`. */
-export interface ReceiverUnanswered {
-  readonly unanswered: Silence;
+/** That a command's scan ended at the instance `unanswered`, which does not answer; `heard` as a page tells it. */
+export interface ReceiverUnanswered extends Pick<ScanPage, "heard"> {
+  readonly unanswered: string;
 }
 
 /** A page of a cascade's snapshot from `from` on, its chains and starts in the kernel's order until they hold `want` receivers. */
@@ -432,7 +431,7 @@ export interface KeyShardWrite {
  * answer stands in the history, while an Activity a Worker does not know fails and is repeated.
  */
 export interface PopulationActivities {
-  readonly scanReceivers: (request: ScanRequest) => Promise<AtShard<ScanPage> | ReceiverUnanswered>;
+  readonly askReceivers: (request: ScanRequest) => Promise<AtShard<ScanPage> | ReceiverUnanswered>;
   readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
   readonly findFirstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;

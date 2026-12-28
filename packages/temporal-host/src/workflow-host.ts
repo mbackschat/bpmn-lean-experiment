@@ -120,6 +120,7 @@ import {
   chainCapacity,
   eventBudget,
   chainRolloverDue,
+  historySpent,
   fullRun,
   historyFence,
   placeFence,
@@ -130,7 +131,7 @@ import {
 import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
-import { allAnswered, awaitsRoom, dueOffers, handedBack, noOffers, offerPauseMs, offered, offeredAgain, timersPerRun, waitingAt } from "./emit-offers.js";
+import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, offerPauseMs, offered, timersPerRun, waitingAt } from "./emit-offers.js";
 import type {
   EmitVerdict,
   EmitWake,
@@ -833,7 +834,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, carried, halt, inputs) };
   };
   /**
-   * Offers the deferred emits again while there are any, since the ingress Run that deferred them may have ended without a
+   * Offers the first deferred emit again while there are any, since the ingress Run that deferred them may have ended without a
    * word this chain took.
    */
   const offerAgain = async (): Promise<void> => {
@@ -843,9 +844,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       await condition(stands);
       if (await condition(() => !stands(), pauseMs)) continue;
       timers += 1;
-      if (timers % timersPerRun === 0) taken += 1;
-      offers = offeredAgain(offers);
-      pauseMs = Math.min(offerPauseMs.longest, 2 * pauseMs);
+      const spent = historySpent(usage());
+      if (timers % timersPerRun === 0 || spent) taken += 1;
+      offers = firstAgain(held.emits, offers);
+      pauseMs = Math.min(spent ? offerPauseMs.spent : offerPauseMs.longest, 2 * pauseMs);
       // The pause grows as long as the answers are deferrals.
       await condition(() => !offerDue());
     }

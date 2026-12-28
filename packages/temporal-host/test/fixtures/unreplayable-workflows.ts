@@ -1,16 +1,16 @@
 /**
- * The host's Workflows as a release would ship them whose instances begin otherwise than those that run: its Worker can
- * replay none of them, while the population's own Workflows go on.
+ * The host's Workflows as a release would ship them that cannot replay some instances it finds, those a test names
+ * `silent`, while it runs all others and the population's own Workflows.
  */
-import { sleep } from "@temporalio/workflow";
+import { sleep, workflowInfo } from "@temporalio/workflow";
 
-import type { ProcessResult, RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
+import { runProcess as run, type ProcessResult, type RunProcessArgs } from "@bpmn-lean/temporal-host/workflow";
 
 export {
   runCommandRecord, runDeployment, runKeyShard, runPopulationIngress, runRegistryShard, runSettledRecord, runTimerStartFiring,
 } from "@bpmn-lean/temporal-host/workflow";
 
-export async function runProcess(_args: RunProcessArgs): Promise<ProcessResult> {
-  await sleep("1 day");
-  throw new Error("an instance of this release never gets here");
+export async function runProcess(args: RunProcessArgs): Promise<ProcessResult> {
+  if (workflowInfo().workflowId.includes("-silent-")) await sleep("1 day");
+  return run(args);
 }

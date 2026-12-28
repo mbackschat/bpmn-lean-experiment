@@ -142,7 +142,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       shards.set(shard, next);
       return outcome;
     },
-    scanReceivers: async ({ action }) => {
+    askReceivers: async ({ action }) => {
       if (action.kind !== "scanMessage" && action.kind !== "scanSignal") throw new Error(`unexpected ${action.kind}`);
       calls.scans += 1;
       await gate.scan;

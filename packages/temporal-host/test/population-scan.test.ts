@@ -41,7 +41,7 @@ test("a Signal scan of every registered chain at the widest identities answers p
   const client = populationClient(chains, deployments);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
     address: signal, variables: [], emitter: null } as const;
-  const run = createPopulationActivities(stopped).scanReceivers;
+  const run = createPopulationActivities(stopped).askReceivers;
   const pages: import("../src/population-scan.ts").ScanPage[] = [];
   for (let from: import("../src/population-scan.ts").ScanCursor | null = null, first = true; first || from !== null; first = false) {
     const page: import("../src/population-scan.ts").ScanPage = answered(await new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from, openShards, silent: [] }));
@@ -77,7 +77,7 @@ for (const kind of ["scanSignal", "scanSnapshot"] as const) {
       const before = asked.length;
       const environment = new MockActivityEnvironment(undefined, { client });
       const page = await (kind === "scanSignal"
-        ? environment.run(activities.scanReceivers, { population, action: { ...action, kind }, from: from as import("../src/population-scan.ts").ScanCursor | null, openShards, silent: [] })
+        ? environment.run(activities.askReceivers, { population, action: { ...action, kind }, from: from as import("../src/population-scan.ts").ScanCursor | null, openShards, silent: [] })
         : environment.run(activities.readSnapshot, { population, action: { ...action, kind, reach: 9 }, from: from as import("../src/population-snapshot.ts").SnapshotCursor | null, want: 10, openShards })).then(answered<import("../src/population-scan.ts").ScanPage | import("../src/population-snapshot.ts").SnapshotPage>);
       counts.push(asked.length - before);
       entries.push(scan.scanReceivers(scan.unpackScanAnswer(page.answer)));
@@ -109,7 +109,7 @@ for (const kind of ["scanSignal", "scanSnapshot", "scanMessageStarts", "scanCond
       const before = asked.length;
       const environment = new MockActivityEnvironment(undefined, { client });
       const page = await (kind === "scanSnapshot" ? environment.run(activities.readSnapshot, { population, action, from, want: 1, openShards } as never)
-        : environment.run(activities.scanReceivers, { population, action, from, openShards, silent: [] } as never));
+        : environment.run(activities.askReceivers, { population, action, from, openShards, silent: [] } as never));
       counts.push(asked.length - before);
       return page as never;
     }, null, () => true);
@@ -199,7 +199,7 @@ for (const [name, chains, deployments] of [["chains", 200, 0], ["deployments", 0
           address: signal, variables: [], emitter: null } as const;
         const activities = createPopulationActivities(stopped);
         await assert.rejects(async () => kind === "scanSignal"
-          ? environment.run(activities.scanReceivers, { population, action: { ...action, kind }, from: null, openShards, silent: [] })
+          ? environment.run(activities.askReceivers, { population, action: { ...action, kind }, from: null, openShards, silent: [] })
           : environment.run(activities.readSnapshot, { population, action: { ...action, kind, reach: 1_000 }, from: null, want: 1_001, openShards }), CancelledFailure);
         const atCut = queries;
         for (let turn = 0; turn < 2_000; turn += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -234,7 +234,7 @@ test("a capped Signal scan stops once its receivers pass the cap, recording at m
   const client = populationClient(chains, 0);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
     variables: [], emitter: null } as const;
-  const run = createPopulationActivities(stopped).scanReceivers;
+  const run = createPopulationActivities(stopped).askReceivers;
   const read = (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> =>
     new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from, openShards, silent: [] }).then(answered);
   const capped = await scan.scanPages(read, populationCapacity.receivers, () => true);
@@ -256,7 +256,7 @@ test("a scan reads a page only while the Run's history leaves room for it, and a
   const client = populationClient(3_000, 0);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
     variables: [], emitter: null } as const;
-  const run = createPopulationActivities(stopped).scanReceivers;
+  const run = createPopulationActivities(stopped).askReceivers;
   const budgeted = async (budget: number) => {
     const usage = { bytes: 0, events: 0 };
     const read = async (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> => {

@@ -14,7 +14,6 @@ import { populationCapacity, type Answer } from "./population.js";
 import {
   scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
 } from "./population-scan.js";
-import type { Silence } from "./population-silent.js";
 import { openShardsBytes } from "./population-shards.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
@@ -94,8 +93,8 @@ export interface ScanRun {
   readonly holding: <R>(bytes: number, events: number, read: () => Promise<R>) => Promise<R>;
   /** Whether a rollover first gives the scan more room: the Run acted already and can carry the item in flight. */
   readonly mayRoll: () => boolean;
-  /** The instances that did not answer an earlier scan (`population-silent.ts`), which each page is told. */
-  readonly silent: () => readonly Silence[];
+  /** The instances commands were refused for (`population-silent.ts`), which each page is told. */
+  readonly silent: () => readonly string[];
   /** The Signals the cascade in flight has still to look up before a receiver it already holds (`thrownAhead`). */
   readonly ahead: () => readonly ThrownSignal[];
 }

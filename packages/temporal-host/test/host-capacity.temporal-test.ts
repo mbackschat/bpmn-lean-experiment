@@ -41,6 +41,7 @@ import * as fx from "./fixtures/capacity-journey.ts";
 import type { PageName, readPage } from "./fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 import { createdPopulation } from "./fixtures/created-population.ts";
+import { listener } from "./fixtures/closed-receiver.ts";
 import { openShards } from "./fixtures/population-requests.ts";
 
 const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
@@ -582,7 +583,7 @@ test("history budget: a broadcast rolls over before its scan once its Run acted 
     (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Catch" && wait.id.activation === 3) ?? false);
   const id = populationIngressWorkflowId(population);
   const runs = await chainHistories(environment.client, id);
-  const scans = runs.map((run) => scheduled([run], "scanReceivers").length);
+  const scans = runs.map((run) => scheduled([run], "askReceivers").length);
   assert.equal(scans.at(-1), 0, "the first Run, which looked for the first broadcast's record, scanned for none");
   assert.deepEqual(scans.filter((count) => count > 0), [1, 1], "each broadcast scanned once, in a fresh Run of its own");
   await replayClosedRuns(id, runs.slice(1));
@@ -599,7 +600,7 @@ test("history budget: a publication whose scan no Run of the budget holds is ref
   assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
   assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
-  assert.deepEqual([scheduled(runs, "scanReceivers").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
+  assert.deepEqual([scheduled(runs, "askReceivers").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
 });
 
 /** An attempt at a page: when it began, the place it found, and the registry shards it asked. */
@@ -641,7 +642,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
     snapshot.view?.openWaits.some((open) => open.id.elementId === "Catch" && open.id.activation === 3) ?? false));
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
 
-  const attempts: Record<PageName, PageAttempt[]> = { scanReceivers: [], readSnapshot: [] };
+  const attempts: Record<PageName, PageAttempt[]> = { askReceivers: [], readSnapshot: [] };
   const paged = createPopulationActivities(clock);
   const noted = <Request, Page>(page: (request: Request) => Promise<Page>) => (request: Request): Promise<Page> => {
     const { activityType, attempt, heartbeatDetails } = Context.current().info;
@@ -653,7 +654,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
     connection: environment.nativeConnection,
     taskQueue: pagesQueue,
     workflowBundle: await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/page-caller.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }),
-    activities: { scanReceivers: noted(paged.scanReceivers), readSnapshot: noted(paged.readSnapshot) },
+    activities: { askReceivers: noted(paged.askReceivers), readSnapshot: noted(paged.readSnapshot) },
     interceptors: { client: { workflow: [{ query: async (input, next) => {
       if (input.queryType === "registryLookup" || input.queryType === "registryIdentityLookup") {
         const { activityType, attempt } = Context.current().info;
@@ -688,9 +689,9 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
 // failure, not the one last heartbeaten.
 test("a scan's page that takes longer than an attempt goes on in the next where the last ended itself, and asks no registry shard before that again", async () => {
   // Thirty times as fast, so that half the ingress's minute is over after a second. A page asks the shards one after another, a snapshot's sixteen together.
-  const slow = { scanReceivers: 16, readSnapshot: 250 };
+  const slow = { askReceivers: 16, readSnapshot: 250 };
   const { collectors, attempts, pages, whole, read } = await slowPages(() => 30 * performance.now(), (name) => sleep(slow[name]));
-  await pages.runUntil(Promise.all((["scanReceivers", "readSnapshot"] as const).map(async (name) => {
+  await pages.runUntil(Promise.all((["askReceivers", "readSnapshot"] as const).map(async (name) => {
     const expected = await whole(name);
     assert.equal(expected.answer.chains.length, collectors, name);
     const { page, lastFailure } = await read(name, 60_000);
@@ -713,11 +714,11 @@ test("a scan's page whose attempt times out goes on in the next from the place t
   const { attempts, pages, whole, read } = await slowPages(() => performance.now(),
     (_, attempt, asked) => sleep(attempt === 1 && asked === 20 ? startToCloseMs + 1_000 : 4));
   await pages.runUntil(async () => {
-    const expected = await whole("scanReceivers");
-    const { page } = await read("scanReceivers", startToCloseMs);
+    const expected = await whole("askReceivers");
+    const { page } = await read("askReceivers", startToCloseMs);
     assert.equal(canonicalJson(page), canonicalJson(expected));
   });
-  const [first, second] = attempts.scanReceivers;
+  const [first, second] = attempts.askReceivers;
   assert.ok(first !== undefined && second !== undefined && second.begun - first.begun >= startToCloseMs, "the server ended the first");
   // Past the first shard, or within it where it holds a collector.
   const at = second.found?.at ?? assert.fail("the first step's heartbeat went out at once");
@@ -812,7 +813,7 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
 
 // What a Query of such an instance fails with, and how soon, only the server and its Worker show; the stand-in's fails at
 // once (`population-silent.test.ts`).
-test("an instance its Worker cannot replay: the commands that ask it are refused, the others go on, and it takes one again once its Worker can", async (context) => {
+test("instances their Worker cannot replay: the commands that ask them are refused, after a wait only the first, the others go on, and each takes one again once its Worker can", async (context) => {
   const [queue, population, config] = [`${taskQueue}-silent-${randomUUID()}`, `capacity-silent-${randomUUID()}`, external(null)];
   const parts = workerParts({ taskQueue: queue, effects: [], scriptTimeoutMs: 1_000 });
   /** Without a cache, so that every Query replays its instance. */
@@ -824,21 +825,20 @@ test("an instance its Worker cannot replay: the commands that ask it are refused
   };
   const ingress = await createdPopulation(environment.client, queue, population, config);
   const processes = new ProcessClient(environment.client, queue);
-  const silent = workflowId("silent");
+  const [silent, alsoSilent] = [workflowId("silent"), workflowId("silent")];
   const refusal = { kind: "rejected", code: receiverUnansweredCode };
   const resolutionOf = (answer: Awaited<ReturnType<typeof ingress.command>>): unknown => "resolution" in answer ? answer.resolution : answer;
+  const [forMessage, forSignal] = orderInstances(1, 1);
   await served(await loadWorkflowBundle(), async () => {
-    for (const [index, order] of [Order.GoesOn, Order.Recalled].entries()) {
-      const program = await orderProgram(order);
-      assert.ok("deploymentId" in await within("a deployment", ingress.registerDeployment({ deploymentRequestId: order, digest: order, program })));
-      const { start } = orderInstances(1, 1)[index]!;
-      const started = await within("a start", processes.start({ workflowId: index === 0 ? silent : workflowId("beside"), program, config,
-        population: { population, deploymentId: index + 1 }, start }));
+    for (const [index, [id, program, start]] of ([[silent, await orderProgram(Order.GoesOn), forMessage!.start], [alsoSilent, await orderProgram(Order.Recalled), forSignal!.start],
+      [workflowId("beside"), listener, { kind: "start", commandId: "start-beside", instanceId: "beside", variables: [] }]] as const).entries()) {
+      const deployed = await within("a deployment", ingress.registerDeployment({ deploymentRequestId: String(index), digest: String(index), program }));
+      assert.equal("deploymentId" in deployed && deployed.deploymentId, index + 1);
+      const started = await within("a start", processes.start({ workflowId: id, program, config, population: { population, deploymentId: index + 1 }, start }));
       assert.equal(started.outcome, "committed");
     }
   });
   const usual = silenceLimit.ms;
-  // Longer than any pause between two attempts that comes before it is over: 1, 2, 4, 8 and 16 seconds.
   silenceLimit.ms = 25_000;
   try {
     const unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
@@ -848,20 +848,29 @@ test("an instance its Worker cannot replay: the commands that ask it are refused
         .then(() => assert.fail("it answered"), (error: unknown) => error as Error));
       context.diagnostic(`a Query of it fails after ${String(Math.round(performance.now() - asked))} ms: ${failure.name}: ${failure.message.slice(0, 300)}`);
       const first = ingress.command("publish", orderPublication(0));
-      const behind = ingress.command("broadcast", recall);
+      const behind = ingress.command("broadcast", { commandId: "behind", address: { name: "S" }, variables: [] });
       const attempts = async (): Promise<string> => (await environment.client.workflow.getHandle(populationIngressWorkflowId(population)).describe())
         .raw.pendingActivities?.[0]?.lastFailure?.message ?? "";
       await until("a failure that names the instance", attempts, (message) => message.startsWith(`${silent} did not answer: `));
       assert.deepEqual(resolutionOf(await within("the first command", first)), refusal);
-      context.diagnostic(`the first command is refused after ${String(Math.round(performance.now() - asked))} ms`);
+      const waited = performance.now() - asked;
+      context.diagnostic(`the first command is refused after ${String(Math.round(waited))} ms`);
+      assert.ok(waited >= silenceLimit.ms);
       assert.equal(inAWord(await within("the command behind it", behind)), "committed", "it reaches the other instance");
-      assert.deepEqual(resolutionOf(await within("a second command", ingress.command("publish", orderPublication(0, "second")))), refusal);
+      for (const [what, send] of [["another instance", () => ingress.command("broadcast", recall)], ["the same", () => ingress.command("publish", orderPublication(0, "second"))]] as const) {
+        const began = performance.now();
+        assert.deepEqual(resolutionOf(await within(what, send())), refusal);
+        const took = performance.now() - began;
+        context.diagnostic(`a command that asks ${what} is refused after ${String(Math.round(took))} ms`);
+        assert.ok(took < silenceLimit.ms, "not waited for again");
+      }
     });
   } finally {
     silenceLimit.ms = usual;
   }
   await served(await loadWorkflowBundle(), async () => {
     assert.equal(inAWord(await within("a third command", ingress.command("publish", orderPublication(0, "third")))), "committed", "it still waits");
+    assert.equal(inAWord(await within("a second recall", ingress.command("broadcast", { ...recall, commandId: "recalled again" }))), "committed", "so does the other");
   });
 });
 

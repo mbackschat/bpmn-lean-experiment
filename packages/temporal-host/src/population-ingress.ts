@@ -162,7 +162,7 @@ import { populationResult, takeAnswer } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
-import { receiverUnansweredCode, remembered, type Silence } from "./population-silent.js";
+import { receiverUnansweredCode, remembered } from "./population-silent.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -285,13 +285,13 @@ const isScan = ({ kind }: Action): boolean => kind === "scanSignal" || kind === 
 
 /** Ends a command's scan, whose reader found an instance that does not answer. */
 class ScanUnanswered extends Error {
-  constructor(readonly silence: Silence) {
+  constructor(readonly workflowId: string) {
     super(receiverUnansweredCode);
   }
 }
 
-/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page. */
-async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void,
+/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran. */
+async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void, heard: (workflowId: string) => void,
   reach: string, collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
@@ -313,13 +313,17 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
       return budgetedScan(population.population, action, run, {
         page: async (scan, from) => {
           stepped();
-          const page = await shards.at(() => calls.scanReceivers({ population: population.population, action: scan, from, openShards: shards.registry(), silent: run.silent() }));
+          const silent = run.silent();
+          const page = await shards.at(() => calls.askReceivers({ population: population.population, action: scan, from, openShards: shards.registry(), silent }));
+          for (const place of page.heard ?? []) heard(silent[place]!);
           if ("unanswered" in page) throw new ScanUnanswered(page.unanswered);
           return page;
         },
-        snapshot: (scan, from, want) => {
+        snapshot: async (scan, from, want) => {
           stepped();
-          return shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry() }));
+          const page = await shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry() }));
+          for (const { workflowId } of page.answer.chains) heard(workflowId);
+          return page;
         },
         closing: (request) => shards.at(() => calls.findFirstReceiver({ ...request, openShards: shards.registry() })),
       });
@@ -450,6 +454,10 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /** When the main loop began what it does now, which `populationResult` tells: its caller judges whether that takes too long. */
   let steppedMs = Date.now();
   const stepped = (): void => { steppedMs = Date.now(); };
+  /** The instances that did not answer and for which this Run refused commands; the next one learns of them anew. */
+  let silences: readonly string[] = [];
+  /** That `workflowId` runs: it answered, or it came by itself. */
+  const heard = (workflowId: string): void => { silences = silences.filter((silent) => silent !== workflowId); };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
   let waiting: readonly EmitReference[] = [];
   /** Accepts the waiting hand-offs that now fit, in order; their chains learn of it when each settles. */
@@ -652,6 +660,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
   setHandler(populationRegisterUpdate, counted(loads.register, (registration) => {
     learn(registration);
+    heard(registration.workflowId);
     if (!isReached(registration) && senderOf(registration.workflowId) === "receiver") earlyChains().add(registration.workflowId);
     const id = currentUpdateInfo()?.id;
     if (id === undefined) throw new TypeError("a registration outside its Update");
@@ -680,6 +689,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   });
 
   setHandler(populationEmitUpdate, counted(loads.emit, ({ reference }) => {
+    heard(reference.workflowId);
     const offered = enqueueEmit(admission, state, reference, waiting);
     if ("state" in offered && (offered.state === state ||
         fence.lacks(offered.state, 0, noLoad, reaching?.workflowId === reference.workflowId ? "receiver" : "other", admission) === null)) {
@@ -753,8 +763,6 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
   const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), holding: (bytes, events, read) => fence.holding({ bytes, events }, read), mayRoll: () => acted && carriable(),
     silent: () => silences, ahead: () => thrownAhead(port, state) };
-  /** The instances that did not answer; the next Run learns of them anew. */
-  let silences: readonly Silence[] = [];
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
   /** Whether the next Run would hold more than this one, which then is not as good as fresh. */
@@ -840,10 +848,10 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     // the records read agree with the current deployments the ingress holds when it applies them.
     const work = async (): Promise<Answer | null | "failed" | "failed again"> => {
       try {
-        return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, reach(), collected);
+        return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, heard, reach(), collected);
       } catch (error) {
         if (error instanceof ScanUnanswered) {
-          silences = remembered(silences, error.silence);
+          silences = remembered(silences, error.workflowId);
           return { kind: "unanswered" };
         }
         if (!failedForGood(error)) throw error;
@@ -868,6 +876,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       rollsFirst = true;
       continue;
     }
+    if (action.kind === "deliver") heard(action.workflowId);
     const next = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
     if (reaches && answered.kind === "reached" && (answered.outcome.kind !== "committed" || answered.outcome.intents.length === 0)) {
       fence.reachedNext(state, next, answered.outcome.kind === "committed");

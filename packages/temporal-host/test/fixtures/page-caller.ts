@@ -3,7 +3,7 @@ import { proxyActivities } from "@temporalio/workflow";
 
 import type { PopulationActivities } from "../../src/population-contract.ts";
 
-export type PageName = "scanReceivers" | "readSnapshot";
+export type PageName = "askReceivers" | "readSnapshot";
 
 export async function readPage(name: PageName, request: unknown, startToCloseMs: number): Promise<unknown> {
   const activities = proxyActivities<Pick<PopulationActivities, PageName>>({ startToCloseTimeout: startToCloseMs,

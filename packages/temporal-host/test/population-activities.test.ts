@@ -425,7 +425,7 @@ const messageScan = { population: "p", action: { kind: "scanMessage", lookup, pu
 const snapshotScan = { population: "p", action: { kind: "scanSnapshot", lookup, deployments: [], address: {}, variables: [], emitter: null, reach: 0 },
   from: null, want: 1, openShards } as never;
 /** Every Activity that asks a registered chain whether it waits. */
-const scans = [["scanReceivers", signalScan], ["scanReceivers", messageScan], ["readSnapshot", snapshotScan]] as const;
+const scans = [["askReceivers", signalScan], ["askReceivers", messageScan], ["readSnapshot", snapshotScan]] as const;
 
 /** A population of one registered chain, whose Queries `serve` answers when sent with a condition and `read` otherwise. */
 function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (query: string) => unknown = (query) => assert.fail(`${query} without a condition`)) {

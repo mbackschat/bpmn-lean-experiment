@@ -9,12 +9,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
+import type { Silence } from "../src/population-silent.ts";
 import { chainOf, hosted as roles, reached, waitsAt } from "./fixtures/hosted-population.ts";
-import { ingressId, withInstance } from "./fixtures/standing-host.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { flows } from "./fixtures/service-tasks.ts";
+import { hosted, ingressId, withInstance } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { PopulationStandsError } = await load("population-gone") as typeof import("../src/population-gone.ts");
-const { Silences, isUnanswered, remembered, silencesKept } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { Silences, remembered, silenceGapMs, silencesKept } = await load("population-silent") as typeof import("../src/population-silent.ts");
 const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
 const code = "host.population.receiverUnanswered";
@@ -55,9 +58,85 @@ test("a Message whose scan meets an instance that does not answer is refused aft
   const [taken] = await timed(host, publishing("m3"));
   assert.deepEqual([(resolutionOf(taken) as { readonly kind: string }).kind, took()], ["committed", 1], "it is still registered");
   temporal.breaks("One");
-  temporal.now += 10 * minute;
   const [anew, later] = await timed(host, publishing("m4"));
-  assert.deepEqual([resolutionOf(anew), later >= 10], [{ kind: "rejected", code }, true], "a silence nobody found for ten minutes counts anew");
+  assert.deepEqual([resolutionOf(anew), later >= 10], [{ kind: "rejected", code }, true], "its answer ended the silence");
+});
+
+test("an instance that did anything else since its silence, as an input of its own caller, is waited for anew", async () => {
+  const { temporal, publish, deliver, answer } = await roles();
+  const refusedAfter = async (commandId: string, name: string): Promise<number> => {
+    const [began, told] = [temporal.now, publish(commandId, name)];
+    assert.ok(await temporal.settle(() => told.answer !== undefined, { limit: 20_000 }));
+    assert.deepEqual(resolutionOf(told.answer!), { kind: "rejected", code });
+    return (temporal.now - began) / minute;
+  };
+  temporal.breaks(chainOf("R"));
+  assert.ok(await refusedAfter("first", "N") >= 10);
+  temporal.mends(chainOf("R"));
+  assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
+  await temporal.settle(undefined, { patient: false });
+  temporal.breaks(chainOf("R"));
+  assert.ok(await refusedAfter("second", "Q") >= 10);
+});
+
+/** Processes that each wait for a Message of their own. */
+const names = ["M0", "M1", "M2"] as const;
+const waitsFor = (name: string) => wireProgram("message", [name],
+  [`<bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition id="CD" messageRef="${name}"/></bpmn:intermediateCatchEvent>`,
+    flows(["Start", "C"], ["C", "End"])].join(""), null, { key: `K${name}` });
+/** A population with `each` instances that wait for each name. */
+async function crowded(each: number) {
+  const host = await hosted();
+  for (const [index, name] of names.entries()) {
+    const program = await waitsFor(name);
+    assert.ok("deploymentId" in await host.settled(host.deploying(name, program), true));
+    for (let instance = 0; instance < each; instance += 1) {
+      assert.equal((await host.settled(host.starting(`${name}-${String(instance)}`, program, index + 1), true)).outcome, "committed");
+    }
+  }
+  return host;
+}
+
+test("many silent instances at several Messages cost the population ten minutes once, however rarely a command comes", async () => {
+  const host = await crowded(8);
+  for (const name of names) for (let instance = 0; instance < 8; instance += 1) host.temporal.breaks(`${name}-${String(instance)}`);
+  const took: number[] = [];
+  for (let command = 0; command < 9; command += 1) {
+    const [refused, minutes] = await timed(host, host.publishing(`m${String(command)}`, names[command % names.length]));
+    assert.deepEqual(resolutionOf(refused), { kind: "rejected", code });
+    took.push(minutes);
+    if (command === 5) host.temporal.now += 30 * minute;
+  }
+  assert.ok(took[0]! >= 10 && took.slice(1).every((minutes) => minutes < 0.1), took.join());
+  assert.equal(host.run().info.runId, host.temporal.run(ingressId)!.info.runId);
+});
+
+test("an instance that fails once is asked again and takes its Message, also after another one was silent", async () => {
+  const host = await crowded(1);
+  const { temporal, publishing } = host;
+  temporal.breaks("M0-0");
+  await timed(host, publishing("m0", "M0"));
+  temporal.breaks("M1-0");
+  const told = publishing("m1", "M1");
+  await temporal.settle(undefined, { patient: false });
+  temporal.mends("M1-0");
+  assert.equal((resolutionOf((await timed(host, told))[0]) as { readonly kind: string }).kind, "committed");
+  // The one that answered since had been asked, so the mark of the first is still there.
+  temporal.breaks("M2-0");
+  assert.ok((await timed(host, publishing("m2", "M2")))[1] < 0.1);
+});
+
+test("time in which every Worker was away counts for no silence", async () => {
+  const host = await withInstance();
+  const { temporal, publishing } = host;
+  temporal.breaks("One");
+  const began = temporal.now;
+  const told = publishing("m1");
+  await passes(host, 0.1);
+  temporal.now += 4 * minute;
+  const back = temporal.now;
+  assert.deepEqual(resolutionOf((await timed(host, told))[0]), { kind: "rejected", code });
+  assert.ok(temporal.now - back >= 10 * minute, `${String((temporal.now - began) / minute)} minutes in all`);
 });
 
 test("a silence interrupted by one answer, or by a registry shard that does not answer either, begins anew", async () => {
@@ -121,28 +200,40 @@ test("a caller whose command waits as pending hears that the population stands a
   assert.equal(temporal.run(ingressId)!.status, "RUNNING");
 });
 
-test("a silence counts from the second attempt that found it, and only while it is found again within its limit", () => {
+test("a silence counts from the second attempt that found it, and only while attempts find it without a gap", () => {
   const limit = 10 * minute;
-  const one = new Silences([], 1_000).found("X");
-  assert.deepEqual(one, { workflowId: "X", sinceMs: null, seenMs: 1_000 });
-  const attempt = new Silences([one], 5_000);
-  const two = attempt.found("X");
-  assert.deepEqual([two.sinceMs, attempt.found("X")], [5_000, two], "an attempt that asks twice counts once");
-  assert.equal(isUnanswered(new Silences([two], 5_000 + limit - 1).found("X")), false);
-  assert.equal(new Silences([two], 5_000 + limit).found("X").sinceMs, null);
-  const kept = new Silences([two], 5_000 + limit - 1).found("X");
-  assert.equal(isUnanswered(new Silences([kept], 5_000 + limit).found("X")), true);
-  attempt.answered("X");
-  assert.equal(attempt.found("X").sinceMs, null);
+  /** What an attempt at `at` finds of `X` after the one that left `left`. */
+  const finds = (left: Silence | null, at: number, silent: readonly string[] = [], heard: readonly number[] = []) => {
+    const silences = new Silences(silent, heard, left, at);
+    const silence = silences.found("X");
+    assert.deepEqual(silences.found("X"), silence, "an attempt that asks twice counts once");
+    return { silence, refuses: silences.refuses(silence) };
+  };
+  const one = finds(null, 1_000);
+  assert.deepEqual(one, { silence: { workflowId: "X", sinceMs: null, seenMs: 1_000 }, refuses: false });
+  const two = finds(one.silence, 5_000);
+  assert.deepEqual<unknown>(two, { silence: { workflowId: "X", sinceMs: 5_000, seenMs: 5_000 }, refuses: false });
+  let last: ReturnType<typeof finds> = two;
+  for (let at = 5_000 + 2 * minute; at < 5_000 + limit; at += 2 * minute) last = finds(last.silence, at);
+  assert.equal(last.refuses, false);
+  assert.equal(finds(last.silence, 5_000 + limit).refuses, true);
+  assert.equal(finds(last.silence, last.silence.seenMs + silenceGapMs + 1).silence.sinceMs, null, "nobody asked for so long");
+  assert.equal(finds({ workflowId: "Y", sinceMs: 0, seenMs: 5_000 }, 6_000).silence.sinceMs, null, "another one's");
+
+  assert.equal(finds(null, 1_000, ["Y"]).refuses, false, "one failure alone never refuses");
+  assert.equal(finds(one.silence, 5_000, ["Y"]).refuses, true, "another instance was silent for the whole time");
+  assert.equal(finds(one.silence, 5_000, ["Y"], [0]).refuses, false, "which answered since");
 });
 
-test("a silent instance is asked alone, those before it together, and a Run remembers the newest silences", () => {
-  const silence = (workflowId: string, seenMs = 0) => ({ workflowId, sinceMs: 0, seenMs });
-  const silences = new Silences([silence("c"), silence("e")], 1);
+test("a silent instance is asked alone, those before it together, and the ingress hears which of them answered", () => {
+  const silences = new Silences(["c", "e", "f"], [2], { workflowId: "d", sinceMs: 0, seenMs: 0 }, 1);
   assert.deepEqual(silences.together(["a", "b", "c", "d"]), ["a", "b"]);
   assert.deepEqual(silences.together(["c", "d", "e"]), ["c"]);
-  assert.deepEqual(silences.together(["d"]), ["d"]);
-  const many = Array.from({ length: silencesKept + 1 }, (_, index) => silence(String(index))).reduce(remembered, []);
-  assert.deepEqual([many.length, many[0]?.workflowId, many.some(({ workflowId }) => workflowId === "0")], [silencesKept, String(silencesKept), false]);
-  assert.deepEqual(remembered(many, silence("5", 9)).filter(({ workflowId }) => workflowId === "5"), [silence("5", 9)]);
+  assert.deepEqual(silences.together(["f", "g", "d"]), ["f", "g"]);
+  assert.deepEqual(silences.heard, [2]);
+  for (const workflowId of ["a", "e", "d"]) silences.answered(workflowId);
+  assert.deepEqual([silences.heard, silences.together(["d", "e"]), silences.found("d").sinceMs], [[2, 1], ["d", "e"], null]);
+  const many = Array.from({ length: silencesKept + 1 }, (_, index) => String(index)).reduce(remembered, [] as readonly string[]);
+  assert.deepEqual([many.length, many[0], many.includes("0")], [silencesKept, String(silencesKept), false]);
+  assert.deepEqual(remembered(many, "5").filter((workflowId) => workflowId === "5"), ["5"]);
 });

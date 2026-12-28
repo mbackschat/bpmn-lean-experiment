@@ -64,7 +64,7 @@ export async function hosted() {
   };
   const deploying = (request: string, deployed = program) => calling(() => population.registerDeployment({ deploymentRequestId: request, digest: request, program: deployed }));
   const publishing = (commandId: string, name = "M") => calling(() => population.command("publish", { commandId, address: { name }, criteria: [], variables: [], mode: "any" }));
-  const starting = (workflowId = "One", started = program) => calling(() => processes.start({ workflowId, program: started, config, population: { population: "P", deploymentId: 1 },
+  const starting = (workflowId = "One", started = program, deploymentId = 1) => calling(() => processes.start({ workflowId, program: started, config, population: { population: "P", deploymentId },
     start: { kind: "start", commandId: "start", instanceId: workflowId, variables: [] } }));
   return {
     temporal, population, settled, calling, deploying, publishing, starting, failures: () => failures,
