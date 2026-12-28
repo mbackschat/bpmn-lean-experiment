@@ -184,6 +184,26 @@ test("publication batch: a cancellation ends an instance with 404 open User Task
   assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
 });
 
+test("committed state: an instance that a loop of compensable work filled, so that no completion commits any more, is still cancelled", async (context) => {
+  const program = await model(`<bpmn:subProcess id="Trip"><bpmn:startEvent id="Begin"/><bpmn:exclusiveGateway id="Again"/>${user("Book")}
+    <bpmn:userTask id="Unbook" isForCompensation="true"/><bpmn:boundaryEvent id="Undo" attachedToRef="Book"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="T0" sourceRef="Begin" targetRef="Again"/><bpmn:sequenceFlow id="T1" sourceRef="Again" targetRef="Book"/>
+    <bpmn:sequenceFlow id="T2" sourceRef="Book" targetRef="Again"/><bpmn:association id="Undoes" associationDirection="One" sourceRef="Undo" targetRef="Unbook"/>
+    </bpmn:subProcess>`, flows(["Start", "Trip"], ["Trip", "End"]));
+  const host = fresh();
+  await drive(host, program, durable, [{ kind: "start", commandId: "start", instanceId: fx.instanceId, variables: [] }]);
+  const completed = async (activation: number) => host.command(workflowId, fx.completeTask(`book-${String(activation)}`, "Book", activation));
+  let activation = 1, result = await completed(1);
+  while (result.outcome === "committed") result = await completed(++activation);
+  assert.deepEqual(result, { outcome: "rejected", code: "host.capacity.state", revision: null });
+  const full = canonicalBytes(await host.state(workflowId) as unknown as JsonValue);
+  context.diagnostic(`completion ${String(activation)} is refused at ${String(full)} bytes`);
+  assert.ok(chainCapacity.stateBytes - full < 1_024, "the state is full");
+  const cancellation = { kind: "cancelInstance", commandId: "operator", processInstanceId: fx.instanceId, externallyTerminated: true };
+  assert.equal((await host.command(workflowId, cancellation)).outcome, "committed");
+  assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
+});
+
 test("pending Activities: the thirty-second concurrent effect is planned, a thirty-third is refused", async () => {
   const host = await armed("effect", chainCapacity.pendingActivities);
   assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => effectOf(wait) !== undefined).length,

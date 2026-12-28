@@ -372,12 +372,12 @@ test("the differential invariance contracts run in a bounded job of their own th
 
 // `node --test` has no exclusion pattern, so the two lanes are disjoint by suffix: `*.test.ts` runs in the main job and
 // `*.invariance-test.ts` in the invariance job, and a new file lands in exactly one by its ending.
-test("the differential invariance lane holds exactly the two invariance contracts and none of the main lane's files", () => {
+test("the differential invariance lane holds exactly the three invariance contracts and none of the main lane's files", () => {
   const names = readdirSync("packages/differential/test");
   const main = names.filter((name) => /\.test\.ts$/u.test(name));
   const invariance = names.filter((name) => /\.invariance-test\.ts$/u.test(name));
   assert.deepEqual(main.filter((name) => invariance.includes(name)), []);
-  assert.deepEqual(invariance, ["checked-cache.invariance-test.ts", "rename-permutation-invariance.invariance-test.ts"]);
+  assert.deepEqual(invariance, ["checked-cache.invariance-test.ts", "instance-cancellation.invariance-test.ts", "rename-permutation-invariance.invariance-test.ts"]);
   assert.ok(main.length > 0);
 });
 
