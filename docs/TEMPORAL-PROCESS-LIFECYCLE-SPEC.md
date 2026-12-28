@@ -105,7 +105,7 @@ A Workflow of the type `runSettledRecord` says that the Signals of an instance t
 
 A registered definition version lives in a Workflow of its own, which never closes by itself ([population ingress](kernel/ARCHITECTURE-SPEC.md#population-ingress), Deployment row). An operator who terminates it changes nothing at first: it answers by replay until its Namespace's retention period ends. Then, or as soon as it is deleted, the deployment is lost.
 
-- While it is the current version of its process, a command that one of its starts might decide is refused as `host.population.deploymentLost`, and the ingress's scan Activity records how many deployments were lost and the lowest ordinal among them. Everything else of the population goes on, the running instances of the lost version included, since each holds its own program.
+- While it is the current version of its process, a command that one of its starts might decide is refused as `host.population.deploymentLost`, and the ingress's scan Activity records how many deployments were lost and the lowest ordinal among them. Everything else of the population goes on, the running instances of the lost version included, since each [holds its own program](#the-program-in-every-run).
 - Deploying the process again ends the refusal for new commands. A refused command keeps its recorded answer, so it needs a new command identifier, and a selector that names the lost deployment itself stays refused.
 - A pending scan Activity of a deployment Workflow that is closed and still retained means that a Query of it fails in a way that may pass: no Worker answers, or none can replay it. Repair the Worker. If none can, delete that Workflow, which makes the deployment lost.
 
@@ -167,6 +167,20 @@ The job of an asynchronous continuation (`camunda:asyncBefore`, `camunda:asyncAf
 A Timer has no such chance. Even one that is due already fires in a Workflow Task of its own, after the one that armed it, and it holds no drain. So where every Run is past its trigger after its first Task and an Update reaches each Run before the Timer fires, the chain continues as new each time and the Timer is armed again, for as long as that traffic lasts; it fires once the traffic pauses, late but never lost. That needs a trigger near the size of a fresh Run's own history, such as a test's `historyEventBudget` of a few Events or a server that suggests continuing as new at once: under the table's triggers a Run has room for thousands of Events, and the Timer fires in one of its next Tasks. The host promises no order between a due Timer and callers' inputs beyond that.
 
 The generic host does not implement native Worker Deployment Versioning. The deleted adapter's contract (a Build ID from the Workflow bundle digest, `PINNED` Process and correlation-ingress Workflows, fresh-Namespace initialization and retained-Run Query obligations) is recorded in the [Worker deployment specification](TEMPORAL-WORKER-DEPLOYMENT-REPAIR-SPEC.md), and adopting it again is hosting work under the held delivery rows ([architecture](ARCHITECTURE.md#worker-deployment-ownership)).
+
+### The program in every Run
+
+A Run holds the whole program it runs, in its argument, though the deployment's Workflow holds the same one. So for its program an instance depends on no other Workflow:
+
+- It goes on when its deployment is lost or deleted, over any number of Runs and with a Worker that has to replay it first ([lost deployments](#lost-deployments)).
+- Its closed Runs answer the publication of [earlier Runs](#publication-of-earlier-runs) by replay for as long as Temporal retains them, whatever became of the deployment.
+- A history that was copied off the server replays with the engine's code alone, without another Workflow's history beside it.
+
+The price is storage: one copy when an instance starts, and two at each change of Run, in the last Event of the old one and the first of the new one. Under the CIB profile a program of one User Task takes 22 KiB and one of 65 User Tasks with decisions and forks 111 KiB, so 100,000 instances of the larger one hold about 10.6 GiB of programs while they are retained (computed 2026-12-28, not measured on a server). Beside the 4 MiB of history at which the server suggests a change of Run, the two copies are 1 and 5 percent, and 9 for a program at its bound.
+
+The copy also takes room in the Continue-As-New argument. A state may reach its own bound beside a program of up to about 181 KiB, unless the deliveries the chain remembers need that room: 1,024 of them take about 171 KiB (derived 2026-12-28). A candidate that does not fit is refused with `host.capacity.continuation` before it commits.
+
+A digest in place of the program, resolved from the deployment, was planned and dropped on 2026-12-28: it saves these bytes, but one lost deployment would then stop every running instance of its version for good. The question opens again when an operator's storage turns out to be mostly programs, or when a program is to grow past what the argument holds. Compressing the payloads by a codec comes first then, since it makes no instance depend on another Workflow.
 
 ### Workflow-chain capacity
 
