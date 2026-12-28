@@ -104,6 +104,7 @@ public import Kernel.Laws.Hooks
 public import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.IL
 public import Kernel.Laws.IL.Entered
+public import Kernel.Laws.IL.Moment
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
 public import Kernel.Laws.IL.Reads
