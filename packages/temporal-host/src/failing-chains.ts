@@ -16,6 +16,7 @@ import { workflowType } from "./host-contract.js";
 import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType, timerFiringWorkflowType } from "./population-contract.js";
 import { runHistoryBackwards } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
+import { onTaskQueue } from "./task-queue-query.js";
 
 /** How many Events back the beginning of a failing step is looked for. */
 const eventsBack = 40;
@@ -77,10 +78,11 @@ type Marked = Pick<WorkflowExecutionInfo, "workflowId" | "runId" | "type" | "mem
 
 /** The running Workflows of `types` on `taskQueue` that the server marked, one more than are told at most. */
 async function marked(client: Client, taskQueue: string, types: readonly string[]): Promise<readonly Marked[]> {
-  const query = `TaskQueue = "${taskQueue.replaceAll(/["\\]/gu, "\\$&")}" AND WorkflowType IN (${String(types.map((type) => `"${type}"`))}) AND ` +
-    `ExecutionStatus = "Running" AND ${mark} IN ("${taskFailed}", "${taskTimedOut}")`;
+  const query = onTaskQueue(taskQueue, `WorkflowType IN (${String(types.map((type) => `"${type}"`))})`,
+    'ExecutionStatus = "Running"', `${mark} IN ("${taskFailed}", "${taskTimedOut}")`);
   const runs: Marked[] = [];
   for await (const run of client.workflow.list({ query, pageSize: failingChainsShown + 1 })) {
+    if (run.taskQueue !== taskQueue) continue;
     runs.push(run);
     if (runs.length > failingChainsShown) break;
   }

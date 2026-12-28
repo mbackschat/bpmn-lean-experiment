@@ -9,19 +9,21 @@ import { workflowType } from "./host-contract.js";
 import type { JsonValue } from "./port.js";
 import { listedChainsAtOnce, type ListedChain, type ListedChains } from "./process-port.js";
 import { decodedPayload } from "./run-history.js";
+import { onTaskQueue } from "./task-queue-query.js";
 
 /**
  * One page of the chains on `taskQueue` whose last Run began at `sinceMs` or later, from the first on with `null`, ended ones
- * included for as long as the server keeps them.
+ * included for as long as the server keeps them. A page may be empty and not the last.
  */
 export async function listChains(client: Client, taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
   const { namespace } = client.options;
-  const query = `TaskQueue = "${taskQueue.replaceAll(/["\\]/gu, "\\$&")}" AND WorkflowType = "${workflowType}" AND ExecutionStatus != "ContinuedAsNew"` +
-    (sinceMs === null ? "" : ` AND StartTime >= "${new Date(sinceMs).toISOString()}"`);
+  const query = onTaskQueue(taskQueue, `WorkflowType = "${workflowType}"`, 'ExecutionStatus != "ContinuedAsNew"',
+    ...sinceMs === null ? [] : [`StartTime >= "${new Date(sinceMs).toISOString()}"`]);
   const { executions, nextPageToken } = await client.workflowService.listWorkflowExecutions({
     namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),
   });
-  const chains = await Promise.all((executions ?? []).map(async ({ execution, startTime, memo }): Promise<ListedChain> => {
+  const own = (executions ?? []).filter((listed) => listed.taskQueue === taskQueue);
+  const chains = await Promise.all(own.map(async ({ execution, startTime, memo }): Promise<ListedChain> => {
     const workflowId = execution?.workflowId;
     if (!workflowId || startTime?.seconds == null) throw new TypeError("the server lists a Workflow without its ID or start");
     return {
