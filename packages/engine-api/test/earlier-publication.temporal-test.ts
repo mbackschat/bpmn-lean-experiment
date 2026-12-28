@@ -67,6 +67,9 @@ before(async () => {
   environment = await createCachedLocalEnvironment({
     identity: "bpmn-lean-engine-api-earlier",
     downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)),
+    // The server deletes a Run only once it stored that it handled the Run's close, which it does every 30 seconds
+    // otherwise (`transfer_queue_task_executor_base.go:253-259`, Server 1.31.2).
+    serverArguments: ["--dynamic-config-value", 'history.transferProcessorUpdateAckInterval="1s"'],
   });
   worker = await createHostWorker({ connection: environment.nativeConnection, taskQueue, scriptTimeoutMs: 1_000, effects: [] });
   running = worker.run();
@@ -91,7 +94,7 @@ async function read<A extends { readonly status: EnginePublicationStatus; readon
 
 /** Asks new hosts until the server has removed the Run, which it does some time after it was told to. */
 async function untilNoPage<A extends { readonly status: EnginePublicationStatus; readonly paused?: true }>(ask: () => Promise<A>): Promise<A> {
-  for (const stop = Date.now() + 10_000; ;) {
+  for (const stop = Date.now() + 30_000; ;) {
     const answer = await ask();
     if (answer.paused === true || Date.now() > stop) return answer;
     await delay(200);
