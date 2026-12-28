@@ -127,7 +127,8 @@ if (baseConnectionString === undefined) {
     assert.equal((await work.getProcessRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.equal((await operate.getRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [], unread: [] });
-    assert.deepEqual((await operateReader.read()).value, { incidents: [] });
+    // Whether a step waits for its Worker was never asked before the column, so the instance counts as not known.
+    assert.deepEqual((await operateReader.read()).value, { incidents: [], untakenSteps: { handlers: [], moreHandlers: 0, unknownInstances: 1 } });
     assert.deepEqual((await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows, privateBefore);
     assert.deepEqual((await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows, historyBefore);
     // An open completion from before the column counts as begun during the upgrade, so its own process keeps the minute.
