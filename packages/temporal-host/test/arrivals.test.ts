@@ -53,7 +53,7 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
   const begun: Begun[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async (request, { idempotencyKey }) => {
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 24 * 60 * minute, effects: async (request, { idempotencyKey }) => {
       begun.push({ element: request.occurrence.elementId, key: idempotencyKey, at: temporal.now });
       return handle(request, begun.filter(({ element }) => element === request.occurrence.elementId).length);
     } }), ...ingress },
@@ -87,7 +87,7 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
     const page = temporal.peek("W", "hostView", 0) as { readonly text: string } | undefined;
     return page === undefined ? null : JSON.parse(page.text) as HostSnapshot;
   };
-  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
+  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
   const started = send(() => client.start({ workflowId: "W", program, config, ...(ingress === null ? {} : { population: { population: "P", deploymentId: 1 } }), start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
   /** Lets everything happen that needs no time to pass. */
   const quiet = (): Promise<boolean> => temporal.settle(undefined, { patient: false });
@@ -429,7 +429,7 @@ for (const [what, made, answer] of [
     const run = await chain(program, (_request, nth) => nth === 1 ? answer : success);
     let heldAt: number | null = null;
     const host = createMemoryProcessHost({ taskQueue: "q", now: () => heldAt ?? run.temporal.now });
-    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null },
+    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null },
       start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } });
     await run.pass(minute);
     heldAt = run.snapshot()!.holds[0]!.atMs;
@@ -560,7 +560,7 @@ for (const [name, answer] of Object.entries(readableAnswers)) {
       flows(["Start", "Wait"], ["Wait", "S"], ["S", "V"], ["V", "End"], ["Any", "Caught"], ["Caught", "E2"]));
     const run = await chain(program, () => answer);
     const host = createMemoryProcessHost({ taskQueue: "q", now: () => run.temporal.now });
-    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null },
+    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null },
       start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } });
     const [due] = run.snapshot()!.view!.openWaits;
     await run.pass(minute);

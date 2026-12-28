@@ -92,7 +92,7 @@ test("a malformed scalar is refused by name", () => {
     ["BPMN_TEMPORAL_TLS", "yes"], ["BPMN_TEMPORAL_ADDRESS", ""], ["BPMN_TEMPORAL_NAMESPACE", " padded "], ["BPMN_TEMPORAL_TASK_QUEUE", "\ud800"],
     ["BPMN_TEMPORAL_TASK_QUEUE", "q".repeat(256)], ["BPMN_TEMPORAL_TASK_QUEUE", '["bpmn-lean-effect","q","p","o"]'],
     ["BPMN_WORKER_HEALTH_PORT", "0"], ["BPMN_WORKER_HEALTH_PORT", "65536"], ["BPMN_WORKER_HEALTH_PORT", "80.5"],
-    ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "-1"], ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "2147483648"],
+    ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "-1"], ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "55001"],
   ];
   for (const [name, value] of bad) {
     assert.throws(() => loadEvaluationWorkerConfig({ ...environment, [name]: value }), new RegExp(name, "u"), `${name}=${value}`);
@@ -194,11 +194,11 @@ function dependencies(log: string[], overrides: Partial<NonNullable<Dependencies
       log.push("connect");
       return runtime(log, Promise.resolve());
     },
-    initializeFreshNamespace: async (_config, retentionSeconds, effectStartToCloseMs) => {
-      log.push(`initialize ${String(retentionSeconds)} ${String(effectStartToCloseMs)}`);
+    initializeFreshNamespace: async (_config, retentionSeconds) => {
+      log.push(`initialize ${String(retentionSeconds)}`);
     },
-    createPopulation: async (config, effectStartToCloseMs) => {
-      log.push(`create ${config.taskQueue} ${String(effectStartToCloseMs)}`);
+    createPopulation: async (config) => {
+      log.push(`create ${config.taskQueue}`);
     },
     startHealthServer: async (port) => {
       log.push(`health ${String(port)}`);
@@ -219,7 +219,6 @@ function runtime(log: string[], finished: Promise<void>): Runtime {
 }
 
 const initialize = ["initialize-fresh-namespace", "--retention-seconds", "86400"] as const;
-const effect = ["--effect-start-to-close-ms", "30000"] as const;
 
 test("a bad configuration stops the command before it connects", async () => {
   const log: string[] = [];
@@ -228,16 +227,15 @@ test("a bad configuration stops the command before it connects", async () => {
   await assert.rejects(
     runEvaluationWorkerCommand({ ...environment, BPMN_WORKER_EFFECTS_JSON: "[{}]" }, [], dependencies(log)), /effects|BPMN_WORKER_EFFECTS_JSON/u);
   await assert.rejects(
-    runEvaluationWorkerCommand(incomplete, [...initialize, ...effect], dependencies(log)), /BPMN_WORKER_EFFECTS_JSON/u);
+    runEvaluationWorkerCommand(incomplete, initialize, dependencies(log)), /BPMN_WORKER_EFFECTS_JSON/u);
   assert.deepEqual(log, []);
 });
 
 test("an unknown command or malformed initialization refuses without touching Temporal", async () => {
   const log: string[] = [];
   const [command, retention] = initialize;
-  for (const args of [["serve"], [command], [command, retention, "0", ...effect], [command, retention, "1d", ...effect], [command, "--days", "1", ...effect],
-    initialize, [...initialize, ...effect, "extra"], [command, ...effect, retention, "86400"], ["create-population"], ["create-population", effect[0], "0"],
-    ["create-population", ...effect, "extra"]]) {
+  for (const args of [["serve"], [command], [command, retention, "0"], [command, retention, "1d"], [command, "--days", "1"],
+    [...initialize, "extra"], ["create-population", "extra"], ["create-population", "--effect-start-to-close-ms", "30000"]]) {
     await assert.rejects(runEvaluationWorkerCommand(environment, args, dependencies(log)), TypeError, args.join(" "));
   }
   assert.deepEqual(log, []);
@@ -245,9 +243,9 @@ test("an unknown command or malformed initialization refuses without touching Te
 
 test("each command sets up what it names, once, with the settings given", async () => {
   const log: string[] = [];
-  await runEvaluationWorkerCommand(environment, [...initialize, ...effect], dependencies(log));
-  await runEvaluationWorkerCommand(environment, ["create-population", ...effect], dependencies(log));
-  assert.deepEqual(log, ["initialize 86400 30000", "create bpmn-semantic 30000"]);
+  await runEvaluationWorkerCommand(environment, initialize, dependencies(log));
+  await runEvaluationWorkerCommand(environment, ["create-population"], dependencies(log));
+  assert.deepEqual(log, ["initialize 86400", "create bpmn-semantic"]);
 });
 
 test("the Worker serves health until it stops, then closes the health endpoint before the runtime", async () => {

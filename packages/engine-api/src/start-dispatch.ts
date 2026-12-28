@@ -197,7 +197,7 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
   const result = await host.processes.start({
     workflowId: prepared.workflowId,
     program: prepared.compiled.program,
-    config: engineHostConfig(host),
+    config: engineHostConfig,
     start: prepared.stimulus,
     population: { population: deployment.population, deploymentId: deployment.deploymentId },
     memo: startMemo(prepared) as unknown as Readonly<Record<string, JsonValue>>,

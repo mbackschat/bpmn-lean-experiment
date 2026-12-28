@@ -89,7 +89,7 @@ import {
   type ActivityOptions,
 } from "@temporalio/workflow";
 
-import { refusableRetry, transportRetry } from "./activity-retry.js";
+import { effectActivityOptions, refusableRetry, scriptActivityOptions } from "./activity-retry.js";
 import {
   ArrivalKind,
   applyInput,
@@ -677,13 +677,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     });
   }
 
-  // The Activity ID is the SDK's own: an effect's key embeds its instance identity, which a caller's start may make longer
-  // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`effect-activities.ts`).
-  const activityOptions: ActivityOptions = { startToCloseTimeout: config.effectStartToCloseMs, retry: transportRetry };
-
   const { taskQueue: engineQueue } = workflowInfo();
   // As the ingress's own Activities (`population-ingress.ts`): Temporal repeats an attempt whose Worker was killed only after
-  // this time, and the population waits as long, which no adopter's bound on an effect may lengthen.
+  // this time, and the population waits as long.
   // Both wait for the ingress, so they have the queue of the Activities that do (`WaitingActivity`).
   const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: refusableRetry, taskQueue: waitingQueue(engineQueue) };
 
@@ -779,9 +775,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const perform = ({ activity, request }: EffectRun, loan: Loan): void => {
     loans.set(request.key, loan);
     const handlerErrors = line.get(request.key)?.back?.handlerErrors ?? 0;
-    const taskQueue = activity === "executeEffect" ? handlerQueue(engineQueue, request) : engineQueue;
+    // The Activity ID is the SDK's own: an effect's key embeds its instance identity, which a caller's start may make longer
+    // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`effect-activities.ts`).
+    const options = activity === "executeEffect" ? { ...effectActivityOptions, taskQueue: handlerQueue(engineQueue, request) }
+      : { ...scriptActivityOptions, taskQueue: engineQueue };
     own(effects, request.key, () => scheduleActivity<unknown>(activity satisfies keyof HostActivities, activity === "executeEffect" ? [request, handlerErrors] : [request],
-      { ...activityOptions, taskQueue, scheduleToStartTimeout: loan.forMs }),
+      { ...options, scheduleToStartTimeout: loan.forMs }),
       (answer) => {
         const usable = usableAnswer(port, answer);
         arrivals.push("result" in usable ? { kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result: usable.result }

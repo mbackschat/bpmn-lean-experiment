@@ -2,6 +2,7 @@
 export {
   EffectResultKind,
   handlerErrorBudget,
+  handlerTimeoutMs,
   type Binding,
   type EffectContext,
   type EffectHandler,

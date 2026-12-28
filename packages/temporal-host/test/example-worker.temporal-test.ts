@@ -36,7 +36,7 @@ test("the example Worker serves an engine from a process of its own, goes on aft
   const start = async (order: string, card: string): Promise<string> => {
     const id = `example-${order}-${randomUUID()}`;
     const started = await processes.start({ workflowId: id, program: await exampleModel(),
-      config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 30_000, historyEventBudget: null },
+      config: { scheduling: Scheduling.Durable, historyEventBudget: null },
       start: { kind: "start", commandId: "start", instanceId, variables: orderOf(order, card) } satisfies JsonValue });
     assert.equal(started.outcome, "committed");
     return id;

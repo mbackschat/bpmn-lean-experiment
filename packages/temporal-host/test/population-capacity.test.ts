@@ -25,7 +25,7 @@ const carry = await import(new URL("../dist/population-carry.js", import.meta.ur
 const answer = await import(new URL("../dist/population-answer.js", import.meta.url).href) as typeof import("../src/population-answer.ts");
 const { populationCapacity } = population;
 
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as import("../src/population-carry.ts").IngressFrame;
 
 const hourMs = 3_600_000;

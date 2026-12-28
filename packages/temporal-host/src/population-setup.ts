@@ -23,7 +23,7 @@ const grpcNotFound = 5;
  * creation is only brought to its end, and the name is not asked about: only a late copy of a creation's start could have
  * begun that ingress beside what an earlier one left, and the check would refuse to finish a creation that broke off.
  */
-export function setUpEnginePopulation(client: Client, taskQueue: string, effectStartToCloseMs: number): Promise<void> {
+export function setUpEnginePopulation(client: Client, taskQueue: string): Promise<void> {
   return client.withDeadline(Date.now() + setupMs, async () => {
     try {
       await requireIngress(client, taskQueue);
@@ -34,18 +34,18 @@ export function setUpEnginePopulation(client: Client, taskQueue: string, effectS
         await requireIngress(client, taskQueue).catch((still: unknown): never => { throw isAbsent(still) ? taken : still; });
       });
     }
-    await createEnginePopulation(client, taskQueue, effectStartToCloseMs);
+    await createEnginePopulation(client, taskQueue);
   });
 }
 
 const isAbsent = (error: unknown): boolean => error instanceof PopulationGoneError && error.code === populationAbsentCode;
 
 /** `createEnginePopulation` on a Namespace registered just before, which the server's parts may learn of one after the other. */
-export async function setUpFreshEnginePopulation(client: Client, taskQueue: string, effectStartToCloseMs: number): Promise<void> {
+export async function setUpFreshEnginePopulation(client: Client, taskQueue: string): Promise<void> {
   const until = Date.now() + setupMs;
   for (;;) {
     try {
-      return await client.withDeadline(until, () => createEnginePopulation(client, taskQueue, effectStartToCloseMs));
+      return await client.withDeadline(until, () => createEnginePopulation(client, taskQueue));
     } catch (error) {
       if (!notFound(error) || Date.now() + againMs >= until) throw error;
     }

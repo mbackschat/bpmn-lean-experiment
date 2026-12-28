@@ -49,3 +49,10 @@ test("a list no process can serve is refused before a Worker exists", () => {
   assert.throws(() => parts({ taskQueue: waitingQueue("q") }), /waiting Activities/u);
   for (const callsPerHandler of [0, -1, 1.5, Number.NaN]) assert.throws(() => parts({ callsPerHandler }), /positive integer/u);
 });
+
+test("a Script limit that a Script's Activity could not keep is refused before a Worker exists", () => {
+  for (const scriptTimeoutMs of [1, 55_000]) assert.ok(parts({ scriptTimeoutMs }));
+  for (const scriptTimeoutMs of [0, -1, 1.5, 55_001, Number.NaN]) {
+    assert.throws(() => parts({ scriptTimeoutMs }), { name: "TypeError", message: `scriptTimeoutMs must be a whole number from 1 to 55000, not ${String(scriptTimeoutMs)}` });
+  }
+});

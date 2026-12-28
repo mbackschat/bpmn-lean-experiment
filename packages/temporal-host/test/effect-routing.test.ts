@@ -39,7 +39,7 @@ async function instance(program: JsonValue, unserved: readonly string[] = [], ha
   const began: string[] = [];
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async (request) => {
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 24 * 60 * minute, effects: async (request) => {
       began.push(request.occurrence.elementId);
       return handle();
     } }) },
@@ -48,7 +48,7 @@ async function instance(program: JsonValue, unserved: readonly string[] = [], ha
   for (const queue of unserved) temporal.stopPolling(queue);
   const client = new ProcessClient(temporal.client(), engine);
   const quiet = (): Promise<boolean> => temporal.settle(undefined, { patient: false });
-  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
+  const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
   void temporal.as("a client", () => client.start({ workflowId: "W", program, config, start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
   await quiet();
   return {

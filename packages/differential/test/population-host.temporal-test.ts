@@ -23,7 +23,7 @@ import { DiscoveredKind, discoverScenarios, scenarioKernelInput, type Population
 import { createdPopulation } from "../../temporal-host/test/fixtures/created-population.ts";
 
 const taskQueue = "bpmn-lean-differential-population-host";
-const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 const deadlineMs = 20_000;
 
 /** One witness each of the hosted population's mechanisms. */

@@ -17,7 +17,7 @@ const workflows = { ...await load("workflows") as object } as ConstructorParamet
 const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
 
-const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], historyEventBudget: null };
 
 test("two inputs of one instance under one command identifier hand on the Signals of both", async () => {
   const temporal = new TemporalStandIn({ workflows,

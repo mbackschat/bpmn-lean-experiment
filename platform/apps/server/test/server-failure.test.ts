@@ -30,7 +30,6 @@ const marker = "PRIVATE204";
 const engineDeployment = {
   profiles: {},
   servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-  effectStartToCloseMs: 30_000,
 };
 const environment = { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify(engineDeployment) };
 

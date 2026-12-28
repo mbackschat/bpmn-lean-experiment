@@ -39,7 +39,7 @@ const { heldChains } = await import(new URL("../dist/population-memory.js", impo
   typeof import("../src/population-memory.ts");
 
 /** The ingress argument beside its state, as a population named `P` with external scheduling carries it. */
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 type IngressState = import("../src/population.ts").IngressState<Wire>;
@@ -297,9 +297,9 @@ test("a publication two chains refuse answers the least refusal code, not the fi
 });
 
 test("a caller whose chain configuration differs from the ingress's is refused, never run under the other", () => {
-  const held = { scheduling: "durable", effectStartToCloseMs: 10_000, historyEventBudget: null } as const;
+  const held = { scheduling: "durable", historyEventBudget: null } as const;
   assert.equal(population.configurationConflict(held as never, { ...held } as never), null);
-  assert.equal(population.configurationConflict(held as never, { ...held, effectStartToCloseMs: 5_000 } as never),
+  assert.equal(population.configurationConflict(held as never, { ...held, historyEventBudget: 5 } as never),
     population.configurationConflictCode);
 });
 

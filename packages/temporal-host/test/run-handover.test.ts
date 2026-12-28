@@ -21,7 +21,7 @@ const { populationPort } = await load("population-port") as typeof import("../sr
 type Continued = Extract<RunProcessArgs, { readonly kind: "continue" }>;
 const startOf = (program: JsonValue, variables: readonly JsonValue[] = []): RunProcessArgs => ({
   kind: "start", program, population: { population: "P", deploymentId: 1 },
-  config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null },
+  config: { scheduling: "external", historyEventBudget: null },
   start: { kind: "start", commandId: "start", instanceId: "I", at: 1, variables },
 } as unknown as RunProcessArgs);
 const completing = (elementId: string): JsonValue => ({ kind: "command", commandId: `complete-${elementId}`, at: 1,
