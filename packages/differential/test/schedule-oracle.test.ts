@@ -33,7 +33,7 @@ import type { Program } from "@bpmn-lean/kernel";
 // guard-exception(16): lean-law Kernel.Step.Schedule: a broadcast over the states the closure commits under other schedules than the default, which Lean's runner never runs
 import { hooks, itemList, reachOccurrence, referenceJson, signalReceiversOf, type State } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag, SignalAddressTag } from "../../kernel/test/lean-paired.ts";
-import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
+import { Action, admissionOf, checkedCodes, classify, failureOf, type Classified } from "./schedule-oracle-gate.ts";
 import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { seededPick } from "./schedule-agreement.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
@@ -515,7 +515,7 @@ function holdNoAdmittedRace<S extends Shape>(t: TestContext, drawn: readonly S[]
     codes.set(code, (codes.get(code) ?? 0) + 1);
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races += 1;
     tally.set(action, (tally.get(action) ?? 0) + 1);
-    if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.apart === null ? `${verdict.tier} race on ${verdict.racing ?? ""}` : `own order apart on ${verdict.apart}`}`);
+    if (action === Action.Fail) failures.push(`${shape.tag}: ${failureOf(verdict)}`);
     if (action === Action.Report) t.diagnostic(`report: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
     if (action === Action.Allowlisted) t.diagnostic(`allowlisted: ${shape.tag}: ${allowlisted.join(", ")}`);
   }

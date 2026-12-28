@@ -6,7 +6,7 @@
  */
 import { undoing, chainShapes } from "./schedule-oracle-chains.ts";
 import { exitShapes } from "./schedule-oracle-exits.ts";
-import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
+import { Action, admissionOf, checkedCodes, classify, failureOf } from "./schedule-oracle-gate.ts";
 import { mergeShapes } from "./schedule-oracle-merges.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
@@ -197,7 +197,7 @@ export function hunt(hunted: readonly Family[], firstSeed: number, deadline: num
     covered.orders += verdict.orders;
     covered.unlisted += verdict.unlisted;
     bump(covered.actions, action === Action.Allowlisted ? `${action}: ${allowlisted.join(", ")}` : action);
-    if (action === Action.Fail) failures.push(`${where}: ${verdict.apart === null ? `${verdict.tier} race on ${verdict.racing ?? ""}` : `the own order commits what no other does on ${verdict.apart}`}`);
+    if (action === Action.Fail) failures.push(`${where}: ${failureOf(verdict)}`);
     if (action === Action.Report) notes.push(`report, ${where}: ${admission.code ?? ""}, no race in ${String(verdict.orders)} orders`);
     if (action === Action.ListOrder) notes.push(`list order only (#216), ${where} on ${verdict.racing ?? ""}`);
     for (const stimuli of shape.scripted ?? []) for (const pair of unforeseenRecords(program, stimuli).unforeseen) failures.push(`${where}: one closure completes ${pair} unforeseen`);

@@ -2,7 +2,7 @@
  * The schedule oracle's hosted job (`test:schedule-oracle:hosted`): the families of generated shapes (`schedule-oracle-families.ts`)
  * for a bounded wall time, and every admitted `orderInvariant` scenario of the corpus under every order of its own stimuli. The gate
  * (`schedule-oracle-gate.ts`) fails an admitted model whose orders differ in data or in the journal multiset, and any whose own order
- * commits what no explored order does; a refused model no order races in is reported unless an allowlist entry names its class. The
+ * commits what no explored order does or a state of which breaks the rule the check's excuses rest on (`schedule-oracle-places.ts`); a refused model no order races in is reported unless an allowlist entry names its class. The
  * hunt ends with one line per family that says what it covered, then what its runs reached and what a bound cut off
  * (`reachLines`). Green says that no disallowed divergence was observed among the compared admitted cases, no more: the refused models that race,
  * a difference in list order alone ([#216]) and every order a bound left out are told beside it, not judged by it. `SCHEDULE_ORACLE_SECONDS` bounds the generated part (default 1,200)
@@ -47,6 +47,7 @@ test("schedule oracle (hosted): no disallowed divergence observed among the comp
 
 test("schedule oracle (hosted): every admitted orderInvariant scenario commits alike under every order of its stimuli", async (t) => {
   const races: string[] = [];
+  const misplaced: string[] = [];
   let swept = 0;
   let truncated = 0;
   let orders = 0;
@@ -64,9 +65,11 @@ test("schedule oracle (hosted): every admitted orderInvariant scenario commits a
     orders += verdict.orders;
     if (verdict.truncated) truncated += 1;
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races.push(`${scenario.relativePath}: ${verdict.tier} race`);
+    if (verdict.misplaced !== null) misplaced.push(`${scenario.relativePath}: ${verdict.misplaced}`);
     if (verdict.tier === RaceTier.ListOrder) t.diagnostic(`list order only (#216): ${scenario.relativePath}`);
   }
   t.diagnostic(`${String(swept)} scenarios, ${String(orders)} orders, ${String(truncated)} truncated at ${String(corpusCap)}`);
   assert.ok(swept > 0, "discovery found no admitted orderInvariant scenario");
   assert.deepEqual(races, []);
+  assert.deepEqual(misplaced, []);
 });
