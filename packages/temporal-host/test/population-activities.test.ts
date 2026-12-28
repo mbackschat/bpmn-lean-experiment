@@ -154,8 +154,8 @@ test("a registration is taken from an answer to the present reach alone", async 
 
 // A reader compares the memo with what it expects the chain to run; without one the platform's History of such an instance
 // stayed a gap for good.
-test("a population start retains the deployment and the instance it runs", async () => {
-  const started: { readonly startWorkflowOperation: { readonly options: { readonly memo?: Record<string, unknown> } } }[] = [];
+test("a population start retains the deployment and the instance it runs, and gives its Workflow Tasks 30 seconds", async () => {
+  const started: { readonly startWorkflowOperation: { readonly options: { readonly memo?: Record<string, unknown>; readonly workflowTaskTimeout?: string } } }[] = [];
   const client = {
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: {
@@ -169,6 +169,7 @@ test("a population start retains the deployment and the instance it runs", async
   await new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().startPopulation, requests.startPopulation);
   assert.deepEqual(started[0]?.startWorkflowOperation.options.memo,
     { populationStart: { population: "p", deploymentId: 1, processInstanceId: "instance" } });
+  assert.equal(started[0]?.startWorkflowOperation.options.workflowTaskTimeout, "30s");
 });
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, by the SDK's names; the last is one it does not know. */

@@ -82,7 +82,7 @@ import { registryCapacity, type RegistryLookup, type WaitAddress } from "./popul
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
-import { readPages } from "./capacity.js";
+import { instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
@@ -727,6 +727,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const start = new WithStartWorkflowOperation<(args: RunProcessArgs) => Promise<ProcessResult>>(workflowType, {
         workflowId,
         taskQueue: engineQueue(),
+        workflowTaskTimeout: instanceTaskTimeout,
         workflowIdConflictPolicy: "USE_EXISTING",
         workflowIdReusePolicy: "REJECT_DUPLICATE",
         args: [{

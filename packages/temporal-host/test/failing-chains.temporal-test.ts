@@ -11,6 +11,7 @@ import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
+import { loadWorkflowBundle } from "@bpmn-lean/temporal-host/worker";
 import { FailingReason } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
@@ -82,4 +83,36 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
     await until("the User Task", () => processes.hostView(id), hasUserTask("U"));
     await inTime("the empty list", async () => (await processes.failing(queue)).chains.length, (count) => count === 0);
   });
+});
+
+test("a Worker that needs longer than ten seconds for a Workflow Task completes it at the first attempt", { timeout: 60_000 }, async () => {
+  const queue = `slow-${randomUUID()}`;
+  const id = `slow-${randomUUID()}`;
+  const processes = new ProcessClient(environment.client, queue);
+  const program = await model(user("U"), flows(["Start", "U"], ["U", "End"]));
+  // A long replay in small: reading the first Task's input takes 11 s, past Temporal's own 10 s for a Task.
+  let slow = true;
+  const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+    dataConverter: { payloadCodecs: [{
+      encode: async (payloads) => payloads,
+      decode: async (payloads) => {
+        if (slow) {
+          slow = false;
+          await new Promise((resolve) => setTimeout(resolve, 11_000));
+        }
+        return payloads;
+      },
+    }] } });
+  const over = worker.run();
+  try {
+    const { outcome } = await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
+      start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+    assert.equal(outcome, "committed");
+  } finally {
+    worker.shutdown();
+    await over;
+  }
+  const { events } = await environment.client.workflow.getHandle(id).fetchHistory();
+  assert.equal(slow, false);
+  assert.deepEqual((events ?? []).flatMap((event) => event.workflowTaskTimedOutEventAttributes == null ? [] : [Number(event.eventId)]), []);
 });
