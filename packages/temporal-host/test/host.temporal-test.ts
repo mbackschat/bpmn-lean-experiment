@@ -35,12 +35,13 @@ import {
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type StoredSchedule } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type EffectHandler, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
 import { effectOf, firesAt } from "./fixtures/host-views.ts";
+import { hasUserTask, probe, servedBy, until } from "./fixtures/live-instance.ts";
 import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
@@ -53,14 +54,12 @@ const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
 const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
-const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../dist/untaken-steps.js", import.meta.url).href) as typeof import("../src/untaken-steps.ts");
 const { openWorker } = await import(new URL("../dist/sdk-worker.js", import.meta.url).href) as typeof import("../src/sdk-worker.ts");
 const { openWorkers } = await import(new URL("../dist/worker-group.js", import.meta.url).href) as typeof import("../src/worker-group.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
-const deadlineMs = 20_000;
 /** gRPC's FAILED_PRECONDITION. */
 const failedPrecondition = 9;
 /** Whether the server refused a Query, saying `details`, by which the host knows a closed Run that never answers one (`deployment-read.ts`). */
@@ -71,8 +70,6 @@ const nonDeterministicError = 24;
 /** `temporal.api.enums.v1.TaskQueueType`. */
 const workflowTasks = 1;
 const activityTasks = 2;
-/** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
-const pendingScheduled = 1;
 
 /** JSON serialization erases what a wire value cannot carry, as every Temporal payload does. */
 const wire = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
@@ -123,22 +120,6 @@ function durable(scenario: ScenarioDocument, historyEventBudget: number | null =
     historyEventBudget,
   };
 }
-
-async function until<T>(label: string, read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
-  const stop = Date.now() + deadlineMs;
-  for (;;) {
-    const value = await read();
-    if (done(value)) return value;
-    if (Date.now() > stop) throw new Error(`${label} not reached within ${String(deadlineMs)} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
-
-const hasUserTask = (name: string) => (snapshot: HostSnapshot): boolean =>
-  snapshot.view?.openWaits.some((wait) => wait.id.elementId === name) ?? false;
-
-/** What names the handler of every Service Task here but those a test names otherwise (`fixtures/service-tasks.ts`, `service`). */
-const probe = { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1" };
 
 let environment: TestWorkflowEnvironment;
 let worker: HostWorker;
@@ -343,72 +324,6 @@ test("chain handoff beside a waiting retry: Runs continue as new and start other
   await replayClosedRuns(id, histories);
 });
 
-/** Lets a Worker with `effects`, one call of each at once, serve `queue` while `work` goes on. */
-async function servedBy(queue: string, effects: Parameters<typeof createHostWorker>[0]["effects"], work: () => Promise<void>): Promise<void> {
-  const serving = await createHostWorker({ connection: environment.nativeConnection, taskQueue: queue, scriptTimeoutMs: 1_000, callsPerHandler: 1, effects });
-  const over = serving.run();
-  try {
-    await work();
-  } finally {
-    serving.shutdown();
-    await over;
-  }
-}
-
-test("handler queues: an effect waits without an attempt while no Worker serves its handler, runs once one does, and a handler that hangs holds back no other", async () => {
-  const queue = `${taskQueue}-handlers-${randomUUID()}`;
-  // A topic with characters that part names elsewhere.
-  const shipping = { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: 'ship/order:1 "ü"' };
-  const program = await model(`<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>`, service("Probe"), user("U"),
-    `<bpmn:serviceTask id="Ship" camunda:type="external" camunda:topic="ship/order:1 &quot;ü&quot;"/>`, user("V"),
-    flows(["Start", "Split"], ["Split", "Probe"], ["Probe", "U"], ["U", "Join"], ["Split", "Ship"], ["Ship", "V"], ["V", "Join"], ["Join", "End"]));
-  const processes = new ProcessClient(environment.client, queue);
-  const start = async (label: string): Promise<string> => {
-    const id = workflowId(label);
-    assert.equal((await processes.start({ workflowId: id, program, config: { ...withoutScenario, effectStartToCloseMs: 60_000 }, start: firstStart })).outcome, "committed");
-    return id;
-  };
-  const succeeds: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
-
-  let first = "";
-  await servedBy(queue, [{ ...probe, handler: succeeds }], async () => {
-    first = await start("unserved");
-    await until("the served effect", () => processes.hostView(first), hasUserTask("U"));
-    const { raw } = await environment.client.workflow.getHandle(first).describe();
-    const pending = raw.pendingActivities ?? [];
-    assert.deepEqual(pending.map(({ activityType, attempt, state, lastFailure }) => [activityType?.name, attempt, state, lastFailure ?? null]),
-      [["executeEffect", 1, pendingScheduled, null]], "it stands scheduled for its first attempt");
-  });
-
-  let shipped = 0;
-  let probed = 0;
-  let release = (): void => undefined;
-  const released = new Promise<void>((resolve) => { release = resolve; });
-  await servedBy(queue, [
-    { ...probe, handler: async () => { probed += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
-    { ...shipping, handler: async () => { shipped += 1; return { kind: EffectResultKind.Success, outputs: [] }; } },
-  ], async () => {
-    try {
-      await until("the effect whose handler started", () => processes.hostView(first), hasUserTask("V"));
-      const others = [await start("hanging"), await start("behind")];
-      for (const id of others) await until("the other handler's effect", () => processes.hostView(id), hasUserTask("V"));
-      assert.deepEqual([shipped, probed], [3, 1], "the hanging handler has its one place, and the other handler its own");
-      release();
-      for (const id of [first, ...others]) {
-        await until("the released effect", () => processes.hostView(id), hasUserTask("U"));
-        for (const task of ["U", "V"]) assert.equal((await processes.command(id, completeTask(`complete-${task}`, task, 1))).outcome, "committed");
-        assert.equal((await processes.result(id)).kind, ResultKind.Ended);
-        finished.push(id);
-      }
-    } finally {
-      release();
-    }
-  });
-  const queues = (await environment.client.workflow.getHandle(first).fetchHistory()).events?.flatMap((event) =>
-    event.activityTaskScheduledEventAttributes?.taskQueue?.name ?? []);
-  assert.deepEqual([...queues ?? []].sort(), [handlerQueue(queue, probe), handlerQueue(queue, shipping)].sort());
-});
-
 test("cancellation: an operator ends an instance whose handler hangs beside a Timer and a held step, and is told so again after the end", async () => {
   const queue = `${taskQueue}-cancellation-${randomUUID()}`;
   const id = workflowId("cancellation");
@@ -419,7 +334,7 @@ test("cancellation: an operator ends an instance whose handler hangs beside a Ti
   let begun = 0;
   let release = (): void => undefined;
   const released = new Promise<void>((resolve) => { release = resolve; });
-  await servedBy(queue, [
+  await servedBy(environment.nativeConnection, queue, [
     { ...probe, handler: async () => { begun += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
     { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: "held", handler: async () => ({ kind: EffectResultKind.Success, outputs: "no list" }) as never },
   ], async () => {
@@ -446,59 +361,6 @@ test("cancellation: an operator ends an instance whose handler hangs beside a Ti
   assert.deepEqual([events?.filter((event) => event.timerCanceledEventAttributes != null).length,
     events?.filter((event) => event.activityTaskCancelRequestedEventAttributes != null).length,
     events?.filter((event) => event.activityTaskCompletedEventAttributes != null).length], [1, 1, 0]);
-  finished.push(id);
-});
-
-test("untaken steps: the server tells of a step nobody took, and of the next attempt of one whose Worker was lost, what the reading needs", async () => {
-  const queue = `${taskQueue}-untaken-${randomUUID()}`;
-  const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));
-  const processes = new ProcessClient(environment.client, queue);
-  const id = workflowId("untaken");
-  /** The one pending step while it waits for its attempt `attempt`, and what is told of it five minutes after that attempt was due. */
-  const waiting = async (attempt: number) => {
-    const described = await until(`attempt ${String(attempt)} waits`, () => processes.describe(id),
-      (value) => value?.pending?.some((step) => step.attempt === attempt && step.stand === PendingStand.Waiting) ?? false);
-    const [step, ...others] = described?.pending ?? [];
-    assert.ok(step !== undefined && others.length === 0);
-    assert.deepEqual([step.activity, step.taskQueue], ["executeEffect", handlerQueue(queue, probe)]);
-    const again = async () => (await processes.describe(id))?.pending ?? null;
-    const at = async (sinceMs: number) => (await readUntakenSteps([step], await processes.hostView(id), queue, step.scheduledAtMs + sinceMs, again)).untaken;
-    assert.deepEqual(await at(untakenAfterMs - 1), []);
-    return { step, told: await at(untakenAfterMs) };
-  };
-  await servedBy(queue, [], async () => {
-    const before = Date.now();
-    assert.equal((await processes.start({ workflowId: id, program, config: { ...withoutScenario, effectStartToCloseMs: 2_000 }, start: firstStart })).outcome, "committed");
-    const first = await waiting(1);
-    // The server runs on this computer, by the same clock.
-    assert.ok(first.step.scheduledAtMs >= before - 1 && first.step.scheduledAtMs <= Date.now(), "it was scheduled when the effect opened");
-    const line = { handler: probe, steps: 1, elementIds: ["Probe"], among: false };
-    assert.deepEqual(first.told, [{ ...line, reason: UntakenReason.NotTaken, sinceMs: first.step.scheduledAtMs }]);
-
-    // A Worker that takes the step, polls no more and never answers: to the server it is lost.
-    let give = (): void => undefined;
-    const given = new Promise<void>((resolve) => { give = resolve; });
-    let took = false;
-    const lost = await Worker.create({ connection: environment.nativeConnection, taskQueue: handlerQueue(queue, probe),
-      activities: { executeEffect: async () => { took = true; await given; } } });
-    const over = lost.run();
-    try {
-      await until("the first attempt", async () => took, Boolean);
-      const taken = await processes.describe(id);
-      assert.deepEqual(taken?.pending?.map(({ stand, attempt }) => [stand, attempt]), [[PendingStand.Taken, 1]]);
-      lost.shutdown();
-      const second = await waiting(2);
-      assert.ok(second.step.scheduledAtMs > first.step.scheduledAtMs, "the time is the next attempt's own");
-      assert.deepEqual(second.told, [{ ...line, reason: UntakenReason.NextAttemptNotTaken, sinceMs: second.step.scheduledAtMs }]);
-    } finally {
-      give();
-      if (lost.getState() === "RUNNING") lost.shutdown();
-      await over;
-    }
-  });
-  await servedBy(queue, [{ ...probe, handler: async () => ({ kind: EffectResultKind.Success, outputs: [] }) }], async () => {
-    assert.equal((await processes.result(id)).kind, ResultKind.Ended);
-  });
   finished.push(id);
 });
 
