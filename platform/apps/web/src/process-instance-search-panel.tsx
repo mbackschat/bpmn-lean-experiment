@@ -14,6 +14,8 @@ import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import {
   ProcessExecutionDetailLoadKind,
   ProcessExecutionDetailLoader,
+  failedLoad,
+  rereadDelay,
   ProcessInstanceExecutionDetailBoundary,
 } from "./process-instance-execution-detail.tsx";
 import type {
@@ -153,16 +155,15 @@ export function ProcessInstanceSearchPanel({
   }, [filterInstance, filterKey, filterProcess, filterSource, filterVersion, isActive, routeInstance, routed, runSearch]);
 
   useEffect(() => {
-    if (
-      !isActive ||
-      detail?.kind !== ProcessExecutionDetailLoadKind.Current ||
-      detail.publication.current.state.status !== "running" || detail.publication.current.stopped !== undefined ||
-      (!Object.hasOwn(detail.publication.current.state, "openMultiInstances")
-        && findProcessShowcase(detail.instance.definition)?.showcase?.mode !== "guided")
-    ) return;
+    if (!isActive || detail === null || detail.kind === ProcessExecutionDetailLoadKind.Pending) return;
+    const polled = detail.kind === ProcessExecutionDetailLoadKind.Current
+      && (Object.hasOwn(detail.publication.current.state, "openMultiInstances")
+        || findProcessShowcase(detail.instance.definition)?.showcase?.mode === "guided");
+    const delay = rereadDelay(detail, polled);
+    if (delay === null) return;
     const timer = window.setTimeout(() => {
       void detailLoader.current.refresh(detail, executionApi, setDetail);
-    }, 500);
+    }, delay);
     return () => { window.clearTimeout(timer); };
   }, [detail, executionApi, isActive]);
 
@@ -212,9 +213,9 @@ export function ProcessInstanceSearchPanel({
         definitionApi={definitionApi}
         operatorAuditApi={operatorAuditApi}
         onBack={backToCollection}
-        onUnavailable={(requested, message) => {
+        onUnavailable={(requested, cause) => {
           executionApi.invalidate();
-          setDetail({ kind: ProcessExecutionDetailLoadKind.Failed, requested, message });
+          setDetail(failedLoad(requested, cause));
         }}
         state={detail}
         {...(navigation === undefined ? {} : { navigation })}
