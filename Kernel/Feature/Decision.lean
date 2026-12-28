@@ -45,8 +45,8 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
     else match parseJavaInt? text with
       | some n => .ok (.int n .integer)
       | none => .error failed
-  | .integer, .double bits =>
-    match Double.decimalOfDouble? bits with
+  | .integer, .double value =>
+    match Double.decimalOfDouble? value.bits with
     -- dynamic-only(extension CIB-EXT-0032): feel-scala hands a NaN and an infinity on as null, which no retained CIB answer shows
     | none => .error (.unsupported "decision-input-kind")
     -- At its least scale a fraction alone has one; `(int) doubleValue` equals no number beyond `int` (`:54-57`).
