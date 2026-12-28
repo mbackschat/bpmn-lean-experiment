@@ -39,12 +39,12 @@ function activity(handler: EffectHandler, left?: unknown, before?: number, timeo
   };
   return { attempt, logged };
 }
-const attempts = async (run: ReturnType<typeof activity>, count: number): Promise<unknown[]> => {
+const attempts = async (run: ReturnType<typeof activity>, count: number, during?: (environment: MockActivityEnvironment) => void): Promise<unknown[]> => {
   const outcomes = [];
   // An attempt's own timers keep no process alive, as a Worker's connection does.
   const alive = setInterval(() => undefined, 1_000);
   try {
-    for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt());
+    for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt(during));
   } finally {
     clearInterval(alive);
   }
@@ -122,7 +122,25 @@ test("the signal a handler is given aborts when its attempt is over", async () =
   assert.deepEqual(seen, [false, true]);
 });
 
-test("the handler's context is the Activity's own but for its details, its heartbeat and its end", async () => {
+test("a call under way when its Activity is paused goes on within its time and its answer counts, while a reset ends it", async () => {
+  const answered: boolean[] = [];
+  const answering = activity(async (_request, { cancellationSignal }) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    answered.push(cancellationSignal.aborted);
+    return success;
+  });
+  assert.deepEqual(await attempts(answering, 1, (environment) => { environment.cancel("PAUSED"); }), ["success"]);
+  const [reset] = await attempts(answering, 1, (environment) => { environment.cancel("RESET"); });
+  assert.ok(reset instanceof CancelledFailure, String(reset));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(answered, [true, true], "a handler that listens is told of either");
+
+  const hanging = activity(() => new Promise<never>(() => undefined), undefined, undefined, 5);
+  const [late] = await attempts(hanging, 1, (environment) => { environment.cancel("PAUSED"); });
+  assert.match(String(late), /did not answer within 5 ms/u);
+});
+
+test("the handler's context is the Activity's own but for its details, its heartbeat, its time and its end", async () => {
   const client = { withAbortSignal: (_signal: AbortSignal, call: () => unknown) => call() } as unknown as NonNullable<ConstructorParameters<typeof MockActivityEnvironment>[1]>["client"];
   const environment = new MockActivityEnvironment({}, { client: client! });
   const { executeEffect } = createEffectActivities({ handler: async () => {
@@ -131,8 +149,9 @@ test("the handler's context is the Activity's own but for its details, its heart
     assert.equal(context.client, client);
     assert.equal(context.cancellationDetails, undefined);
     assert.equal(context.metricMeter, environment.context.metricMeter);
+    assert.deepEqual([context.info.startToCloseTimeoutMs, activityInfo().startToCloseTimeoutMs], [7_000, 7_000]);
     return success;
-  } });
+  }, timeoutMs: 7_000 });
   assert.deepEqual(await environment.run(executeEffect, request), success);
 });
 
@@ -287,7 +306,7 @@ test("only the handler's own errors count: none of an attempt that is over or wh
   });
   await attempts(run, 4);
   const own = failing.throws;
-  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "CANCELLED"] as const) {
+  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "PAUSED", "CANCELLED"] as const) {
     assert.ok(await run.attempt((environment) => { environment.cancel(reason); }) instanceof Error, reason);
   }
   const final = ApplicationFailure.nonRetryable("the account is closed");

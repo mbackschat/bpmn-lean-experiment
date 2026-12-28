@@ -49,20 +49,24 @@ function heartbeatDetails(details: unknown): Pick<AttemptRecord, "details"> {
   return { details: JSON.parse(text) as unknown };
 }
 
-/** The reason a stopping Worker cancels its attempts with (`coresdk.activity_task.ActivityCancelReason`). */
-const workerShutdown = "WORKER_SHUTDOWN";
+/**
+ * The reasons (`coresdk.activity_task.ActivityCancelReason`) after which the attempt's answer still counts: its Worker stops, or
+ * somebody paused its Activity, which only keeps the next attempt from being offered.
+ */
+const answerStillCounts: ReadonlySet<string> = new Set(["WORKER_SHUTDOWN", "PAUSED"]);
 
 /**
  * Fails once nobody waits for the attempt any more. The Worker holds the attempt's slot until its Activity settles
  * (`@temporalio/core-bridge` 1.27.0, `sdk-core/crates/sdk-core/src/worker/activities.rs`, `complete`), so without this a few
- * handlers that never return would take every slot. A stopping Worker cancels as
- * well, but takes the answers of what it has under way, and an attempt abandoned then would only repeat its effect.
+ * handlers that never return would take every slot. Where the answer still counts, an attempt abandoned would only repeat its
+ * effect. The Worker tells an attempt of one cancellation only (`issued_cancel_to_lang`, same file), so none that comes after such
+ * a one is heard here, and the handler's own time ends the attempt.
  */
 async function abandoned(context: Context): Promise<never> {
   try {
     return await context.cancelled;
   } catch (error) {
-    if (error instanceof CancelledFailure && error.message === workerShutdown) return new Promise<never>(() => undefined);
+    if (error instanceof CancelledFailure && answerStillCounts.has(error.message)) return new Promise<never>(() => undefined);
     throw error;
   }
 }
@@ -73,7 +77,7 @@ async function abandoned(context: Context): Promise<never> {
  * context as without the count and with an end that is also its time's, and the SDK's own functions find the same one in it: a library that heartbeats and resumes through
  * Temporal would else read the count's record as its own details. An earlier error fails the
  * attempt as it is. One the handler marked as not retryable does so for good, whatever the count, and one thrown once the
- * attempt is cancelled is not counted, since a stopping Worker or the end of the attempt's time may be its cause.
+ * attempt is cancelled is not counted, since the cancellation may be its cause.
  *
  * `CompleteAsyncError` is no failure but the SDK's way to say that something else will complete the Activity. The attempt would
  * then end unseen by this count, and its answer would reach Event History before anything looked at it. So it is refused for
@@ -97,7 +101,7 @@ export async function attempted(handle: (context: Context) => Promise<EffectResu
   const { sleep } = new Context(context.info, cancelled, cancellationSignal, () => undefined, undefined, context.log, context.metricMeter, {});
   // The handler heartbeats and reads its details as without the count, which its own heartbeat would else replace.
   const handlers = Object.create(context, {
-    info: { value: { ...context.info, heartbeatDetails: structuredClone(state.details) } },
+    info: { value: { ...context.info, startToCloseTimeoutMs: timeoutMs, heartbeatDetails: structuredClone(state.details) } },
     heartbeat: { value: (details?: unknown): void => {
       state = { handlerErrors: state.handlerErrors, ...heartbeatDetails(details) };
       if (!settled) context.heartbeat(state);
