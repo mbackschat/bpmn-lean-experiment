@@ -1,5 +1,5 @@
 /**
- * An instance and a start whose step the engine itself fails to carry out, over the local server and the in-process engine
+ * An instance, a start and the engine's own ingress whose step the engine itself fails to carry out, over the local server and the in-process engine
  * made to read as Temporal does then: the chain answers nobody, and the server's description and list carry the mark.
  */
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { decodePublicFailingInstances, definitionVersionStartPath, failingInstancesPath } from "@bpmn-lean/platform-contracts";
-import { EngineFailingReason, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
 const root = new URL("../../../../", import.meta.url);
@@ -18,7 +18,7 @@ const source = await readFile(new URL("scenarios/user-task-preserved-notation/pr
 const processId = "Process_SequentialUserTask";
 const profile = "failing-instance-profile";
 
-test("an instance and a start the engine fails to carry on are told, and both go on once it succeeds", async () => {
+test("an instance, a start and the ingress the engine fails to carry on are told, and all go on once it succeeds", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-failing-instance-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -47,7 +47,7 @@ test("an instance and a start the engine fails to carry on are told, and both go
       const described = await processes.describe(id);
       return described && { ...described, failing: failing ? EngineFailingReason.Failed : null };
     },
-    failing: async () => ({ more: false, chains: !failing ? [] : await Promise.all([...chains].map(async (workflowId, index) => ({
+    failing: async () => ({ more: false, population: { more: false, parts: failing ? [{ part: EnginePart.Ingress, reason: EngineFailingReason.Failed, sinceMs: 500 }] : [] }, chains: !failing ? [] : await Promise.all([...chains].map(async (workflowId, index) => ({
       workflowId, memo: (await processes.describe(workflowId))?.memo ?? null, reason: EngineFailingReason.Failed, sinceMs: 1_000 + index,
     }))) }),
   } } };
@@ -76,12 +76,13 @@ test("an instance and a start the engine fails to carry on are told, and both go
     assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
     const first = await start("first");
     assert.equal(first.status, 201, JSON.stringify(first.body));
-    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false });
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false } });
 
     failing = true;
     const open = await start("second");
     assert.deepEqual([open.status, (open.body as Readonly<{ error: Readonly<{ code: string }> }>).error.code], [503, "startFailing"]);
-    const { instances, unnamed } = await listed();
+    const { instances, unnamed, engine } = await listed();
+    assert.deepEqual(engine, { more: false, parts: [{ part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:00.500Z" }] });
     assert.deepEqual([instances.map(({ start: unconfirmed }) => unconfirmed), unnamed], [[false, true], 0]);
     assert.equal(instances[0]?.instance.processInstanceId, idOf(first.body));
 
@@ -89,7 +90,7 @@ test("an instance and a start the engine fails to carry on are told, and both go
     const again = await start("second");
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(idOf(again.body), instances[1]?.instance.processInstanceId, "the start that was open, and no second instance");
-    assert.deepEqual((await listed()).instances, []);
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false } });
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

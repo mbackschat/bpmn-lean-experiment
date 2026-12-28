@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import type { Client } from "@temporalio/client";
 
-import { FailingReason, failingChainsShown, sendLimitEpochMs } from "@bpmn-lean/temporal-host/host";
+import { FailingReason, PopulationPart, failingChainsShown, sendLimitEpochMs } from "@bpmn-lean/temporal-host/host";
 
 const { failingReason, readFailingChains } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as
   typeof import("../src/failing-chains.ts");
@@ -30,17 +30,18 @@ const unanswered = () => new Promise<never>((_, reject) => {
   else setTimeout(late, leftMs);
 });
 
-/** A server that lists `runs` and keeps `histories`, each from its last Event back; a `slow` one it does not answer for. */
-function server(runs: readonly Readonly<{ workflowId: string; searchAttributes: Record<string, readonly string[]> }>[] | typeof slow,
+/** A server that lists `runs`, instances unless they name another type, and keeps `histories`, each from its last Event back; a `slow` one it does not answer for. */
+function server(runs: readonly Readonly<{ workflowId: string; type?: string; searchAttributes: Record<string, readonly string[]> }>[] | typeof slow,
   histories: Readonly<Record<string, readonly object[] | typeof slow>>) {
-  const asked: { query: string | undefined; pages: number; open: number; atOnce: number } = { query: undefined, pages: 0, open: 0, atOnce: 0 };
+  const asked: { queries: string[]; pages: number; open: number; atOnce: number } = { queries: [], pages: 0, open: 0, atOnce: 0 };
   const client = {
     options: { namespace: "default" },
     workflow: {
       list: async function* ({ query }: { query: string }) {
-        asked.query = query;
+        asked.queries.push(query);
         if (runs === slow) return await unanswered();
-        yield* runs.map((run) => ({ runId: `${run.workflowId}-run`, memo: { of: run.workflowId }, ...run }));
+        yield* runs.map((run) => ({ runId: `${run.workflowId}-run`, type: "runProcess", memo: { of: run.workflowId }, ...run }))
+          .filter(({ type }) => query.includes(`"${type}"`));
       },
     },
     workflowService: {
@@ -84,9 +85,11 @@ test("one question finds the running instances of this engine alone, and each te
       { workflowId: "waited", memo: { of: "waited" }, reason: FailingReason.Failed, sinceMs: 20_005 },
     ],
     more: false,
+    population: { parts: [], more: false },
   });
-  assert.equal(asked.query, 'TaskQueue = "queue \\"a\\"" AND WorkflowType = "runProcess" AND ExecutionStatus = "Running" AND ' +
-    'TemporalReportedProblems IN ("category=WorkflowTaskFailed", "category=WorkflowTaskTimedOut")');
+  assert.deepEqual(asked.queries, ['"runProcess"', '"runPopulationIngress"', '"runRegistryShard","runKeyShard","runDeployment"'].map((types) =>
+    `TaskQueue = "queue \\"a\\"" AND WorkflowType IN (${types}) AND ExecutionStatus = "Running" AND ` +
+    'TemporalReportedProblems IN ("category=WorkflowTaskFailed", "category=WorkflowTaskTimedOut")'));
 });
 
 test("an instance is told without a time where its history is long or cannot be read", async () => {
@@ -111,6 +114,32 @@ test("an instance that completed its last step went on since it was listed, and 
   const { client } = server([{ workflowId: "went on", searchAttributes: failed }, { workflowId: "stands", searchAttributes: failed }],
     { "went on": [other(41), completed(40), other(39), scheduled(30)], stands: [failure(12), scheduled(10)] });
   assert.deepEqual((await readFailingChains(client, "q")).chains.map(({ workflowId }) => workflowId), ["stands"]);
+});
+
+test("the population's own Workflows are told apart from the instances, the ingress before all others", async () => {
+  const { client } = server([
+    { workflowId: "keys", type: "runKeyShard", searchAttributes: failed }, { workflowId: "instance", searchAttributes: failed },
+    { workflowId: "registry", type: "runRegistryShard", searchAttributes: marked("category=WorkflowTaskTimedOut") },
+    { workflowId: "went on", type: "runDeployment", searchAttributes: failed }, { workflowId: "deployment", type: "runDeployment", searchAttributes: failed },
+    { workflowId: "ingress", type: "runPopulationIngress", searchAttributes: marked("cause=WorkflowTaskFailedCauseNonDeterministicError") },
+  ], { instance: [scheduled(1)], keys: [scheduled(2)], registry: [scheduled(3)], deployment: [scheduled(4)], "went on": [completed(5)], ingress: [failure(7), scheduled(6)] });
+  const { chains, population } = await readFailingChains(client, "q");
+  assert.deepEqual(chains.map(({ workflowId }) => workflowId), ["instance"]);
+  assert.deepEqual(population, { more: false, parts: [
+    { part: PopulationPart.Ingress, reason: FailingReason.OtherRelease, sinceMs: 6_005 },
+    { part: PopulationPart.KeyShard, reason: FailingReason.Failed, sinceMs: 2_005 },
+    { part: PopulationPart.RegistryShard, reason: FailingReason.NotFinished, sinceMs: 3_005 },
+    { part: PopulationPart.Deployment, reason: FailingReason.Failed, sinceMs: 4_005 },
+  ] });
+});
+
+test("neither many instances nor many shards hide the ingress", async () => {
+  const many = (type: string) => Array.from({ length: failingChainsShown + 1 }, (_, index) => ({ workflowId: `${type}${String(index)}`, type, searchAttributes: failed }));
+  const { client, asked } = server([...many("runProcess"), ...many("runKeyShard"), { workflowId: "ingress", type: "runPopulationIngress", searchAttributes: failed }], {});
+  const { chains, more, population } = await readFailingChains(client, "q");
+  assert.deepEqual([chains.length, more, population.parts.length, population.more], [failingChainsShown, true, failingChainsShown, true]);
+  assert.equal(population.parts[0]?.part, PopulationPart.Ingress);
+  assert.equal(asked.pages, 2 * failingChainsShown);
 });
 
 /** Lets `answer` come while the clock runs `seconds`, and says after how many it came. */

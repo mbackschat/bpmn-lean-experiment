@@ -18,6 +18,30 @@ export const FailingInstanceReason = {
 
 export type FailingInstanceReason = typeof FailingInstanceReason[keyof typeof FailingInstanceReason];
 
+/** What the engine runs for all instances of its environment together. */
+export const EnginePart = {
+  /** It takes every Message, Signal, Timer start and new deployment, one after the other. */
+  Ingress: "ingress",
+  /** Each knows which of some instances wait for a Message or a Signal. */
+  RegistryShard: "registryShard",
+  /** Each knows some of the deployed versions and what starts them. */
+  KeyShard: "keyShard",
+  /** Each holds the program of one deployed version. */
+  Deployment: "deployment",
+} as const;
+
+export type EnginePart = typeof EnginePart[keyof typeof EnginePart];
+
+/** Parts of one kind that stand for one reason, since the engine itself fails at them, at least five times in a row. */
+export type PublicStandingEnginePart = DeepReadonly<{
+  part: EnginePart;
+  reason: FailingInstanceReason;
+  /** How many of them were read. */
+  count: number;
+  /** Since when the first of them stands, as far as it is known; `null` where it is known of none. */
+  since: string | null;
+}>;
+
 /** An instance whose step the engine itself fails to carry out, at least five times in a row. */
 export type PublicFailingInstance = DeepReadonly<{
   instance: PublicProcessInstanceIdentity;
@@ -31,11 +55,13 @@ export type PublicFailingInstance = DeepReadonly<{
 /**
  * The instances the engine fails to carry on, the longest waiting first and those without a time last. `unnamed` counts the
  * ones of which the platform knows no instance, as an unconfirmed Message start; `more` says that there are others beyond these.
+ * `engine` tells of the engine's own parts that stand so, apart from the instances and with a `more` of its own.
  */
 export type PublicFailingInstances = DeepReadonly<{
   instances: PublicFailingInstance[];
   unnamed: number;
   more: boolean;
+  engine: { parts: PublicStandingEnginePart[]; more: boolean };
 }>;
 
 export const FailingInstancesApiErrorCodes = [
@@ -65,10 +91,18 @@ export function compareFailingInstances(left: PublicFailingInstance, right: Publ
     compareStrings(left.instance.processInstanceId, right.instance.processInstanceId);
 }
 
+const partOrder: readonly EnginePart[] = Object.values(EnginePart);
+const reasonOrder: readonly FailingInstanceReason[] = Object.values(FailingInstanceReason);
+
+/** The part most depends on first. */
+export function compareStandingEngineParts(left: Pick<PublicStandingEnginePart, "part" | "reason">, right: Pick<PublicStandingEnginePart, "part" | "reason">): number {
+  return partOrder.indexOf(left.part) - partOrder.indexOf(right.part) || reasonOrder.indexOf(left.reason) - reasonOrder.indexOf(right.reason);
+}
+
 export function decodePublicFailingInstances(value: unknown): PublicFailingInstances {
   const label = "failing instances";
   requireObject(value, label);
-  requireExactKeys(value, label, ["instances", "more", "unnamed"]);
+  requireExactKeys(value, label, ["engine", "instances", "more", "unnamed"]);
   const items = readOwn(value, "instances");
   if (!Array.isArray(items)) throw new TypeError(`${label}.instances must be an array`);
   const instances = Array.from(items, (item: unknown, index) => decodeFailingInstance(item, `${label}.instances[${index}]`));
@@ -79,6 +113,7 @@ export function decodePublicFailingInstances(value: unknown): PublicFailingInsta
     instances,
     unnamed: requireNonnegativeSafeInteger(readOwn(value, "unnamed"), `${label}.unnamed`),
     more: requireBoolean(readOwn(value, "more"), `${label}.more`),
+    engine: decodeStandingEngine(readOwn(value, "engine"), `${label}.engine`),
   };
 }
 
@@ -90,18 +125,43 @@ export function decodeFailingInstancesApiResponse(
     : decodePublicFailingInstances(value);
 }
 
+function decodeStandingEngine(value: unknown, label: string): PublicFailingInstances["engine"] {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["more", "parts"]);
+  const items = readOwn(value, "parts");
+  if (!Array.isArray(items)) throw new TypeError(`${label}.parts must be an array`);
+  const parts = Array.from(items, (item: unknown, index) => decodeStandingPart(item, `${label}.parts[${index}]`));
+  if (parts.some((part, index) => index > 0 && compareStandingEngineParts(parts[index - 1]!, part) >= 0)) {
+    throw new TypeError(`${label}.parts must be in canonical strict order`);
+  }
+  return { parts, more: requireBoolean(readOwn(value, "more"), `${label}.more`) };
+}
+
+function decodeStandingPart(value: unknown, label: string): PublicStandingEnginePart {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["count", "part", "reason", "since"]);
+  const part = partOrder.find((known) => known === readOwn(value, "part"));
+  if (part === undefined) throw new TypeError(`${label}.part is not public`);
+  const count = requireNonnegativeSafeInteger(readOwn(value, "count"), `${label}.count`);
+  if (count === 0) throw new TypeError(`${label}.count must be positive`);
+  return { part, count, ...decodeStanding(value, label) };
+}
+
 function decodeFailingInstance(value: unknown, label: string): PublicFailingInstance {
   requireObject(value, label);
   requireExactKeys(value, label, ["instance", "reason", "since", "start"]);
-  const reason = Object.values(FailingInstanceReason).find((known) => known === readOwn(value, "reason"));
-  if (reason === undefined) throw new TypeError(`${label}.reason is not public`);
-  const since = readOwn(value, "since");
   return {
     instance: decodePublicProcessInstanceIdentity(readOwn(value, "instance"), `${label}.instance`),
     start: requireBoolean(readOwn(value, "start"), `${label}.start`),
-    reason,
-    since: since === null ? null : decodeCanonicalUtcInstant(since, `${label}.since`),
+    ...decodeStanding(value, label),
   };
+}
+
+function decodeStanding(value: object, label: string): Pick<PublicFailingInstance, "reason" | "since"> {
+  const reason = reasonOrder.find((known) => known === readOwn(value, "reason"));
+  if (reason === undefined) throw new TypeError(`${label}.reason is not public`);
+  const since = readOwn(value, "since");
+  return { reason, since: since === null ? null : decodeCanonicalUtcInstant(since, `${label}.since`) };
 }
 
 function requireBoolean(value: unknown, label: string): boolean {

@@ -9,7 +9,7 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingReason, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
@@ -91,17 +91,32 @@ export async function observeEngineProcessIncidents(
 /** An instance whose step the engine fails to carry out, five times in a row or more; `sinceEpochMs` is `null` where it is not known since when. */
 export type EngineFailingInstance = Readonly<{ processInstanceId: string; reason: FailingReason; sinceEpochMs: number | null }>;
 
+/** One of the engine's own Workflows whose step fails so, by what it is for (`PopulationPart`). */
+export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: FailingReason; sinceEpochMs: number | null }>;
+
+export type EngineFailing = Readonly<{
+  instances: readonly EngineFailingInstance[];
+  more: boolean;
+  /** The engine's own Workflows: while one stands, so does what the instances need of it. */
+  engine: Readonly<{ parts: readonly EngineFailingPart[]; more: boolean }>;
+}>;
+
 /**
  * The instances of the engine whose step fails again and again, at most `failingChainsShown` of them, and whether there are
- * more. The engine repeats such a step by itself, and the instance answers nobody meanwhile. An instance that neither the
- * engine nor its population started is left out. The question takes no Worker; a failure of it is thrown.
+ * more, and beside them the engine's own Workflows in the same state. The engine repeats such a step by itself, and what
+ * stands answers nobody meanwhile. An instance that neither the engine nor its population started is left out. The question
+ * takes no Worker; a failure of it is thrown.
  */
-export async function failingEngineInstances(host: EngineHost): Promise<Readonly<{ instances: readonly EngineFailingInstance[]; more: boolean }>> {
-  const { chains, more } = await host.processes.failing(host.taskQueue);
-  return { more, instances: chains.flatMap(({ memo, reason, sinceMs }) => {
-    const processInstanceId = retainedInstanceId(memo);
-    return processInstanceId === null ? [] : [{ processInstanceId, reason, sinceEpochMs: sinceMs }];
-  }) };
+export async function failingEngineInstances(host: EngineHost): Promise<EngineFailing> {
+  const { chains, more, population } = await host.processes.failing(host.taskQueue);
+  return {
+    more,
+    instances: chains.flatMap(({ memo, reason, sinceMs }) => {
+      const processInstanceId = retainedInstanceId(memo);
+      return processInstanceId === null ? [] : [{ processInstanceId, reason, sinceEpochMs: sinceMs }];
+    }),
+    engine: { more: population.more, parts: population.parts.map(({ part, reason, sinceMs }) => ({ part, reason, sinceEpochMs: sinceMs })) },
+  };
 }
 
 /** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */

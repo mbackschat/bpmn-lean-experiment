@@ -1,27 +1,31 @@
 import {
   PublicApiErrorCode,
   compareFailingInstances,
+  compareStandingEngineParts,
   decodePublicFailingInstances,
   matchFailingInstancesPath,
   reportInternalFailure,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  EnginePart,
   FailingInstanceReason,
   InternalFailureReporter,
   PublicApiErrorResponse,
   PublicFailingInstance,
   PublicFailingInstances,
   PublicProcessInstanceIdentity,
+  PublicStandingEnginePart,
 } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
 import { requireBodylessGet } from "./bodyless-get.js";
 
-/** What the engine tells: the instances whose step it fails to carry out again and again, and whether there are more. */
+/** What the engine tells: the instances whose step it fails to carry out again and again, and its own parts that stand so. */
 export type FailingInstancesReading = Readonly<{
   instances: readonly Readonly<{ processInstanceId: string; reason: FailingInstanceReason; sinceEpochMs: number | null }>[];
   more: boolean;
+  engine: Readonly<{ parts: readonly Readonly<{ part: EnginePart; reason: FailingInstanceReason; sinceEpochMs: number | null }>[]; more: boolean }>;
 }>;
 
 type FailingInstancesHttpRoutesOptions = Readonly<{
@@ -34,8 +38,8 @@ type FailingInstancesHttpRoutesOptions = Readonly<{
 }>;
 
 /**
- * Tells the operations group the instances the engine fails to carry on. The engine is asked with every request, and nothing
- * is stored. Such an instance may be in no other list: one whose start failed so was never confirmed.
+ * Tells the operations group the instances the engine fails to carry on, and which parts of the engine itself stand so. The
+ * engine is asked with every request, and nothing is stored. Such an instance may be in no other list: one whose start failed so was never confirmed.
  */
 export class FailingInstancesHttpRoutes {
   constructor(private readonly options: FailingInstancesHttpRoutesOptions) {}
@@ -71,17 +75,17 @@ export class FailingInstancesHttpRoutes {
   }
 
   async #list(request: Request): Promise<PublicFailingInstances> {
-    const { instances: told, more } = await this.options.engine.failingInstances();
+    const { instances: told, more, engine } = await this.options.engine.failingInstances();
     const instances: PublicFailingInstance[] = [];
     let unnamed = 0;
     for (const { processInstanceId, reason, sinceEpochMs } of told) {
       const record = await this.#find(request, processInstanceId);
       if (record === null) unnamed += 1;
       else instances.push({
-        instance: record.instance, start: !record.confirmed, reason, since: sinceEpochMs === null ? null : new Date(sinceEpochMs).toISOString(),
+        instance: record.instance, start: !record.confirmed, reason, since: instant(sinceEpochMs),
       });
     }
-    return decodePublicFailingInstances({ instances: instances.sort(compareFailingInstances), unnamed, more });
+    return decodePublicFailingInstances({ instances: instances.sort(compareFailingInstances), unnamed, more, engine: { parts: standingParts(engine.parts), more: engine.more } });
   }
 
   /** A record that cannot be read hides its own instance's name alone. */
@@ -102,6 +106,24 @@ export class FailingInstancesHttpRoutes {
   #report(request: Request, error: unknown): void {
     reportInternalFailure(this.options.reportInternalFailure, "FailingInstancesHttpRoutes", request, error);
   }
+}
+
+/** One line for all parts of a kind that stand for one reason: a release that breaks one shard breaks hundreds, which nobody can tell apart. */
+function standingParts(told: FailingInstancesReading["engine"]["parts"]): readonly PublicStandingEnginePart[] {
+  const lines: { part: EnginePart; reason: FailingInstanceReason; count: number; sinceEpochMs: number | null }[] = [];
+  for (const { part, reason, sinceEpochMs } of told) {
+    const line = lines.find((known) => known.part === part && known.reason === reason);
+    if (line === undefined) lines.push({ part, reason, count: 1, sinceEpochMs });
+    else {
+      line.count += 1;
+      if (sinceEpochMs !== null) line.sinceEpochMs = Math.min(sinceEpochMs, line.sinceEpochMs ?? sinceEpochMs);
+    }
+  }
+  return lines.sort(compareStandingEngineParts).map(({ sinceEpochMs, ...line }) => ({ ...line, since: instant(sinceEpochMs) }));
+}
+
+function instant(epochMs: number | null): string | null {
+  return epochMs === null ? null : new Date(epochMs).toISOString();
 }
 
 function invalidRequest(): Response {

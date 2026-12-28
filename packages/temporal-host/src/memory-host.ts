@@ -357,7 +357,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   /** None: a step that fails here throws to its caller. */
   async failing(): Promise<FailingChains> {
-    return { chains: [], more: false };
+    return { chains: [], more: false, population: { parts: [], more: false } };
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */

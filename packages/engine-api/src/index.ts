@@ -198,7 +198,7 @@ export {
   type EngineOpenWait,
   type EngineStateObservation,
 } from "./process-observation.js";
-export { FailingReason as EngineFailingReason } from "@bpmn-lean/temporal-host/host";
+export { FailingReason as EngineFailingReason, PopulationPart as EnginePart } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
 export {
   EngineOpenWorkStatus,
@@ -223,7 +223,9 @@ export {
   observeEngineProcessIncidents,
   releaseEngineHold,
   submitEngineIncidentOperation,
+  type EngineFailing,
   type EngineFailingInstance,
+  type EngineFailingPart,
   type EngineHoldReleaseRequest,
   type EngineHoldReleaseResult,
   type EngineIncidentId,

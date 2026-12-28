@@ -1,4 +1,4 @@
-/** What is told of the instances whose step fails again and again (`failing-chains.ts` reads it from the server), without the Temporal SDK. */
+/** What is told of the Workflows whose step fails again and again (`failing-chains.ts` reads it from the server), without the Temporal SDK. */
 import type { JsonValue } from "./port.js";
 
 /** How the first failed attempt of a step ended. A Worker reports no later one, which runs out instead, whatever its cause. */
@@ -19,10 +19,29 @@ export interface FailingChain {
   readonly sinceMs: number | null;
 }
 
-/** At most `failingChainsShown` of them, and whether there are more. */
+/** The population's own Workflows that run for good ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). */
+export enum PopulationPart {
+  Ingress = "ingress",
+  RegistryShard = "registryShard",
+  KeyShard = "keyShard",
+  Deployment = "deployment",
+}
+
+/** One of them, told as an instance is. Which shard or deployment it is stays with the server, since no caller knows them apart. */
+export interface FailingPart {
+  readonly part: PopulationPart;
+  readonly reason: FailingReason;
+  readonly sinceMs: number | null;
+}
+
+/**
+ * At most `failingChainsShown` instances, and as many of the population's own Workflows, its ingress before all others; `more`
+ * says that there are others beyond these.
+ */
 export interface FailingChains {
   readonly chains: readonly FailingChain[];
   readonly more: boolean;
+  readonly population: Readonly<{ parts: readonly FailingPart[]; more: boolean }>;
 }
 
 /** A release that breaks one instance mostly breaks many, and each one told costs a reading of its history. */
