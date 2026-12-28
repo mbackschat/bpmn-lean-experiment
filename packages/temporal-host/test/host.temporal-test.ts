@@ -719,7 +719,8 @@ async function deleteWorkflow(workflow: WorkflowHandle): Promise<void> {
   }), (gone) => gone);
 }
 
-for (const [how, lose] of [["was deleted", deleteWorkflow], ["closed before the first Workflow Task of its Run", closeUntasked]] as const) {
+const losses = [["was deleted", deleteWorkflow], ["closed before the first Workflow Task of its Run", closeUntasked]] as const;
+for (const [how, lose] of losses) {
   test(`lost deployment: a Message is refused while the deployment's Workflow ${how}, and a new version starts by it again`, async () => {
     const queue = `${taskQueue}-lost-${randomUUID()}`;
     const name = `witness-${randomUUID()}`;
@@ -742,6 +743,43 @@ for (const [how, lose] of [["was deleted", deleteWorkflow], ["closed before the 
       const { entries } = await publish("after") as { readonly entries: readonly { readonly kind: string; readonly deploymentId?: number }[] };
       assert.deepEqual(entries.map(({ kind, deploymentId }) => [kind, deploymentId]), [["started", 2]]);
     });
+  });
+}
+
+// A Run holds its own program (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "The program in every Run").
+for (const [how, lose] of losses) {
+  test(`lost deployment: its running instance is replayed by a new Worker, changes its Run and ends though the deployment's Workflow ${how}`, async () => {
+    const queue = `${taskQueue}-outlives-${randomUUID()}`;
+    const name = `witness-${randomUUID()}`;
+    const id = processInstanceWorkflowId(name, instanceId);
+    const chain = environment.client.workflow.getHandle(id);
+    const processes = new ProcessClient(environment.client, queue);
+    const population = await createdPopulation(environment.client, queue, name, { scheduling: Scheduling.Durable, historyEventBudget: null });
+    const program = await model(user("T1"), user("T2"), user("T3"), flows(["Start", "T1"], ["T1", "T2"], ["T2", "T3"], ["T3", "End"]));
+    /** Ends in a Run that took no input and so stays, and that completed a Workflow Task, so the next Worker has something to replay. */
+    const completeAndChangeRun = async (task: string): Promise<void> => {
+      const input = completeTask(`complete-${task}`, task, 1);
+      assert.equal((await processes.command(id, input)).outcome, "committed");
+      await until("a Run that did not take the input and completed a Workflow Task", async () =>
+        await acceptedByLastRun(id, inputUpdateId("command", input)) === 0 && await firstTaskOf(chain) !== undefined, (reached) => reached);
+    };
+    await (await workerOf(queue)).runUntil(async () => {
+      const deployed = await population.registerDeployment({ deploymentRequestId: "first", digest: "outlived", program });
+      assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
+      assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: 5 },
+        population: { population: name, deploymentId: deployed.deploymentId },
+        start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+      await completeAndChangeRun("T1");
+    });
+    await lose(environment.client.workflow.getHandle(deploymentWorkflowId(name, 1)));
+    assert.equal(await population.registered(1), null, "nobody can read the deployment any more");
+    await (await workerOf(queue)).runUntil(async () => {
+      await completeAndChangeRun("T2");
+      assert.equal((await processes.command(id, completeTask("complete-T3", "T3", 1))).outcome, "committed");
+      assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+    });
+    // Without a server: a copied history needs nothing beside itself.
+    await replayClosedRuns(id, await chainHistories(environment.client, id));
   });
 }
 
