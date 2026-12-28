@@ -328,7 +328,7 @@ async function seedDefinition(
       }],
     },
     sourceOverlay: null,
-  });
+  }, null, []);
 }
 
 function confirmedPublication(processInstanceId: string, definition: DefinitionMetadata) {

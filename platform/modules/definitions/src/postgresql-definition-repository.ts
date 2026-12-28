@@ -18,7 +18,7 @@ import type {
   StoredDecisionFile,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
-import { storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import {
   decodeBoundHumanTaskCatalog,
   decodeDefinitionMetadata,
@@ -57,7 +57,7 @@ export class PostgresqlDefinitionRepository implements
   async allocateNext(
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
-    decisionFiles: ReadonlyArray<StoredDecisionFile> = [],
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const exact = snapshotNewDefinitionMetadata(metadata);
@@ -172,6 +172,14 @@ export class PostgresqlDefinitionRepository implements
       processId: requireNonemptyByteText(row, "process_id"),
       version: storedVersionNumber(row.version),
     })));
+  }
+
+  async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
+    const { rows } = await this.#runtime.query({
+      text: "SELECT state, refusal_code FROM bpmn_platform.definition_engine_registrations WHERE process_id = $1 AND version = $2",
+      values: [encodePostgresqlText(processId), version],
+    });
+    return decodeEngineRegistration(rows[0]);
   }
 
   async hasRegisteredVersion(): Promise<boolean> {

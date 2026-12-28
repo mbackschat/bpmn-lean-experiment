@@ -2,6 +2,7 @@
 import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionStartStatus,
+  EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
   EngineStartDescriptionStatus,
   EngineStartReadinessStatus,
@@ -166,6 +167,9 @@ export type DefinitionVersionStartDescriptionRequest = Readonly<{
 export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRequest, "processInstanceId" | "initialVariables">;
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
+
+/** The code of a refused registration whose version the population holds with other DMN files. */
+export const definitionDecisionFilesDriftCode: string = EngineDeploymentIntegrityCode.DecisionFilesDrift;
 
 /** The code of an undecided registration whose population another version of the project made. */
 export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";

@@ -23,7 +23,7 @@ export function registerDefinitionScheduleRepositoryContract(
 ): void {
   test(`${label}: schedules preserve identities, deterministic order, and cancellation`, async () => {
     await usingFixture(createFixture, async ({ definitions, schedules }) => {
-      const definition = await definitions.allocateNext(timerMetadata());
+      const definition = await definitions.allocateNext(timerMetadata(), null, []);
       await schedules.reserve(schedule(definition, "😀", 1));
       const exactA = schedule(definition, "A", 2);
       await schedules.reserve(exactA);
@@ -104,7 +104,7 @@ export function registerDefinitionScheduleRepositoryContract(
 
   test(`${label}: a refused schedule keeps the engine's code and finishes like any terminal outcome`, async () => {
     await usingFixture(createFixture, async ({ definitions, schedules }) => {
-      const definition = await definitions.allocateNext(timerMetadata());
+      const definition = await definitions.allocateNext(timerMetadata(), null, []);
       const record = schedule(definition, "refused", 1);
       await schedules.reserve(record);
       await assert.rejects(
@@ -173,7 +173,7 @@ export function registerDefinitionScheduleRepositoryContract(
 
   test(`${label}: one engine occurrence belongs to at most one public schedule identity`, async () => {
     await usingFixture(createFixture, async ({ definitions, schedules }) => {
-      const definition = await definitions.allocateNext(timerMetadata());
+      const definition = await definitions.allocateNext(timerMetadata(), null, []);
       const first = schedule(definition, "first", 1);
       await schedules.reserve(first);
       const taken = schedule(definition, "second", 2);
@@ -201,11 +201,11 @@ export function registerDefinitionScheduleRepositoryContract(
 
   test(`${label}: a due instant with milliseconds and an unresolved Timer start duration round-trip exactly`, async () => {
     await usingFixture(createFixture, async ({ definitions, schedules }) => {
-      const fixed = await definitions.allocateNext(timerMetadata());
+      const fixed = await definitions.allocateNext(timerMetadata(), null, []);
       const fractional = schedule(fixed, "fractional", 1, "2026-11-09T12:00:01.250Z");
       await schedules.reserve(fractional);
       assert.equal((await schedules.get(fractional.reference))?.dueAt, "2026-11-09T12:00:01.250Z");
-      const unresolved = await definitions.allocateNext(timerMetadata(null));
+      const unresolved = await definitions.allocateNext(timerMetadata(null), null, []);
       const dated = schedule(unresolved, "unresolved", 2, "2026-11-09T12:00:00.001Z");
       assert.equal(dated.timerStart.durationMs, null);
       await schedules.reserve(dated);

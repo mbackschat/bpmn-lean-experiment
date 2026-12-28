@@ -9,6 +9,7 @@ import {
   definitionDecisionFilePath,
   definitionDecisionFilesPath,
 } from "@bpmn-lean/platform-contracts";
+import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { DefinitionHttpRoutes } from "@bpmn-lean/platform-definitions";
 
@@ -16,9 +17,8 @@ import { decisionPlatform, files, profile, ruleProcess, sha256, table, text } fr
 
 type Sent = Readonly<{ name: string; bytes: Uint8Array; type?: string }>;
 
-function server(maxSourceBytes = 1_048_576) {
-  const own = decisionPlatform();
-  const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { maxSourceBytes, reportInternalFailure: unexpectedInternalFailure });
+function server(maxSourceBytes = 1_048_576, own = decisionPlatform(), reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure) {
+  const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { maxSourceBytes, reportInternalFailure });
   const ask = async (path: string, init?: RequestInit) =>
     await routes.handle(new Request(`http://test${path}`, init)) ?? assert.fail(`no route for ${path}`);
   const post = async (body: FormData) =>
@@ -36,7 +36,7 @@ function upload(bpmn: Uint8Array, sent: readonly Sent[]): FormData {
 
 test("DMN files sent with the BPMN file are deployed under their names, whatever media type a browser gives them", async () => {
   const { deploy, ask } = server();
-  const sent: Sent[] = [{ ...files[0], name: "Rabatt '\u00fc\u{1f680}'.dmn" }, { ...files[1], type: "application/dmn+xml" }];
+  const sent: Sent[] = [{ ...files[0], name: "Rabatt '\u00fc\u{1f680}'.dmn" }, { ...files[1], type: "text/plain" }];
   const response = await deploy("P", sent);
   assert.equal(response.status, 201, await response.clone().text());
   assert.equal(decodeDefinitionDeployResult(await response.json()).status, DefinitionDeployStatus.Deployed);
@@ -72,11 +72,27 @@ test("a version without files lists none, and an unknown version or name is not 
   const { ask, definitions } = server();
   const noFiles = ruleProcess("Plain");
   await definitions.allocateNext({ processId: "Plain", semanticProfile: profile.id, sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
-    source: { kind: "bpmnSource", id: "s", sha256: sha256(noFiles), byteLength: noFiles.byteLength, declaredEncoding: null, decodedAs: "UTF-8" } });
+    source: { kind: "bpmnSource", id: "s", sha256: sha256(noFiles), byteLength: noFiles.byteLength, declaredEncoding: null, decodedAs: "UTF-8" } }, null, []);
   assert.deepEqual(await (await ask(definitionDecisionFilesPath("Plain", 1))).json(), { processId: "Plain", version: 1, files: [] });
   for (const path of [definitionDecisionFilesPath("Plain", 2), definitionDecisionFilePath("Plain", 1, "rate.dmn")]) assert.equal((await ask(path)).status, 404);
   assert.equal((await ask(definitionDecisionFilesPath("Plain", 1), { method: "PUT" })).status, 405);
   assert.equal((await ask(`${definitionDecisionFilesPath("Plain", 1)}/%ff`)).status, 400);
+});
+
+test("after a restore a version number that the engine holds with other DMN files is told as used up, and the next deployment goes on", async () => {
+  const before = decisionPlatform();
+  await before.deploy(ruleProcess("P"), [{ name: "rate.dmn", bytes: table("5") }]);
+  const reported: unknown[] = [];
+  const { deploy } = server(undefined, decisionPlatform(before.host), ({ error }) => { reported.push(error); });
+  const changed = [{ name: "rate.dmn", bytes: table("6") }];
+  const refused = await deploy("P", changed);
+  assert.equal(refused.status, 409);
+  const { error } = await refused.json() as { error: { code: string; message: string } };
+  assert.equal(error.code, "conflict");
+  assert.match(error.message, /already has version 1 of P with other DMN files[\s\S]*restored[\s\S]*Number 1 is used up[\s\S]*never show the instances[\s\S]*Deploying again makes the next version/u);
+  assert.equal(reported.length, 1, "the log tells it too");
+  const next = decodeDefinitionDeployResult(await (await deploy("P", changed)).json());
+  assert.equal(next.status === DefinitionDeployStatus.Deployed && next.definition.version, 2);
 });
 
 test("what the engine refuses about a file is a finding of the deployment, and nothing is stored", async () => {

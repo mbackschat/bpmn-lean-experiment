@@ -197,7 +197,7 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
   for (const [step, judge] of [["a request", "put"], ["recovery", "recover"]] as const) {
     scenario(`${step} that sends a start whose address another one holds ends it as that, and the holder takes its place`, async (fixture) => {
       const { definitions, definition } = fixture.store;
-      const { version: heldVersion } = await definitions.allocateNext(definition);
+      const { version: heldVersion } = await definitions.allocateNext(definition, null, []);
       await fixture.leaveIn(Reserved);
       fixture.host.answers.start = async () => ({ status: "addressTaken" });
       fixture.host.description = "divergent";

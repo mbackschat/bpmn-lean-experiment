@@ -52,11 +52,13 @@ export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
   keptDouble, programElement, programFramesElement, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, utf8ByteSize,
+  valueSourceLiteral,
 } from "./il/types.js";
 export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
   Value, Work,
 } from "./il/types.js";
+export { workReader } from "./il/types/work.js";
 export { DecisionLogicTag, type Decision, type DecisionResource, type DecisionRule, type DecisionTable } from "./il/types/decision.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureCauseTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,

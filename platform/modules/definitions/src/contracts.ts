@@ -29,7 +29,7 @@ export type DefinitionDeploymentRequest = Readonly<{
   expectedSha256: string | undefined;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
   /** The DMN files deployed with the source, whose digests `deploy` computes. */
-  decisionFiles?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
+  decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
 }>;
 
 export type DefinitionReference = Readonly<{
@@ -211,8 +211,8 @@ export interface ExactArtifactStore {
 export interface DefinitionRepository {
   allocateNext(
     metadata: NewDefinitionMetadata,
-    humanTaskCatalog?: HumanTaskCatalogV1 | null,
-    decisionFiles?: ReadonlyArray<StoredDecisionFile>,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
@@ -249,6 +249,8 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
+  /** The engine's recorded answer for one version, read without any other; `null` for one pending or not stored. */
+  engineRegistration(reference: DefinitionReference): Promise<DefinitionEngineRegistration | null>;
   /** Whether the engine has registered any stored version, so that the store belongs to that engine. */
   hasRegisteredVersion(): Promise<boolean>;
   /** Records the engine's answer for a stored version; an answer once recorded is kept. */

@@ -54,7 +54,7 @@ if (baseUrl === undefined) {
     const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const messages = new PostgresqlMessageStartPublicationRepository(runtime);
     await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
-    const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(messageMetadata());
+    const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(messageMetadata(), null, []);
 
     const intent = { protocol: "direct-v1", intentSha256: "4".repeat(64) };
     await direct.confirm(confirmedPublication("by schedule"));

@@ -253,7 +253,7 @@ export async function seedDefinition(
       }],
     },
     sourceOverlay: sourceOverlay === null ? null : { id: sourceOverlay.id, sha256: sourceOverlay.sha256 },
-  });
+  }, null, []);
 }
 export function confirmedPublication(
   processInstanceId: string,

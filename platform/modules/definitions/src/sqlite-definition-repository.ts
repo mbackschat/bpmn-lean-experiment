@@ -29,7 +29,7 @@ import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
-import { storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -93,8 +93,8 @@ export class SqliteDefinitionRepository implements
   /** Atomically allocates and inserts the next positive version within one process ID. */
   async allocateNext(
     metadata: NewDefinitionMetadata,
-    humanTaskCatalog: HumanTaskCatalogV1 | null = null,
-    decisionFiles: ReadonlyArray<StoredDecisionFile> = [],
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
   ): Promise<DefinitionMetadata> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const humanTaskCatalogJson = humanTaskCatalog === null
@@ -223,6 +223,12 @@ export class SqliteDefinitionRepository implements
     // As a number, one integer beyond 2^53 would fail the read of every row.
     pending.setReadBigInts(true);
     return unplacedFirst(pending.all(processId ?? null, processId ?? null).map(decodePendingReference));
+  }
+
+  async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
+    return decodeEngineRegistration(this.#database.prepare(
+      "SELECT state, refusal_code FROM definition_engine_registrations WHERE process_id = ? AND version = ?",
+    ).get(processId, version));
   }
 
   async hasRegisteredVersion(): Promise<boolean> {

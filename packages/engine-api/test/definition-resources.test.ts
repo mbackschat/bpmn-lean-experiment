@@ -104,7 +104,7 @@ test("a version registered with one table is refused with another, and starts wi
   const changed = { ...first, resources: [await scenarioFile("second-table.dmn")] };
   const refused = await registerEngineDeployment(changed);
   assert.equal(refused.status, EngineDeploymentStatus.IntegrityFailure);
-  assert.match("failure" in refused ? refused.failure.evidence : "", /other DMN files/u);
+  assert.deepEqual("failure" in refused && [refused.failure.code, /other DMN files/u.test(refused.failure.evidence)], ["definitionDecisionFilesDrift", true]);
   const other = await start(changed, "changed", "gold");
   assert.equal(other.status === EngineDefinitionStartStatus.Rejected && other.failure.code, "host.deployment.programChanged");
   const { resources: _, ...forgotten } = first;
@@ -347,6 +347,14 @@ test("a refused column, table, decision, file and pair of decisions is named as 
     ["decision.namespace| t.dmn: namespace http://www.omg.org/spec/DMN/20151101/dmn.xsd.", missing]);
   assert.deepEqual(await refusals([await file("a.dmn", dmn(decision({}), "A")), await file("b.dmn", dmn(decision({}), "B"))]),
     [`decision.duplicateId| a.dmn: decision "d" is there twice, also in b.dmn.`, missing]);
+});
+
+test("a task whose decision no file holds names the decision and what to send", async () => {
+  const help = (id: string) => `no DMN file sent with the process holds the decision "${id}"; send the file that holds it together with the BPMN file.`;
+  assert.deepEqual(await refusals([], ["d"]), [`work.rule.decisionMissing|R0 ${help("d")}`]);
+  assert.deepEqual(await refusals([await file("t.dmn", dmn(decision({})))], ["d", "e"]), [`work.rule.decisionMissing|R1 ${help("e")}`]);
+  const long = "x".repeat(2_000);
+  assert.ok((await refusals([], [long]))[0]!.length < 500);
 });
 
 test("a refused time to live names its file and decision, also where the decision has the id of the process", async () => {
