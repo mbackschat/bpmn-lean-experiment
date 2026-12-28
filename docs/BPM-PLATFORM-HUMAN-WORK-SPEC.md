@@ -72,7 +72,7 @@ Nothing is sent again to an address that was once seen with another start. The e
 
 A row that failed as `integrityFailure` before migration 0037 keeps no cause. The next request with its `startId` asks the engine about the address and ends in one of the answers above.
 
-An inbox refresh first builds one complete system-visible aggregation equal to the fresh engine-published task sets for every nonclosed confirmed registration. Actor policy is a separate projection over that complete aggregation. The equality oracle runs before policy filtering, so an authorization rule cannot hide a missing producer or task from the engine-to-platform agreement check.
+An inbox refresh first builds one complete system-visible aggregation equal to the fresh engine-published task sets for every nonclosed confirmed registration. Actor policy is a separate projection over that complete aggregation. The equality oracle runs before policy filtering, so an authorization rule cannot hide a missing producer or task from the engine-to-platform agreement check. An instance that [the engine began by itself](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself) is registered about half a minute after it began, and its tasks appear with the refresh after that.
 
 Three answers of the engine are kept apart (owner, 2026-12-27):
 

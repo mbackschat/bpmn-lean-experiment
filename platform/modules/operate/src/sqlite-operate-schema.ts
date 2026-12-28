@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import {
+  callersOnlyDatabaseSchemaEpoch,
   currentProcessInstanceDatabaseSchemaEpoch,
   gaplessDatabaseSchemaEpoch,
   incidentOnlyDatabaseSchemaEpoch,
@@ -219,6 +220,23 @@ const takenUpInstancesSql = `
   ) STRICT
 `;
 
+/** When the short round is due again, and what the engine told of deployments without a version here. */
+const engineStartObjects: ReadonlyArray<readonly [string, string]> = [
+  ["short_instance_search", `
+    CREATE TABLE short_instance_search (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      rests_until_epoch_ms INTEGER NOT NULL CHECK (rests_until_epoch_ms >= 0)
+    ) STRICT
+  `],
+  ["unrecorded_deployments", `
+    CREATE TABLE unrecorded_deployments (
+      deployment_id INTEGER PRIMARY KEY CHECK (deployment_id >= 0),
+      process_id TEXT NOT NULL CHECK (length(process_id) > 0),
+      source_sha256 TEXT NOT NULL CHECK (length(source_sha256) = 64 AND source_sha256 NOT GLOB '*[^0-9a-f]*')
+    ) STRICT
+  `],
+];
+
 const schemaObjects = new Map<string, string>([
   ["process_instances", processInstanceTableSql],
   ["process_instances_process_id_ordinal", `
@@ -360,13 +378,15 @@ const schemaObjects = new Map<string, string>([
   ["engine_population", enginePopulationSql],
   ...instanceSearchObjects,
   ["taken_up_instances", takenUpInstancesSql],
+  ...engineStartObjects,
 ]);
 
 /** What an epoch lacks that this release opens by adding it alone. */
 const addedObjects: ReadonlyMap<number, ReadonlyArray<readonly [string, string]>> = new Map([
-  [unboundDatabaseSchemaEpoch, [["engine_population", enginePopulationSql], ...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql]]],
-  [unsearchedDatabaseSchemaEpoch, [...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql]]],
-  [onlyFindingDatabaseSchemaEpoch, [["taken_up_instances", takenUpInstancesSql]]],
+  [unboundDatabaseSchemaEpoch, [["engine_population", enginePopulationSql], ...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql], ...engineStartObjects]],
+  [unsearchedDatabaseSchemaEpoch, [...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql], ...engineStartObjects]],
+  [onlyFindingDatabaseSchemaEpoch, [["taken_up_instances", takenUpInstancesSql], ...engineStartObjects]],
+  [callersOnlyDatabaseSchemaEpoch, engineStartObjects],
 ]);
 
 const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
@@ -411,7 +431,7 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       expected.delete("execution_history_gaps");
       expected.delete("engine_population");
       expected.delete("taken_up_instances");
-      for (const [name] of instanceSearchObjects) expected.delete(name);
+      for (const [name] of [...instanceSearchObjects, ...engineStartObjects]) expected.delete(name);
       if (!counted) for (const [name] of stepStatisticsObjects) expected.delete(name);
       requireExactSchema(objects, expected, database);
       if (earlier.sql !== actionsSql) widen(database, "incident_actions", earlier.columns);
@@ -422,7 +442,7 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       database.exec(schemaObjects.get("execution_history_gaps")!);
       database.exec(enginePopulationSql);
       database.exec(takenUpInstancesSql);
-      for (const [, sql] of instanceSearchObjects) database.exec(sql);
+      for (const [, sql] of [...instanceSearchObjects, ...engineStartObjects]) database.exec(sql);
       widen(database, "flow_node_occurrence_publications", "process_instance_id, identity_json, status, head_revision, producer_head_revision");
       // What was a contradiction and what was only gone had one status: each is asked for once more, and a contradiction found again.
       database.exec("UPDATE flow_node_occurrence_publications SET status = 'unavailable' WHERE status = 'gap'");

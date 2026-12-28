@@ -1,28 +1,32 @@
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import { encodePostgresqlText } from "./flow-node-occurrence-storage.js";
-import { instanceSearchEveryMs, type InstanceSearchChange, type InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readDefinition, readInstanceSearchRow, readVersionRow, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
+import { instanceSearchEveryMs, shortInstanceSearchEveryMs, type InstanceSearchChange, type InstanceSearchRepository } from "./instance-search.js";
+import { definitionText, instanceSearchColumns, readDefinition, readDeploymentRow, readInstanceSearchRow, readVersionRow, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 
 const searchTable = "bpmn_platform.operate_instance_search";
 const instancesTable = "bpmn_platform.operate_unrecorded_instances";
 const takenUpTable = "bpmn_platform.operate_taken_up_instances";
+const shortTable = "bpmn_platform.operate_short_instance_search";
+const deploymentsTable = "bpmn_platform.operate_unrecorded_deployments";
 
 /** Finds a row while a step of the search is due. A rest that ends later than the longest one counts as none, or a clock put back would stop the search. */
 export const instanceSearchDueSql = `
-  SELECT 1 WHERE NOT EXISTS (
-    SELECT 1 FROM ${searchTable}, (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS now_epoch_ms) AS clock
-    WHERE rests_until_epoch_ms > now_epoch_ms AND rests_until_epoch_ms <= now_epoch_ms + ${instanceSearchEveryMs}
-  )
+  SELECT 1 FROM (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS now_epoch_ms) AS clock
+  WHERE NOT EXISTS (
+    SELECT 1 FROM ${searchTable} WHERE rests_until_epoch_ms > now_epoch_ms AND rests_until_epoch_ms <= now_epoch_ms + ${instanceSearchEveryMs}
+  ) OR (EXISTS (SELECT 1 FROM ${searchTable} WHERE NOT away) AND NOT EXISTS (
+    SELECT 1 FROM ${shortTable} WHERE rests_until_epoch_ms > now_epoch_ms AND rests_until_epoch_ms <= now_epoch_ms + ${shortInstanceSearchEveryMs}
+  ))
 `;
 
-/** What is told of: each instance without those that were registered since, unless a taking up began to and did not end. */
+/** What is told of: each instance without those that were registered since, unless a taking up began to and did not end. Only that registers one the engine began by itself. */
 const told = `
   FROM ${instancesTable} AS unrecorded
   WHERE (NOT EXISTS (
     SELECT 1 FROM bpmn_platform.operate_process_instances AS registered WHERE registered.process_instance_id = unrecorded.process_instance_id
-  ) OR EXISTS (SELECT 1 FROM ${takenUpTable} AS begun WHERE begun.process_instance_id = unrecorded.process_instance_id))
+  ) OR definition_json IS NULL OR EXISTS (SELECT 1 FROM ${takenUpTable} AS begun WHERE begun.process_instance_id = unrecorded.process_instance_id))
 `;
 
 /** The shared store's search for instances without a record, in the time of the database. */
@@ -32,10 +36,21 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
   async read(): ReturnType<InstanceSearchRepository["read"]> {
     const nowEpochMs = await this.runtime.databaseClockEpochMs();
     const { rows: [row] } = await this.runtime.query({ text: `SELECT * FROM ${searchTable}` });
-    return { ...readInstanceSearchRow(row), nowEpochMs };
+    const { rows: [short] } = await this.runtime.query({ text: `SELECT rests_until_epoch_ms FROM ${shortTable}` });
+    return { ...readInstanceSearchRow(row), shortRestsUntilEpochMs: whole(short?.rests_until_epoch_ms ?? 0), nowEpochMs };
   }
 
-  async write(revision: number, { state, anew = false, found = [], answered = [], settled = [], arrived }: InstanceSearchChange): Promise<boolean> {
+  async endShortRound(restsUntilEpochMs: number, settled: readonly string[]): Promise<void> {
+    await this.runtime.transaction(async (session) => {
+      await session.query({
+        text: `INSERT INTO ${shortTable} (rests_until_epoch_ms) VALUES ($1) ON CONFLICT (singleton) DO UPDATE SET rests_until_epoch_ms = excluded.rests_until_epoch_ms`,
+        values: [restsUntilEpochMs],
+      });
+      if (settled.length > 0) await removeInstances(session, settled);
+    });
+  }
+
+  async write(revision: number, { state, anew = false, found = [], answered = [], settled = [], arrived, deployed = [] }: InstanceSearchChange): Promise<boolean> {
     return await this.runtime.transaction(async (session) => {
       const { rowCount } = await session.query({
         text: `
@@ -47,7 +62,7 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
         values: [revision, ...storedInstanceSearch(state, (value) => value)],
       });
       if (rowCount !== 1) return false;
-      if (anew) await session.query({ text: `DELETE FROM ${instancesTable}` });
+      if (anew) for (const table of [instancesTable, deploymentsTable]) await session.query({ text: `DELETE FROM ${table}` });
       if (found.length > 0) {
         await session.query({
           text: `
@@ -76,13 +91,20 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
           ],
         });
       }
-      if (settled.length > 0) {
-        await session.query({ text: `DELETE FROM ${instancesTable} WHERE process_instance_id = ANY($1::bytea[])`, values: [settled.map(encodePostgresqlText)] });
-      }
-      if (arrived !== undefined && arrived.definitions.length > 0) {
+      if (settled.length > 0) await removeInstances(session, settled);
+      if (deployed.length > 0) {
         await session.query({
-          text: `UPDATE ${instancesTable} SET asks_at_epoch_ms = $2::bigint WHERE start_state = 'committed' AND asks_at_epoch_ms > $2::bigint AND definition_json = ANY($1::text[])`,
-          values: [arrived.definitions.map((definition) => definitionText(definition)), arrived.asksAtEpochMs],
+          text: `
+            INSERT INTO ${deploymentsTable} (deployment_id, process_id, source_sha256)
+            SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[]) ON CONFLICT (deployment_id) DO NOTHING
+          `,
+          values: [deployed.map(({ deploymentId }) => deploymentId), deployed.map(({ processId }) => processId), deployed.map(({ sourceSha256 }) => sourceSha256)],
+        });
+      }
+      if (arrived !== undefined && arrived.definitions.length + arrived.deploymentIds.length > 0) {
+        await session.query({
+          text: `UPDATE ${instancesTable} SET asks_at_epoch_ms = $2::bigint WHERE start_state = 'committed' AND asks_at_epoch_ms > $2::bigint AND (definition_json = ANY($1::text[]) OR deployment_id = ANY($3::bigint[]))`,
+          values: [arrived.definitions.map((definition) => definitionText(definition)), arrived.asksAtEpochMs, arrived.deploymentIds],
         });
       }
       return true;
@@ -92,24 +114,25 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
   async due(nowEpochMs: number, limit: number): ReturnType<InstanceSearchRepository["due"]> {
     const { rows } = await this.runtime.query({
       text: `
-        SELECT process_instance_id, start_state, definition_json,
-          EXISTS (SELECT 1 FROM ${takenUpTable} AS begun WHERE begun.process_instance_id = due.process_instance_id) AS begun
+        SELECT process_instance_id, start_state, definition_json, deployment_id,
+          EXISTS (SELECT 1 FROM ${takenUpTable} AS begun WHERE begun.process_instance_id = due.process_instance_id)
+            OR (definition_json IS NULL AND EXISTS (SELECT 1 FROM bpmn_platform.operate_process_instances AS held WHERE held.process_instance_id = due.process_instance_id)) AS begun
         FROM ${instancesTable} AS due WHERE asks_at_epoch_ms <= $1 ORDER BY asks_at_epoch_ms, process_instance_id LIMIT $2
       `,
       values: [nowEpochMs, limit],
     });
     return rows.map((row) => ({
       processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), committed: row.start_state === "committed",
-      definition: row.definition_json === null ? null : readDefinition(row.definition_json), begun: row.begun === true,
+      definition: row.definition_json === null ? null : readDefinition(row.definition_json), deploymentId: wholeOrNull(row.deployment_id), begun: row.begun === true,
     }));
   }
 
   async waiting(nowEpochMs: number): ReturnType<InstanceSearchRepository["waiting"]> {
     const { rows } = await this.runtime.query({
-      text: `SELECT DISTINCT definition_json FROM ${instancesTable} WHERE start_state = 'committed' AND definition_json IS NOT NULL AND asks_at_epoch_ms > $1`,
+      text: `SELECT DISTINCT definition_json, deployment_id FROM ${instancesTable} WHERE start_state = 'committed' AND asks_at_epoch_ms > $1`,
       values: [nowEpochMs],
     });
-    return rows.map((row) => readDefinition(row.definition_json));
+    return readWaiting(rows);
   }
 
   async hasUnrecorded(): ReturnType<InstanceSearchRepository["hasUnrecorded"]> {
@@ -123,7 +146,6 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
         SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,
           count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= $1::bigint) AS unasked,
           count(*) FILTER (WHERE start_state = 'undecided') AS undecided,
-          count(*) FILTER (WHERE start_state = 'committed' AND definition_json IS NULL) AS by_engine,
           (SELECT count(*) FROM ${takenUpTable} AS begun
             WHERE NOT EXISTS (SELECT 1 FROM ${instancesTable} AS open WHERE open.process_instance_id = begun.process_instance_id)) AS taken_up ${told}
       `,
@@ -138,6 +160,18 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
       `,
       values: [versions],
     });
-    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), startedByEngine: whole(counts?.by_engine), takenUp: whole(counts?.taken_up), versions: rows.map(readVersionRow) };
+    const { rows: deployments } = await this.runtime.query({
+      text: `
+        SELECT deployment_id, process_id, source_sha256, instances FROM (
+          SELECT deployment_id, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NULL GROUP BY deployment_id
+        ) AS counted LEFT JOIN ${deploymentsTable} USING (deployment_id) ORDER BY deployment_id LIMIT $1
+      `,
+      values: [versions],
+    });
+    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), takenUp: whole(counts?.taken_up), versions: rows.map(readVersionRow), deployments: deployments.map(readDeploymentRow) };
   }
+}
+
+async function removeInstances(session: Pick<PostgresqlSession, "query">, processInstanceIds: readonly string[]): Promise<void> {
+  await session.query({ text: `DELETE FROM ${instancesTable} WHERE process_instance_id = ANY($1::bytea[])`, values: [processInstanceIds.map(encodePostgresqlText)] });
 }

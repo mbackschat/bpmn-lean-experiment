@@ -30,6 +30,8 @@ The ordinal-0035 migration adds the one row that names [the engine this store be
 
 The ordinal-0036 migration adds the [search for instances without a record](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record): one row that says for which engine and up to which moment it came through, with the page a round in progress goes on at, and one row for each instance found. Every step writes both in one transaction and only over the revision it read, so a step of another Worker or one before a crash is never counted twice. Local databases take the same with their epoch 12; those of epoch 11 are opened in place and keep every row.
 
+The ordinal-0040 migration lets the search record [what the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself): one row says when its half-minute round comes again, and one row for each deployment without a version here keeps what the engine told of it. That round writes no revision of the search, so neither can make the other's step fail. The table of the engine's numbers belongs to [Definitions](../definitions/README.md). Local databases take the two with their epoch 14; those of epoch 13 are opened in place and keep every row.
+
 ## Quick start
 
 ```sh

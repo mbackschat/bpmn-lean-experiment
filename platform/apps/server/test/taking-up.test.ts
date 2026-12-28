@@ -13,7 +13,7 @@ const found = (processInstanceId: string, ended: boolean): InstanceToTakeUp => (
     processId: "Order_Process", version: 4, semanticProfile: "cibseven-2.2.0",
     source: { kind: "bpmnSource", id: "order.bpmn", sha256: "5f".repeat(32), byteLength: 12, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
     sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
-  } }, directIntent: intent, ended,
+  } }, directIntent: intent, ended, startedByEngine: false,
 });
 
 function stores() {
@@ -41,6 +41,14 @@ test("one that runs is open in both lists and one that ended is closed in both, 
       assert.deepEqual(await held("lost"), [...observations, "confirmed", 1]);
     } finally { close(); }
   }
+});
+
+test("one that the engine began by itself is recorded without the mark of a lost one, and by nobody twice", async () => {
+  const { options, held, close } = stores();
+  try {
+    for (const _ of [1, 2]) assert.equal(await takingUp(options)({ ...found("signalled", false), directIntent: null, startedByEngine: true }), true);
+    assert.deepEqual(await held("signalled"), ["active", "indeterminate", "confirmed", 0]);
+  } finally { close(); }
 });
 
 test("a crash at any point leaves the instance without its record, so that the next round takes it up whole", async () => {

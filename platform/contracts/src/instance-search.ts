@@ -31,9 +31,13 @@ export type PublicInstanceSearch = DeepReadonly<{
   searchedAt: string | null;
   /** The versions they run, one entry each in the order of process and number, at most `maximumUnrecordedVersions` of them. */
   versions: { processId: string; version: number; sourceSha256: string; state: UnrecordedVersionState; instances: number }[];
+  /** Whether there are more versions or deployments than are named. */
   moreVersions: boolean;
-  /** Instances the engine began by itself, whose version it does not tell. */
-  startedByEngine: number;
+  /**
+   * What the engine began by itself in versions the platform does not have. It tells only the number of their deployment, and the process
+   * and file behind it, `null` where the server no longer holds them. At most `maximumUnrecordedVersions`, in the order of the numbers.
+   */
+  deployments: { number: number; processId: string | null; sourceSha256: string | null; instances: number }[];
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
   /**
@@ -72,19 +76,23 @@ const sha256 = /^[0-9a-f]{64}$/u;
 export function decodePublicInstanceSearch(value: unknown): PublicInstanceSearch {
   const label = "instance search";
   requireObject(value, label);
-  requireExactKeys(value, label, ["foreign", "looking", "moreVersions", "searchedAt", "startedByEngine", "takenUp", "undecided", "versions"]);
+  requireExactKeys(value, label, ["deployments", "foreign", "looking", "moreVersions", "searchedAt", "takenUp", "undecided", "versions"]);
   const looking = requireBoolean(readOwn(value, "looking"), `${label}.looking`);
   const searchedAt = readOwn(value, "searchedAt");
   if (searchedAt === null && !looking) throw new TypeError(`${label}.looking contradicts that nothing was searched`);
-  const versions = readOwn(value, "versions");
-  if (!Array.isArray(versions) || versions.length > maximumUnrecordedVersions) throw new TypeError(`${label}.versions is not a list of this length`);
+  const list = (key: string): readonly unknown[] => {
+    const items = readOwn(value, key);
+    if (!Array.isArray(items) || items.length > maximumUnrecordedVersions) throw new TypeError(`${label}.${key} is not a list of this length`);
+    return items;
+  };
   const count = (key: string): number => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`);
   return {
     looking,
     searchedAt: searchedAt === null ? null : decodeCanonicalUtcInstant(searchedAt, `${label}.searchedAt`),
-    versions: versions.map((version: unknown, index) => decodeVersion(version, `${label}.versions[${index}]`)),
+    versions: list("versions").map((version, index) => decodeVersion(version, `${label}.versions[${index}]`)),
+    deployments: list("deployments").map((deployment, index) => decodeDeployment(deployment, `${label}.deployments[${index}]`)),
     moreVersions: requireBoolean(readOwn(value, "moreVersions"), `${label}.moreVersions`),
-    startedByEngine: count("startedByEngine"), undecided: count("undecided"), takenUp: count("takenUp"), foreign: count("foreign"),
+    undecided: count("undecided"), takenUp: count("takenUp"), foreign: count("foreign"),
   };
 }
 
@@ -101,12 +109,29 @@ function decodeVersion(value: unknown, label: string): PublicInstanceSearch["ver
   requireExactKeys(value, label, ["instances", "processId", "sourceSha256", "state", "version"]);
   const state = states.find((one) => one === readOwn(value, "state"));
   if (state === undefined) throw new TypeError(`${label}.state is not public`);
-  const digest = requireNonemptyString(readOwn(value, "sourceSha256"), `${label}.sourceSha256`);
-  if (!sha256.test(digest)) throw new TypeError(`${label}.sourceSha256 is no checksum`);
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
     version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
-    sourceSha256: digest, state,
+    sourceSha256: requireDigest(value, label), state,
     instances: requirePositiveSafeInteger(readOwn(value, "instances"), `${label}.instances`),
   };
+}
+
+function decodeDeployment(value: unknown, label: string): PublicInstanceSearch["deployments"][number] {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["instances", "number", "processId", "sourceSha256"]);
+  const told = readOwn(value, "processId") !== null;
+  if (told !== (readOwn(value, "sourceSha256") !== null)) throw new TypeError(`${label} tells one of process and file`);
+  return {
+    number: requireNonnegativeSafeInteger(readOwn(value, "number"), `${label}.number`),
+    processId: told ? requireNonemptyString(readOwn(value, "processId"), `${label}.processId`) : null,
+    sourceSha256: told ? requireDigest(value, label) : null,
+    instances: requirePositiveSafeInteger(readOwn(value, "instances"), `${label}.instances`),
+  };
+}
+
+function requireDigest(value: object, label: string): string {
+  const digest = requireNonemptyString(readOwn(value, "sourceSha256"), `${label}.sourceSha256`);
+  if (!sha256.test(digest)) throw new TypeError(`${label}.sourceSha256 is no checksum`);
+  return digest;
 }

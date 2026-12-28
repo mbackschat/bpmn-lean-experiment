@@ -54,6 +54,12 @@ A start no longer takes the shared lists of tasks and incidents away until they 
 - The answer of `GET /api/v1/work-tasks` has the new optional field `unrecordedInstances`, always `true`, while the platform knows of instances in the engine that it has not taken up. Their tasks may be missing in the list, and the inbox says so.
 - 503 `workSnapshotUnavailable` for a task that a list with this cause does not hold says to try again in a moment.
 
+Migration 0040 brings the instances that [the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself) into the lists, by a Timer, a Signal, a condition or a Message of another instance. It adds three empty tables, changes no row and reads no existing table. From then on the lists show such an instance with its User Tasks about half a minute after it began.
+
+- After the update every such instance that Temporal still keeps is recorded, ended ones included, up to 100 a step. The lists of instances and tasks and the step metrics of its version therefore grow at once, by what was missing in them before. Where there are many, start the recovery Workers at a quiet time; how long it takes was not measured.
+- The recovery Workers, or the local server, ask Temporal for its list every half minute and no longer only every ten minutes.
+- The answer of `GET /api/v1/instance-search` has the new required field `deployments` and no longer has `startedByEngine`. It names what the engine began by itself in versions that the platform does not have; those it has are in no number any more.
+
 ## Tests
 
 The ordinary package loop is database-free:

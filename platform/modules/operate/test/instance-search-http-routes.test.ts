@@ -7,7 +7,7 @@ import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-po
 import { InstanceSearchHttpRoutes } from "@bpmn-lean/platform-operate";
 
 const address = "http://platform.example/api/v1/instance-search";
-const told: PublicInstanceSearch = { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 3, takenUp: 0, foreign: 0 };
+const told: PublicInstanceSearch = { looking: true, searchedAt: null, versions: [], deployments: [], moreVersions: false, undecided: 3, takenUp: 0, foreign: 0 };
 
 async function ask(tell: () => Promise<PublicInstanceSearch>, { permitted = true, url = address, init = {} as RequestInit } = {}) {
   const internal = recordingInternalFailures();

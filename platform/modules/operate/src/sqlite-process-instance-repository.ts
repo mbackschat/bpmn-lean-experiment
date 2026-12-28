@@ -93,11 +93,11 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     });
   }
 
-  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean): Promise<void> {
+  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
     const { processInstanceId } = snapshotConfirmedPublication(publication).instance;
     await this.recordConfirmed(publication);
     this.#transaction(() => {
-      this.#database.prepare("INSERT INTO taken_up_instances (process_instance_id) VALUES (?) ON CONFLICT DO NOTHING").run(processInstanceId);
+      if (lost) this.#database.prepare("INSERT INTO taken_up_instances (process_instance_id) VALUES (?) ON CONFLICT DO NOTHING").run(processInstanceId);
       if (ended) this.#database.prepare("UPDATE process_instances SET observation = 'closed' WHERE process_instance_id = ?").run(processInstanceId);
     });
   }

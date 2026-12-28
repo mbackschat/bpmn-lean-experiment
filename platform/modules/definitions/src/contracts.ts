@@ -255,6 +255,15 @@ export interface DefinitionEngineRegistrationRepository {
   recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
 }
 
+/** The number under which the engine registered each stored version, all that an instance it began by itself tells of its version. */
+export interface DefinitionDeploymentNumberRepository {
+  versionOfDeployment(deploymentId: number): Promise<DefinitionReference | null>;
+  /** The registered versions whose number is not known here, higher versions first. */
+  listWithoutDeployment(): Promise<ReadonlyArray<DefinitionMetadata>>;
+  /** Records a number for a stored version; one once recorded is kept. */
+  recordDeployment(reference: DefinitionReference, deploymentId: number): Promise<void>;
+}
+
 /** Exact source-bound catalog lookup consumed by Product 2 Work. */
 export interface HumanTaskCatalogRepository {
   getHumanTaskCatalog(

@@ -19,7 +19,7 @@ const { InstanceSearchSection, tellsUnrecordedInstance } = await loadSection();
 const checksum = "5f2c".repeat(16);
 const version = (number: number, state: PublicInstanceSearch["versions"][number]["state"], instances: number) =>
   ({ processId: "Order_Process", version: number, sourceSha256: checksum, state, instances });
-const nothing: PublicInstanceSearch = { looking: false, searchedAt: "2026-12-28T10:00:00.000Z", versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 };
+const nothing: PublicInstanceSearch = { looking: false, searchedAt: "2026-12-28T10:00:00.000Z", versions: [], deployments: [], moreVersions: false, undecided: 0, takenUp: 0, foreign: 0 };
 const restored: PublicInstanceSearch = { ...nothing, versions: [version(3, "present", 9), version(4, "missing", 3)], undecided: 3 };
 const render = (view: View): string => renderToStaticMarkup(createElement(InstanceSearchSection, { view })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
 
@@ -64,11 +64,21 @@ test("while the search is not through the page says that instances may be missin
   assert.doesNotMatch(html, /restored|has a record of every/u);
 });
 
-test("what the engine began by itself and what is no instance are told without an alarm", () => {
-  const html = render({ ...nothing, startedByEngine: 1, foreign: 2 });
-  assert.match(html, /The platform has no record of one instance that the engine began by itself, and does not show it in its lists\.[\s\S]*2 entries in the engine&#x27;s list are no instance[\s\S]*has a record of every instance that was started with it before/u);
+test("what the engine began by itself in a lost version is told with the file to deploy, or with its number alone", () => {
+  const html = render({ ...nothing, versions: [version(3, "present", 9)], deployments: [
+    { number: 7, processId: "Order_Process", sourceSha256: checksum, instances: 2 }, { number: 8, processId: null, sourceSha256: null, instances: 1 },
+  ] });
+  for (const text of ["The platform found 3 instances that it has no record of and cannot show", "9 instances that the platform found in the engine are still to be taken up.",
+    `2 instances run a version of Order_Process that the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again, together with the DMN files it had, if any; it must become the version that it was. The engine has it under the number 7.`,
+    "One instance runs a version that the platform does not have, and nobody told yet which file it is. The engine has it under the number 8.",
+    "Where only the engine&#x27;s number is known, a lower one was deployed earlier."]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(render({ ...nothing, deployments: [{ number: 8, processId: null, sourceSha256: null, instances: 1 }] }), /Deploy/u);
+});
+
+test("what is no instance is told without an alarm", () => {
+  const html = render({ ...nothing, foreign: 2 });
+  assert.match(html, /2 entries in the engine&#x27;s list are no instance[\s\S]*has a record of every instance that the engine holds and that began before/u);
   assert.doesNotMatch(html, /role="alert"|restored/u);
-  assert.match(render({ ...nothing, startedByEngine: 12 }), /12 instances that the engine began by itself, and does not show them in/u);
   assert.match(render("unknown"), /role="status"[\s\S]*Reload the page to ask again/u);
   assert.equal(render(null), "");
 });
@@ -77,7 +87,7 @@ test("the section names nothing of Temporal's own, and asks for attention only w
   const views: ReadonlyArray<readonly [View, boolean]> = [
     [restored, true], [{ ...nothing, versions: [version(4, "replaced", 1)] }, true], [{ ...nothing, looking: true }, true], [{ ...nothing, undecided: 1 }, true],
     [{ ...nothing, versions: [version(3, "present", 1)] }, true], [{ ...nothing, takenUp: 3 }, false],
-    [nothing, false], [{ ...nothing, startedByEngine: 4, foreign: 2 }, false], ["unknown", false], [null, false],
+    [nothing, false], [{ ...nothing, foreign: 2 }, false], [{ ...nothing, deployments: [{ number: 7, processId: null, sourceSha256: null, instances: 4 }] }, true], ["unknown", false], [null, false],
   ];
   for (const [view, attention] of views) {
     assert.equal(tellsUnrecordedInstance(view), attention, JSON.stringify(view));

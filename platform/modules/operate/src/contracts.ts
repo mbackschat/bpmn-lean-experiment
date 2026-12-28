@@ -32,8 +32,8 @@ export type ProcessInstanceRepositoryQuery = Readonly<{
 export interface ProcessInstanceRepository {
   /** Returns the original positive ordinal when the exact publication already exists. */
   recordConfirmed(publication: ConfirmedProcessOperationsPublication): Promise<number>;
-  /** Records an instance that was found in the engine, for good as one of those, and as closed where its chain has `ended`. */
-  takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean): Promise<void>;
+  /** Records an instance that was found in the engine, as closed where its chain has `ended`, and with `lost` for good as one whose record was lost. */
+  takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void>;
   /** Returns at most `limit` decoded rows newest-first below the optional ordinal. */
   search(
     query: ProcessInstanceRepositoryQuery,
