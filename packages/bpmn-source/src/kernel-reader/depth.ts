@@ -14,12 +14,14 @@ import { ReadRefusal, ReadRefusalCode } from "./model.js";
 const sourceDepthLimit = 200;
 
 /**
- * Refuses a source that nests deeper than `sourceDepthLimit`, reading tags alone. A tag that never closes ends the count,
- * and the importer refuses such a text.
+ * Refuses a source that nests deeper than `sourceDepthLimit`, reading tags alone, and one with a tag that never closes, since
+ * the levels behind it are not counted. The importer cannot be left to refuse that one: it reads on behind `<!x '>`, without a
+ * warning (bpmn-moddle 10.3.1 with saxen 11.2.0).
  */
 export function requireDepth(xml: string): void {
   let open = 0;
   for (const { start, end } of tagsOf(xml)) {
+    if (end === null) throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, "a tag or declaration never closes");
     if (xml[start + 1] === "/") open -= 1;
     else if (xml[end - 1] !== "/") open += 1;
     else if (open === sourceDepthLimit) open += 1;

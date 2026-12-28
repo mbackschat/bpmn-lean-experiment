@@ -119,6 +119,7 @@ function genericDescendants(elements: ReadonlyMap<ElementRecord, unknown>): Read
 function startTagCounts(xml: string): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   for (const { start, end } of tagsOf(xml)) {
+    if (end === null) break;
     const name = /^<(?:[^\s<>/:]+:)?([^\s<>/:]+)(?=[\s/>])/u.exec(xml.slice(start, end + 1))?.[1];
     if (name !== undefined) counts.set(name, (counts.get(name) ?? 0) + 1);
   }

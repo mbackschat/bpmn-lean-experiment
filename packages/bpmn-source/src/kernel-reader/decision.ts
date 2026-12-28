@@ -90,7 +90,8 @@ function placeOf(element: ElementRecord, index: number): string | null {
 /** The namespace of the document's root `definitions` element, `null` when the root is not one. */
 function rootNamespace(xml: string): string | null {
   const [first] = tagsOf(xml);
-  const tag = first === undefined ? "" : xml.slice(first.start, first.end + 1);
+  if (first === undefined || first.end === null) return null;
+  const tag = xml.slice(first.start, first.end + 1);
   const root = /^<(?:([^\s/>:]+):)?definitions(?=[\s/>])/u.exec(tag);
   if (root === null) return null;
   const declaration = root[1] === undefined ? "xmlns" : `xmlns:${root[1]}`;

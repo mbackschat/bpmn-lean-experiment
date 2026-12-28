@@ -82,9 +82,10 @@ export function skipMarkup(xml: string, start: number, close: string): number {
 
 /**
  * Where each tag of `xml` begins and ends, outside its comments, CDATA sections and processing instructions. The text need
- * not be well-formed: a tag that never closes ends the walk, so that no part of the text is read twice.
+ * not be well-formed: a tag that never closes is the last one, with `null` for its end, so that no part of the text is read
+ * twice and the caller knows that the rest was not read.
  */
-export function* tagsOf(xml: string): Generator<Readonly<{ start: number; end: number }>> {
+export function* tagsOf(xml: string): Generator<Readonly<{ start: number; end: number | null }>> {
   let start = xml.indexOf("<");
   while (start >= 0) {
     let next: number;
@@ -93,7 +94,10 @@ export function* tagsOf(xml: string): Generator<Readonly<{ start: number; end: n
     else if (xml.startsWith("<?", start)) next = skipMarkup(xml, start, "?>");
     else {
       const end = findTagEnd(xml, start + 1);
-      if (end === undefined) return;
+      if (end === undefined) {
+        yield { start, end: null };
+        return;
+      }
       yield { start, end };
       next = end + 1;
     }
