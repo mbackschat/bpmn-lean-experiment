@@ -83,6 +83,7 @@ import {
   type ActivityOptions,
 } from "@temporalio/workflow";
 
+import { refusableRetry, transportRetry } from "./activity-retry.js";
 import {
   ArrivalKind,
   applyInput,
@@ -204,13 +205,6 @@ import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
-
-/** Transport retries only: unbounded, since a CIB-visible failure is a returned result, never an exhausted retry. */
-const transportRetry = {
-  initialInterval: "1s",
-  backoffCoefficient: 2,
-  maximumInterval: "1m",
-} satisfies NonNullable<ActivityOptions["retry"]>;
 
 const hasEnded = (view: HostView): boolean => view.status !== running;
 
@@ -645,7 +639,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // As the ingress's own Activities (`population-ingress.ts`): Temporal repeats an attempt whose Worker was killed only after
   // this time, and the population waits as long, which no adopter's bound on an effect may lengthen.
   // Both wait for the ingress, so they have the queue of the Activities that do (`WaitingActivity`).
-  const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: transportRetry, taskQueue: waitingQueue(engineQueue) };
+  const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: refusableRetry, taskQueue: waitingQueue(engineQueue) };
 
   const populationActivities = (): Pick<PopulationActivities, "registerPopulation" | "emitPopulation"> => ({
     registerPopulation: (request) => scheduleActivity<RegistrationVerdict>("registerPopulation" satisfies keyof HostActivities, [request],

@@ -287,9 +287,18 @@ test("a Query that fails now and then costs a page nothing that was answered bef
   }
 });
 
-test("a Query no retry cures fails the page for good and as what it is, once those before it were answered", async () => {
+// For INVALID_ARGUMENT, a Query handler's failure included, the SDK's client throws `QueryNotRegisteredError` (`_queryWorkflowHandler`,
+// client 1.27.0), whose code nobody reads; an Update or a start so refused fails for good.
+test("a Query its Workflow refuses is asked again without end, and those before it only once", async () => {
   const refused = chainId(100);
-  await assert.rejects(answered("scanPopulation", requests[0]![1], { client: world(), takes: quick, fails: (workflowId) => workflowId === refused ? failure(3, "too long") : null }), /TemporalInvalidArgument|too long/u);
+  const asked: string[] = [];
+  await assert.rejects(answered("scanPopulation", requests[0]![1], { client: world(), takes: quick, most: 20, fails: (workflowId) => {
+    asked.push(workflowId);
+    return workflowId === refused ? failure(3, "too long") : null;
+  } }), /no answer in 20 attempts/u);
+  assert.ok(asked.filter((workflowId) => workflowId === refused).length >= 20, "each attempt asks it");
+  const before = asked.slice(0, asked.indexOf(refused) - 16);
+  assert.ok(before.length > 0 && before.every((workflowId) => asked.filter((each) => each === workflowId).length === 1), "all but the refused one's own group");
 });
 
 test("an attempt that a failure ends leaves the place after the answers before it", async () => {

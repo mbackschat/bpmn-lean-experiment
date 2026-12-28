@@ -2,17 +2,19 @@
  * The evaluation Worker: the generic host Worker (`worker.ts`) on the configured Namespace and Task Queue, serving the
  * handlers its configuration declares, each on its own Task Queue, with a liveness and readiness endpoint for the container runtime.
  *
- * Starting never creates a Namespace and never serves a Process the configuration cannot answer: a missing or unknown
- * variable, an absent Namespace or an unreachable server stops the process before it polls. Creating the Namespace is
- * the separate `initialize-fresh-namespace` command, which refuses one that exists.
+ * Starting creates neither a Namespace nor a population and never serves a Process the configuration cannot answer: a missing
+ * or unknown variable, an absent Namespace or an unreachable server stops the process before it polls. The command
+ * `initialize-fresh-namespace` creates both and refuses a Namespace that exists; `create-population` creates the
+ * population of a further Task Queue in one that does. Without a population the Worker polls, and every call of a client fails.
  */
 import { createServer, type Server } from "node:http";
 
-import { isGrpcServiceError } from "@temporalio/client";
+import { Client, isGrpcServiceError } from "@temporalio/client";
 import { NativeConnection } from "@temporalio/worker";
 
 import { configuredEffectHandlers } from "./configured-effects.js";
 import { loadEvaluationWorkerConfig, type EvaluationWorkerConfig } from "./evaluation-worker-config.js";
+import { setUpEnginePopulation, setUpFreshEnginePopulation } from "./population-setup.js";
 import { combined } from "./worker-group.js";
 import { createHostWorker } from "./worker.js";
 
@@ -20,7 +22,11 @@ import { createHostWorker } from "./worker.js";
 const grpcNotFound = 5;
 const grpcAlreadyExists = 6;
 
-const usage = "usage: node dist/evaluation-worker-main.js [initialize-fresh-namespace --retention-seconds SECONDS]";
+/** The name of a population's one setting, which must be the `effectStartToCloseMs` of the engine deployment that uses it. */
+const effectOption = "--effect-start-to-close-ms";
+
+const usage = "usage: node dist/evaluation-worker-main.js " +
+  `[initialize-fresh-namespace --retention-seconds SECONDS ${effectOption} MILLISECONDS | create-population ${effectOption} MILLISECONDS]`;
 
 export interface EvaluationWorkerRuntime {
   /** Settles when the Worker has stopped; rejects when its pollers fail. */
@@ -39,11 +45,12 @@ export interface EvaluationWorkerHealthServer {
 
 export interface EvaluationWorkerDependencies {
   connect(config: EvaluationWorkerConfig): Promise<EvaluationWorkerRuntime>;
-  initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number): Promise<void>;
+  initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number, effectStartToCloseMs: number): Promise<void>;
+  createPopulation(config: EvaluationWorkerConfig, effectStartToCloseMs: number): Promise<void>;
   startHealthServer(port: number, runtime: EvaluationWorkerRuntime): Promise<EvaluationWorkerHealthServer>;
 }
 
-/** The command line: no argument runs the Worker, `initialize-fresh-namespace` registers its Namespace once. */
+/** The command line: no argument runs the Worker, each command sets up what it needs, once. */
 export async function runEvaluationWorkerCommand(
   environment: NodeJS.ProcessEnv,
   args: readonly string[],
@@ -53,16 +60,26 @@ export async function runEvaluationWorkerCommand(
     case undefined:
       return runEvaluationWorker(loadEvaluationWorkerConfig(environment), dependencies);
     case "initialize-fresh-namespace": {
-      const retention = args[2];
-      if (args.length !== 3 || args[1] !== "--retention-seconds" || retention === undefined
-        || !/^[1-9][0-9]*$/u.test(retention) || !Number.isSafeInteger(Number(retention))) {
-        throw new TypeError(`initialize-fresh-namespace requires --retention-seconds with a positive safe decimal integer; ${usage}`);
-      }
-      return dependencies.initializeFreshNamespace(loadEvaluationWorkerConfig(environment), Number(retention));
+      const [retentionSeconds, effectStartToCloseMs] = integersOf(args, "--retention-seconds", effectOption);
+      return dependencies.initializeFreshNamespace(loadEvaluationWorkerConfig(environment), retentionSeconds!, effectStartToCloseMs!);
+    }
+    case "create-population": {
+      const [effectStartToCloseMs] = integersOf(args, effectOption);
+      return dependencies.createPopulation(loadEvaluationWorkerConfig(environment), effectStartToCloseMs!);
     }
     default:
       throw new TypeError(usage);
   }
+}
+
+/** The values of exactly `options` after the command, in this order. */
+function integersOf([command, ...given]: readonly string[], ...options: readonly string[]): readonly number[] {
+  const values = options.map((_option, index) => given[2 * index + 1] ?? "");
+  if (given.length !== 2 * options.length || options.some((option, index) => option !== given[2 * index])
+    || values.some((value) => !/^[1-9][0-9]*$/u.test(value) || !Number.isSafeInteger(Number(value)))) {
+    throw new TypeError(`${String(command)} requires exactly its options, in the order of the usage and each with a positive safe decimal integer; ${usage}`);
+  }
+  return values.map(Number);
 }
 
 /** Runs until the Worker stops or its pollers fail; the Worker itself stops on SIGINT and SIGTERM. */
@@ -188,7 +205,7 @@ async function connectWorker(config: EvaluationWorkerConfig): Promise<Evaluation
   }
 }
 
-async function registerNamespace(config: EvaluationWorkerConfig, retentionSeconds: number): Promise<void> {
+async function initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number, effectStartToCloseMs: number): Promise<void> {
   const connection = await connectTemporal(config.address);
   try {
     await connection.workflowService.registerNamespace({
@@ -197,9 +214,10 @@ async function registerNamespace(config: EvaluationWorkerConfig, retentionSecond
       // by encoding and decoding the request); `long` and `@temporalio/common`'s `msToTs` are not host dependencies.
       workflowExecutionRetentionPeriod: { seconds: retentionSeconds as never },
     });
+    await setUpFreshEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue, effectStartToCloseMs);
   } catch (error) {
     if (isGrpcServiceError(error) && error.code === grpcAlreadyExists) {
-      throw new Error(`Temporal Namespace ${config.namespace} already exists; fresh initialization refuses an existing Namespace`, { cause: error });
+      throw new Error(`Temporal Namespace ${config.namespace} already exists; fresh initialization refuses an existing Namespace, in which create-population makes a population`, { cause: error });
     }
     throw error;
   } finally {
@@ -207,8 +225,19 @@ async function registerNamespace(config: EvaluationWorkerConfig, retentionSecond
   }
 }
 
+async function createPopulation(config: EvaluationWorkerConfig, effectStartToCloseMs: number): Promise<void> {
+  const connection = await connectTemporal(config.address);
+  try {
+    await describeNamespace(connection, config.namespace);
+    await setUpEnginePopulation(new Client({ connection, namespace: config.namespace }), config.taskQueue, effectStartToCloseMs);
+  } finally {
+    await connection.close();
+  }
+}
+
 const temporalDependencies: EvaluationWorkerDependencies = {
   connect: connectWorker,
-  initializeFreshNamespace: registerNamespace,
+  initializeFreshNamespace,
+  createPopulation,
   startHealthServer,
 };

@@ -381,7 +381,7 @@ test("continuation: a candidate whose successor would carry exactly 448 KiB, its
 
 test("a population refuses a deployment program or a command past its byte bound before acceptance", async () => {
   const host = fresh();
-  const population = host.population("P", external);
+  const population = host.createPopulation("P", external);
   const programOf = async (pad: number) => fx.cibProgram(fx.sizingModel(1, [], pad));
   const base = canonicalBytes(await programOf(0));
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "fits", digest: "fits",
@@ -423,7 +423,7 @@ test("a deployment or start whose element identifier passes its byte bound is re
   assert.deepEqual(await refused.start({ workflowId, program: over, config: external, start }),
     { outcome: "rejected", code: "host.capacity.elementIdentifier", revision: null });
   assert.equal(await refused.observation(workflowId), null);
-  const population = fresh().population("P", external);
+  const population = fresh().createPopulation("P", external);
   assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", digest: "over", program: over }),
     { refused: "host.capacity.elementIdentifier" });
   assert.equal(await population.deployment("over"), null, "the refusal recorded nothing");
@@ -520,7 +520,7 @@ const longIdentity = "I".repeat(2_000);
 async function handoffSetup(emitter: Emitter, bound: number) {
   const host = fresh(bound);
   const config = emitter === "arriving" ? durable : external;
-  const population = host.population("P", config);
+  const population = host.createPopulation("P", config);
   const chains = { emitter: workflowId, receiver: "R" };
   const set = emitter === "arriving"
     ? await fx.handoffPopulation(host, population, config, chains, "ticker", "receiver", longIdentity)

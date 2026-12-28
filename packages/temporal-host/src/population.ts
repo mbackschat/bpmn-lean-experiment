@@ -100,8 +100,13 @@ export const queueFullCode = "host.population.queueFull";
 export const handOffsWaitingCode = "host.population.handOffsWaiting";
 /** A command or deployment this Run of the ingress does not take: it is ending, or keeps what it has left for its fan-out. */
 export const nextRunCode = "host.population.nextRun";
-/** The refusals before acceptance that a drain or the next Run ends, so a caller retries them as it retries transport. */
-export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode]);
+/**
+ * A command or deployment that came while the ingress stands: one of its Activities failed for good, and it makes the same
+ * call again each minute until that succeeds. Nothing but the cause's end, such as a corrected Worker, ends it.
+ */
+export const actionFailedCode = "host.population.actionFailed";
+/** The refusals before acceptance that another request or an operator need not end, so a caller retries them as it retries transport. */
+export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode, actionFailedCode]);
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
 /**
  * A scan whose next page the ingress's Run could not record within its Event History budget, even when it rolled over

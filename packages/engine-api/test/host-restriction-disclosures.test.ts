@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { engineCrossDeploymentCallCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
   CapacityBound, Refuser, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode,
-  endsByItself, historyBudget, keyShardCapacity, populationCapacity, registryCapacity,
+  endsByItself, historyBudget, keyShardCapacity, populationAbsentCode, populationCapacity, populationEndedCode, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
 import { HostLimitTable, HostRestrictionKind, hostRestrictions } from "../../../model-corpus/host-restrictions.ts";
@@ -155,7 +155,7 @@ test("every disclosed limit equals the host's capacity table", () => {
   }
 });
 
-// A caller's error, a refusal that ends on its own or an unconfigured capability is no restriction an issue could lift, so the About page must not
+// A caller's error, a refusal that ends on its own or what an operator did not set up is no restriction an issue could lift, so the About page must not
 // present it as one; a restriction the status map lists names that row's issue, and one it lacks names its own.
 test("every row has a kind, every restriction names its issue, and no other kind names one", async () => {
   const rows = await statusMapRows();
@@ -174,7 +174,7 @@ test("every row has a kind, every restriction names its issue, and no other kind
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
   assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode,
     "host.population.deploymentLost", "host.population.instanceIdentityInUse"].sort());
-  assert.deepEqual(codesOf(HostRestrictionKind.Configuration), Object.values(engineHostRefusalCodes).sort());
+  assert.deepEqual(codesOf(HostRestrictionKind.Configuration), [...Object.values(engineHostRefusalCodes), populationAbsentCode, populationEndedCode].sort());
 });
 
 // Every code the packages emit has a row and a row one kind, so a new code meets this question: does its refusal end by

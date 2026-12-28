@@ -54,6 +54,7 @@ import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js
 import { kernelPort, readEffectResult } from "./kernel-port.js";
 import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { inputUpdateId, populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
+import { PopulationGoneError, populationAbsentCode } from "./population-gone.js";
 import type {
   CommandAnswer,
   DeploymentAnswer,
@@ -133,6 +134,8 @@ export interface MemoryProcessHost extends ProcessHost {
   state(workflowId: string): Promise<JsonValue>;
   /** The population `name` over this host's chains, whose chains run under `config`. */
   population(name: string, config: HostConfig): PopulationHost;
+  /** `population`, once `name` was created with `config` for its chains; one that is there stays as it is (`population-creation.ts`). */
+  createPopulation(name: string, config: HostConfig): PopulationHost;
 }
 
 export class UnknownWorkflow extends Error {
@@ -247,7 +250,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   }
 
   population(name: string, config: HostConfig): PopulationHost {
-    const held = (): HeldPopulation<P, S, M> => this.#population(name, config);
+    const held = (): HeldPopulation<P, S, M> => this.#population(name);
     /**
      * The ingress validator's refusal of a caller under another configuration, beside what is known of an `earlier`
      * sending, `null` for none. It answers as a later Run of the ingress: in the Run that took a command, Temporal joins
@@ -286,12 +289,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
         // A copy, as a Query answers one: the caller's record is not the registry's.
-        return structuredClone(this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null);
+        return structuredClone(held().driver.requested(deploymentRequestId) ?? null);
       },
       deployments: async (): Promise<readonly RegisteredDeployment[]> => {
-        const held = this.#populations.get(name);
-        return held === undefined ? [] : registeredDeploymentIds(held.driver.ingress).map((deploymentId) =>
-          ({ deploymentId, program: held.programs.get(deploymentId)?.wire ?? null }));
+        const { driver, programs } = held();
+        return registeredDeploymentIds(driver.ingress).map((deploymentId) => ({ deploymentId, program: programs.get(deploymentId)?.wire ?? null }));
       },
       registered: async (deploymentId): Promise<RegisteredDeployment | null> => {
         const program = this.#populations.get(name)?.programs.get(deploymentId);
@@ -313,9 +315,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           : unlessNotTaken<CommandAnswer>(Refuser.Ingress, { refused: answered.refused });
       },
       result: async (commandId): Promise<PopulationResult> => {
-        return this.#populations.get(name)?.driver.result(commandId) ?? { kind: "unknown" };
+        return held().driver.result(commandId);
       },
-      backlog: async () => this.#populations.get(name)?.driver.backlog() ?? 0,
+      backlog: async () => held().driver.backlog(),
     };
   }
 
@@ -390,11 +392,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return judgeCommitted(this.#frame(chain), chain.log, { ...chain.carry, emits: this.#held(workflowId, chain) }, origin, commandId, state, view);
   }
 
-  /** The population `name`, made on first use with `config`, the configuration of the chains it starts. */
-  #population(name: string, config: HostConfig): HeldPopulation<P, S, M> {
+  #population(name: string): HeldPopulation<P, S, M> {
     const held = this.#populations.get(name);
-    if (held !== undefined) return held;
-    const made = {
+    if (held === undefined) throw new PopulationGoneError(populationAbsentCode, name);
+    return held;
+  }
+
+  createPopulation(name: string, config: HostConfig): PopulationHost {
+    if (!this.#populations.has(name)) this.#populations.set(name, {
       config: JSON.parse(canonicalJson(config)) as HostConfig,
       driver: new MemoryPopulation(this.populationPort, this.port.hostView, populationCapacity.receivers, this.#store(name, config),
         {
@@ -403,16 +408,15 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         },
         (instanceId) => processInstanceWorkflowId(name, instanceId)),
       programs: new Map(),
-    };
-    this.#populations.set(name, made);
-    return made;
+    });
+    return this.population(name, config);
   }
 
   /** The chains of population `name`, as its driver reads them; a population start makes a chain under `config`. */
   #store(name: string, config: HostConfig): PopulationChains<P, S> {
     /** What a chain of deployment `deploymentId` is made with. */
     const made = (deploymentId: number, program: P) => {
-      const registered = this.#population(name, config).programs.get(deploymentId);
+      const registered = this.#population(name).programs.get(deploymentId);
       if (registered === undefined) throw new TypeError(`deployment ${String(deploymentId)} holds no program`);
       return { program, programBytes: registered.bytes, config, population: { population: name, deploymentId } };
     };
@@ -518,7 +522,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     this.#commit(chain, judged);
     const scope = chain.population;
     if (scope !== null) {
-      const population = this.#population(scope.population, chain.config).driver;
+      const population = this.#population(scope.population).driver;
       population.committed(workflowId, scope.deploymentId, chain.program, applied.state, commandId, judged.log.cursor.revision);
       population.run(this.now());
     }

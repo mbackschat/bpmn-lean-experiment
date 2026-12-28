@@ -123,12 +123,14 @@ export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly 
  * The answer the ingress still holds for a command, `pending` while it is queued or in flight, `unknown` otherwise, when
  * its record may still hold it. With `digest` only the command of that content is meant: a repeat of its identifier with
  * other content is another command, whose answer is its own rejection; without, the one the identifier belongs to.
+ * `standing` is the code with which the ingress stands, told beside `pending`.
  */
-export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null): JsonValue {
+export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null, standing: string | null = null): JsonValue {
   const settled = digest === null ? firstHeld(state, commandId, null)
     : firstRecorded(state, (held) => held.commandId === commandId && held.digest === digest);
   if (settled !== null) return { kind: "settled", answer: settled.answer as unknown as JsonValue };
-  return { kind: heldCommand(state, commandId, digest) === null ? "unknown" : "pending" };
+  if (heldCommand(state, commandId, digest) === null) return { kind: "unknown" };
+  return standing === null ? { kind: "pending" } : { kind: "pending", standing };
 }
 
 /** The command of `commandId`, and with `digest` of that content only, that is in flight or, first in the queue, waits; `null` for none. */

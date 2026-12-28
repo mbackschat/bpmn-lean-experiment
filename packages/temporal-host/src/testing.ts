@@ -1,6 +1,7 @@
 /**
  * Test support: the ephemeral Temporal servers, the scenario runner bound to the TypeScript kernel, a scenario's
- * recorded Script results (`withScriptResults`), and a chain's Event Histories with the replay of its closed Runs.
+ * recorded Script results (`withScriptResults`), a chain's Event Histories with the replay of its closed Runs, and the
+ * creation of a population that asks nobody whether its name is free (`createPopulation`).
  */
 import { kernelPort } from "./kernel-port.js";
 import type { JsonValue } from "./port.js";
@@ -14,6 +15,7 @@ export {
   type LocalEnvironmentOptions,
 } from "./ephemeral-server.js";
 export { chainHistories, fetchRunHistory, replayClosedRuns, type RunHistory, type RunHistoryEvent } from "./chain-history.js";
+export { createPopulation } from "./population-creation.js";
 export type { ScenarioHost } from "./scenario-runner.js";
 export { withScriptResults } from "./script-results.js";
 

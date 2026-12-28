@@ -1,7 +1,8 @@
 /**
  * The Signals of one commit act once, also when the ingress that performed them has forgotten it and their chain is closed.
  * An open chain remembers that they are settled; for a closed one a record of its own does (`runSettledRecord`). The
- * ingress forgets here because an operator ended it, and the offer comes again as a request that was long on its way.
+ * ingress forgets once its ledger is full, which has room for one entry here, and the offer comes again as a request that
+ * was long on its way.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,6 +16,7 @@ import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
+const { populationCapacity } = await load("population") as { populationCapacity: { ledger: number } };
 const { populationEmitUpdate } = await load("protocol") as typeof import("../src/protocol.ts");
 const ingressId = populationIngressWorkflowId("P");
 
@@ -39,7 +41,10 @@ async function closedOwing(world: World, broken: boolean): Promise<void> {
 }
 
 for (const broken of [false, true]) {
-  test(`the Signals of a closed chain ${broken ? "no Worker can replay " : ""}reach nobody a second time once the ingress forgot them`, async () => {
+  test(`the Signals of a closed chain ${broken ? "no Worker can replay " : ""}reach nobody a second time once the ingress forgot them`, async (context) => {
+    const { ledger } = populationCapacity;
+    context.after(() => { populationCapacity.ledger = ledger; });
+    populationCapacity.ledger = 1;
     const world = await hosted();
     const { temporal, start, publish, answer } = world;
     const nobody = async (commandId: string) => assert.deepEqual(reached(await answer(publish(commandId, "nobody"))), ["noMatch", undefined, undefined]);
@@ -47,9 +52,6 @@ for (const broken of [false, true]) {
     await nobody("performed");
     assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
     await start("L2", "L");
-    temporal.terminate(ingressId);
-    // The next ingress starts with its first command.
-    await nobody("next");
     void temporal.as("a late request", () => temporal.client().workflow.getHandle(ingressId)
       .executeUpdate(populationEmitUpdate, { args: [offered(world)], updateId: "late" }));
     await temporal.settle();

@@ -44,6 +44,7 @@ import { effectOf, firesAt } from "./fixtures/host-views.ts";
 import { hasUserTask, probe, servedBy, until } from "./fixtures/live-instance.ts";
 import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
+import { createdPopulation } from "./fixtures/created-population.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
@@ -428,7 +429,7 @@ test("closed receiver: a population whose receiver is terminated before it regis
     const processes = new ProcessClient(environment.client, queue);
     const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
     const name = `witness-${randomUUID()}`;
-    const population = new PopulationClient(environment.client, queue, name, config);
+    const population = await createdPopulation(environment.client, queue, name, config);
     const chains = { receiver: workflowId("closed-receiver"), listener: workflowId("closed-receiver-listener") };
     for (const [role, deploymentId] of [["receiver", 1], ["listener", 2]] as const) {
       const program = closing[role];
@@ -473,7 +474,7 @@ const workerOf = async (queue: string, activities: object = withoutEffects()): P
 async function receivers(home: string) {
   const name = `witness-${randomUUID()}`;
   const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
-  const population = new PopulationClient(environment.client, home, name, config);
+  const population = await createdPopulation(environment.client, home, name, config);
   const deployed = await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: closing.receiver });
   assert.equal("deploymentId" in deployed && deployed.deploymentId, 1);
   return {
@@ -551,7 +552,7 @@ test("a delivery and a population start are answered by the Workflow Task that c
   await worker.runUntil(async () => {
     const name = `witness-${randomUUID()}`;
     const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
-    const population = new PopulationClient(environment.client, queue, name, config);
+    const population = await createdPopulation(environment.client, queue, name, config);
     for (const [digest, program, deploymentId] of [["receiver", closing.receiver, 1], ["started", await startedBy("message", "B", "M"), 2]] as const) {
       const deployed = await population.registerDeployment({ deploymentRequestId: digest, digest, program });
       assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
@@ -617,7 +618,7 @@ test("closed scan: a start finds its identity in use by a caller's instance whos
   await worker.runUntil(async () => {
     const name = `witness-${randomUUID()}`;
     const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
-    const population = new PopulationClient(environment.client, home, name, config);
+    const population = await createdPopulation(environment.client, home, name, config);
     const program = await startedBy("message", "N");
     const deployed = await population.registerDeployment({ deploymentRequestId: "started", digest: "started", program });
     assert.equal("deploymentId" in deployed && deployed.deploymentId, 1);
@@ -675,7 +676,7 @@ for (const [how, lose] of [["was deleted", deleteWorkflow], ["closed before the 
   test(`lost deployment: a Message is refused while the deployment's Workflow ${how}, and a new version starts by it again`, async () => {
     const queue = `${taskQueue}-lost-${randomUUID()}`;
     const name = `witness-${randomUUID()}`;
-    const population = new PopulationClient(environment.client, queue, name, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
+    const population = await createdPopulation(environment.client, queue, name, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
     const program = await startedBy("message", "N");
     const deploy = async (request: string) => {
       const deployed = await population.registerDeployment({ deploymentRequestId: request, digest: "started", program });
@@ -927,7 +928,7 @@ async function timerPopulation(...registrations: readonly string[]) {
   const { program, scenario } = await retainedCase("scenarios/timer-start-event/scenario.json");
   const config = durable(scenario);
   const name = `witness-${randomUUID()}`;
-  const population = new PopulationClient(environment.client, taskQueue, name, config);
+  const population = await createdPopulation(environment.client, taskQueue, name, config);
   const deployments = [];
   for (const request of registrations) {
     const answer = await population.registerDeployment({ deploymentRequestId: request, digest: request, program });
@@ -1071,8 +1072,8 @@ test("deployments: the ingress lists its registered programs, so a Call only dep
   const callee = await callsProgram(`<bpmn:process id="Callee" isExecutable="true">
     <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
   </bpmn:process>`);
-  const population = new PopulationClient(environment.client, taskQueue, `witness-${randomUUID()}`, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
-  assert.deepEqual(await population.deployments(), [], "no ingress runs before the first registration");
+  const population = await createdPopulation(environment.client, taskQueue, `witness-${randomUUID()}`, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
+  assert.deepEqual(await population.deployments(), []);
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "callee", digest: "callee", program: callee }));
   const missing = await caller("Nowhere");
   assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "missing", digest: "missing", program: missing }),

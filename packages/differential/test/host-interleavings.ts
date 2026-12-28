@@ -11,6 +11,7 @@ import { ChainState, registryCapacity, type JsonValue } from "@bpmn-lean/tempora
 
 import { TemporalStandIn, type Move, type Scheduler } from "../../temporal-host/test/temporal-stand-in.ts";
 import type { PopulationScenarioDocument } from "./scenario-discovery.ts";
+import { createdIngress } from "../../temporal-host/test/fixtures/created-ingress.ts";
 
 // The host loads after the stand-in, whose hook gives its compiled modules their `@temporalio/workflow`.
 export const workflows = { ...await import("@bpmn-lean/temporal-host/workflow") } as unknown as Readonly<Record<string, (args: never) => Promise<unknown>>>;
@@ -126,7 +127,7 @@ const hostRefusal = (code: unknown): string | null => typeof code === "string" &
   (code.startsWith("host.") || code.startsWith("host-") || ["workflow-unknown", "workflow-already-started"].includes(code)) ? code : null;
 
 const population = "P";
-const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[3];
+const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[2];
 /** How often a client sends a request again that brought an error, with the same command identifier. */
 const resends = 25;
 
@@ -172,7 +173,8 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
     heard: (request, value) => { for (const word of wordsOf(value)) happened.add(`${kindOf(request)}: ${word}`); },
   });
   const processes = new ProcessClient(temporal.client(), "q");
-  const ingress = new PopulationClient(temporal.client(), "q", population, config, null, workload.continuationBytes);
+  const ingress = new PopulationClient(temporal.client(), population, config);
+  createdIngress(temporal, config, { continuationBytes: workload.continuationBytes }, population);
   const deployed = new Map<string, number>();
   let deployments = 0;
 

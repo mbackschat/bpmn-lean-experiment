@@ -11,6 +11,7 @@
  */
 import { continueAsNew, proxyActivities, sleep, workflowInfo } from "@temporalio/workflow";
 
+import { refusableRetry } from "./activity-retry.js";
 import { waitingQueue } from "./handler-queue.js";
 import type { CommandAnswer, PopulationActivities, TimerFiringArgs } from "./population-contract.js";
 
@@ -18,7 +19,7 @@ import type { CommandAnswer, PopulationActivities, TimerFiringArgs } from "./pop
 const submitter = (): Pick<PopulationActivities, "fireTimerStart"> => proxyActivities<Pick<PopulationActivities, "fireTimerStart">>({
   startToCloseTimeout: "1m",
   taskQueue: waitingQueue(workflowInfo().taskQueue),
-  retry: { initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "1m" },
+  retry: refusableRetry,
 });
 
 /** The longest pause between two reads, a third of the time an unread answer stays readable (`populationCapacity.answerUnreadMs`). */
@@ -26,7 +27,7 @@ const longestReadMs = 10_000;
 
 const { readTimerStart: read } = proxyActivities<Pick<PopulationActivities, "readTimerStart">>({
   startToCloseTimeout: longestReadMs,
-  retry: { initialInterval: "1s", backoffCoefficient: 2, maximumInterval: longestReadMs },
+  retry: { ...refusableRetry, maximumInterval: longestReadMs },
 });
 
 export async function fireTimerStart(args: TimerFiringArgs): Promise<CommandAnswer> {

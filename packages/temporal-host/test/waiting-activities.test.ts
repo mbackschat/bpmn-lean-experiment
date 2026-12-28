@@ -89,7 +89,7 @@ test("an Activity that sends the ingress an Update has the waiting queue, and ev
 });
 
 test("what the ingress needs to answer them has the engine's queue: it schedules no Activity that waits for it", () => {
-  const scheduled = [...new Set([...sourceOf("population-ingress.ts").matchAll(/\bactivities\.(\w+)/gu)].map(([, name]) => name!))].sort();
+  const scheduled = [...new Set([...sourceOf("population-ingress.ts").matchAll(/\b(?:activities|calls)\.(\w+)/gu)].map(([, name]) => name!))].sort();
   assert.ok(scheduled.includes("registerInShard") && scheduled.every((name) => names.includes(name as Name)), scheduled.join());
   assert.deepEqual(scheduled.filter((name) => waiting.includes(name as Name)), []);
   // Nor do these wait for an Activity: the handler of every Update they send waits for none.
@@ -152,7 +152,7 @@ test("every Workflow an Activity starts runs on the engine's queue, whichever qu
     assert.ok(started.every((queue) => queue === "q"), name);
     if (started.length > 0) starting.push(name);
   }
-  assert.deepEqual(starting, ["fireTimerStart", "registerInShard", "settlePopulationEmit", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
+  assert.deepEqual(starting, ["registerInShard", "settlePopulationEmit", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
 });
 
 test("the Workflows send each Activity to the queue that serves it", async () => {

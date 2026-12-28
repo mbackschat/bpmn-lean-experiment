@@ -16,6 +16,7 @@ import { cibProgram, sizingModel } from "./fixtures/capacity-journey.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, recall } from "./fixtures/order-burst.ts";
 import { TemporalStandIn, serverPlaces } from "./temporal-stand-in.ts";
 import type { JsonValue } from "../src/port.ts";
+import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = async (name: string): Promise<unknown> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as unknown;
 const { createRunPopulationIngress } = await load("population-ingress") as typeof import("../src/population-ingress.ts");
@@ -179,10 +180,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     activities: activities as ConstructorParameters<typeof TemporalStandIn>[0]["activities"],
   });
   const client = temporal.client();
-  temporal.begin("runPopulationIngress", { workflowId: ingressId, args: [{
-    population: "P", config, rolloverEvents: null, continuationBytes, historyBytes: lowered.historyBytes ?? null, carried: null,
-  }] }, null);
-  const population = new PopulationClient(client, "queue", "P", config);
+  createdIngress(temporal, config, { continuationBytes, historyBytes: lowered.historyBytes ?? null });
+  const population = new PopulationClient(client, "P", config);
   let callers = 0;
   /** A call by a client of its own. */
   const call = <T>(work: (population: InstanceType<typeof PopulationClient>) => Promise<T>): Promise<T> => {
@@ -494,7 +493,7 @@ test("a deployment request is recorded only once every other key shard took the 
   await temporal.settle(() => false, { patient: false });
   assert.deepEqual([calls.deployments - deployments, calls.requestRecords - requestRecords], [1, 0]);
   // So a refusal that knows no earlier sending decides nothing about the request: this one is registering meanwhile.
-  const others = new PopulationClient(client, "queue", "P", { ...config, effectStartToCloseMs: 30_000 });
+  const others = new PopulationClient(client, "P", { ...config, effectStartToCloseMs: 30_000 });
   assert.deepEqual(await settled([call(() => others.registerDeployment({ deploymentRequestId: "request", digest: "d", program }))]),
     [{ refused: "host.population.configurationConflict" }]);
   open();

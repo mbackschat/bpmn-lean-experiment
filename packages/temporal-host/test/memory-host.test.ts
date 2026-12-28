@@ -262,7 +262,7 @@ const catches = (id: string, name = "go"): string =>
   `<bpmn:intermediateCatchEvent id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="${name}"/></bpmn:intermediateCatchEvent>`;
 /** The population `P` of `host` with `program` deployed, and the start member that puts a chain there. */
 async function populated(host: MemoryProcessHost, program: JsonValue) {
-  const population = host.population("P", durable);
+  const population = host.createPopulation("P", durable);
   const deployed = await population.registerDeployment({ deploymentRequestId: "d", digest: "d", program });
   assert.ok("deploymentId" in deployed);
   return { population, member: { population: { population: "P", deploymentId: deployed.deploymentId } } };
@@ -339,7 +339,7 @@ test("two populations of one host that derive the same kernel instance identity 
   const chains: string[] = [];
   for (const name of ["first", "second"]) {
     now = 5_000;
-    const population = host.population(name, durable);
+    const population = host.createPopulation(name, durable);
     const deployed = await population.registerDeployment({ deploymentRequestId: "d", digest: "digest", program });
     assert.ok("deploymentId" in deployed && deployed.deploymentId === 1);
     now = 6_000;
@@ -372,7 +372,7 @@ test("a population lists its registered deployments in deploy order with their p
   const refused = await read(`<bpmn:process id="Caller" isExecutable="true"><bpmn:startEvent id="S"/>
     <bpmn:callActivity id="Call" calledElement="Nowhere"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="f" sourceRef="S" targetRef="Call"/>
     <bpmn:sequenceFlow id="g" sourceRef="Call" targetRef="E"/></bpmn:process>`);
-  const population = createMemoryProcessHost({ taskQueue: "q" }).population("listed", durable);
+  const population = createMemoryProcessHost({ taskQueue: "q" }).createPopulation("listed", durable);
   assert.deepEqual(await population.deployments(), []);
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "a", digest: "a", program: tasks }));
   assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "b", digest: "b", program: refused }),
@@ -385,7 +385,7 @@ test("a population lists its registered deployments in deploy order with their p
 test("a population reaches a chain whose start names a deployment that the population does not hold", async () => {
   const { receiver } = await handoffPrograms();
   const host = createMemoryProcessHost({ taskQueue: "q", now: () => 5_000 });
-  const population = host.population("P", durable);
+  const population = host.createPopulation("P", durable);
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "d", digest: "d", program: receiver }));
   assert.equal((await host.start({ workflowId: "W", program: receiver, config: durable, start, population: { population: "P", deploymentId: 99 } })).outcome, "committed");
   const answer = await population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never);

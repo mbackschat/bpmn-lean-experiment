@@ -32,6 +32,7 @@ import {
   type EngineProfile,
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
+import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
@@ -57,7 +58,6 @@ let environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let runtime: EngineHostRuntime;
-let idle: EngineHostRuntime;
 let profile: EngineProfile;
 
 before(async () => {
@@ -76,14 +76,13 @@ before(async () => {
     address: environment.address, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
     served: servesEverything, effectStartToCloseMs: 10_000, reportFailure: () => undefined,
   };
+  await setUpEnginePopulation(environment.client, taskQueue, 10_000);
   runtime = createEngineHostRuntime({ ...options, taskQueue });
-  idle = createEngineHostRuntime({ ...options, taskQueue: `${taskQueue}-idle` });
   profile = await cibProfile();
 });
 
 after(async () => {
   await runtime.close();
-  await idle.close();
   worker.shutdown();
   await running;
   await environment.teardown();
@@ -141,7 +140,7 @@ async function published(request: EngineMessagePublicationRequest) {
 }
 
 test("hosted Message publication by name with criteria, variables and payload, its start fallback and its result", async () => {
-  assert.deepEqual(await observeEnginePopulationResult({ host: idle.host, commandId: "never" }),
+  assert.deepEqual(await observeEnginePopulationResult({ host: runtime.host, commandId: "never" }),
     { status: EnginePopulationResultStatus.Unknown });
   await deploy(orders);
   await deploy(intake);

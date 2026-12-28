@@ -16,6 +16,7 @@ import type { JsonValue } from "../src/port.ts";
 import { startedBy, wireProgram } from "./fixtures/boundary-sequence.ts";
 import { listener, receiver } from "./fixtures/closed-receiver.ts";
 import { TemporalStandIn, inOrder, type Move } from "./temporal-stand-in.ts";
+import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -56,7 +57,8 @@ async function hosted(losing: JsonValue = byMessage, { loses = () => false, chan
   const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, pick, loses },
     activities: { ...changed(createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 })) } });
   const processes = new ProcessClient(temporal.client(), "q");
-  const population = new PopulationClient(temporal.client(), "q", "P", config);
+  const population = new PopulationClient(temporal.client(), "P", config);
+  createdIngress(temporal, config);
   const calling = <T>(call: () => Promise<T>) => {
     const told: { answer?: T; error?: unknown } = {};
     void temporal.as("a client", call).then((answer) => { told.answer = answer; }, (error: unknown) => { told.error = error; });

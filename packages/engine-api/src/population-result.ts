@@ -111,7 +111,11 @@ export type EnginePopulationResultObservation =
   | Readonly<{ status: EnginePopulationResultStatus.Settled; result: EnginePopulationCommandResult }>
   | Readonly<{ status: EnginePopulationResultStatus.Pending | EnginePopulationResultStatus.Unknown }>;
 
-/** The result of the population command `commandId` of `host`'s population, as it is recorded. */
+/**
+ * The result of the population command `commandId` of `host`'s population, as it is recorded. A settled one is read without a
+ * Worker; `pending` and `unknown` are the population's own word, so without a Worker on the engine's Task Queue the call
+ * fails instead, after about half a minute.
+ */
 export async function observeEnginePopulationResult(
   request: EnginePopulationResultRequest,
 ): Promise<EnginePopulationResultObservation> {
