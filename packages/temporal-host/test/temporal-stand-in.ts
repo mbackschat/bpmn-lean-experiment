@@ -315,7 +315,7 @@ const milliseconds = (span: Span): number => {
   return Number(count) * { ms: 1, s: 1_000, m: 60_000 }[unit as "ms" | "s" | "m"];
 };
 type Retry = Readonly<{ initialInterval?: Span; backoffCoefficient?: number; maximumInterval?: Span; maximumAttempts?: number; nonRetryableErrorTypes?: readonly string[] }>;
-type Timed = Readonly<{ startToCloseTimeout: Span; scheduleToCloseTimeout?: Span; taskQueue?: string; retry?: Retry }>;
+type Timed = Readonly<{ startToCloseTimeout: Span; scheduleToCloseTimeout?: Span; scheduleToStartTimeout?: Span; taskQueue?: string; retry?: Retry }>;
 
 /**
  * The pause after the attempt `attempt` failed with `error`, `null` for an answer that was lost, or why there is no next one.
@@ -1041,7 +1041,21 @@ export class TemporalStandIn {
       let heartbeatDetails: unknown;
       for (let attempt = 1; open && run.status === "RUNNING"; attempt += 1) {
         const waiting = this.unpolled.get(taskQueue);
-        if (waiting !== undefined) await new Promise<void>((taken) => { waiting.push(taken); });
+        if (waiting !== undefined) {
+          // Only an attempt that has to wait can run out of the time to take it, which begins anew with every attempt.
+          const { scheduleToStartTimeout: lent } = options;
+          if (lent !== undefined) {
+            stopWaiting = this.after(milliseconds(lent), label, `${label} was not taken`, () => {
+              const untaken = new TimeoutFailure("activity ScheduleToStart timeout", heartbeatDetails, "SCHEDULE_TO_START");
+              // As the server names the end of the attempt before, which the SDK leaves in `failure` alone (`temporal-premises.temporal-test.ts`).
+              untaken.failure = attempt === 1 ? {} : { cause: { message: "the attempt before" } };
+              if (open) fails(untaken, "TIMEOUT");
+            });
+          }
+          await new Promise<void>((taken) => { waiting.push(taken); });
+          stopWaiting();
+          if (!open) return;
+        }
         const currentAttemptScheduledTimestampMs = this.now;
         const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
           await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });

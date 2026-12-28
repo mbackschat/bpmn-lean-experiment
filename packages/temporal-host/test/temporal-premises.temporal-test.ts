@@ -21,7 +21,8 @@ import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { runIsClosing } from "@bpmn-lean/temporal-host/transmissions";
 
 import {
-  add, addAndRoll, command, commanded, held, ledger, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Offer, type PremiseActivities,
+  add, addAndRoll, command, commanded, held, ledger, lender, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Lending,
+  type LentActivities, type LentEnd, type Offer, type PremiseActivities,
 } from "./fixtures/premise-workflows.ts";
 
 const projectRoot = new URL("../../../", import.meta.url);
@@ -377,4 +378,88 @@ test("a Workflow terminated before its first Workflow Task is described at once 
     namespace, workflowExecution: { workflowId }, request: { meta: { updateId: "late" }, input: { name: add.name } },
     waitPolicy: { lifecycleStage: updateCompleted },
   }))), { code: Refusal.NotFound, details: "workflow execution already completed" });
+});
+
+/** What a Workflow is told of an Activity that no Worker took in the time it may stand in its queue. */
+const untaken = { kind: "ended", retryState: "TIMEOUT", timeout: "SCHEDULE_TO_START" } as const;
+
+const startLender = (workflowId: string, lending: Omit<Lending, "queue">) =>
+  environment.client.workflow.start(lender, { taskQueue, workflowId, args: [{ queue: `${taskQueue}-${workflowId}`, ...lending }] });
+
+/** Runs `act` while a Worker with one place serves the queue of the lender `workflowId`. */
+async function lentTo<T>(workflowId: string, work: LentActivities["work"], act: () => Promise<T>): Promise<T> {
+  const lent = await Worker.create({
+    connection: environment.nativeConnection, taskQueue: `${taskQueue}-${workflowId}`, activities: { work }, maxConcurrentActivityTaskExecutions: 1,
+  });
+  return lent.runUntil(act);
+}
+
+/** The Events of the Activities of a lender's only Run, and the milliseconds from the first to the last of them. */
+async function lentEvents(workflowId: string) {
+  const events = (await eventsOf(workflowId, await runOf(workflowId))).filter((event) => event.activityTaskScheduledEventAttributes != null ||
+    event.activityTaskStartedEventAttributes != null || event.activityTaskTimedOutEventAttributes != null || event.activityTaskCompletedEventAttributes != null);
+  const at = events.map(({ eventTime }) => Number(eventTime?.seconds ?? 0) * 1_000 + (eventTime?.nanos ?? 0) / 1_000_000);
+  return { count: events.length, tookMs: (at.at(-1) ?? 0) - (at[0] ?? 0) };
+}
+
+test("an Activity that no Worker takes in its schedule-to-start time ends with that timeout, without another attempt and with two Events", bounded, async (t: TestContext) => {
+  const handle = await startLender("never-taken", { count: 1, lentMs: 1_000, attemptMs: 10_000, pauseMs: 100 });
+  assert.deepEqual(await handle.result(), [{ ...untaken, details: null, before: false }] satisfies LentEnd[]);
+  const { count, tookMs } = await lentEvents("never-taken");
+  t.diagnostic(`given back after ${tookMs.toFixed(0)} ms`);
+  assert.equal(count, 2);
+  assert(tookMs >= 1_000 && tookMs < 5_000);
+});
+
+test("the time to take a next attempt begins after the pause before it, and its end hands over the lost attempt's heartbeat and names that attempt's end as its cause", bounded, async (t: TestContext) => {
+  const [lentMs, attemptMs, pauseMs] = [1_000, 2_000, 6_000];
+  const gate = Promise.withResolvers<void>();
+  const calls: number[] = [];
+  const handle = await startLender("lost-worker", { count: 1, lentMs, attemptMs, pauseMs });
+  await lentTo("lost-worker", async () => {
+    const context = Context.current();
+    calls.push(context.info.attempt);
+    context.heartbeat({ done: 7 });
+    // To the server a Worker that is lost is one that reports nothing until the attempt's time is over.
+    await gate.promise;
+    return "too late";
+  }, async () => {
+    await until("the pause before the second attempt", async () => (await handle.describe()).raw.pendingActivities?.[0]?.attempt, (attempt) => attempt === 2);
+    gate.resolve();
+  });
+  assert.deepEqual(await handle.result(), [{ ...untaken, details: { done: 7 }, before: true }] satisfies LentEnd[]);
+  assert.deepEqual(calls, [1]);
+  const { count, tookMs } = await lentEvents("lost-worker");
+  t.diagnostic(`given back after ${tookMs.toFixed(0)} ms`);
+  assert.equal(count, 2);
+  assert(tookMs >= attemptMs + pauseMs + lentMs, "the pause does not count");
+});
+
+test("an Activity a Worker took is never ended by its schedule-to-start time, and one that time ended is never handed out", bounded, async (t: TestContext) => {
+  const long = await startLender("long-work", { count: 1, lentMs: 1_000, attemptMs: 10_000, pauseMs: 100 });
+  const attemptsMade: number[] = [];
+  assert.deepEqual(await lentTo("long-work", async () => {
+    attemptsMade.push(Context.current().info.attempt);
+    await delay(3_000);
+    return "worked";
+  }, () => long.result()), [{ kind: "answered", answer: "worked" }] satisfies LentEnd[]);
+  assert.deepEqual(attemptsMade, [1]);
+
+  // One place and many Activities, so that their times end while the Worker takes one after the other.
+  const taken: number[] = [];
+  const ends = await lentTo("crowded", async (place) => {
+    taken.push(place);
+    await delay(100);
+    return String(place);
+  }, async () => {
+    const answers = await (await startLender("crowded", { count: 30, lentMs: 1_000, attemptMs: 10_000, pauseMs: 100 })).result();
+    // Time for one more to be handed out, were the queue to hold any.
+    await delay(1_000);
+    return answers;
+  });
+  const answered = ends.flatMap((end, place) => end.kind === "answered" ? [place] : []);
+  t.diagnostic(`${String(answered.length)} of ${String(ends.length)} were taken`);
+  assert.deepEqual(taken.toSorted((left, right) => left - right), answered);
+  assert(answered.length > 0 && answered.length < ends.length);
+  for (const end of ends) if (end.kind === "ended") assert.deepEqual(end, { ...untaken, details: null });
 });

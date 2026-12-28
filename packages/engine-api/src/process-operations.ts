@@ -36,7 +36,9 @@ export enum EngineIncidentObservationStatus {
 }
 
 export type EngineIncidentObservationResult =
-  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[]; holds: readonly EngineHeldStep[]; untaken: UntakenReading }>
+  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[]; holds: readonly EngineHeldStep[]; untaken: UntakenReading;
+      /** The service steps that start once another one of the instance ended or gave its slot back. */
+      waitingForSlot: number }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
@@ -73,7 +75,7 @@ export async function observeEngineProcessIncidents(
   switch (observed.kind) {
     case ObservedKind.Running:
       return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds,
-        untaken: await untakenSteps(request.host, observed, nowEpochMs) };
+        untaken: await untakenSteps(request.host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting };
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:

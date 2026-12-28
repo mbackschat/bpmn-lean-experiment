@@ -97,7 +97,7 @@ test("Retry of the open generation commits and closes the incident", async () =>
   }, Infinity);
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
   const observed = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" });
-  assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: true, untaken: [] } });
+  assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: true, untaken: [] }, waitingForSlot: 0 });
 });
 
 test("an operation on a generation that is not open is rejected by the kernel as stale and changes nothing", async () => {
@@ -190,13 +190,14 @@ test("a step no Worker has taken for five minutes is told beside the incidents, 
     if (asked === 1) return Promise.resolve({ ...described, pending: [step] });
     silent();
     return new Promise(() => undefined);
-  }, observation: (id: string) => processes.observation(id), hostView: (id: string) => processes.hostView(id) } as unknown as EngineHost["processes"];
+  }, observation: (id: string) => processes.observation(id),
+  hostView: async (id: string) => ({ ...await processes.hostView(id), slots: { waiting: 5, givenBack: [] } }) } as unknown as EngineHost["processes"];
   const reading = observeEngineProcessIncidents({ host: { ...host, processes: hanging }, locator, hostingProcessInstanceId: "incident-instance" }, now);
   await secondAsked;
   await new Promise(setImmediate);
   t.mock.timers.tick(2_000);
   const result = await Promise.race([reading, new Promise((resolve) => { setImmediate(() => { setImmediate(() => { resolve("still waiting"); }); }); })]);
-  assert.deepEqual(result, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: false, untaken: [] } });
+  assert.deepEqual(result, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: false, untaken: [] }, waitingForSlot: 5 });
 });
 
 test("Cancel ends the process when the profile lets an incident cancel it, and sent again is told so", async () => {
@@ -293,7 +294,7 @@ test("a step whose answer the kernel cannot read shows as held, and its release 
   const receipt = { kind: "released", commandId: "release", revision };
   assert.deepEqual(await release(step.id), receipt);
   assert.deepEqual(await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" }),
-    { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: true, untaken: [] } });
+    { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: true, untaken: [] }, waitingForSlot: 0 });
   assert.deepEqual([await release(step.id), await release(step.id, "another")], [receipt, { kind: "over", commandId: "another" }]);
   assert.equal((await answers({ kind: "success", outputs: [] })).outcome, "committed");
   assert.deepEqual([await release(step.id), await release(step.id, "late")],
