@@ -383,6 +383,31 @@ for (const stateCase of [{
   });
 }
 
+test("reading the incidents again moves nothing that can be pressed", async ({ page }) => {
+  await openOperations(page);
+  await page.getByRole("tab", { name: "Incidents" }).click();
+  const owner = page.locator('[data-ui="incident-collection"]');
+  const row = owner.getByRole("button", { name: /^View incident/u }).first();
+  const reading = owner.getByRole("status").filter({ hasText: "Loading current incidents…" });
+  await expect(row).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(reading).toHaveCount(0);
+  const settled = await row.boundingBox();
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/v1/incidents", async (route) => {
+    await held.promise;
+    await route.fallback();
+  });
+  try {
+    await page.getByRole("tab", { name: "Process instances" }).click();
+    await page.getByRole("tab", { name: "Incidents" }).click();
+    await expect(reading).toBeVisible();
+    expect(await row.boundingBox()).toEqual(settled);
+  } finally { held.resolve(); }
+  await expect(reading).toHaveCount(0);
+  expect(await row.boundingBox()).toEqual(settled);
+});
+
 test("empty and error audit states are explicit", async ({ browser }) => {
   for (const stateCase of [{
     state: FixtureIncidentAuditState.Empty,

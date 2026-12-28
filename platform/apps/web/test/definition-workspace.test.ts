@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import type { DeploymentNotice } from "@bpmn-lean/platform-contracts";
+import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -91,30 +92,34 @@ test("refuses partial triples, empty selected overlays, malformed identities and
   }
 });
 
+const review = {
+  processId: "Process_Review", version: 3, semanticProfile: "literal-profile", sourceOverlay: null,
+  source: {
+    kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 1,
+    declaredEncoding: null, decodedAs: "UTF-8",
+  },
+  startCapabilities: { messageStarts: [], timerStarts: [] },
+};
+
 /** The workspace with no definition selected, as it first shows the answer to a deployment. */
 function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
   return workspaceAfter({
     status: "deployed",
-    definition: {
-      processId: "Process_Review", version: 3, semanticProfile: "literal-profile", sourceOverlay: null,
-      source: {
-        kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 1,
-        declaredEncoding: null, decodedAs: "UTF-8",
-      },
-      startCapabilities: { messageStarts: [], timerStarts: [] },
-    },
+    definition: review,
     notices,
   });
 }
 
-function workspaceAfter(deployment: unknown): string {
+function workspaceAfter(deployment: unknown, over: object = {}): string {
   const unused = {} as never;
-  return renderToStaticMarkup(createElement(DefinitionWorkspace, {
+  const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
+  const workspace = createElement(DefinitionWorkspace, {
     api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
     definitions: [], versions: [], selected: null, error: null, loading: false,
     onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
-    deployment,
-  } as never));
+    deployment, ...over,
+  } as never);
+  return renderToStaticMarkup(createElement(RouterContextProvider, { router, children: workspace }));
 }
 
 test("lists a deployment's notices as sentences, not as an error", () => {
@@ -145,6 +150,14 @@ test("a refusal counts its findings, and a check that did not finish passes for 
   assert.match(unfinished, /The engine did not finish checking this model\./u);
   assert.doesNotMatch(unfinished, /finding/u);
   assert.match(unfinished, /Because of host\.admission\.noVerdict\./u);
+});
+
+test("reading the definitions again adds only the note that takes no room", () => {
+  const note = /<p class="[^"]*_note_[^"]*" role="status">Refreshing definitions…<\/p>/u;
+  const again = workspaceAfter(null, { selected: review, loading: true });
+  assert.match(again, note);
+  assert.equal(again.replace(note, ""), workspaceAfter(null, { selected: review }));
+  assert.doesNotMatch(workspaceAfter(null, { loading: true }), note);
 });
 
 test("a deployment without notices shows no list", () => {
