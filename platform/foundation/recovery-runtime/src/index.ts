@@ -1,3 +1,4 @@
+export * from "./failed-items.js";
 export * from "./failure-report.js";
 export * from "./lease-fenced-database.js";
 export * from "./open-registrations.js";

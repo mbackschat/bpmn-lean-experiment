@@ -4,23 +4,41 @@ import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
 /** The highest number the platform counts to here; it stands for itself and for every higher one. */
 export const maximumCountedHistories = 10_000;
 
+/** How many instances each list names at most. */
+export const maximumNamedHistories = 50;
+
 /** What is taken where Temporal does not tell for how long it keeps an ended Run: the shortest time it can be set to. */
 export const assumedRetentionMs = 86_400_000;
 
-/** The histories that lack steps for good, and those that may come to lack some. Counts alone: a long outage puts every instance here. */
+/** How many instances there are, and the first `maximumNamedHistories` of them. */
+export type PublicHistoryInstances = DeepReadonly<{
+  count: number;
+  first: PublicProcessInstanceIdentity[];
+}>;
+
+/** The histories that lack steps, those that may come to lack some, and those that are not read on. */
 export type PublicHistoryLosses = DeepReadonly<{
-  /** Instances of which the platform can no longer reach some steps; ended ones count too. */
-  withGap: number;
-  /** `null` where the platform does not store when it read a history, as in local mode. */
-  atRisk: {
-    /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
-    instances: number;
-    /** When the one of them that waits longest was last read whole, `null` for none and where nobody knows it. */
-    oldestReadAt: string | null;
+  /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
+  withGap: PublicHistoryInstances;
+  /** What only recovery Workers have, so `null` in local mode. An instance is in one of the three at most. */
+  recovery: {
+    /** A number alone, since a long outage puts every running instance here. */
+    atRisk: {
+      /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
+      instances: number;
+      /** When the one of them that waits longest was last read whole, `null` for none and where nobody knows it. */
+      oldestReadAt: string | null;
+    };
+    /** Instances the engine does not know, the one missed last first. They are asked for again and again. */
+    unknown: PublicHistoryInstances;
+    /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
+    givenUp: PublicHistoryInstances;
   } | null;
   /** For how long Temporal keeps an ended Run, `null` where it did not tell it and `assumedRetentionMs` was taken. */
   retentionMs: number | null;
@@ -50,11 +68,11 @@ export function matchHistoryLossesPath(pathAndQuery: string): boolean {
 export function decodePublicHistoryLosses(value: unknown): PublicHistoryLosses {
   const label = "history losses";
   requireObject(value, label);
-  requireExactKeys(value, label, ["atRisk", "retentionMs", "withGap"]);
+  requireExactKeys(value, label, ["recovery", "retentionMs", "withGap"]);
   const retentionMs = readOwn(value, "retentionMs");
   return {
-    withGap: requireCount(readOwn(value, "withGap"), `${label}.withGap`),
-    atRisk: decodeAtRisk(readOwn(value, "atRisk"), `${label}.atRisk`),
+    withGap: decodeInstances(readOwn(value, "withGap"), `${label}.withGap`),
+    recovery: decodeRecovery(readOwn(value, "recovery"), `${label}.recovery`),
     retentionMs: retentionMs === null ? null : requirePositiveSafeInteger(retentionMs, `${label}.retentionMs`),
   };
 }
@@ -67,8 +85,27 @@ export function decodeHistoryLossesApiResponse(
     : decodePublicHistoryLosses(value);
 }
 
-function decodeAtRisk(value: unknown, label: string): PublicHistoryLosses["atRisk"] {
+function decodeInstances(value: unknown, label: string): PublicHistoryInstances {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["count", "first"]);
+  const count = requireCount(readOwn(value, "count"), `${label}.count`);
+  const first = readOwn(value, "first");
+  if (!Array.isArray(first) || first.length !== Math.min(count, maximumNamedHistories)) throw new TypeError(`${label}.first does not name the instances it counts`);
+  return { count, first: first.map((instance: unknown, index) => decodePublicProcessInstanceIdentity(instance, `${label}.first[${index}]`)) };
+}
+
+function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["recovery"] {
   if (value === null) return null;
+  requireObject(value, label);
+  requireExactKeys(value, label, ["atRisk", "givenUp", "unknown"]);
+  return {
+    atRisk: decodeAtRisk(readOwn(value, "atRisk"), `${label}.atRisk`),
+    unknown: decodeInstances(readOwn(value, "unknown"), `${label}.unknown`),
+    givenUp: decodeInstances(readOwn(value, "givenUp"), `${label}.givenUp`),
+  };
+}
+
+function decodeAtRisk(value: unknown, label: string): NonNullable<PublicHistoryLosses["recovery"]>["atRisk"] {
   requireObject(value, label);
   requireExactKeys(value, label, ["instances", "oldestReadAt"]);
   const instances = requireCount(readOwn(value, "instances"), `${label}.instances`);

@@ -75,7 +75,7 @@ What stands of the engine itself has a section of its own above the table of inc
 
 ### Incomplete histories preflight
 
-CIB Seven has no such state to show: its engine writes the history in the transaction of the step, so nobody has to fetch it. Product 2 tells it on the Incidents page, where an operator looks first, as two numbers: the histories that may come to lack steps, with what to do, and the ones that do. It excludes a list, since a long outage would put every instance there, and any claim that steps are lost before they are. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) owns the contract and the [rendered section's tests](../platform/apps/web/test/history-losses.test.ts) lock its words.
+CIB Seven has no such state to show: its engine writes the history in the transaction of the step, so nobody has to fetch it. Product 2 tells it on the Incidents page, where an operator looks first, as up to four numbers: the histories that may come to lack steps, with what to do and until when, the instances the engine does not know, the histories that are not read on, and the ones that lack steps. The last three name their first 50 instances behind a disclosure. The first has no list, since a long outage would put every instance there, and stands above the incidents, since it has a deadline. No text claims that steps are lost before they are. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) owns the contract and the [rendered section's tests](../platform/apps/web/test/history-losses.test.ts) lock its words.
 
 ## Technology and ownership
 

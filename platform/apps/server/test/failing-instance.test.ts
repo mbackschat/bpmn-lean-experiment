@@ -78,7 +78,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     const first = await start("first");
     assert.equal(first.status, 201, JSON.stringify(first.body));
     assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
-    assert.deepEqual(await send("GET", historyLossesPath()), { status: 200, body: { withGap: 0, atRisk: null, retentionMs: 604_800_000 } });
+    assert.deepEqual(await send("GET", historyLossesPath()), { status: 200, body: { withGap: { count: 0, first: [] }, recovery: null, retentionMs: 604_800_000 } });
 
     failing = true;
     const open = await start("second");

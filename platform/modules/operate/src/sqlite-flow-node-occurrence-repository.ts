@@ -3,10 +3,12 @@ import { DatabaseSync } from "node:sqlite";
 import {
   flowNodeOccurrenceKeyText,
   maximumCountedHistories,
+  maximumNamedHistories,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FlowNodeOccurrenceBatch,
   FlowNodeOccurrencePage,
+  PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -31,6 +33,7 @@ import type {
   FlowNodeOccurrenceRepository,
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
+import type { HistoryInstancesReading } from "./history-losses-http-routes.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { readSqliteOccurrences, requireNonnegative, requirePositive, requireText } from "./sqlite-flow-node-occurrence-storage.js";
@@ -82,10 +85,17 @@ export class SqliteFlowNodeOccurrenceRepository
     }
   }
 
-  /** How many instances have steps that can no longer be reached, up to `maximumCountedHistories`. */
-  async countLost(): Promise<number> {
-    const { lost } = this.#database.prepare("SELECT count(*) AS lost FROM flow_node_occurrence_publications WHERE status = 'lost'").get() as { lost: number };
-    return Math.min(lost, maximumCountedHistories);
+  /** The instances of which some steps can no longer be reached: how many, up to `maximumCountedHistories`, and the gap noticed last first. */
+  async listWithGap(): Promise<HistoryInstancesReading> {
+    const { count } = this.#database.prepare("SELECT count(DISTINCT process_instance_id) AS count FROM execution_history_gaps").get() as { count: number };
+    const rows = this.#database.prepare(`
+      SELECT process.public_identity_json AS identity
+      FROM (SELECT process_instance_id, max(noticed_at_epoch_ms) AS noticed FROM execution_history_gaps GROUP BY process_instance_id) AS gap
+      JOIN process_instances AS process USING (process_instance_id)
+      ORDER BY gap.noticed DESC, process.ordinal DESC
+      LIMIT ?
+    `).all(maximumNamedHistories) as { identity: string }[];
+    return { count: Math.min(count, maximumCountedHistories), first: rows.map(({ identity }) => JSON.parse(identity) as PublicProcessInstanceIdentity) };
   }
 
   async applyPage(

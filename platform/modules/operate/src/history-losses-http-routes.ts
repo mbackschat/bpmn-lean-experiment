@@ -5,16 +5,24 @@ import {
   matchHistoryLossesPath,
   reportInternalFailure,
 } from "@bpmn-lean/platform-contracts";
-import type { InternalFailureReporter, PublicApiErrorResponse, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
+import type { InternalFailureReporter, PublicApiErrorResponse, PublicHistoryLosses, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
+import { silenceLimitMs } from "@bpmn-lean/platform-recovery-runtime";
 
 import { requireBodylessGet } from "./bodyless-get.js";
 
-/** What the platform's store tells: `atRisk` is `null` where it does not hold when a history was read. */
+/** How many instances the store counted, and the ones it names of them. */
+export type HistoryInstancesReading = Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[] }>;
+
+/** What the platform's store tells: `recovery` is `null` where no recovery Worker reads the histories. */
 export type HistoryLossesReading = Readonly<{
-  withGap: number;
-  atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }> | null;
+  withGap: HistoryInstancesReading;
+  recovery: Readonly<{
+    atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }>;
+    unknown: HistoryInstancesReading;
+    givenUp: HistoryInstancesReading;
+  }> | null;
 }>;
 
 type HistoryLossesHttpRoutesOptions = Readonly<{
@@ -28,9 +36,12 @@ type HistoryLossesHttpRoutesOptions = Readonly<{
 
 /**
  * Tells the operations group how many histories lack steps and how many may come to, from half the retention period on: then
- * there is as much time left as has passed. An engine that does not tell the period hides nothing; the shortest one is taken.
+ * there is as much time left as has passed. An engine that does not tell the period within `silenceLimitMs` hides nothing: the
+ * period it told last is taken, and the shortest one where it told none since this process began.
  */
 export class HistoryLossesHttpRoutes {
+  #lastRetentionMs: number | null = null;
+
   constructor(private readonly options: HistoryLossesHttpRoutesOptions) {}
 
   async handle(request: Request): Promise<Response | null> {
@@ -65,20 +76,32 @@ export class HistoryLossesHttpRoutes {
 
   async #losses(request: Request): Promise<PublicHistoryLosses> {
     const retentionMs = await this.#retentionMs(request);
-    const { withGap, atRisk } = await this.options.read(Math.floor((retentionMs ?? assumedRetentionMs) / 2));
-    const oldest = atRisk?.oldestReadAtEpochMs ?? null;
+    const { withGap, recovery } = await this.options.read(Math.floor((retentionMs ?? assumedRetentionMs) / 2));
+    const oldest = recovery?.atRisk.oldestReadAtEpochMs ?? null;
     return decodePublicHistoryLosses({
-      withGap, retentionMs, atRisk: atRisk === null ? null : { instances: atRisk.instances, oldestReadAt: oldest === null ? null : new Date(oldest).toISOString() },
+      withGap,
+      retentionMs,
+      recovery: recovery === null
+        ? null
+        : { ...recovery, atRisk: { instances: recovery.atRisk.instances, oldestReadAt: oldest === null ? null : new Date(oldest).toISOString() } },
     });
   }
 
   async #retentionMs(request: Request): Promise<number | null> {
+    // The client sets no deadline of its own, and the numbers of the store wait for this answer.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const silence = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => { reject(new Error("the engine did not tell in time for how long Temporal keeps an ended Run")); }, silenceLimitMs);
+    });
     try {
-      return await this.options.engine.historyRetentionMs();
+      const asked = this.options.engine.historyRetentionMs().then((retentionMs) => { this.#lastRetentionMs = retentionMs ?? this.#lastRetentionMs; });
+      await Promise.race([asked, silence]);
     } catch (error: unknown) {
       this.#report(request, error);
-      return null;
+    } finally {
+      clearTimeout(timer);
     }
+    return this.#lastRetentionMs;
   }
 
   #internalFailure(request: Request, error: unknown): Response {

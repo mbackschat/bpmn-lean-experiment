@@ -41,6 +41,7 @@ if (baseUrl === undefined) {
 
   const start = async () => {
     await resetOperateDatabase(runtime);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
     const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({ instance: registration.instance, locator: registration.locator });
     return { ...registration, ordinal };
   };
@@ -61,6 +62,18 @@ if (baseUrl === undefined) {
   };
   const occurrenceCandidates = async () =>
     await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10);
+  const nobody = { count: 0, first: [] };
+  const listed = { count: 1, first: [registration.instance] };
+  /** The losses, with every history at risk that was last read whole more than an hour ago. */
+  const losses = async () => await readPostgresqlHistoryLosses(runtime, 3_600_000);
+  const lossesWith = (over: object, withGap: object = nobody) =>
+    ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, unknown: nobody, givenUp: nobody, ...over } });
+  const giveUp = async () => {
+    await runtime.query({
+      text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
+      values: [OperatePostgresqlRecoveryFamily.CommittedExecution, Buffer.from(id)],
+    });
+  };
   const databaseNow = async () => Number((await runtime.query({ text: "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now" })).rows[0]!.now);
 
   test("a gap is stored with the page after it, shown in its place, and leaves the instance out of the statistics to its end", async () => {
@@ -82,7 +95,7 @@ if (baseUrl === undefined) {
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
     const page = async (afterRevision: number, limit: number) => {
       const answer = await reader.page(id, { afterRevision, limit });
-      return answer.kind === "available" ? [answer.read.value.batches.length, answer.read.value.gaps?.length ?? 0, answer.read.value.pageThroughRevision] : answer.kind;
+      return answer.kind === "available" ? [answer.read.value.batches.length, answer.read.value.gaps.length, answer.read.value.pageThroughRevision] : answer.kind;
     };
     assert.deepEqual(await page(0, 1), [1, 1, 6]);
     assert.deepEqual(await page(2, 1), [1, 1, 7]);
@@ -123,7 +136,9 @@ if (baseUrl === undefined) {
     assert.equal(await readExecution(runtime, id), null);
     await runtime.transaction(await complete(gap(6), available(afterGap)));
     assert.equal((await readOccurrences(runtime, id))?.status, "lost");
-    assert.equal((await readPostgresqlHistoryLosses(runtime, 3_600_000)).withGap, 1);
+    assert.deepEqual(await losses(), lossesWith({}, listed));
+    await runtime.query({ text: "INSERT INTO bpmn_platform.operate_execution_history_gaps VALUES ($1, 8, 9, 1, false)", values: [Buffer.from(id)] });
+    assert.deepEqual(await losses(), lossesWith({}, listed), "an instance with two gaps counts once");
     assert.deepEqual(await metrics(), [1, 0, 1, 0, 0]);
   });
 
@@ -138,13 +153,13 @@ if (baseUrl === undefined) {
     await setBack();
     await observeExecution(runtime, exact, firstPage(3));
     assert.equal(await readAt(), 1);
-    assert.deepEqual(await readPostgresqlHistoryLosses(runtime, 3_600_000), { withGap: 0, atRisk: { instances: 1, oldestReadAtEpochMs: 1 } });
+    assert.deepEqual(await losses(), lossesWith({ atRisk: { instances: 1, oldestReadAtEpochMs: 1 } }));
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 0" });
-    assert.deepEqual(await readPostgresqlHistoryLosses(runtime, 3_600_000), { withGap: 0, atRisk: { instances: 1, oldestReadAtEpochMs: null } }, "a time nobody knows");
+    assert.deepEqual(await losses(), lossesWith({ atRisk: { instances: 1, oldestReadAtEpochMs: null } }), "a time nobody knows");
     await observeExecution(runtime, exact, secondPage());
     const read = await readAt();
     assert.ok(await databaseNow() - read! < 60_000);
-    assert.deepEqual(await readPostgresqlHistoryLosses(runtime, 3_600_000), { withGap: 0, atRisk: { instances: 0, oldestReadAtEpochMs: null } });
+    assert.deepEqual(await losses(), lossesWith({}));
     await observeExecution(runtime, exact, headOnlyPage(3, false));
     assert.equal(await readAt(), read, "a time of the last minutes is not written again");
     await observeExecution(runtime, await start(), firstPage());
@@ -156,6 +171,67 @@ if (baseUrl === undefined) {
     if (!("apply" in step) || step.apply === undefined) return assert.fail(step.kind);
     await runtime.transaction(step.apply);
     assert.equal(await readAt(), null, "nobody can read more of it");
+  });
+
+  test("an instance the engine does not know is noted, asked for by one family alone, and read on once the engine knows it again", async () => {
+    const exact = await start();
+    await observeExecution(runtime, exact, firstPage());
+    const candidates = async () => (await new PostgresqlOperateRecoveryCandidateSource(runtime)
+      .listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10)).length;
+    const unknownSince = async () => {
+      const { rows: [row] } = await runtime.query({ text: "SELECT unknown_to_engine_since_epoch_ms::text AS at FROM bpmn_platform.operate_process_instances" });
+      return row!.at === null ? null : Number(row!.at);
+    };
+    assert.deepEqual([await candidates(), (await occurrenceCandidates()).length, await unknownSince()], [1, 1, null]);
+    const step = await prepare({ kind: "notFound" });
+    if (step.kind !== "undecided" || step.apply === undefined) return assert.fail(step.kind);
+    await runtime.transaction(step.apply);
+    const since = await unknownSince();
+    assert.ok(since !== null && await databaseNow() - since < 60_000);
+    assert.deepEqual([await candidates(), (await occurrenceCandidates()).length], [1, 0]);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
+    assert.deepEqual(await losses(), lossesWith({ unknown: listed }), "a warning about lost steps that nobody can read any more would never go out");
+    const again = await prepare({ kind: "notFound" });
+    assert.deepEqual([again.kind, "apply" in again, "cause" in again ? again.cause : undefined], ["undecided", false, null]);
+    await runtime.transaction(await complete(available({ ...headOnlyPage(2, true) })));
+    assert.deepEqual([await unknownSince(), await candidates(), (await occurrenceCandidates()).length], [null, 1, 1]);
+  });
+
+  test("a history given up is no longer at risk but told by itself, also where the engine did not know its instance before", async () => {
+    await start();
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
+    assert.deepEqual(await losses(), lossesWith({ atRisk: { instances: 1, oldestReadAtEpochMs: 1 } }));
+    await giveUp();
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET unknown_to_engine_since_epoch_ms = 1" });
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
+  });
+
+  test("the losses count no further than ten thousand and name the fifty latest", async () => {
+    const exact = await start();
+    await observeExecution(runtime, exact, firstPage());
+    // Copies of one row under other names, since only the counting is asked here.
+    const columnsOf = async (table: string) => (await runtime.query({
+      text: "SELECT column_name FROM information_schema.columns WHERE table_schema = 'bpmn_platform' AND table_name = $1 ORDER BY ordinal_position", values: [table],
+    })).rows.map((row) => String(row.column_name));
+    const copy = async (table: string, over: Readonly<Record<string, string>>) => {
+      const columns = await columnsOf(table);
+      await runtime.query({ text: `INSERT INTO bpmn_platform.${table} (${columns.join(", ")}) OVERRIDING SYSTEM VALUE
+        SELECT ${columns.map((column) => over[column] ?? `one.${column}`).join(", ")}
+        FROM (SELECT * FROM bpmn_platform.${table} LIMIT 1) AS one, generate_series(1, 10001) AS copy` });
+    };
+    const name = "convert_to('copy-' || copy, 'UTF8')";
+    await copy("operate_process_instances", {
+      process_instance_id: name, ordinal: "one.ordinal + copy", population_ordinal: "one.population_ordinal + copy", unknown_to_engine_since_epoch_ms: "copy",
+      public_identity_json: "jsonb_set(one.public_identity_json::jsonb, '{processInstanceId}', to_jsonb('copy-' || copy))::text",
+    });
+    await copy("operate_execution_publications", { process_instance_id: name });
+    await runtime.query({ text: `INSERT INTO bpmn_platform.operate_execution_history_gaps
+      SELECT convert_to('copy-' || copy, 'UTF8'), 0, 1, copy, false FROM generate_series(1, 10001) AS copy` });
+    const { withGap, recovery } = await losses();
+    for (const { count, first } of [withGap, recovery!.unknown]) {
+      assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
+    }
   });
 
   test("steps that lie behind an execution the engine no longer reaches stop there without a gap in it", async () => {

@@ -484,8 +484,8 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       engine: engineRuntime.processOperations,
-      // SQLite holds no time of a reading.
-      read: async () => ({ withGap: await flowNodeOccurrenceRepository.countLost(), atRisk: null }),
+      // Without recovery Workers a history is read when somebody opens the instance, so nobody waits for one.
+      read: async () => ({ withGap: await flowNodeOccurrenceRepository.listWithGap(), recovery: null }),
       reportInternalFailure,
     });
     const failingInstanceRoutes = new FailingInstancesHttpRoutes({

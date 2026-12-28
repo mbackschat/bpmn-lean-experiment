@@ -1,0 +1,78 @@
+/** The Incidents page as a whole: when it says that there is nothing, and what stands first on it. */
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+const { IncidentsOverview } = await loadPage();
+
+const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } };
+const [nobody, one] = [{ count: 0, first: [] }, { count: 1, first: [instance] }];
+const recovery = { atRisk: { instances: 0, oldestReadAt: null }, unknown: nobody, givenUp: nobody };
+const whole = { withGap: nobody, recovery, retentionMs: 86_400_000 };
+const atRisk = { ...whole, recovery: { ...recovery, atRisk: { instances: 1, oldestReadAt: null } } };
+const incident = {
+  incident: { id: { generation: 1, effectId: { processInstanceId: "order-1", elementId: "Charge", activation: 1 } }, effect: { descriptor: { protocol: "activity", operation: "charge" } } },
+  hostingInstance: instance, availableInteractions: [],
+};
+const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
+const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
+
+const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, loading: false, error: null, announcement: null,
+  heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
+  onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
+})).replaceAll("<!-- -->", "");
+const says = (losses: unknown): boolean => render({ losses }).includes("No current incidents.");
+
+test("old losses are no incident, and what an operator can still act on is not passed over", () => {
+  for (const quiet of [null, "unknown", whole, { ...whole, withGap: one }, { ...whole, withGap: one, recovery: null }, { ...whole, recovery: { ...recovery, givenUp: one } }]) {
+    assert.equal(says(quiet), true, JSON.stringify(quiet));
+  }
+  assert.equal(says(atRisk), false);
+  assert.equal(says({ ...whole, recovery: { ...recovery, unknown: one } }), false);
+  assert.match(render({ losses: { ...whole, withGap: one } }), /No current incidents\.[\s\S]*Incomplete histories/u);
+});
+
+test("the losses with a deadline stand before the incidents, and those without one behind what goes wrong now", () => {
+  const order = (losses: unknown): readonly number[] => {
+    const html = render({ losses, incidents: [incident], failing });
+    return ["Incomplete histories", "Charge", "Steps the engine fails to carry out"].map((text) => html.indexOf(text));
+  };
+  const [urgent, incidents, failed] = order(atRisk);
+  assert.ok(0 < urgent! && urgent! < incidents! && incidents! < failed!);
+  const [old, first, second] = order({ ...whole, withGap: one });
+  assert.ok(0 < first! && first! < second! && second! < old!);
+});
+
+/** Builds the page without the detail of one incident, whose diagram needs a browser. */
+async function loadPage(): Promise<Readonly<{ IncidentsOverview: ComponentType<Record<string, unknown>> }>> {
+  const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+  const detail = /incident-detail-load/u;
+  const built = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      minify: false,
+      ssr: fileURLToPath(new URL("../src/incidents-panel.tsx", import.meta.url)),
+      target: "esnext",
+      write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) || detail.test(id) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected Incidents page build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The Incidents page test bundle is missing.");
+  let runnable = chunk.code.replaceAll(/import \{ ([\w, ]+) \} from ['"]([^'"]+)['"];/gu, (statement, names: string, source: string) =>
+    detail.test(source) ? names.split(", ").map((name) => `const ${name} = () => null;`).join("") : statement);
+  for (const dependency of dependencies) {
+    for (const quote of ["'", '"']) {
+      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+    }
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Awaited<ReturnType<typeof loadPage>>;
+}

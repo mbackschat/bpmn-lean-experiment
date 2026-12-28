@@ -53,7 +53,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
     { state: "indeterminate", actionId: "action-1", interaction: retry },
     { events: [], nextCursor: null },
     { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } },
-    { withGap: 1, atRisk: null, retentionMs: null },
+    { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
   ];
   const statuses = [200, 200, 202, 200, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
@@ -71,7 +71,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
   await client.submitAction("action-1", retry);
   await client.readAudit({ actorId: "operator-1", limit: 25 });
   assert.equal((await client.listFailingInstances()).unnamed, 1);
-  assert.equal((await client.readHistoryLosses()).withGap, 1);
+  assert.equal((await client.readHistoryLosses()).withGap.count, 0);
 
   assert.deepEqual(requests, [{
     method: "GET",

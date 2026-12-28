@@ -40,7 +40,7 @@ test("the list of Timer firings says that some may be missing where the history 
 });
 
 /** Builds the page without the tabs, whose diagram and links need a browser. */
-async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<object> }>> {
+async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>> }>> {
   const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
   const tabs = /process-instance-execution-diagram|process-operator-history|process-description-link/u;
   const built = await build({
