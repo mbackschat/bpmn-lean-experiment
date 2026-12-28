@@ -57,7 +57,16 @@ export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson; notices: readonly ReaderNotice[] }>
+  | Readonly<{
+      kind: "read";
+      program: KernelJson;
+      notices: readonly ReaderNotice[];
+      /**
+       * By its file, the decision and the value of each `camunda:historyTimeToLive` CIB refuses. The program holds one fact
+       * without an element for them all, which admission judges, since a decision may have the id of a Process.
+       */
+      refusedTimesToLive: ReadonlyArray<Readonly<{ file: string; evidence: string }>>;
+    }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -371,7 +380,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     // After the classification, whose refusal of an Activity's Property says more than that of an association into it.
     requireAssociationEnds(ctx);
     diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
-    const decisions = await readDecisionResources(source, options, ctx.noteDeploymentFact);
+    const decisions = await readDecisionResources(source, options);
+    if (decisions.refusedTimesToLive.length > 0) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, null);
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
@@ -394,7 +404,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed)] };
+    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed)],
+      refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;

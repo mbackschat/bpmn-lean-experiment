@@ -9,10 +9,12 @@ import {
   sameJson,
   snapshotOverlay,
   snapshotProfile,
+  snapshotResources,
   type EngineFailure,
   type EngineIntent,
   type EngineLimits,
   type EngineProfile,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
@@ -57,6 +59,8 @@ export type EngineDefinitionMessageStartPreparationRequest = Readonly<{
   host: EngineHost;
   bytes: Uint8Array;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The DMN files the version was deployed with. */
+  resources?: readonly EngineResourceSelection[];
   sourceId: string;
   expectedSha256: string;
   expectedByteLength: number;
@@ -144,7 +148,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
     return integrityFailure(EngineDefinitionMessageStartFailureCode.ConstructorDrift,
       "The recomputed Message start differs from the prepared intent.");
   }
-  const start = sendableStart(host, prepared, deployment);
+  const start = await sendableStart(host, prepared, deployment);
   if ("failure" in start) return refusedDispatch(start);
   return {
     send: async () => {
@@ -177,8 +181,9 @@ export async function describeBpmnDefinitionMessageStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "expectedStarts"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "resources" | "expectedStarts"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
+  resources: readonly EngineResourceSelection[];
   expectedStarts: readonly EngineStartCapability[] | null;
 }>;
 
@@ -188,6 +193,7 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
   return {
     bytes: Uint8Array.from(request.bytes),
     sourceOverlay: snapshotOverlay(request.sourceOverlay),
+    resources: snapshotResources(request.resources),
     sourceId: requireWireString(request.sourceId, "sourceId"),
     expectedSha256: requireWireString(request.expectedSha256, "expectedSha256"),
     expectedByteLength: request.expectedByteLength,

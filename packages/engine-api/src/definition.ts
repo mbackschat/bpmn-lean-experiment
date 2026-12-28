@@ -3,7 +3,7 @@
  * accepts or refuses it with a stable code, and the accepted definition publishes what a host needs before any instance
  * runs (`Kernel.Host.hostRequirements`, `definitionCapabilities`). The program itself stays inside Product 1.
  */
-import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram, shortened, type KernelRead } from "@bpmn-lean/bpmn-source";
 import {
   capabilitiesJson,
   decodeProgram,
@@ -12,29 +12,38 @@ import {
   type Program,
 } from "@bpmn-lean/kernel";
 import type { AdmissionRefusal } from "@bpmn-lean/kernel/admission";
-
 import { programAdmission, type AdmissionReporter } from "@bpmn-lean/temporal-host/admission";
 import { admissionNoVerdictCode } from "@bpmn-lean/temporal-host/host";
+
 import {
+  ordinal,
   overlayIdentity,
   requireBytes,
   requireWireString,
   sha256Hex,
   snapshotOverlay,
   snapshotProfile,
+  snapshotResources,
   type EngineDefinitionIdentity,
   type EngineFailure,
   type EngineLimits,
   type EngineProfile,
+  type EngineResourceIdentity,
+  type EngineResourceSelection,
   type EngineSourceIdentity,
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
+import { decisionRefusals, firstPlaces, resourcesRefusal, type RefusedPlaces } from "./definition-resources.js";
 
 /** `Kernel.Host.Requirements`: what a program needs from its host. */
 export type EngineHostRequirements = ReturnType<typeof hostRequirements>;
 
+/**
+ * One refusal: its stable code, the BPMN element concerned and the text for the author. A refusal in a DMN file has no element,
+ * since a caller looks one up in the BPMN source; its evidence names the file, the decision and the rule or column.
+ */
 export type EngineDiagnostic = Readonly<{ code: string; element: string | null; evidence: string }>;
 
 /**
@@ -55,6 +64,9 @@ export type EngineDefinitionCompilationRequest = Readonly<{
   expectedSha256?: string;
   profile: EngineProfile;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The DMN files deployed with the source, in any order; their names end in `.dmn` or `.dmn11.xml`. None when absent. */
+  resources?: readonly EngineResourceSelection[];
+  /** `maxBytes` bounds the source and its DMN files together. */
   limits: EngineLimits;
 }>;
 
@@ -62,6 +74,8 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   status: EngineDefinitionCompilationStatus.Accepted;
   source: EngineSourceIdentity;
   definition: EngineDefinitionIdentity;
+  /** The DMN files read with the source, in the order of their names; a caller stores them with the version, since `definition` does not name them. */
+  resources: readonly EngineResourceIdentity[];
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
   /** Empty when the engine executes everything it accepted. */
@@ -71,11 +85,15 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
 export type EngineRejectedDefinitionCompilation = Readonly<{
   status: EngineDefinitionCompilationStatus.Rejected;
   source: EngineSourceIdentity;
-  /** Every refusal admission reports, one per check and element, in admission's order; the first is the deciding one. */
+  /**
+   * Every refusal admission reports, one per check and element, in admission's order; the first is the deciding one. A refusal
+   * of the DMN files is there once for each refused part, up to `engineRefusedPlaceLimit`.
+   */
   diagnostics: readonly [EngineDiagnostic, ...EngineDiagnostic[]];
   /**
-   * Whether every admission check ran: false when a refusal skipped a check that reads its guarantee, or when reading
-   * or decoding refused, which stop at their first refusal.
+   * Whether every admission check ran and `diagnostics` names all it found: false when a refusal skipped a check that reads
+   * its guarantee, when the DMN files have more refused parts than an answer lists, or when reading or decoding refused, which
+   * stop at their first refusal.
    */
   complete: boolean;
 }>;
@@ -102,6 +120,9 @@ export type ReadDefinition = Readonly<{
   source: EngineSourceIdentity;
   profile: EngineProfile;
   overlay: ReturnType<typeof snapshotOverlay>;
+  /** In the order in which the program holds their tables. */
+  resources: readonly EngineResourceIdentity[];
+  refusedTimesToLive: Extract<KernelRead, { kind: "read" }>["refusedTimesToLive"];
   program: JsonValue;
   decoded: Program;
   notices: readonly EngineDefinitionNotice[];
@@ -118,9 +139,9 @@ export const engineAdmissionNoVerdictCode = admissionNoVerdictCode;
 export const admissionWaitMs = 21_000;
 
 /**
- * The refusals that this engine's limits cause: the reader's byte limit, its deadline, which a slow moment passes and
- * whose code the parser's other failures share, and the end of an admission. A stored version was compiled under the
- * limits it was deployed with, so they say nothing about it.
+ * The refusals that this engine's limits cause: the byte limit of a source with its DMN files and their number, the
+ * reader's deadline, which a slow moment passes and whose code the parser's other failures share, and the end of an
+ * admission. A stored version was compiled under the limits it was deployed with, so they say nothing about it.
  */
 export const compilationLimitCodes: ReadonlySet<string> =
   new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure, engineAdmissionNoVerdictCode]);
@@ -138,6 +159,7 @@ export async function readDefinition(
   const sourceId = requireWireString(request.sourceId, "sourceId");
   const profile = snapshotProfile(request.profile);
   const overlay = snapshotOverlay(request.sourceOverlay);
+  const selected = snapshotResources(request.resources);
   const limits = { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs };
   const unread: EngineSourceIdentity = {
     id: sourceId,
@@ -146,12 +168,15 @@ export async function readDefinition(
     declaredEncoding: declaredSourceEncoding(bytes),
     decodedAs: null,
   };
+  const unreadable = resourcesRefusal(selected, bytes.byteLength, limits.maxBytes, ReadRefusalCode.SourceTooLarge);
+  if (unreadable !== null) return rejected(unread, unreadable.code, null, unreadable.evidence);
   const read = await readKernelProgram({
     bytes,
     ...(request.expectedSha256 === undefined ? {} : { expectedSha256: request.expectedSha256 }),
     overlay,
     profile: profile.id,
     limits,
+    decisions: selected,
   }, kernelProfileOptions(profile.relations));
   if (read.kind === "refused") return rejected(unread, read.code, read.element, read.evidence);
   // The reader decodes only UTF-8 and refuses every other declared encoding.
@@ -160,7 +185,8 @@ export async function readDefinition(
   const programJson = JSON.parse(JSON.stringify(read.program)) as JsonValue;
   const decoded = decodeProgram(programJson);
   if (!decoded.ok) return rejected(source, "kernel.decode", null, decoded.refusal);
-  return { source, profile, overlay, program: programJson, decoded: decoded.value, notices: read.notices };
+  return { source, profile, overlay, resources: selected.map(({ name, sha256 }) => ({ name, sha256 })),
+    refusedTimesToLive: read.refusedTimesToLive, program: programJson, decoded: decoded.value, notices: read.notices };
 }
 
 /**
@@ -174,6 +200,26 @@ function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
   return { code: refusal.code, element: refusal.element, evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}.` };
 }
 
+/** The code of the one deployment fact a DMN file can record, which names no element (`refusedTimesToLive`). */
+const refusedTimeToLiveCode = "deployment.historyTimeToLive";
+
+/** The refusals as diagnostics, where one about the DMN files says which part of which file, and whether every part is named. */
+function admissionDiagnostics(read: ReadDefinition, refusals: readonly AdmissionRefusal[]):
+  Readonly<{ diagnostics: EngineDiagnostic[]; complete: boolean }> {
+  const none: RefusedPlaces = { places: [], complete: true };
+  const inFiles = refusals.some(({ element }) => element === null)
+    ? firstPlaces(decisionRefusals(read.decoded, read.resources.map(({ name }) => name))) : none;
+  const times = firstPlaces(read.refusedTimesToLive.map((refused) => ({ code: refusedTimeToLiveCode, ...refused })));
+  const answers = refusals.map((refusal) => {
+    const { places, complete } = refusal.element !== null ? none : refusal.code === refusedTimeToLiveCode ? times
+      : refusal.code === inFiles.places[0]?.code ? inFiles : none;
+    const located = [...places].sort((left, right) => ordinal(left.file, right.file)).map(({ code, file, evidence }): EngineDiagnostic =>
+      ({ code, element: null, evidence: `Kernel admission refused the definition: ${code}; ${shortened(file)}: ${evidence}.` }));
+    return { diagnostics: located.length > 0 ? located : [admissionDiagnostic(refusal)], complete };
+  });
+  return { diagnostics: answers.flatMap(({ diagnostics }) => diagnostics), complete: answers.every(({ complete }) => complete) };
+}
+
 /**
  * Admits a decoded source: its compilation, or every refusal the kernel reports, each naming its refused element, or after
  * `waitMs` at the latest `host.admission.noVerdict`, whose cause `report` is told.
@@ -183,13 +229,14 @@ export async function admitDefinition(read: ReadDefinition, waitMs: number, repo
   const verdict = await programAdmission.admit(read.program, waitMs, report);
   if (verdict === "undecodable") throw new TypeError("the admission thread could not read a program this thread decoded");
   if ("unfinished" in verdict) return rejected(read.source, engineAdmissionNoVerdictCode, null, verdict.unfinished.evidence);
-  const [first, ...rest] = verdict.refusals.map(admissionDiagnostic);
+  const { diagnostics: [first, ...rest], complete } = admissionDiagnostics(read, verdict.refusals);
   if (first === undefined) return compiledDefinition(read);
-  return { status: EngineDefinitionCompilationStatus.Rejected, source: read.source, diagnostics: [first, ...rest], complete: verdict.skipped.length === 0 };
+  return { status: EngineDefinitionCompilationStatus.Rejected, source: read.source, diagnostics: [first, ...rest],
+    complete: complete && verdict.skipped.length === 0 };
 }
 
 /** What a source compiles to, for a caller that knows it is admitted or lets its registration decide. */
-export function compiledDefinition({ source, profile, overlay, program, decoded, notices }: ReadDefinition): CompiledDefinition {
+export function compiledDefinition({ source, profile, overlay, resources, program, decoded, notices }: ReadDefinition): CompiledDefinition {
   return {
     program,
     compilation: {
@@ -200,6 +247,7 @@ export function compiledDefinition({ source, profile, overlay, program, decoded,
         profile: profile.id,
         sourceOverlay: overlayIdentity(overlay),
       },
+      resources: [...resources].sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
       notices,

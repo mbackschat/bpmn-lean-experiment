@@ -57,6 +57,7 @@ export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
   Value, Work,
 } from "./il/types.js";
+export { DecisionLogicTag, type Decision, type DecisionResource, type DecisionRule, type DecisionTable } from "./il/types/decision.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureCauseTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
   itemKeyText, leaveFlows, insertOccurrence, occurrenceList, orderedFilter, orderedFind, orderedValues, parkedList,

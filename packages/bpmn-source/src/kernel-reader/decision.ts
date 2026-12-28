@@ -15,15 +15,16 @@ import { BpmnModdle } from "bpmn-moddle";
 
 import { asElement, asElementArray, localNameOf, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { tagsOf } from "../opaque-rendering-retention.js";
 import { readMessage, withDeadline } from "../moddle-adapter.js";
 import dmnModdle from "./dmn-1.3-moddle.json" with { type: "json" };
 import { requireDepth } from "./depth.js";
 import { inputEntry, inputExpression, outputEntry } from "./feel.js";
 import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
-import { ReadRefusal, ReadRefusalCode } from "./model.js";
+import { ReadRefusal, ReadRefusalCode, shortened } from "./model.js";
 import { declaredSourceEncoding, decodeUtf8, sha256Of } from "./source.js";
 import type { DecisionSource, KernelSource } from "./source.js";
-import { ctor, DeploymentForm, modelerNamespace } from "./wire.js";
+import { ctor, modelerNamespace } from "./wire.js";
 import type { KernelJson, KernelProfileOptions } from "./wire.js";
 
 /** CIB's extension namespace in a DMN file (`DmnModelConstants.java:58`), another than in a BPMN file. */
@@ -34,8 +35,7 @@ const diagramNamespace = "https://www.omg.org/spec/DMN/20191111/DMNDI/";
 
 const schemaInstanceNamespace = "http://www.w3.org/2001/XMLSchema-instance";
 
-type NoteDeploymentFact = (kind: DeploymentForm, element: string | null) => void;
-type ReadContext = Readonly<{ definitions: ElementRecord; options: KernelProfileOptions; noteDeploymentFact: NoteDeploymentFact }>;
+type ReadContext = Readonly<{ definitions: ElementRecord; options: KernelProfileOptions; refusedTimesToLive: string[] }>;
 
 const hitPolicies: ReadonlyMap<string, string> = new Map([
   ["UNIQUE", "unique"], ["FIRST", "first"], ["ANY", "any"], ["RULE ORDER", "ruleOrder"], ["COLLECT", "collect"],
@@ -75,7 +75,8 @@ function inside<T>(place: string | null, read: () => T): T {
 
 /** What a user finds an element by, `null` for one its decision or rule already places. */
 function placeOf(element: ElementRecord, index: number): string | null {
-  const id = attributeOf(element, "id");
+  const written = attributeOf(element, "id");
+  const id = written === null ? null : shortened(written);
   switch (element.$type) {
     case "dmn:Decision":
       return `decision ${id === null ? index + 1 : `"${id}"`}`;
@@ -88,10 +89,12 @@ function placeOf(element: ElementRecord, index: number): string | null {
 
 /** The namespace of the document's root `definitions` element, `null` when the root is not one. */
 function rootNamespace(xml: string): string | null {
-  const root = /<(?![?!])(?:([A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)([^>]*)>/u.exec(xml);
-  if (root === null || root[2] !== "definitions") return null;
+  const [first] = tagsOf(xml);
+  const tag = first === undefined ? "" : xml.slice(first.start, first.end + 1);
+  const root = /^<(?:([^\s/>:]+):)?definitions(?=[\s/>])/u.exec(tag);
+  if (root === null) return null;
   const declaration = root[1] === undefined ? "xmlns" : `xmlns:${root[1]}`;
-  for (const [, name, double, single] of (root[3] ?? "").matchAll(/\s([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
+  for (const [, name, double, single] of tag.matchAll(/\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
     if (name === declaration) return double ?? single ?? null;
   }
   return null;
@@ -267,7 +270,9 @@ function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
   if (textOf(element, "name") === null) schema(element, "a decision without a name");
   const historyTimeToLive = camundaAttribute(ctx, element, "historyTimeToLive");
   // CIB checks it on every decision of a deployed file, named by a task or not (`DecisionDefinitionHandler.java:49`).
-  if (historyTimeToLive !== null && !historyTimeToLiveAccepted(historyTimeToLive)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, id);
+  if (historyTimeToLive !== null && !historyTimeToLiveAccepted(historyTimeToLive)) {
+    ctx.refusedTimesToLive.push(`decision "${shortened(id)}": historyTimeToLive "${shortened(historyTimeToLive)}"`);
+  }
   // The version is a population's to stamp.
   return { id, logic: logic(ctx, element), requires: children(element, "informationRequirement").flatMap(requiredDecision), version: null,
     versionTag: camundaAttribute(ctx, element, "versionTag") };
@@ -276,6 +281,8 @@ function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
 type DecisionFile = Readonly<{
   resource: KernelJson;
   definitionsId: string | null;
+  /** The decisions whose `camunda:historyTimeToLive` CIB refuses, each with its value. */
+  refusedTimesToLive: readonly string[];
   /** Its decisions by id, each with the first column that states a list of allowed values. */
   decisions: ReadonlyArray<Readonly<{ id: string; listed: string | null }>>;
 }>;
@@ -289,8 +296,7 @@ function listedColumn(element: ElementRecord): string | null {
 }
 
 /** Reads one DMN resource; a source the reader cannot read faithfully is refused with a `ReadRefusal`. */
-async function readDecisionFile(source: DecisionSource, limits: KernelSource["limits"], options: KernelProfileOptions,
-  noteDeploymentFact: NoteDeploymentFact): Promise<DecisionFile> {
+async function readDecisionFile(source: DecisionSource, limits: KernelSource["limits"], options: KernelProfileOptions): Promise<DecisionFile> {
   if (source.bytes.byteLength > limits.maxBytes) {
     throw new ReadRefusal(ReadRefusalCode.SourceTooLarge, null, `${source.bytes.byteLength} bytes`);
   }
@@ -305,7 +311,7 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   if (namespace === null) throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, "no DMN definitions root");
   if (namespace !== dmnModdle.uri) {
     return { resource: { sourceSha256: sha256, namespace, expressionLanguage: null, decisions: [], deployment: null, tenant: null },
-      definitionsId: null, decisions: [] };
+      definitionsId: null, refusedTimesToLive: [], decisions: [] };
   }
   let imported: unknown;
   try {
@@ -320,7 +326,7 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   for (const warning of asElementArray(result?.warnings) ?? []) {
     throw new ReadRefusal(ReadRefusalCode.ParserWarning, null, readMessage(warning, "DMN import warning"));
   }
-  const ctx: ReadContext = { definitions, options, noteDeploymentFact };
+  const ctx: ReadContext = { definitions, options, refusedTimesToLive: [] };
   requireDeclared(ctx, definitions);
   if (textOf(definitions, "name") === null || textOf(definitions, "namespace") === null) {
     schema(definitions, "definitions without a name or namespace");
@@ -331,34 +337,46 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   return {
     resource: { sourceSha256: sha256, namespace, expressionLanguage: attributeOf(definitions, "expressionLanguage"), decisions, deployment: null, tenant: null },
     definitionsId,
+    refusedTimesToLive: ctx.refusedTimesToLive,
     decisions: elements.map((element) => ({ id: textOf(element, "id")!, listed: listedColumn(element) })),
   };
 }
+
+/** The longest text a file is refused with: a parser's message and a schema's quote what the file holds. */
+const longestEvidence = 1_000;
 
 /**
  * The DMN resources deployed with a source, in the order they are bound, and per decision the first column whose list of
  * allowed values the program does not carry. The first resource refused refuses the source. Two files with one `definitions`
  * id are refused where each holds more than one decision: CIB then stores the file as a definition of its own under that id
- * and refuses the second (`DecisionRequirementsDefinitionDeployer.java`, `isDecisionRequirementsDefinitionPersistable`).
+ * and refuses the second (`DecisionRequirementsDefinitionDeployer.java`, `isDecisionRequirementsDefinitionPersistable`). No
+ * refusal names an element beside its evidence, since a caller looks an element up in the BPMN source.
  */
-export async function readDecisionResources(source: KernelSource, options: KernelProfileOptions, noteDeploymentFact: NoteDeploymentFact):
-  Promise<Readonly<{ resources: KernelJson[]; listed: ReadonlyMap<string, string> }>> {
+export async function readDecisionResources(source: KernelSource, options: KernelProfileOptions):
+  Promise<Readonly<{ resources: KernelJson[]; listed: ReadonlyMap<string, string>; refusedTimesToLive: Readonly<{ file: string; evidence: string }>[] }>> {
   const resources: KernelJson[] = [];
   const listed = new Map<string, string>();
+  const refusedTimesToLive: Readonly<{ file: string; evidence: string }>[] = [];
   const requirementsDefinitions = new Map<string, string>();
   for (const file of source.decisions ?? []) {
-    const read = await readDecisionFile(file, source.limits, options, noteDeploymentFact)
-      .catch((error: unknown) => inside(file.name, () => { throw error; }));
+    const read = await readDecisionFile(file, source.limits, options).catch((error: unknown) => {
+      if (!(error instanceof ReadRefusal)) throw error;
+      const evidence = shortened(error.evidence, longestEvidence);
+      const element = error.element === null ? null : shortened(error.element);
+      throw new ReadRefusal(error.code, null, `${shortened(file.name)}: ${evidence}${element === null || evidence.includes(element) ? "" : ` (${element})`}`);
+    });
+    refusedTimesToLive.push(...read.refusedTimesToLive.map((evidence) => ({ file: file.name, evidence })));
     if (read.definitionsId !== null && read.decisions.length > 1) {
       const other = requirementsDefinitions.get(read.definitionsId);
       if (other !== undefined) {
+        const [first, second] = other < file.name ? [other, file.name] : [file.name, other];
         throw new ReadRefusal(ReadRefusalCode.SourceDuplicateDefinitionsId, null,
-          `${other} and ${file.name} both have the definitions id "${read.definitionsId}" and more than one decision`);
+          `${shortened(first)} and ${shortened(second)} both have the definitions id "${shortened(read.definitionsId)}" and more than one decision`);
       }
       requirementsDefinitions.set(read.definitionsId, file.name);
     }
     for (const { id, listed: column } of read.decisions) if (column !== null) listed.set(id, column);
     resources.push(read.resource);
   }
-  return { resources, listed };
+  return { resources, listed, refusedTimesToLive };
 }

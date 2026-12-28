@@ -56,8 +56,8 @@ async function refused(dmnText: string | readonly string[], relations: readonly 
 async function accepted(dmnText: string | readonly string[], tasks = ruleTask) {
   const result = await read(dmnText, tasks, undefined, cibRelations);
   assert.equal(result.kind, "read", JSON.stringify(result).slice(0, 600));
-  const { program, notices } = result as Extract<KernelRead, { kind: "read" }>;
-  return { resources: (program as Json).decisionResources as Json[], notices, facts: (program as Json).deploymentFacts as Json[] };
+  const { program, notices, refusedTimesToLive } = result as Extract<KernelRead, { kind: "read" }>;
+  return { resources: (program as Json).decisionResources as Json[], notices, facts: (program as Json).deploymentFacts as Json[], refusedTimesToLive };
 }
 
 async function resource(dmnText: string): Promise<Json> {
@@ -303,10 +303,16 @@ test("a history time to live is checked on every decision of the file, one no ta
   const table = dmn(scoreTable(["-"])).replace("</definitions>", `<decision id="unused" name="U" xmlns:c="http://camunda.org/schema/1.0/dmn" c:historyTimeToLive="VALUE">
     <decisionTable id="T2"><output id="O2" name="o" typeRef="string"/><rule id="R9"><outputEntry id="OE9"><text>"x"</text></outputEntry></rule></decisionTable></decision></definitions>`);
   for (const value of ["P5D", "5", "+5", "0"]) assert.deepEqual((await accepted(table.replace("VALUE", value))).facts, [], value);
-  // The fact a Process's value records, which admission refuses (`deployment.historyTimeToLive`).
+  // The fact a Process's value records, which admission refuses (`deployment.historyTimeToLive`), without the decision's id.
   for (const value of ["-1", "P5d", "P-1D"]) {
-    assert.deepEqual((await accepted(table.replace("VALUE", value))).facts, [{ kind: "historyTimeToLiveInvalid", element: "unused" }], value);
+    const { facts, refusedTimesToLive } = await accepted(table.replace("VALUE", value));
+    assert.deepEqual(facts, [{ kind: "historyTimeToLiveInvalid", element: null }], value);
+    assert.deepEqual(refusedTimesToLive, [{ file: "rules-1.dmn", evidence: `decision "unused": historyTimeToLive "${value}"` }]);
   }
+  const both = await accepted([table.replace("VALUE", "P5d"), table.replaceAll(`"unused"`, `"P"`).replaceAll(`"d"`, `"e"`).replace(`"Defs"`, `"Defs2"`).replace("VALUE", "-1")]);
+  assert.deepEqual(both.facts, [{ kind: "historyTimeToLiveInvalid", element: null }], "one fact for all, also beside a decision with the Process's id");
+  assert.deepEqual(both.refusedTimesToLive, [{ file: "rules-1.dmn", evidence: `decision "unused": historyTimeToLive "P5d"` },
+    { file: "rules-2.dmn", evidence: `decision "P": historyTimeToLive "-1"` }]);
 });
 
 const listed = (list: string, column = "input") => column === "input"
@@ -334,7 +340,7 @@ test("a list of allowed values is skipped with one notice for each task and deci
 
 test("a default output is refused with its own code, which says that CIB ignores it", async () => {
   const { code, element, evidence } = await refused(listed(`<defaultOutputEntry id="DO"><text>"z"</text></defaultOutputEntry>`, "output"));
-  assert.deepEqual([code, element], ["source.defaultOutputEntry", "O1"]);
+  assert.deepEqual([code, element], ["source.defaultOutputEntry", null], "an element is one of the BPMN source");
   assert.match(evidence, /^rules-1\.dmn: decision "d": .*CIB ignores it/u);
 });
 
@@ -461,4 +467,41 @@ test("what looks like a harmless neighbour and is none stays refused", async () 
 test("a refusal inside a rule names the file, the decision and the rule", async () => {
   const { evidence } = await refused(dmn(scoreTable(["-", "-"])).replace(`<inputEntry id="E1"><text>-</text></inputEntry>`, `<inputEntry id="E1"/>`));
   assert.match(evidence, /^rules-1\.dmn: decision "d": rule 2 \(R1\): /u);
+});
+
+test("the root element is the first one outside the comments, whatever they quote", async () => {
+  const good = dmn(scoreTable(["-"]));
+  const plain = await resource(good);
+  const beside = (text: string) => good.replace("<definitions ", `${text}<definitions `);
+  for (const text of [
+    beside("<!-- by <sales@example.org> -->"),
+    beside(`<!-- was <definitions xmlns="http://www.omg.org/spec/DMN/20151101/dmn.xsd"> -->`),
+    beside("<?editor <definitions>?>"),
+    good.replace(`name="Decisions"`, `name="a > b"`).replace(` xmlns="${dmn13}"`, "").replace(` namespace="urn:t"`, ` namespace="urn:t" xmlns="${dmn13}"`),
+  ]) {
+    const { sourceSha256: _, ...read_ } = await resource(text);
+    assert.deepEqual({ sourceSha256: plain.sourceSha256, ...read_ }, plain, text.slice(0, 160));
+  }
+  for (const text of ["<!-- <definitions> -->", "", `<other xmlns="${dmn13}"/>`, `<definitionsX xmlns="${dmn13}"/>`]) {
+    const { code, evidence } = await refused(text);
+    assert.deepEqual([code, evidence], [ReadRefusalCode.ParserFailure, "rules-1.dmn: no DMN definitions root"], text);
+  }
+});
+
+test("the time to find the root element does not grow with the square of the file", async () => {
+  for (const text of [`<${"a".repeat(60_000)}`, "<".repeat(60_000), `<a${" b".repeat(30_000)}>`, `<definitions${" ".repeat(60_000)}`]) {
+    const before = process.cpuUsage();
+    assert.equal((await refused(text)).code, ReadRefusalCode.ParserFailure);
+    // 60,000 letters took 5.6 s when every length of the name was tried (2026-12-28); a linear reading takes a few milliseconds.
+    assert.ok(process.cpuUsage(before).user < 1_000_000, text.slice(0, 20));
+  }
+});
+
+test("a refusal shortens a long id and never repeats what a file holds at length", async () => {
+  const long = `d${"x".repeat(5_000)}y`;
+  const { evidence } = await refused(dmn(scoreTable(["-"])).replace(`<decision id="d"`, `<decision id="${long}"`).replace(`<rule id="R0">`, "<rule>"));
+  assert.equal(evidence, `rules-1.dmn: decision "d${"x".repeat(50)}...${"x".repeat(25)}y": rule 1: a rule without an id`);
+  const policy = await refused(dmn(scoreTable(["-"])).replace(`<decisionTable id="T"`, `<decisionTable id="T" hitPolicy="${long}"`));
+  assert.equal(policy.code, ReadRefusalCode.DecisionSchema);
+  assert.ok(policy.evidence.length < 1_200, String(policy.evidence.length));
 });

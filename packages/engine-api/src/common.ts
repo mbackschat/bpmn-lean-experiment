@@ -24,6 +24,11 @@ export type EngineSourceOverlayIdentity = Readonly<{ id: string; sha256: string 
 /** An overlay selection: the exact bytes, snapshotted before any asynchronous work. */
 export type EngineSourceOverlaySelection = Readonly<{ id: string; sha256: string; bytes: Uint8Array }>;
 
+/** A file deployed with a BPMN source: its name in the deployment, its exact bytes and the SHA-256 digest they must have. */
+export type EngineResourceSelection = Readonly<{ name: string; sha256: string; bytes: Uint8Array }>;
+
+export type EngineResourceIdentity = Readonly<{ name: string; sha256: string }>;
+
 /**
  * A semantic profile as data: its identifier, which is identity only, and the CIB relation identifiers that select the
  * kernel's options ([register](../../../docs/CIB-BPMN-RELATION-REGISTER.md)). The caller resolves it from the catalog.
@@ -32,7 +37,8 @@ export type EngineProfile = Readonly<{ id: string; relations: readonly string[] 
 
 /**
  * Everything that distinguishes one deployed definition from another: definitions whose keys agree but whose source,
- * overlay or profile differ are distinct.
+ * overlay or profile differ are distinct. It does not name the DMN files, so one version must always be deployed and started
+ * with the same ones: a registration with others is refused, and so is a start.
  */
 export type EngineDefinitionIdentity = Readonly<{
   ref: EngineDefinitionRef;
@@ -142,6 +148,22 @@ export function snapshotOverlay(selection: EngineSourceOverlaySelection | null |
     sha256: requireWireString(selection.sha256, "sourceOverlay.sha256"),
     bytes: requireBytes(selection.bytes, "sourceOverlay.bytes"),
   };
+}
+
+/** The order of two texts by their UTF-16 code units, which no language setting changes. */
+export const ordinal = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+/**
+ * The files in the order of their digests. The program's digest depends on their order, and neither a caller's order nor the
+ * names may decide it, since a version is what its files hold. Two files with the same bytes stand by name, which changes no
+ * program: the reader keeps nothing of a name. Whatever names several files names them in the order of their names.
+ */
+export function snapshotResources(selections: readonly EngineResourceSelection[] | undefined): readonly EngineResourceSelection[] {
+  return (selections ?? []).map((selection) => ({
+    name: requireWireString(selection.name, "resources.name"),
+    sha256: requireWireString(selection.sha256, "resources.sha256"),
+    bytes: requireBytes(selection.bytes, "resources.bytes"),
+  })).sort((left, right) => ordinal(left.sha256, right.sha256) || ordinal(left.name, right.name));
 }
 
 export function snapshotProfile(profile: EngineProfile): EngineProfile {

@@ -24,11 +24,10 @@ import {
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
 import { ProcessClient, setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
-import type { ProcessHost } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import { cibProfile, deployed, limits, scenarioBytes, sha256 } from "./support.ts";
+import { cibProfile, deployed, limits, rolling, scenarioBytes, sha256 } from "./support.ts";
 
 const taskQueue = `bpmn-lean-engine-api-earlier-${randomUUID()}`;
 const processInstanceId = `earlier-${randomUUID()}`;
@@ -49,19 +48,6 @@ function engine(): EngineHost {
   runtimes.push(runtime);
   return runtime.host;
 }
-
-/** `host` whose instances continue as new after each input they took: a Run has more than one Event from its beginning. */
-const rolling = (host: EngineHost): EngineHost => {
-  const { processes } = host;
-  const bound: ProcessHost = {
-    start: (request) => processes.start({ ...request, config: { ...request.config, historyEventBudget: 1 } }),
-    command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
-    release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
-    hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
-    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), instancesSince: (...given) => processes.instancesSince(...given), retentionMs: () => processes.retentionMs(),
-  };
-  return { ...host, processes: bound };
-};
 
 before(async () => {
   environment = await createCachedLocalEnvironment({

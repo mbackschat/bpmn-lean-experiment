@@ -8,6 +8,7 @@ import {
   snapshotValue,
   snapshotOverlay,
   snapshotProfile,
+  snapshotResources,
   type EngineBinding,
   type EngineDefinitionIdentity,
   type EngineFailure,
@@ -15,6 +16,7 @@ import {
   type EngineLimits,
   type EngineProfile,
   type EngineSourceIdentity,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
@@ -59,6 +61,8 @@ export type EngineDefinitionStartPreparationRequest = Readonly<{
   expectedSha256: string;
   profile: EngineProfile;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The DMN files the version was deployed with. */
+  resources?: readonly EngineResourceSelection[];
   expectedProcessId: string;
   /** The deployed version the platform stored the definition under. */
   version: number;
@@ -168,7 +172,7 @@ async function sendable(request: EngineDefinitionStartReadinessRequest):
       },
     };
   }
-  const start = sendableStart(host, prepared, deployment);
+  const start = await sendableStart(host, prepared, deployment);
   return "failure" in start ? refusedDispatch(prepared, start) : { send: async () => dispatchResult(prepared, await start.send()) };
 }
 
@@ -207,8 +211,9 @@ export function describeBpmnDefinitionVersionStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
+  resources: readonly EngineResourceSelection[];
 }>;
 
 function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
@@ -219,6 +224,7 @@ function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
     expectedSha256: requireWireString(request.expectedSha256, "expectedSha256"),
     profile: snapshotProfile(request.profile),
     sourceOverlay: snapshotOverlay(request.sourceOverlay),
+    resources: snapshotResources(request.resources),
     expectedProcessId: requireWireString(request.expectedProcessId, "expectedProcessId"),
     version: request.version,
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),

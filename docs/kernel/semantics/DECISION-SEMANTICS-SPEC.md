@@ -325,6 +325,8 @@ structure DecisionResource where
 
 ## Refusal codes
 
+Admission reports the first refusal of all DMN files together, without a place. The engine API asks the check of one file again about each decision, column and cell alone and reports the refused ones, at most 100, with their file, decision, rule and column; a cell of a refused column is not judged, and a rule with more or fewer entries than columns is reported once with both numbers.
+
 | Code | Refused |
 |---|---|
 | `work.rule` | a decision task under a profile that selects no decision tables (`ProfileOptions.businessRuleTask = refused`) |
@@ -339,7 +341,7 @@ structure DecisionResource where
 | `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression; a list of allowed values under a profile without decision tables; an element of a foreign namespace other than the diagram |
 | `source.defaultOutputEntry` | a default output, which CIB ignores (CIB-LIM-0216) |
 | `source.duplicateDefinitionsId` | two files with one definitions `id`, each with more than one decision |
-| `deployment.historyTimeToLive` (existing) | a decision's `camunda:historyTimeToLive` that CIB refuses deploying (CIB-LIM-0081) |
+| `deployment.historyTimeToLive` (existing) | a decision's `camunda:historyTimeToLive` that CIB refuses deploying (CIB-LIM-0081); the program holds one fact without an element for all of a deployment's DMN files, and the reader answers beside it with each file, decision and value |
 | `process.definition.binding` | a DMN resource bound to a tenant, which the one-tenant population never stamps; a Business Rule Task selects within its caller's tenant (`CallerRef`, CIB-LIM-0033, R-N2) |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |

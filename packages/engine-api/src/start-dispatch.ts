@@ -176,8 +176,8 @@ export function unreadyStart(kind: "rejected" | "integrityFailure", failure: Eng
  * Whoever goes on in the caller's place only looks for a start that may have been sent. One cut off with the caller's time
  * would then be missing for good, and a late one is found, so `send` ends with no caller's time.
  */
-export function sendableStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
-  StartRefusal | Readonly<{ send: () => Promise<StartDispatch> }> {
+export async function sendableStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
+  Promise<StartRefusal | Readonly<{ send: () => Promise<StartDispatch> }>> {
   if (!scopeIssuedBy(host, deployment) ||
       deployment.deploymentRequestId !== engineDeploymentRequestId(prepared.compiled.compilation.definition)) {
     return {
@@ -188,7 +188,7 @@ export function sendableStart(host: EngineHost, prepared: PreparedStart, deploym
       },
     };
   }
-  const changed = programChanged(deployment, prepared.programSha256);
+  const changed = await programChanged(host, deployment, prepared.compiled, prepared.programSha256);
   return changed === null ? { send: async () => await sendingBefore(Infinity, () => sendStart(host, prepared, deployment)) }
     : { kind: StartDispatchKind.Rejected, failure: changed };
 }
