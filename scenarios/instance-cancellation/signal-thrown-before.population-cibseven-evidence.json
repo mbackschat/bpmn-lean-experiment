@@ -1,0 +1,105 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "instance-cancellation-signal-thrown-before",
+    "sha256": "a9eafbaf5f8ecfc636b9b38c49b39446fd52ac2f2724f01285b7c037e66d5d92"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "batch-receiver",
+        "versions": [
+          {
+            "key": "Process_BatchReceiver",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 2,
+        "definitionRef": "batch-sender",
+        "versions": [
+          {
+            "key": "Process_BatchSender",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [],
+    "inputFailures": [
+      {
+        "commandId": "s06-late-timer",
+        "outcome": "rejected"
+      },
+      {
+        "commandId": "s07-late-label",
+        "outcome": "rejected"
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Receiver_1",
+        "status": "running",
+        "logicalTimeMs": 6000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Receiver_1",
+              "elementId": "TakeBatch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Take the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "Sender_1",
+        "status": "cancelled",
+        "logicalTimeMs": 6000,
+        "variables": [],
+        "openWaits": []
+      }
+    ]
+  }
+}
