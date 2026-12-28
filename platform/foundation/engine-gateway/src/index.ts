@@ -34,6 +34,7 @@ import {
 } from "@bpmn-lean/engine-api";
 import type {
   ExactPublicSourceIdentity,
+  TimerStartSchedule,
   VariableBinding as PlatformVariableBinding,
 } from "@bpmn-lean/platform-contracts";
 
@@ -64,6 +65,7 @@ import {
   BpmnProcessFlowNodeOccurrenceGateway,
 } from "./process-publication-gateway.js";
 import { BpmnProcessWorkGateway } from "./process-work-gateway.js";
+import { BpmnTimerStartGateway } from "./timer-start-gateway.js";
 
 export const DefinitionCompilationStatus = EngineDefinitionCompilationStatus;
 export const DefinitionStartStatus = EngineDefinitionStartStatus;
@@ -93,6 +95,8 @@ export type DefinitionCompilationResult =
       notices: readonly DefinitionNotice[];
       definition: DefinitionIdentity;
       startCapabilities: DefinitionStartCapabilities;
+      /** When its Timer start is due, `null` without one. */
+      timerStartSchedule: TimerStartSchedule | null;
       /** In the order of their names; `definition` does not tell them, so Product 2 stores them with the version. */
       resources: readonly DefinitionDecisionFile[];
     }>
@@ -362,6 +366,7 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
 export class BpmnEngineGatewayRuntime {
   readonly gateway: BpmnEngineGateway;
   readonly scheduleHost: BpmnDefinitionScheduleGateway;
+  readonly timerStarts: BpmnTimerStartGateway;
   readonly messageStartHost: BpmnDefinitionMessageStartGateway;
   readonly correlatedMessageHost: BpmnDefinitionCorrelatedMessageGateway;
   readonly processWork: BpmnProcessWorkGateway;
@@ -388,6 +393,7 @@ export class BpmnEngineGatewayRuntime {
     const context = gatewayContext(options, host, options.profileRelations);
     this.gateway = new BpmnEngineGateway({ ...options, host });
     this.scheduleHost = new BpmnDefinitionScheduleGateway(context);
+    this.timerStarts = new BpmnTimerStartGateway(host);
     this.messageStartHost = new BpmnDefinitionMessageStartGateway(context);
     this.correlatedMessageHost = new BpmnDefinitionCorrelatedMessageGateway(context);
     this.processWork = new BpmnProcessWorkGateway(host);
@@ -461,6 +467,13 @@ export {
   type DefinitionScheduleValidationRequest,
   type DefinitionScheduleValidationResult,
 } from "./definition-schedule-gateway.js";
+export {
+  BpmnTimerStartGateway,
+  type DefinitionTimer,
+  type DefinitionTimerAnswer,
+  type DefinitionTimerHost,
+  type DefinitionTimerOrder,
+} from "./timer-start-gateway.js";
 export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-lean/engine-api";
 export {
   decodeEngineDeployment,

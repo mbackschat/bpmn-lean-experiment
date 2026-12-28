@@ -1,0 +1,93 @@
+import type { TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
+
+import type { DefinitionReference } from "./contracts.js";
+
+/** What a new version is stored with beside its metadata; a version stored without it is held, so that it starts nothing by itself. */
+export type NewTimerStart = Readonly<{
+  /** The choice of the deployment, `null` for none: then the version before decides, and without one the installation. */
+  choice: TimerStartWish | null;
+  fallback: TimerStartWish;
+  schedule: TimerStartSchedule | null;
+  atEpochMs: number;
+}>;
+
+/** The timer of one stored version: what is wanted of it, and what the engine last told. */
+export type StoredTimerStart = Readonly<{
+  reference: DefinitionReference;
+  startEventId: string;
+  schedule: TimerStartSchedule | null;
+  wanted: TimerStartWish;
+  /** Counts the changes of `wanted`; the engine counts its own. */
+  revision: number;
+  setBy: TimerStartSetter;
+  /** Of `operator` only. */
+  actorId: string | null;
+  setAtEpochMs: number;
+  /** Whether the engine was told the last change and stands on it. */
+  confirmed: boolean;
+  /**
+   * Whether a timer the engine has none for begins `held`: this one was held before, or the engine had it already. Begun `active` it
+   * would start an instance for a date that passed long ago.
+   */
+  beginsHeld: boolean;
+  /** `null` while the engine is not known to have the timer. */
+  engine: DefinitionTimer | null;
+  readAtEpochMs: number | null;
+  /** Counts what was written to the row, so that of two writers who read the same one only the first is heard. */
+  writes: number;
+}>;
+
+/** The timers of a process with the versions that decide which of them runs. */
+export type ProcessTimerStarts = Readonly<{
+  /** The newest version the engine registered: the only one whose timer runs. `null` for none. */
+  running: number | null;
+  /** The newest version but those the engine refused. It is later than `running` while it waits for the engine. */
+  newest: number | null;
+  /** Of every version that has one and was not refused, by version. */
+  timers: readonly StoredTimerStart[];
+}>;
+
+export type TimerStartChange = Readonly<{
+  reference: DefinitionReference;
+  state: TimerStartWish;
+  /** The revision the change was made on. */
+  revision: number;
+  actorId: string;
+  atEpochMs: number;
+}>;
+
+export type TimerStartChangeOutcome =
+  | Readonly<{ kind: "changed" }>
+  /** The version is not stored, was refused or has no Timer start. */
+  | Readonly<{ kind: "notFound" }>
+  | Readonly<{ kind: "superseded"; version: number }>
+  | Readonly<{ kind: "otherRevision" }>
+  | Readonly<{ kind: "ended" }>
+  /** A release waits until the engine confirmed the hold. */
+  | Readonly<{ kind: "unconfirmed" }>;
+
+export interface DefinitionTimerStartRepository {
+  ofProcess(processId: string): Promise<ProcessTimerStarts>;
+  /** Decides and stores a change (`changedTimers`) while no version of the process can be stored. */
+  change(change: TimerStartChange): Promise<TimerStartChangeOutcome>;
+  /** Stores `next` in the place of `read`; `false` when somebody wrote the row since `read`. */
+  replace(read: StoredTimerStart, next: StoredTimerStart): Promise<boolean>;
+  /** The timers of the running and the waiting versions, first those with something that did not happen. */
+  list(limit: number): Promise<readonly StoredTimerStart[]>;
+  /** The processes with a timer to order or to read (`timerReadIntervals`), at most `limit`, after `afterProcessId`. */
+  listDue(nowEpochMs: number, limit: number, afterProcessId: string | null): Promise<readonly string[]>;
+}
+
+/** How long after a read of an engine's timer it is read again. */
+export const timerReadIntervals = Object.freeze({
+  /** Its next date has passed. */
+  afterDateMs: 30_000,
+  /** It is active and has not found its next date yet. */
+  withoutDateMs: 5_000,
+  /**
+   * Every other one, held or not. Only a read shows that Temporal was put back to a state from before a hold, whose timer runs again
+   * although the platform tells it as held.
+   */
+  otherwiseMs: 300_000,
+});
