@@ -201,7 +201,9 @@ if (baseUrl === undefined) {
     } as PostgresqlRuntime);
     const neverRead = async (family: Parameters<typeof source.listNeverRead>[0]) => (await source.listNeverRead(family)).map((key) => new TextDecoder().decode(key));
     assert.deepEqual(await source.listCandidateKeys(StepStatistics, 1_000), []);
+    const slowestReadMs = await longest(population);
     const unread = await start("new");
+    assert.equal((await reader.read(definition)).kind, "unavailable", "an answer reads 1,000 open instances at most, and this is one more");
     assert.deepEqual([await neverRead(CommittedExecution), await neverRead(FlowNodeOccurrence)], [["new"], []]);
     const times: Record<string, number> = {};
     for (const family of [CommittedExecution, FlowNodeOccurrence] as const) {
@@ -213,7 +215,7 @@ if (baseUrl === undefined) {
       times[family] = await longest(async () => await neverRead(family));
     }
     context.diagnostic(JSON.stringify({
-      evidence: "step-statistics-reader", finished: 100_000, running: 1_000, slowestReadMs: await longest(population),
+      evidence: "step-statistics-reader", finished: 100_000, running: 1_000, slowestReadMs,
       slowestStatisticsCandidatesMs: await longest(async () => await source.listCandidateKeys(StepStatistics, 1_000)), slowestNeverReadMs: times,
     }));
   });
