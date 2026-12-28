@@ -110,7 +110,7 @@ test("a command's two possible snapshots are told apart by the receivers they le
   // Found before Five waits again, the command goes to Two, which has moved on; after Two moved on, it goes to Five.
   const workload = ownWorkload("snapshots", messages, [start("moving", "Five"), start("moving", "Two"), complete("moving", "Five", "H1"),
     complete("moving", "Five", "H2"), complete("moving", "Two", "H1"), publish("send")], 3, 6, { callers: [0, 0, 0, 0, 0, 1], registry: { shards: 1, pageEntries: 1 } });
-  passes(workload, await planned(workload, { ...nothing, ranks: [["registerPopulation of Process Five #3", 0.5], ["deliverPopulation of Ingress", 0.14]] }), Verdict.ReceiverGone);
+  passes(workload, await planned(workload, { ...nothing, ranks: [["registerPopulation of Process Five #3", 0.5], ["deliverInOrder of Ingress", 0.14]] }), Verdict.ReceiverGone);
 });
 
 test("a refusal is excused as told early only before a population command, while an input to the instance is unanswered", async () => {

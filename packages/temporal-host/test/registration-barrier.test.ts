@@ -201,6 +201,32 @@ test("a refused registration halts the chain and withdraws the addresses registe
   assert.deepEqual((run.ended() as { halt: unknown }).halt, { commandId: "host:population", outcome: "unsupported", code: registry.addressKeyCapacityCode });
 });
 
+// A new instance under the identity of an earlier one that ended outside the engine, whose entry stands at a later revision: the shard
+// keeps that entry, and no command would find the new one's wait.
+test("an instance whose waits the registry does not take for an entry another left halts, and one that keeps no wait goes on", async () => {
+  const code = registry.registrationSupersededCode;
+  const { run } = await registered(await sequence(["H1", ["M"]], ["H2", ["N"]]));
+  const moving = run.update("command", completing("H1"));
+  await run.settle();
+  only(run).answer({ kind: "superseded" });
+  await run.settle();
+  // Its withdrawal is as old.
+  only(run).answer({ kind: "superseded" });
+  await run.settle();
+  assert.equal(outcome(moving), "committed");
+  assert.deepEqual((run.ended() as { halt: unknown } | null)?.halt, { commandId: "host:population", outcome: "unsupported", code });
+
+  const leaving = await registered(await sequence(["H", ["M"]], ["U", []]));
+  const left = leaving.run.update("command", completing("H"));
+  await leaving.run.settle();
+  only(leaving.run).answer({ kind: "superseded" });
+  await leaving.run.settle();
+  assert.deepEqual([outcome(left), leaving.run.ended()], ["committed", null], "it has nothing a command could miss");
+  const last = leaving.run.update("command", completing("U"));
+  await leaving.run.settle();
+  assert.deepEqual([outcome(last), (leaving.run.ended() as { kind: string } | null)?.kind], ["committed", "ended"]);
+});
+
 test("a registration that fails for good fails the Run, and no caller is told that its input is registered", async () => {
   const { run } = await registered(await sequence(["H1", ["M"]], ["U", []], ["H2", ["M"]]));
   const sent = [run.update("command", completing("H1"))];

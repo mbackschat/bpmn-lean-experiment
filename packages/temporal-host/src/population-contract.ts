@@ -216,6 +216,21 @@ export interface PopulationDelivery {
   readonly reach: string;
   readonly deliveryId: string;
   readonly delivery: Wire;
+  /** The newest hand-off of this chain that the ingress is performing, by its revision, `null` for none: the chain owes those after it. */
+  readonly performing: number | null;
+}
+
+/** The oldest hand-off a chain owes, by the revision its commit reached. */
+export interface OwedEmit {
+  readonly revision: number;
+  readonly commandId: string;
+  readonly count: number;
+}
+
+/** What a chain answers a delivery it does not take yet, since what its step would throw must come after `emit`. */
+export interface OwesEarlier {
+  readonly kind: "owes";
+  readonly emit: OwedEmit;
 }
 
 /** A Signal scan's question to one chain. */
@@ -275,6 +290,7 @@ export interface DeliverRequest {
   readonly workflowId: string;
   readonly deliveryId: string;
   readonly delivery: Wire;
+  readonly performing: number | null;
 }
 
 export interface PopulationStartRequest {
@@ -435,7 +451,7 @@ export interface PopulationActivities {
   readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
   readonly findFirstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;
-  readonly deliverPopulation: (request: DeliverRequest) => Promise<Handed<ReachOutcome | { readonly kind: "gone" }>>;
+  readonly deliverInOrder: (request: DeliverRequest) => Promise<Handed<ReachOutcome | OwesEarlier | { readonly kind: "gone" }>>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
   /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
   readonly refuseRegistration: (request: RegistrationRefusal) => Promise<void>;

@@ -104,6 +104,13 @@ export const registrationVerdictUpdate = defineUpdate<RegistrationVerdict, [Name
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 /** The validator's refusal of an offer whose chain has emits waiting at another Run (`EmitOffer.behind`); it leaves nothing in the history. */
 export const earlierEmitsWait = "earlier-emits-wait";
+
+/**
+ * A delivery whose step would throw while the chain still owes an earlier hand-off, which `details` name (`OwedEmit`): the
+ * chain took nothing, and the ingress performs that one first. A refusal leaves the delivery's Update ID unused, so the
+ * same delivery is made again.
+ */
+export const earlierEmitOwed = "earlier-emit-owed";
 export const populationEmitUpdate = defineUpdate<Exclude<EmitVerdict, { readonly kind: "earlierFirst" }>, [EmitOffer]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise; `{kind: "absent"}` of an ingress not opened. */
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string, digest: string | null]>("populationResult");

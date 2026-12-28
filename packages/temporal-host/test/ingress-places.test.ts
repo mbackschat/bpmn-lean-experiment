@@ -109,11 +109,14 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   });
   /** The Signals of each read that closed a cascade, none of which anybody waits for. */
   const closed: (readonly unknown[])[] = [];
+  const started = new Set<string>();
   const calls = { scans: 0, deliveries: 0, deployments: 0, requestRecords: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
   const gate = { opened: Promise.resolve(), scan: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
   /** The chain that offered an emit, told that it was handed back or settled. */
-  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void | Promise<void> => undefined, settle: (_revision: number): void => undefined };
+  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void | Promise<void> => undefined, settle: (_revision: number): void | Promise<void> => undefined };
+  /** The hand-off a chain owes, for which it refuses deliveries until the ingress read it, and the Signals of that hand-off. */
+  const owed = new Map<string, import("../src/population-contract.ts").OwedEmit & { readonly intents: readonly JsonValue[] }>();
   /** The commands' records, as their Workflows keep them. */
   const records = new Map<string, import("../src/population-contract.ts").CommandRecord>();
   const activities: Partial<Contract> = {
@@ -154,20 +157,33 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
           refusesVariables: populationPort.refusesSignalVariables(program),
           receivers: packReceivers(populationPort.signalReceivers(program, state, action.address, action.emitter) as readonly JsonValue[]) })) } };
     },
+    /** What a hand-off reaches here: the Signal starts, and no chain. */
+    readSnapshot: async () => ({ next: null, answer: { kind: "signalScan", chains: [], starts } }),
     findFirstReceiver: async ({ signals }) => {
       closed.push(signals.map((signal) => signal.address));
       return { passed: signals.length, first: null, lost: null };
     },
     startPopulation: async ({ reach, instanceId }) => {
+      started.add(instanceId);
       // Its first waits, and those after an input it committed meanwhile: the most one receiver may bring.
       const like = chains.keys().next().value!;
       await register(like, instanceId);
       return { outcome: { kind: "committed", instanceId, intents: [] }, registration: handsOver(reach, like, instanceId) };
     },
-    readPopulationIntents: async () => null,
-    settlePopulationEmit: async ({ revision }) => { emitter.settle(revision); },
+    readPopulationIntents: async ({ workflowId }) => {
+      const owes = owed.get(workflowId);
+      owed.delete(workflowId);
+      return owes === undefined ? null : { instanceId: chain(workflowId).instanceId, intents: owes.intents };
+    },
+    settlePopulationEmit: async ({ revision }) => { await emitter.settle(revision); },
     wakePopulationEmit: async ({ wake }) => { await emitter.wake(wake); },
-    deliverPopulation: async ({ reach, workflowId, delivery }) => {
+    deliverInOrder: async ({ reach, workflowId, delivery }) => {
+      const owes = owed.get(workflowId);
+      if (owes !== undefined) {
+        const { revision, commandId, count } = owes;
+        await gate.opened;
+        return { outcome: { kind: "owes", emit: { revision, commandId, count } }, registration: null };
+      }
       calls.deliveries += 1;
       const reached = chain(workflowId);
       const step = populationPort.populationReach(reached.program, reached.state, delivery, Date.now());
@@ -232,7 +248,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     });
     return open;
   };
-  return { temporal, client, call, publish, settled, until, run, suggest, standing, hold, gate, emitter, registration, calls, closed, chains: [...chains.keys()],
+  return { temporal, client, call, publish, settled, until, run, suggest, standing, hold, gate, emitter, owed, started, registration, calls, closed, chains: [...chains.keys()],
     update: (name: string, request: unknown, updateId?: string) => call(() => update(name, request, updateId)), register: (workflowId: string) => call(() => register(workflowId)),
     backlog: () => temporal.peek(ingressId, "populationBacklog"), registered: () => [...shards.values()].reduce((sum, shard) => sum + shard.registrations.length, 0),
     program: deployments.get(Order.GoesOn)!.json };
@@ -382,6 +398,10 @@ test("a Run stays while an answer no Update returned is young and larger than th
   await until("the next Run", () => run().ordinal === 2);
   assert.ok(temporal.now - settledAt >= populationCapacity.answerUnreadMs - 1_000, `it stayed ${String(temporal.now - settledAt)} ms`);
 });
+
+/** The Signal `name` as the instance `processInstanceId` threw it. */
+const thrownBy = (processInstanceId: string, name: string) =>
+  ({ address: { tag: SignalAddressTag.Named, name }, variables: [], businessKey: null, origin: { processInstanceId, element: "Throw", activation: 1 }, issuer: null });
 
 /** A command that reaches nothing, its content `bytes` long. */
 const wide = (commandId: string, bytes: number) => ({ ...orderPublication(0, commandId),
@@ -627,6 +647,37 @@ test("a receiver not yet reached registers once while the ingress turns others a
   assert.equal((await settled(registering)).length, registering.length);
 });
 
+// A chain whose Run holds all the Updates it may take refuses the settlement until its next Run, which begins only once the
+// ingress took what the chain owes it: the population stood for good (found 2026-12-27, reproduced in process).
+test("a chain whose hand-off is settled registers and offers its next Signals while the ingress turns others away", async () => {
+  const { settled, until, run, emitter, standing, register, update, chains } = await ingress(serverPlaces);
+  const [chain, ...others] = chains.toReversed();
+  const offer = (revision: number, workflowId = chain!) =>
+    update("emit", { reference: { workflowId, revision, commandId: `threw ${String(revision)}`, count: 1, digest: "" }, behind: null });
+  let [settling, end] = [false, (): void => undefined];
+  emitter.settle = () => {
+    settling = true;
+    return new Promise<void>((resolve) => { end = resolve; });
+  };
+  assert.deepEqual(await settled([offer(1)]), [{ kind: "accepted" }]);
+  await until("the settlement", () => settling);
+  let stop = false;
+  const registering = others.map(async (workflowId) => {
+    while (!stop) await register(workflowId);
+  });
+  await standing();
+  const full = run();
+  await settled([assert.rejects(offer(1, others[0]!), WorkflowUpdateFailedError, "another chain has to wait for the next Run")]);
+  let taken = false;
+  const owes = Promise.all([register(chain!), offer(2)]).then(() => { taken = true; });
+  await until("what the chain owes", () => taken);
+  assert.equal(run(), full, "no other Run took it");
+  emitter.settle = () => undefined;
+  end();
+  stop = true;
+  assert.equal((await settled([owes, ...registering])).length, registering.length + 1);
+});
+
 test("a fan-out no Run could carry yet ends though registrations of others would use up the Run's Updates", async () => {
   const recalled = 30;
   // The Workflow IDs of the receivers still to reach take 360,000 bytes, which the next Run could not carry.
@@ -648,6 +699,60 @@ test("a fan-out no Run could carry yet ends though registrations of others would
   assert.equal((await settled(registering)).length, registering.length);
 });
 
+// Each receiver that throws is one instance's ordinary step, and a broadcast that stops part way cannot be taken back.
+test("a broadcast interrupted by a hand-off keeps the places of the receivers it has still to reach", async () => {
+  const recalled = 30;
+  const { call, calls, settled, until, backlog, standing, hold, register, emitter, owed, chains } = await ingress(serverPlaces, recalled, boundWith(60_000), { idLength: 12_000 });
+  owed.set(chains[serverPlaces + 1]!, { revision: 1, commandId: "threw", count: 1, intents: [] });
+  const during: string[] = [];
+  emitter.settle = async () => {
+    // One that the broadcast has still to reach is taken for a receiver of it, whatever is under way.
+    setTimeout(() => { void register(chains.at(-1)!).then(() => { during.push("registered"); }); }, 5_000);
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    during.push("settled");
+  };
+  const open = hold();
+  const broadcast = call((client) => client.command("broadcast", recall));
+  await until("the fan-out", () => backlog() === 1);
+  let stop = false;
+  const registering = chains.slice(0, serverPlaces).map(async (workflowId) => {
+    while (!stop) await register(workflowId);
+  });
+  await standing();
+  open();
+  await until("the last receiver, or the end of the broadcast", () => calls.deliveries === recalled || backlog() === 0);
+  stop = true;
+  const [answer] = await settled([broadcast]);
+  assert.ok(answer !== undefined, "not answered");
+  assert.deepEqual(reachedBy(answer), Array.from({ length: recalled }, () => "delivered"));
+  assert.deepEqual(during, ["registered", "settled"]);
+  assert.equal((await settled(registering)).length, registering.length);
+});
+
+test("a hand-off that goes before a delivery begins in the next Run where this one is full and could no longer be carried with it", async () => {
+  const starts = 3;
+  // The hand-off names its chain once more, for which the carry has no room.
+  const { call, calls, settled, until, run, backlog, standing, hold, register, owed, started, chains } = await ingress(serverPlaces, 1, boundWith(70_000), { idLength: 140_000, starts });
+  owed.set(chains.at(-1)!, { revision: 1, commandId: "threw", count: 1, intents: [thrownBy("thrower", "no chain waits for it")] });
+  const open = hold();
+  const broadcast = call((client) => client.command("broadcast", recall));
+  await until("the fan-out", () => backlog() === 1);
+  let stop = false;
+  const registering = chains.slice(0, serverPlaces).map(async (workflowId) => {
+    while (!stop) await register(workflowId);
+  });
+  await standing();
+  assert.ok(run().updates.size >= updateBudget.perRun - updateBudget.margin, String(run().updates.size));
+  open();
+  await until("the end of the broadcast", () => backlog() === 0);
+  stop = true;
+  const [answer] = await settled([broadcast]);
+  assert.ok(answer !== undefined, "not answered");
+  assert.deepEqual(reachedBy(answer), ["delivered", "started", "started", "started"]);
+  assert.equal(started.size, 2 * starts, "the hand-off and the broadcast start one instance of each");
+  assert.equal((await settled(registering)).length, registering.length);
+});
+
 test("a broadcast whose fan-out no Run can bring to where it is carried is refused before its first receiver", async () => {
   const { call, settled, until, run, calls } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, historyBytes: receiverLoad.addresses + 1_300_000 });
   // The next Run's history begins without the registrations.
@@ -663,8 +768,8 @@ test("a broadcast whose fan-out no Run can bring to where it is carried is refus
 });
 
 test("a cascade no Run can carry, whose Run's history is used up, looks up all its receiver threw at once and stops at the next receiver", async () => {
-  const signals = ["S-0", "S-1", "S-2"].map((name) => ({ tag: SignalAddressTag.Named, name }));
-  const throws = signals.map((address) => ({ address, variables: [], businessKey: null, origin: { processInstanceId: "thrower", element: "Throw", activation: 1 }, issuer: null }));
+  const throws = ["S-0", "S-1", "S-2"].map((name) => thrownBy("thrower", name));
+  const signals = throws.map(({ address }) => address);
   const { call, settled, until, hold, run, calls, closed } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, throws });
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));

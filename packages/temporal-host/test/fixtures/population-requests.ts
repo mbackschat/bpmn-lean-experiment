@@ -10,7 +10,7 @@ export const requests: { readonly [Name in keyof PopulationActivities]: Paramete
   readSnapshot: { population: "p", action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
   findFirstReceiver: { population: "p", deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
-  deliverPopulation: { reach: "present", workflowId: "chain", deliveryId: "delivery", delivery: {} } as never,
+  deliverInOrder: { reach: "present", workflowId: "chain", deliveryId: "delivery", delivery: {} } as never,
   startPopulation: { reach: "present", population: "p", config: {}, deploymentId: 1, instanceId: "instance", request: {} } as never,
   readPopulationIntents: { workflowId: "chain", revision: 1 },
   settlePopulationEmit: { workflowId: "chain", revision: 1 },

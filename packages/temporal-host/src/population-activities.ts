@@ -63,6 +63,8 @@ import {
   type Handed,
   type IdentifiedRegistration,
   type RegistrationRequest,
+  type OwedEmit,
+  type OwesEarlier,
   type ScanRequest,
   type ShardRequest,
   type SettledRecordArgs,
@@ -91,6 +93,7 @@ import {
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
+  earlierEmitOwed,
   earlierEmitsWait,
   emitSettledUpdate,
   emitWakeUpdate,
@@ -511,8 +514,8 @@ async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): 
 }
 
 /**
- * The Signals the chain owes for its commit at `revision`, `null` for none. The ingress knows of them by an offer alone, and
- * the first offer of a commit of the last Run holds them.
+ * The Signals the chain owes for its commit at `revision`, `null` for none. The first offer of a commit of the last Run
+ * holds them. Without one, as when a refused delivery told the ingress of them first (`earlierEmitOwed`), only a replay tells.
  */
 async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
   if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
@@ -659,7 +662,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     askReceivers: settling(activities.askReceivers),
     readSnapshot: settling(activities.readSnapshot),
     findFirstReceiver: settling(activities.findFirstReceiver),
-    deliverPopulation: settling(activities.deliverPopulation),
+    deliverInOrder: settling(activities.deliverInOrder),
     startPopulation: settling(activities.startPopulation),
     refuseRegistration: settling(activities.refuseRegistration),
     readPopulationIntents: settling(activities.readPopulationIntents),
@@ -691,19 +694,22 @@ export function createPopulationActivities(clock: () => number = () => performan
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
       (action, from, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards }, page), attempt))),
-    deliverPopulation: async (request) => {
+    deliverInOrder: async (request) => {
       const { client } = Context.current();
-      const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery };
+      const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
       const told = await unlessGone(async () => {
         try {
           return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
         } catch (error) {
+          if (isRejection(error) && error.cause.message === earlierEmitOwed) {
+            return { outcome: { kind: "owes", emit: error.cause.details![0] as OwedEmit } as const, handOver: null };
+          }
           if (await closedUnfinished(handle, error)) return null;
           throw error;
         }
       });
-      if (told !== null) return handed(told, request.reach);
+      if (told !== null) return handed<ReachOutcome | OwesEarlier>(told, request.reach);
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried, and one that closed before it answered in its last

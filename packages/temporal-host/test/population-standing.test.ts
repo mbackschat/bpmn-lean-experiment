@@ -19,7 +19,7 @@ const notTaken = (error: unknown): boolean => error instanceof NotTakenError && 
 const stands = (error: unknown): boolean => error instanceof PopulationStandsError && error.code === code;
 const kindOf = (answer: unknown): unknown => (answer as { readonly resolution?: { readonly kind: string } }).resolution?.kind;
 
-for (const name of ["readCommandRecord", "askReceivers", "deliverPopulation", "writeCommandRecord"] as const) {
+for (const name of ["readCommandRecord", "askReceivers", "deliverInOrder", "writeCommandRecord"] as const) {
   test(`an ingress whose ${name} fails for good takes nothing new, tells its callers and settles what it took once it works`, async () => {
     const { temporal, settled, publishing, deploying, population, calling, breaks, mends, failed, failures, run, took } = await withInstance();
     breaks(name);
@@ -46,7 +46,7 @@ for (const name of ["readCommandRecord", "askReceivers", "deliverPopulation", "w
 
 test("a delivery whose Activity failed for good after the instance took it is not made twice", async () => {
   const { temporal, settled, publishing, breaks, mends, failed, took } = await withInstance();
-  breaks("deliverPopulation", true);
+  breaks("deliverInOrder", true);
   const first = publishing("m1");
   await failed(2);
   await assert.rejects(settled(first), stands);

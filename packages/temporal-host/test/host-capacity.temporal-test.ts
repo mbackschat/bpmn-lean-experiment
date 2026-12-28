@@ -425,7 +425,7 @@ test("ended debt: an instance that ends while its hand-off is deferred continues
   assert.equal((await client.hostView(ending)).owed, null);
   // The settlement follows the delivery, so the ended instance's Signal is there once its Workflow closed.
   assert.deepEqual(await caught(), [["Catch", 3]], "the ended instance's Signal reached the collector, once");
-  const delivered = scheduled(await chainHistories(environment.client, populationIngressWorkflowId(population)), "deliverPopulation");
+  const delivered = scheduled(await chainHistories(environment.client, populationIngressWorkflowId(population)), "deliverInOrder");
   assert.deepEqual(delivered.map((request) => [request.workflowId, [chains.emitter, ending].find((thrower) => request.deliveryId.includes(`"${thrower}"`))]),
     [[chains.receiver, chains.emitter], [chains.receiver, ending]], "a delivery's identifier names the chain that threw");
   await replayClosedRuns(ending, (await chainHistories(environment.client, ending)).slice(1));
@@ -530,7 +530,7 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   const [first, second] = completions.map((completion) => (completion as { readonly commandId: string }).commandId);
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
   assert.ok(runs.length >= 2, `the ingress continued as new (${String(runs.length)} Runs)`);
-  assert.deepEqual(scheduled(runs, "deliverPopulation").map((request) => request.workflowId), [chains.receiver, chains.receiver],
+  assert.deepEqual(scheduled(runs, "deliverInOrder").map((request) => request.workflowId), [chains.receiver, chains.receiver],
     "each hand-off reached the collector once");
   assert.deepEqual(scheduled(runs, "settlePopulationEmit").map((request) => request.revision), answers.map(({ revision }) => revision),
     "each hand-off settled once, in arrival order");
@@ -600,7 +600,7 @@ test("history budget: a publication whose scan no Run of the budget holds is ref
   assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
   assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
-  assert.deepEqual([scheduled(runs, "askReceivers").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
+  assert.deepEqual([scheduled(runs, "askReceivers").length, scheduled(runs, "deliverInOrder").length], [0, 0], "no page read, nothing delivered");
 });
 
 /** An attempt at a page: when it began, the place it found, and the registry shards it asked. */

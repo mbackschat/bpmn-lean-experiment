@@ -94,6 +94,10 @@ function cascading(identityLength: number, snapshot: ReturnType<typeof snapshotO
   }, scanning(1_024));
 }
 
+/** `state` with a hand-off that the next receiver owes before what is under way. */
+const interrupted = (state: State): State =>
+  population.answer(port, frame, state, { kind: "owes", workflowId: "w", emit: { revision: 1, commandId: "threw", count: 1 } }, populationCapacity.receivers);
+
 const noLoad = { bytes: 0, events: 0 };
 const fenceOf = (state: State, used = noLoad) => new RunFence(port, frame, state, () => used);
 type Fence = ReturnType<typeof fenceOf>;
@@ -370,6 +374,8 @@ test("a page is read and a receiver reached exactly while the history holds the 
   const room = historyBudget.bytes - 1_000 - closingBytes(frame.population, cascade.currentIds, ahead);
   assert.ok(room < historyBudget.bytes - 19_000);
   assert.deepEqual([holds(room), holds(room + 1)], [true, false]);
+  const within = (bytes: number) => fenceOf(interrupted(cascade), { bytes, events: 0 }).scanHolds(interrupted(cascade), 1_000, 6);
+  assert.deepEqual([within(room), within(room + 1)], [true, false], "a hand-off that goes first leaves that read its room");
   // The first Signal reaches a start; before it is made, the second still waits to be looked up.
   const reaching = population.answer(port, frame, cascade, snapshotOf(1), populationCapacity.receivers);
   const behind = population.thrownAhead(port, reaching);
@@ -392,10 +398,18 @@ test("without a fan-out too an Update is taken exactly while the history holds i
   assert.equal(busy.admits(state, deployment, "other"), true, "until it settles");
 });
 
-test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record in its request and its result, and what its handlers may write", async () => {
-  const state = scanned(36, 85);
+test("a broadcast that a hand-off interrupts and that is sent again joins the one in flight", () => {
+  const state = scanned(36, 85, 2);
+  for (const each of [state, interrupted(state)]) assert.deepEqual(enqueue(each, recall.commandId, "broadcast", recall), { state: each, ticket: null });
+});
+
+for (const [name, stateOf] of [["", (state: State) => state], [" of a broadcast that a hand-off interrupts", interrupted]] as const) test(`the Run's history is kept for the receivers still needed${name}, the addresses they may register, the answer's record in its request and its result, and what its handlers may write`, async () => {
+  const broadcast = scanned(36, 85);
+  const state = stateOf(broadcast);
   const receivers = needed(fenceOf(state), state);
-  const kept = record.bytes + receiverLoad.addresses + receivers * (receiverLoad.each.bytes + canonicalBytes(state.current!.item));
+  // The hand-off counts as one more, and takes what it added to the carry with it.
+  assert.equal(receivers - needed(fenceOf(broadcast), broadcast), state === broadcast ? 0 : 1);
+  const kept = record.bytes + receiverLoad.addresses + receivers * (receiverLoad.each.bytes + canonicalBytes(broadcast.current!.item));
   const program = { bytes: historyBudget.bytes - kept, events: 0 };
   assert.equal(fenceOf(state, program).lacks(state, 0, noLoad, "receiver"), null);
   assert.equal(fenceOf(state, program).lacks(state, 1, { bytes: 1, events: 0 }, "receiver"), historyBudgetCode);

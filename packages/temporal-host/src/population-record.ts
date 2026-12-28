@@ -19,7 +19,7 @@
  * it, so a changed `CommandRecord` or resolution form must still read the records written before.
  */
 import type { LostDeployments } from "./population-lost.js";
-import type { Answer, IngressState, Queued } from "./population.js";
+import { itemsInFlight, type Answer, type IngressState, type Queued } from "./population.js";
 import type { JsonValue, PopulationPort } from "./port.js";
 
 /**
@@ -137,7 +137,7 @@ export function populationResult<M>(state: IngressState<M>, commandId: string, d
 
 /** The command of `commandId`, and with `digest` of that content only, that is in flight or, first in the queue, waits; `null` for none. */
 export function heldCommand<M>(state: IngressState<M>, commandId: string, digest: string | null): CommandItem | null {
-  const waiting = [...(state.current === null ? [] : [state.current.item]), ...state.queue];
+  const waiting = [...itemsInFlight(state), ...state.queue];
   return waiting.find((item): item is CommandItem =>
     item.kind === "command" && item.commandId === commandId && (digest === null || item.digest === digest)) ?? null;
 }

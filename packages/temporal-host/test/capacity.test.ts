@@ -255,8 +255,9 @@ function settling(entries: JsonValue, ledger: IngressState["ledger"]): IngressSt
     current: {
       item: { kind: "emit", ticket: null, reference: { workflowId: "W", revision: 9, commandId: "i", count: 1, digest: "" } },
       ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0,
+      summaries: [], named: null, resumes: null,
     },
-  } as unknown as IngressState;
+  };
 }
 
 test("an item that settles past the continuation bound evicts the ledger, and fails the ingress closed when that cannot fit it", () => {

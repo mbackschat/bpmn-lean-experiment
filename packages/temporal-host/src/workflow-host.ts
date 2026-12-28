@@ -141,6 +141,7 @@ import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, o
 import type {
   EmitVerdict,
   EmitWake,
+  OwedEmit,
   PopulationActivities,
   RefusedRegistration,
   RegistrationRequest,
@@ -170,6 +171,7 @@ import {
   Scheduling,
   commandUpdate,
   deliverUpdate,
+  earlierEmitOwed,
   effectResultUpdate,
   emitSettledUpdate,
   emitWakeUpdate,
@@ -205,7 +207,7 @@ import {
   type ReleaseReceipt,
   type RunProcessArgs,
 } from "./protocol.js";
-import { distinctAddresses, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
+import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
 import { internStrings } from "./wire-codec.js";
@@ -215,8 +217,8 @@ const running = "running";
 
 const hasEnded = (view: HostView): boolean => view.status !== running;
 
-function rejection(code: string): ApplicationFailure {
-  return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true });
+function rejection(code: string, ...details: unknown[]): ApplicationFailure {
+  return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true, details });
 }
 
 /**
@@ -552,7 +554,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     })();
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
-  }));
+  }), {
+    // The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands in its queue
+    // or is still on its way there. So a step that throws waits for those: the ingress performs them and delivers again.
+    validator: ({ deliveryId, delivery, performing }: PopulationDelivery) => {
+      const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
+      if (owed === undefined || instance === null || over() || delivered(deliveryId) !== undefined) return;
+      if (derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) !== null) return;
+      const step = populationPort.populationReach(program, instance.state, delivery, instant());
+      if (step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
+      throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
+    },
+  });
   // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
   // revision or a later one stands. The main loop's own registration then decides.
   setHandler(registrationRefusedUpdate, counted(({ revision, code }: RefusedRegistration) => {
@@ -693,7 +706,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     while (populationOwed() || untold !== null) {
       const populationStart = untold;
       untold = null;
-      const addresses = canonicalJson(addressesDue());
+      const [waits, addresses] = [addressesDue().length > 0, canonicalJson(addressesDue())];
       const before = registry;
       const registration = registrationDue(instance, scope);
       const sent = canonicalJson(registration as unknown as JsonValue);
@@ -710,11 +723,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
           haltUnregistered(verdict.code);
           registry = before;
           break;
-        // No answer handed over a later one, so what superseded this one is not of this chain's making: an address used
-        // again or a Reset, which the lifecycle specification excludes.
         case "superseded":
+          if (!undisturbed) break;
+          // Whatever this chain registers later goes through an answer, which disturbs. So what stands is not of its making,
+          // and no command would find its waits. One without a wait misses nothing, and has no later revision to withdraw at.
+          if (waits) haltUnregistered(registrationSupersededCode);
+          registry = { kind: "acknowledged", addresses };
+          break;
         case "current":
-          if (verdict.kind === "current") standing = Math.max(standing, registration.revision);
+          standing = Math.max(standing, registration.revision);
           if (undisturbed) registry = { kind: "acknowledged", addresses };
           break;
         default: assertNever(verdict);

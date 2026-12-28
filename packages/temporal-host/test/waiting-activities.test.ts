@@ -167,6 +167,6 @@ test("the Workflows send each Activity to the queue that serves it", async () =>
   for (const { scheduled } of [...temporal.executions.values()].flat()) {
     for (const [name, , queue] of scheduled) sent.set(name, (sent.get(name) ?? new Set()).add(queue));
   }
-  for (const name of [...waiting, "deliverPopulation", "registerAtShard"]) assert.ok(sent.has(name), `nothing scheduled ${name}`);
+  for (const name of [...waiting, "deliverInOrder", "registerAtShard"]) assert.ok(sent.has(name), `nothing scheduled ${name}`);
   for (const [name, queues] of sent) assert.deepEqual([...queues], [waiting.includes(name as Name) ? waitingQueue("q") : "q"], name);
 });
