@@ -232,8 +232,9 @@ export function retainedIncidentActionLabel(
     case "retryIncident":
       return "Submit Retry again";
     case "cancelIncidentProcess":
-    case "cancelInstance":
       return "Submit Cancel Process again";
+    case "cancelInstance":
+      return "Ask again how the cancellation stands";
     case "releaseHeldStep":
       return "Submit the same permission again";
   }

@@ -47,13 +47,13 @@ export type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection }
 
 export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
-  api: ProcessExecutionApi;
+  /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
+  api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
   incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   operatorAuditApi: OperatorAuditApi;
   onBack: () => void;
-  /** Reads the shown instance again, `null` where it could not. */
-  onReadAgain: (shown: ProcessExecutionDetailLoadState) => Promise<CurrentCommittedExecution | null>;
+  onReadAgain: (shown: ProcessExecutionDetailLoadState) => void;
   onUnavailable: (requested: PublicProcessInstanceIdentity, cause: unknown) => void;
   state: ProcessExecutionDetailSelection;
 }>;
@@ -82,7 +82,7 @@ export function ProcessInstanceExecutionDetailBoundary({
       incidentApi={incidentApi}
       instance={instance}
       onBack={onBack}
-      onReadAgain={async () => await onReadAgain(state)}
+      onReadAgain={() => { onReadAgain(state); }}
       onUnavailable={(cause) => { onUnavailable(instance, cause); }}
       operatorAuditApi={operatorAuditApi}
       state={state}
@@ -93,12 +93,13 @@ export function ProcessInstanceExecutionDetailBoundary({
 
 type ProcessInstanceExecutionDetailProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
-  api: ProcessExecutionApi;
+  /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
+  api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
   incidentApi: Pick<IncidentOperationsApi, "submitAction">;
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
-  onReadAgain: () => Promise<CurrentCommittedExecution | null>;
+  onReadAgain: () => void;
   onUnavailable: (cause: unknown) => void;
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
@@ -126,18 +127,20 @@ function ProcessInstanceExecutionDetail({
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const downloadRequests = useMemo(() => new LatestRequest(), []);
-  const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, onReadAgain);
+  const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
+  const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, onReadAgain);
+  const over = current !== null && !isCancellable(current);
 
   useEffect(() => {
     if (state.kind === ProcessExecutionDetailLoadKind.Current) queueFocus(heading.current, focusOwed);
   }, [instance, state.kind]);
 
+  // The end takes the cancellation's dialog, button and open notice with it, and with them the focus one of them held.
   useEffect(() => {
-    return () => {
-      downloadRequests.invalidate();
-      api.invalidate();
-    };
-  }, [api, downloadRequests, instance]);
+    if (over) queueFocus(heading.current, focusOwed);
+  }, [over]);
+
+  useEffect(() => () => { downloadRequests.invalidate(); }, [api, downloadRequests, instance]);
 
   async function download(): Promise<void> {
     if (state.kind !== ProcessExecutionDetailLoadKind.Current) return;
@@ -235,10 +238,7 @@ function ProcessInstanceExecutionDetail({
         </div>
         <div className={styles.headerActions}>
           <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
-          <CancelInstance
-            cancellation={cancellation}
-            current={state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null}
-          />
+          <CancelInstance cancellation={cancellation} current={current} />
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} />
@@ -266,7 +266,7 @@ function ProcessInstanceExecutionDetail({
 /**
  * Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells.
  * Without a status (`null`) nothing is offered, but the button stays in the page, hidden: a dialog opened before stands, and
- * gives the focus back to that same button.
+ * gives the focus back to that same button. The end of the instance closes the dialog for good.
  */
 export function CancelInstance({ cancellation, current }: Readonly<{
   cancellation: InstanceCancellation;
@@ -274,7 +274,10 @@ export function CancelInstance({ cancellation, current }: Readonly<{
 }>) {
   const [asked, setAsked] = useState(false);
   const { busy, notice } = cancellation;
-  if ((current !== null && !isCancellable(current)) || notice?.over === true) return null;
+  if ((current !== null && !isCancellable(current)) || notice?.over === true) {
+    if (asked) setAsked(false);
+    return null;
+  }
   return (
     <>
       <span hidden={current === null}>

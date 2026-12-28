@@ -21,9 +21,9 @@ test("a running instance is cancelled after one confirmation, and offers no seco
 
   await cancel.click();
   await dialog.getByRole("button", { name: "Cancel root Process" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "It is not known yet whether the instance is cancelled." })).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: "the platform goes on sending it by itself, so the instance may still end later" })).toBeFocused();
   await expect(cancel).toBeDisabled();
-  await page.getByRole("button", { name: "Submit Cancel Process again", exact: true }).click();
+  await page.getByRole("button", { name: "Ask again how the cancellation stands", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
   await expect(cancel).toHaveCount(0);
   const detail = page.locator('[data-ui="process-execution-detail"]');
@@ -44,35 +44,47 @@ test("an instance that ended meanwhile is told as ended and not as an error", as
 
 test("a dialog stands while the status cannot be read for a moment, and leads back to its button", async ({ page }) => {
   const sent = await openRunning(page, [{ state: "committed" }]);
-  let unavailable = true;
-  let answerDownload = (): void => undefined;
-  const asked = new Promise<void>((resolve) => { answerDownload = resolve; });
-  const refuse = (route: Route) => route.fulfill({
-    status: 503,
-    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
-  });
-  // The download is refused while the dialog is asked, and so is every reading after it until the instance can be read again.
-  await page.route("**/execution/export", async (route) => { await asked; await refuse(route); });
-  await page.route("**/execution?**", (route) => unavailable ? refuse(route) : route.fallback());
-  const failure = page.getByRole("alert", { includeHidden: true }).filter({ hasText: "This page reads it again by itself." });
-  const cancel = page.getByRole("button", { name: "Cancel Process", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await page.getByRole("button", { name: "Download execution history" }).click();
-  await cancel.click();
-  await expect(dialog).toBeVisible();
-  answerDownload();
-  await expect(failure).toBeVisible();
+  const { cancel, dialog, failure, readAs } = await askWhileUnavailable(page);
   await expect(dialog.getByRole("button", { name: "Keep Process running" })).toBeFocused();
-  unavailable = false;
+  readAs(FailedProcessFixtureStatus.Running);
   await expect(failure).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(cancel).toBeFocused();
 
+  readAs(FailedProcessFixtureStatus.Cancelled);
   await cancel.click();
   await dialog.getByRole("button", { name: "Cancel root Process" }).click();
   await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
   expect(sent).toHaveLength(1);
+});
+
+test("a dialog goes with the end of its instance, leaves the focus on the heading and does not come back", async ({ page }) => {
+  const sent = await openRunning(page, []);
+  const { dialog, failure, readAs } = await askWhileUnavailable(page);
+  readAs(FailedProcessFixtureStatus.Completed);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: `Process instance ${failedProcessLabels.processInstanceId}` })).toBeFocused();
+  await page.getByRole("button", { name: "Download execution history" }).click();
+  await expect(failure).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test("a status older than the end is read again until it shows it", async ({ page }) => {
+  await openRunning(page, [{ state: "committed" }]);
+  let reads = 0;
+  await page.route("**/execution?**", (route) => {
+    reads += 1;
+    return reads < 3
+      ? route.fulfill({ json: failedProcessExecutionPage(null, FailedProcessFixtureStatus.Running) })
+      : route.fallback();
+  });
+  await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel root Process" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
+  await expect(page.locator('[data-ui="execution-overview"]')).toContainText("cancelled");
+  expect(reads).toBe(3);
 });
 
 /** Opens an instance shown as running, which reads as `ended` once an answer has arrived; `answers` are given in turn. */
@@ -99,4 +111,31 @@ async function openRunning(page: Page, answers: readonly Answer[], ended = Faile
   await page.getByRole("button", { name: `View details ${processInstanceId}` }).click();
   await expect(page.locator('[data-ui="execution-overview"]')).toContainText("running");
   return sent;
+}
+
+/** Opens the dialog while a download is under way, whose refusal then hides the instance until `readAs` tells its status. */
+async function askWhileUnavailable(page: Page) {
+  let status: FailedProcessFixtureStatus | null = null;
+  let answerDownload = (): void => undefined;
+  const asked = new Promise<void>((resolve) => { answerDownload = resolve; });
+  await page.route("**/execution/export", async (route) => { await asked; await unavailableFor(route); });
+  await page.route("**/execution?**", (route) => status === null ? unavailableFor(route) : route.fulfill({ json: failedProcessExecutionPage(null, status) }));
+  const failure = page.getByRole("alert", { includeHidden: true }).filter({ hasText: "This page reads it again by itself." });
+  const cancel = page.getByRole("button", { name: "Cancel Process", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
+  await page.getByRole("button", { name: "Download execution history" }).click();
+  await cancel.click();
+  await expect(dialog).toBeVisible();
+  answerDownload();
+  await expect(failure).toBeVisible();
+  await expect(dialog).toBeVisible();
+  return { cancel, dialog, failure, readAs: (next: FailedProcessFixtureStatus) => { status = next; } };
+}
+
+/** Answers as a server that has no complete publication of the instance at the moment. */
+function unavailableFor(route: Route): Promise<void> {
+  return route.fulfill({
+    status: 503,
+    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
+  });
 }

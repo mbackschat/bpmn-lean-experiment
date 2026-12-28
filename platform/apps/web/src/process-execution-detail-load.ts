@@ -1,4 +1,4 @@
-import type { CurrentCommittedExecution, ExecutionPublicationExport, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { ExecutionPublicationExport, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { LatestRequest } from "./latest-request.ts";
 import { ProcessExecutionUnavailableError } from "./process-execution-api.ts";
@@ -71,8 +71,6 @@ export function rereadDelay(detail: ProcessExecutionDetailSelection, polled: boo
 /** Corroborates a selected public identity with one fresh complete committed publication. */
 export class ProcessExecutionDetailLoader {
   readonly #requests = new LatestRequest();
-  /** Counts how often an instance was left, by which a reading begun before finds out that nobody waits for it. */
-  #left = 0;
 
   async load(requested: PublicProcessInstanceIdentity, api: ProcessExecutionApi, publish: PublishSelection): Promise<void> {
     const loaded = this.#read(requested, { asked: true }, api, publish);
@@ -87,40 +85,12 @@ export class ProcessExecutionDetailLoader {
       : this.#read(previous.requested, { asked: previous.asked, ...previous.again }, api, publish));
   }
 
-  /**
-   * Reads the instance again and publishes what it read, `null` where it could not. A poll may supersede the first reading;
-   * the second supersedes that poll, and no other is due until something is published. Once the instance is left, nothing
-   * more is read of it.
-   */
-  async readAgain(
-    previous: ProcessExecutionDetailLoadState,
-    api: ProcessExecutionApi,
-    publish: PublishSelection,
-  ): Promise<CurrentCommittedExecution | null> {
-    let read: ProcessExecutionDetailSelection = null;
-    const publishRead = (state: ProcessExecutionDetailSelection): void => {
-      read = state;
-      publish(state);
-    };
-    const settled = (): ProcessExecutionDetailSelection => read;
-    const left = this.#left;
-    for (let attempt = 0; attempt < 2 && left === this.#left; attempt += 1) {
-      if (previous.kind === ProcessExecutionDetailLoadKind.Pending) await this.load(previous.requested, api, publishRead);
-      else await this.refresh(previous, api, publishRead);
-      const state = settled();
-      if (state?.kind === ProcessExecutionDetailLoadKind.Current) return state.publication.current;
-      if (state?.kind === ProcessExecutionDetailLoadKind.Failed) return null;
-    }
-    return null;
-  }
-
   clear(api: ProcessExecutionApi, publish: PublishSelection): void {
     this.invalidate(api);
     publish(null);
   }
 
   invalidate(api: ProcessExecutionApi): void {
-    this.#left += 1;
     this.#requests.invalidate();
     api.invalidate();
   }

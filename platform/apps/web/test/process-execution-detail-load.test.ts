@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { ExecutionPublicationUnavailableMessage } from "@bpmn-lean/platform-contracts";
 import type { ExecutionPublicationExport, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
-import { ProcessExecutionApiError, ProcessExecutionProtocolError, ProcessExecutionSupersededError, ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
+import { ProcessExecutionApiClient, ProcessExecutionApiError, ProcessExecutionProtocolError, ProcessExecutionSupersededError, ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
 import type { ProcessExecutionApi } from "../src/process-execution-api.ts";
 import { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "../src/process-execution-detail-load.ts";
 import type { ProcessExecutionDetailSelection } from "../src/process-execution-detail-load.ts";
@@ -100,6 +101,41 @@ test("a read under way says nothing any more once the page shows another failure
   answer.reject(new ProcessExecutionSupersededError());
   await reading;
   assert.deepEqual(states, []);
+});
+
+test("the end of the page's download leaves the reading of the instance alone, and leaving the page ends it", async () => {
+  const selected: PublicProcessInstanceIdentity = { processInstanceId: "instance", definition: {
+    processId: "Process", version: 1, semanticProfile: "profile", sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
+    source: { kind: "bpmnSource", id: "source", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
+  } };
+  const asked: PromiseWithResolvers<Response>[] = [];
+  const api = new ProcessExecutionApiClient("https://platform.example", () => {
+    const answer = Promise.withResolvers<Response>();
+    asked.push(answer);
+    return answer.promise;
+  });
+  const loader = new ProcessExecutionDetailLoader();
+  const states: ProcessExecutionDetailSelection[] = [];
+  const publish = (state: ProcessExecutionDetailSelection): void => { states.push(state); };
+  const unavailable = () => Response.json({ error: { code: "executionPublicationUnavailable", message: ExecutionPublicationUnavailableMessage } }, { status: 503 });
+  const reading = loader.load(selected, api, publish);
+  const download = api.getExport(selected);
+  void download.catch(() => undefined);
+  asked[1]!.reject(new TypeError("the download was given up"));
+  await assert.rejects(download);
+  asked[0]!.resolve(unavailable());
+  await reading;
+  const last = states.at(-1) ?? null;
+  assert.deepEqual(states.map((state) => state?.kind), ["pending", "failed"]);
+  assert.notEqual(rereadDelay(last, false), null, "the page reads again by itself");
+
+  if (last?.kind !== ProcessExecutionDetailLoadKind.Failed) assert.fail("the reading did not fail");
+  states.length = 0;
+  const left = loader.refresh(last, api, publish);
+  loader.clear(api, publish);
+  asked[2]!.resolve(unavailable());
+  await left;
+  assert.deepEqual(states, [null]);
 });
 
 test("only a running instance of a polled page is read again once it is shown", () => {

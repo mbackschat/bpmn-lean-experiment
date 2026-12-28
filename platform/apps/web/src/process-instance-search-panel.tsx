@@ -217,7 +217,9 @@ export function ProcessInstanceSearchPanel({
         incidentApi={incidentApi}
         operatorAuditApi={operatorAuditApi}
         onBack={backToCollection}
-        onReadAgain={async (shown) => await detailLoader.current.readAgain(shown, executionApi, setDetail)}
+        onReadAgain={(shown) => {
+          if (shown.kind !== ProcessExecutionDetailLoadKind.Pending) void detailLoader.current.refresh(shown, executionApi, setDetail);
+        }}
         onUnavailable={(requested, cause) => {
           detailLoader.current.invalidate(executionApi);
           setDetail(failedLoad(requested, cause, { asked: true }));
