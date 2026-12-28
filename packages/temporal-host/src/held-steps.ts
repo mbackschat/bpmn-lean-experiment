@@ -9,11 +9,11 @@
  * free by every admission (`holdReserveBytes`). The view follows from the state alone, so the next Run finds the same places;
  * a digest of the keys fails the Workflow Task if it ever does not, and nothing is lost.
  */
-import { canonicalBytes, chainCapacity, digestOf } from "./capacity.js";
+import { canonicalBytes, chainCapacity, digestOf, utf8Bytes } from "./capacity.js";
 import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
 import { ArrivalKind, assertNever, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
-import { canonicalJson } from "./canonical-json.js";
-import { EffectResultKind, type HostView, type JsonValue, type WaitView } from "./port.js";
+import { canonicalJson, jsonText } from "./canonical-json.js";
+import { EffectResultKind, type EffectResult, type HostView, type JsonValue, type KernelPort, type WaitView } from "./port.js";
 
 /** Why a step is held, and what its attempt had brought. */
 export type HoldCause = Pick<HeldStep, "reason" | "received">;
@@ -41,6 +41,20 @@ export function arrivalCause(arrival: InputArrival, capacity: boolean): HoldCaus
         received: arrival.result.kind === EffectResultKind.TechnicalFailure ? HoldReceived.Failure : HoldReceived.Answer };
   }
   return assertNever(arrival);
+}
+
+/**
+ * The effect result that `answer` is, or why its step is held. The Activity checked what a handler or a Script returned, but
+ * whoever reaches the server may complete an Activity with anything, so the host asks again before the kernel reads it. The
+ * size comes first, so that nothing beyond the bound is read; bytes are never written as JSON, which has no form for them.
+ */
+export function usableAnswer<P, S, I>(port: KernelPort<P, S, I>, answer: unknown): { readonly result: EffectResult } | { readonly cause: HoldCause } {
+  const text = ArrayBuffer.isView(answer) ? null : jsonText(answer);
+  if (text !== null && utf8Bytes(text) > chainCapacity.effectResultBytes) {
+    return { cause: { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer } };
+  }
+  const read = text === null ? null : port.readEffectResult(answer);
+  return read !== null && "result" in read ? read : { cause: { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer } };
 }
 
 /** `holds` with one more for the attempt that `work` names. */

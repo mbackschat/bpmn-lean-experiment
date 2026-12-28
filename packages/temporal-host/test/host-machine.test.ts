@@ -207,6 +207,9 @@ const fakePort: KernelPort<null, FakeState, FakeInput> = {
     route: Route.TimerFire,
     result: { committed: false, rejected: true, outcome: "rejected", code: `${timer.elementId}@${String(deadlineMs)}/${String(atMs)}` },
   }),
+  readEffectResult: () => {
+    throw new TypeError("the fake kernel reads no answer");
+  },
   effectInput: (effect, result, atMs) => ({
     route: Route.EffectResult,
     result: { committed: false, rejected: true, outcome: "rejected", code: `${effect.elementId}:${result.kind}/${String(atMs)}` },

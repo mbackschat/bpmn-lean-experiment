@@ -232,6 +232,9 @@ export interface KernelPort<P, S, I> {
   readonly route: (input: I) => Route;
   /** The firing of the timer due at `deadlineMs`, applied at logical time `atMs`. */
   readonly timerInput: (timer: OccurrenceId, deadlineMs: number, atMs: number) => I;
+  /** The effect result of an answer as JSON carries it, its outputs in the kernel's order, or why the kernel cannot read it. */
+  readonly readEffectResult: (answer: unknown) => { readonly result: EffectResult } | { readonly refusal: string };
+  /** The arrival of `result`, which `readEffectResult` read; any other may throw. */
   readonly effectInput: (effect: OccurrenceId, result: EffectResult, atMs: number) => I;
   readonly step: (program: P, before: S | null, input: I) => StepResult<S>;
   readonly hostView: (program: P, state: S) => HostView;

@@ -5,7 +5,7 @@
  * time, whatever clock a Run is served by; and an arrival is dropped only when its wait is gone, any other the kernel
  * refuses holding its step, whose code the log names. The job of an asynchronous continuation is a Timer to the host, due at the
  * time its wait publishes. A handler's answer the kernel cannot read ends in its Activity, whose failure
- * for good is an arrival like the others. A due time only delays a start: work under way stays the host's though the
+ * for good is an arrival like the others, as is an unusable answer that something outside completed the Activity with. A due time only delays a start: work under way stays the host's though the
  * clock reads less than that time again.
  */
 import assert from "node:assert/strict";
@@ -478,6 +478,39 @@ test("a hold is logged once, with the refusal's code where it is the host's or t
     else assert.match(String(logged), code);
   }
 });
+
+const scriptTask = `<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`;
+const mapped = service("S").replace("/>", `><bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="first">\${a}</camunda:outputParameter>
+  <camunda:outputParameter name="second">\${b}</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements></bpmn:serviceTask>`);
+const unordered = answersOf("success", { outputs: [text("b", "2"), text("a", "1")] });
+for (const [what, step, activity, good] of [["a handler", mapped, "executeEffect", unordered], ["a Script", scriptTask, "evaluateScript", success]] as const) {
+  test(`an answer that something outside gives in place of ${what} holds the step alone when the kernel cannot use it, and is taken when it can`, async () => {
+    const run = await chain(await model(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="E2"/>`, user("U"), step, user("V"), user("W"),
+      flows(["Start", "U"], ["U", "Split"], ["Split", "S"], ["Split", "V"], ["S", "End"], ["V", "W"], ["W", "E2"])), () => new Promise(() => undefined));
+    // No Worker evaluates the Script, so each of its attempts stays for the answer from outside, as the handler's do.
+    run.temporal.stopPolling("q");
+    run.complete("U");
+    await run.quiet();
+    const reasons = [];
+    for (const answer of [undefined, null, "done", [], { kind: "done" }, { kind: "success" }, unreadable, new Uint8Array(100_000), sized(70_000)]) {
+      run.temporal.completeActivity("W", activity, answer);
+      await run.quiet();
+      run.result();
+      const { holds: [hold, ...others], halt, firstRunId } = run.snapshot()!;
+      assert.deepEqual([hold?.occurrence.elementId, others, halt], ["S", [], null]);
+      reasons.push([hold!.number, hold!.reason, hold!.received]);
+      assert.equal((await run.release({ life: firstRunId, number: hold!.number, occurrence: hold!.occurrence, commandId: "release" })).kind, "released");
+      if (hold!.number === 1) run.complete("V");
+      await run.quiet();
+      assert.deepEqual([...run.waits()].sort(), ["S", "W"], "the other path goes on");
+    }
+    assert.deepEqual(reasons, [...Array.from({ length: 8 }, (_, index) => [index + 1, "answerUnreadable", "answer"]), [9, "answerTooLarge", "answer"]]);
+    run.temporal.completeActivity("W", activity, good);
+    await run.quiet();
+    assert.deepEqual([run.waits(), run.snapshot()!.holds], [["W"], []]);
+    assert.ok(!run.begun.some(({ element }) => element !== "S"));
+  });
+}
 
 const throwing = (): never => { throw new Error("the service is away"); };
 const callsByKey = ({ begun }: Awaited<ReturnType<typeof chain>>): readonly number[] => [...Map.groupBy(begun, ({ key }) => key).values()].map(({ length }) => length);

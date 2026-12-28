@@ -59,9 +59,9 @@ function heartbeatDetails(details: unknown): Pick<Carried, "details"> {
  * attempt as it is. One the handler marked as not retryable does so for good, whatever the count, and one thrown once the
  * attempt is cancelled is not counted, since a stopping Worker or the end of the attempt's time may be its cause.
  *
- * `CompleteAsyncError` is no failure but the SDK's way to say that something else will complete the Activity. An answer so given
- * would pass by the check of its form (`activities.ts`, `accepted`), and the kernel's decoder would throw on a wrong one inside
- * the Workflow, which stops the instance. So it is refused for good, and the step is held.
+ * `CompleteAsyncError` is no failure but the SDK's way to say that something else will complete the Activity. The attempt would
+ * then end unseen by this count, and its answer would reach Event History before anything looked at it. So it is refused for
+ * good, and the step is held.
  */
 export async function withinErrorBudget(handle: () => Promise<EffectResult>): Promise<EffectResult> {
   const context = Context.current();

@@ -50,8 +50,9 @@ export type HandlerRequest = Omit<EffectRequest, "key">;
  * itself, or a `businessFailure`. An error marked as not retryable (`ApplicationFailure.nonRetryable`) holds the step at once.
  * Its heartbeats and their details work as in any Activity, but the details must be a JSON value of at most 64 KiB.
  *
- * The answer is what the handler returns. Nothing else may complete its Activity, by its task token or otherwise, since such an
- * answer is not checked; a handler that throws `CompleteAsyncError` for it is refused, and its step is held.
+ * The answer is what the handler returns. Nothing else is to complete its Activity, by its task token or otherwise: a handler that
+ * throws `CompleteAsyncError` for it is refused, and its step is held. An answer given from outside all the same is checked in
+ * the Workflow, and one the host cannot use holds the step too.
  */
 export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
 
