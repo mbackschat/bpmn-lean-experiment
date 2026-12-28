@@ -19,6 +19,7 @@ import type { QueryDefinition } from "@temporalio/workflow";
 
 import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
+import { engineQueueOf } from "./handler-queue.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
   commandRecordWorkflowId,
@@ -514,10 +515,12 @@ const handed = <O>({ outcome, handOver }: Told<O>, reach: string): Handed<O> =>
 /** What a closed chain left behind of its answer: no registration, since a chain that closes on its own withdrew it before. */
 const ofClosed = <O>(outcome: O): Handed<O> => ({ outcome, registration: null });
 
-/** The population a firing submits to, over the Activity's own client and Task Queue. */
+/** The Task Queue for the Workflows an Activity starts, whichever its own is. */
+const engineQueue = (): string => engineQueueOf(Context.current().info.taskQueue);
+
+/** The population a firing submits to, over the Activity's own client. */
 function firingPopulation(request: TimerFiringRequest): PopulationClient {
-  const { client, info } = Context.current();
-  return new PopulationClient(client, info.taskQueue, request.population, request.config);
+  return new PopulationClient(Context.current().client, engineQueue(), request.population, request.config);
 }
 
 const firingCommand = ({ commandId, deploymentId, startEvent, dueMs }: TimerFiringRequest) => ({ commandId, deploymentId, startEvent, dueMs });
@@ -589,13 +592,13 @@ export function createPopulationActivities(clock: () => number = () => performan
       return ofClosed(recorded ?? { kind: "gone" });
     },
     startPopulation: async (request) => {
-      const { client, info } = Context.current();
+      const { client } = Context.current();
       const workflowId = processInstanceWorkflowId(request.population, request.instanceId);
       const held = await askDeployment(client, request.population, request.deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
       if (held === null) return startedBefore(client, workflowId, request.reach);
       const start = new WithStartWorkflowOperation<(args: RunProcessArgs) => Promise<ProcessResult>>(workflowType, {
         workflowId,
-        taskQueue: info.taskQueue,
+        taskQueue: engineQueue(),
         workflowIdConflictPolicy: "USE_EXISTING",
         workflowIdReusePolicy: "REJECT_DUPLICATE",
         args: [{
@@ -657,13 +660,13 @@ export function createPopulationActivities(clock: () => number = () => performan
         .executeUpdate(emitWakeUpdate, { args: [request.wake] }));
     },
     startDeployment: async (request) => {
-      const { client, info } = Context.current();
+      const { client } = Context.current();
       const args: DeploymentArgs = {
         population: request.population, deploymentId: request.deploymentId, program: request.program, summary: request.summary,
       };
       try {
         await client.workflow.start<(args: DeploymentArgs) => Promise<void>>(deploymentWorkflowType, {
-          workflowId: deploymentWorkflowId(request.population, request.deploymentId), taskQueue: info.taskQueue,
+          workflowId: deploymentWorkflowId(request.population, request.deploymentId), taskQueue: engineQueue(),
           workflowIdConflictPolicy: "USE_EXISTING", args: [args],
         });
       } catch (error) {
@@ -671,11 +674,11 @@ export function createPopulationActivities(clock: () => number = () => performan
       }
     },
     registerInShard: async (request) => {
-      const { client, info } = Context.current();
+      const { client } = Context.current();
       const outcome = await client.workflow.executeUpdateWithStart(registryRegisterUpdate, {
         args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
         updateId: registrationUpdateId(request.registration),
-        startWorkflowOperation: shardStart(client, request.population, request.registration.workflowId, info.taskQueue),
+        startWorkflowOperation: shardStart(client, request.population, request.registration.workflowId, engineQueue()),
       });
       return { ...outcome, shard: registryShardOf(request.registration.workflowId, registryCapacity.shards) };
     },
@@ -693,21 +696,21 @@ export function createPopulationActivities(clock: () => number = () => performan
       return found === null ? keyShardRoom(emptyKeyShard, request.writes) : found.room;
     },
     writeKeyShard: async (request) => {
-      const { client, info } = Context.current();
+      const { client } = Context.current();
       return client.workflow.executeUpdateWithStart(keyShardWriteUpdate, {
         args: [request.writes],
         startWorkflowOperation: new WithStartWorkflowOperation<KeyShard>(keyShardWorkflowType, {
-          workflowId: keyShardWorkflowId(request.population, request.shard), taskQueue: info.taskQueue,
+          workflowId: keyShardWorkflowId(request.population, request.shard), taskQueue: engineQueue(),
           workflowIdConflictPolicy: "USE_EXISTING", args: [{ population: request.population, shard: request.shard, carried: null }],
         }),
       });
     },
     readCommandRecord: async (request) => readCommandRecord(Context.current().client, request.population, request.commandId),
     writeCommandRecord: async ({ population, record }) => {
-      const { client, info } = Context.current();
+      const { client } = Context.current();
       try {
         await client.workflow.start<(args: CommandRecordArgs) => Promise<void>>(commandRecordWorkflowType, {
-          workflowId: commandRecordWorkflowId(population, record.answer.commandId), taskQueue: info.taskQueue,
+          workflowId: commandRecordWorkflowId(population, record.answer.commandId), taskQueue: engineQueue(),
           workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ population, record }],
         });
         return record;

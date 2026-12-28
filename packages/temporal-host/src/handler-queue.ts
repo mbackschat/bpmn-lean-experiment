@@ -1,5 +1,6 @@
 /**
- * The Task Queue of an effect's handler. Each handler key, a protocol and an operation, has a queue of its own, so an
+ * The Task Queues beside the engine's: one per handler of an effect, and the one of the Activities that wait for the
+ * population ingress. Each handler key, a protocol and an operation, has a queue of its own, so an
  * effect waits for a Worker that serves its handler and no other Worker takes it. The name follows from the engine queue
  * the Workflow runs on, which Continue-As-New keeps, and the key, which the committed state holds; so nothing stores or
  * configures it, and an effect that runs again goes where it went before. This is the only place that forms the name:
@@ -15,6 +16,7 @@ export interface HandlerKey {
 }
 
 const mark = "bpmn-lean-effect";
+const waitingMark = "bpmn-lean-waiting";
 
 /**
  * The bound on an engine queue's name, as JSON writes it without its quotes. With the longest key
@@ -26,6 +28,20 @@ export const engineQueueBytes = 255;
 
 export function handlerQueue(engineQueue: string, { protocol, operation }: HandlerKey): string {
   return canonicalJson([mark, engineQueue, protocol, operation]);
+}
+
+/**
+ * The Task Queue of the Activities that send the population ingress an Update and wait for its answer
+ * (`WaitingActivity`). The ingress answers only after Activities of its own, which it schedules on the engine's queue. On one
+ * queue, enough waiting ones held every place, and the population stood.
+ */
+export function waitingQueue(engineQueue: string): string {
+  return canonicalJson([waitingMark, engineQueue]);
+}
+
+/** The engine's queue of an Activity that runs on `taskQueue`: every Workflow an Activity starts runs there, never on a waiting queue, which no Worker serves Workflows from. */
+export function engineQueueOf(taskQueue: string): string {
+  return taskQueue.startsWith(`["${waitingMark}",`) ? (JSON.parse(taskQueue) as readonly [string, string])[1] : taskQueue;
 }
 
 /**
@@ -51,6 +67,7 @@ export function engineQueueRefusal(engineQueue: string): string | null {
   if (engineQueue.startsWith(reservedPrefix) || reservedNames.includes(engineQueue)) {
     return `the engine's Task Queue must not have a name reserved by Temporal: ${engineQueue}`;
   }
+  if (engineQueue.startsWith(`["${waitingMark}",`)) return "the engine's Task Queue must not be that of its waiting Activities";
   return engineQueue.startsWith(`["${mark}",`) ? "the engine's Task Queue must not be a handler's own" : null;
 }
 

@@ -72,6 +72,7 @@ import type {
   IngressState,
   KeyShardArgs,
   PopulationActivities,
+  WaitingActivity,
   PopulationCommandRequest,
   NamedRegistration,
   PopulationIngressArgs,
@@ -163,8 +164,8 @@ import {
   rejectionType,
 } from "./protocol.js";
 
-/** Transport retries only: an Activity's answer is a routing fact; its transport failure never is one. */
-const activities = proxyActivities<PopulationActivities>({
+/** None of them waits for the ingress, which would wait for itself. Transport retries only: an Activity's answer is a routing fact; its transport failure never is one. */
+const activities = proxyActivities<Omit<PopulationActivities, WaitingActivity>>({
   startToCloseTimeout: "1m",
   retry: { initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "1m" },
 });

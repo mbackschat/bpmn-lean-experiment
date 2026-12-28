@@ -109,7 +109,7 @@ import {
   type EffectRun,
   type ReadOrRefused,
 } from "./host-machine.js";
-import { handlerQueue } from "./handler-queue.js";
+import { handlerQueue, waitingQueue } from "./handler-queue.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
   CapacityBound,
@@ -641,9 +641,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`activities.ts`).
   const activityOptions: ActivityOptions = { startToCloseTimeout: config.effectStartToCloseMs, retry: transportRetry };
 
+  const { taskQueue: engineQueue } = workflowInfo();
   // As the ingress's own Activities (`population-ingress.ts`): Temporal repeats an attempt whose Worker was killed only after
   // this time, and the population waits as long, which no adopter's bound on an effect may lengthen.
-  const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: transportRetry };
+  // Both wait for the ingress, so they have the queue of the Activities that do (`WaitingActivity`).
+  const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: transportRetry, taskQueue: waitingQueue(engineQueue) };
 
   const populationActivities = (): Pick<PopulationActivities, "registerPopulation" | "emitPopulation"> => ({
     registerPopulation: (request) => scheduleActivity<RegistrationVerdict>("registerPopulation" satisfies keyof HostActivities, [request],
@@ -728,7 +730,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
 
   const scriptOf = (wait: WaitView): ScriptSource | null => port.scriptOf(program, wait);
-  const { taskQueue: engineQueue } = workflowInfo();
   /** Starts the Activity of `run`; `judgeCommitted` refused every key whose queue's name Temporal would not take. */
   const perform = ({ activity, request }: EffectRun): void => {
     const taskQueue = activity === "executeEffect" ? handlerQueue(engineQueue, request) : engineQueue;

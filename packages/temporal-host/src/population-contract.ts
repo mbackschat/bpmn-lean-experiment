@@ -434,6 +434,12 @@ export interface PopulationActivities {
   readonly readTimerStart: (request: TimerFiringRead) => Promise<PopulationCommandOutcome>;
 }
 
+/**
+ * The Activities that send the population ingress an Update, and so wait until it has a place for one and answers. They run
+ * on a Task Queue of their own (`waitingQueue`); the ingress schedules none of them.
+ */
+export type WaitingActivity = Extract<keyof PopulationActivities, "registerPopulation" | "emitPopulation" | "fireTimerStart">;
+
 /** The answer a chain's population start leaves for a repeated start of the same instance identity. */
 export type PopulationStartOutcome = ReachOutcome;
 

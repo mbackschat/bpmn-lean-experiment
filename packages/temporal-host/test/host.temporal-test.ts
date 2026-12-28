@@ -52,7 +52,7 @@ const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist
   typeof import("../src/population-address.ts");
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
-const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
+const { handlerQueue, waitingQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
 const { openWorker } = await import(new URL("../dist/sdk-worker.js", import.meta.url).href) as typeof import("../src/sdk-worker.ts");
 const { openWorkers } = await import(new URL("../dist/worker-group.js", import.meta.url).href) as typeof import("../src/worker-group.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
@@ -505,14 +505,10 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
 test("closed receiver: a population whose receiver is terminated before it registers its waits delivers its Signals and serves the next command", async () => {
   const queue = `${taskQueue}-closed-receiver`;
   let held: string | null = null;
-  const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
-  const holding = await Worker.create({
-    connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
-    activities: { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
-      request.registration.workflowId === held ? Context.current().cancelled : activities.registerPopulation(request) },
-  });
-  const polling = holding.run();
-  try {
+  const activities = withoutEffects();
+  const holding = await workerOf(queue, { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
+    request.registration.workflowId === held ? Context.current().cancelled : activities.registerPopulation(request) });
+  await holding.runUntil(async () => {
     const processes = new ProcessClient(environment.client, queue);
     const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
     const name = `witness-${randomUUID()}`;
@@ -544,17 +540,18 @@ test("closed receiver: a population whose receiver is terminated before it regis
       await assert.rejects(ask, (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === "AcceptedUpdateCompletedWorkflow");
     }
-  } finally {
-    holding.shutdown();
-    await polling;
-  }
+  });
 });
 
-/** A Worker of `queue` running the host's Workflows and Activities. */
-const workerOf = async (queue: string): Promise<Worker> => Worker.create({
-  connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
-  activities: createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
-});
+const withoutEffects = () => createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
+/** The host's Workflows and `activities` on `queue` and on the queue of those that wait for the ingress, for as long as some work runs. */
+const workerOf = async (queue: string, activities: object = withoutEffects()): Promise<Pick<Worker, "runUntil">> => {
+  const [engine, waiting] = await Promise.all([
+    Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities }),
+    Worker.create({ connection: environment.nativeConnection, taskQueue: waitingQueue(queue), activities }),
+  ]);
+  return { runUntil: <T>(work: Promise<T> | (() => Promise<T>)): Promise<T> => waiting.runUntil(() => engine.runUntil(work)) };
+};
 
 /** A population whose ingress and whose instances but those of another `queue` run on `home`, with the Process `closing.receiver`. */
 async function receivers(home: string) {
@@ -632,12 +629,9 @@ test("an Update whose handler waits for nothing is accepted and answered by one 
 test("a delivery and a population start are answered by the Workflow Task that commits them, and their waits are found though no instance registers", async () => {
   const queue = `${taskQueue}-hand-over`;
   let holds = false;
-  const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
-  const worker = await Worker.create({
-    connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
-    activities: { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
-      holds ? Context.current().cancelled : activities.registerPopulation(request) },
-  });
+  const activities = withoutEffects();
+  const worker = await workerOf(queue, { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
+    holds ? Context.current().cancelled : activities.registerPopulation(request) });
   await worker.runUntil(async () => {
     const name = `witness-${randomUUID()}`;
     const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
@@ -859,10 +853,10 @@ for (const [what, program, kept] of [["committed", await closing.quiet("timer"),
     const [name, instance] = [`witness-${randomUUID()}`, "unasked"];
     const id = processInstanceWorkflowId(name, instance);
     const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
-    const activities = { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+    const activities = { ...withoutEffects(),
       registerPopulation: () => Context.current().cancelled };
     const request = populationPort.timerStartRequest(instance, "Start");
-    const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities });
+    const worker = await workerOf(queue, activities);
     const chain = await worker.runUntil(async () => {
       const started = await environment.client.workflow.start("runProcess", { workflowId: id, taskQueue: queue,
         args: [{ kind: "populationStart", program, config, population: { population: name, deploymentId: 1 }, request }] });
@@ -885,9 +879,9 @@ for (const [what, program, kept] of [["committed", await closing.quiet("timer"),
 test("closed scan: the Signals of a terminated chain whose replay fails are read from the offer its last Run made of them", async () => {
   const queue = `${taskQueue}-offered-${randomUUID()}`;
   const id = workflowId("offered");
-  const activities = { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+  const activities = { ...withoutEffects(),
     registerPopulation: async () => ({ kind: "current" }), emitPopulation: async () => ({ kind: "accepted" }) };
-  const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities });
+  const worker = await workerOf(queue, activities);
   const processes = new ProcessClient(environment.client, queue);
   const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
   const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(createPopulationActivities().readPopulationIntents, { workflowId: id, revision });

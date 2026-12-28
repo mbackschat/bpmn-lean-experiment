@@ -1,6 +1,7 @@
 /**
- * The host Worker: the Workflow bundle, the population's Activities and the Script handler on the engine's Task Queue, and
- * each of the caller's effect handlers on a Task Queue of its own (`handler-queue.ts`).
+ * The host Worker: the Workflow bundle, the population's Activities and the Script handler on the engine's Task Queue, the
+ * Activities that wait for the population ingress on a second one, and each of the caller's effect handlers on a Task Queue
+ * of its own (`handler-queue.ts`).
  */
 import { fileURLToPath } from "node:url";
 
@@ -13,8 +14,8 @@ import {
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
 
-import { createEffectActivities, createEngineActivities, type EffectRegistration } from "./activities.js";
-import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
+import { createEffectActivities, createEngineActivities, createWaitingActivities, type EffectRegistration } from "./activities.js";
+import { engineQueueRefusal, handlerKeysRefusal, handlerQueue, waitingQueue } from "./handler-queue.js";
 import { openWorker } from "./sdk-worker.js";
 import { openWorkers, type GroupedWorker } from "./worker-group.js";
 
@@ -86,7 +87,7 @@ export function bindBuiltIns(built: WorkflowBundleWithSourceMap): WorkflowBundle
 export interface HostWorkerOptions {
   readonly connection: NativeConnection;
   readonly namespace?: string;
-  /** The engine's Task Queue, at most `engineQueueBytes` long and no handler's own. */
+  /** The engine's Task Queue, at most `engineQueueBytes` long and none of those named after an engine's (`handler-queue.ts`). */
   readonly taskQueue: string;
   /**
    * The handlers this process serves, each protocol and operation at most once. An effect whose handler no process serves
@@ -113,6 +114,19 @@ const defaultCallsPerHandler = 100;
 /** What a handler's Worker keeps open to ask for work, instead of the SDK's 10, since a process has one such Worker per handler. */
 const pollersPerHandler = 2;
 
+/**
+ * The places of the Activities that wait for the population ingress, few so that a crowd of them queues at Temporal instead
+ * of at the ingress. Temporal holds ten unfinished Updates of one execution and refuses the next; the SDK repeats a refused
+ * one with growing pauses for about ten seconds and then fails the attempt. With 100 places, 500 instances that started at
+ * once made 90 callers sleep and 1,327 attempts fail (hosted run 52219042723, 2026-12-28).
+ *
+ * More than `populationCapacity.commandsWaiting`, since that many Timer firings may wait here for their answers, so one place
+ * at least always turns over. With as many commands of clients waiting beside these, one of the ten is still free for a
+ * command that arrives. A process serves one population, the one its engine queue names, so the places are the population's;
+ * from the third process on, more callers than ten may meet, and a refused one mostly finds a place at its next attempt.
+ */
+export const waitingPlaces = 5;
+
 /** What one of the process's Workers serves; the engine's own also runs the Workflows. */
 export interface WorkerPart {
   readonly taskQueue: string;
@@ -121,14 +135,27 @@ export interface WorkerPart {
   readonly maxConcurrentActivityTaskPolls?: number;
 }
 
-/** The engine's own Worker and one per handler, as `options` ask for them; throws when no process can serve them together. */
-export function workerParts(options: Omit<HostWorkerOptions, "connection">): { readonly engine: WorkerPart; readonly handlers: readonly WorkerPart[] } {
+export interface WorkerParts {
+  readonly engine: WorkerPart;
+  /** The Activities that wait for the population ingress (`WaitingActivity`). */
+  readonly waiting: WorkerPart;
+  readonly handlers: readonly WorkerPart[];
+}
+
+/** The engine's own Worker, that of its waiting Activities and one per handler, as `options` ask for them; throws when no process can serve them together. */
+export function workerParts(options: Omit<HostWorkerOptions, "connection">): WorkerParts {
   const calls = options.callsPerHandler ?? defaultCallsPerHandler;
   const refusal = engineQueueRefusal(options.taskQueue) ?? handlerKeysRefusal(options.effects) ??
     (Number.isSafeInteger(calls) && calls > 0 ? null : "callsPerHandler must be a positive integer");
   if (refusal !== null) throw new TypeError(refusal);
   return {
     engine: { taskQueue: options.taskQueue, activities: createEngineActivities({ scriptTimeoutMs: options.scriptTimeoutMs }) },
+    waiting: {
+      taskQueue: waitingQueue(options.taskQueue),
+      activities: createWaitingActivities(),
+      maxConcurrentActivityTaskExecutions: waitingPlaces,
+      maxConcurrentActivityTaskPolls: waitingPlaces,
+    },
     handlers: options.effects.map((effect) => ({
       taskQueue: handlerQueue(options.taskQueue, effect),
       activities: createEffectActivities(effect.handler),
@@ -146,7 +173,7 @@ export type HostWorker = GroupedWorker;
  * refused before any of them exists, and when one cannot be created, the others are ended before this fails.
  */
 export async function createHostWorker(options: HostWorkerOptions): Promise<HostWorker> {
-  const { engine, handlers } = workerParts(options);
+  const { engine, waiting, handlers } = workerParts(options);
   const shared = {
     connection: options.connection,
     ...(options.namespace === undefined ? {} : { namespace: options.namespace }),
@@ -155,7 +182,7 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   const workflowBundle = await loadWorkflowBundle();
   return openWorkers([
     () => openWorker({ ...shared, ...engine, workflowBundle }),
-    ...handlers.map((handler) => () => openWorker({ ...shared, ...handler })),
+    ...[waiting, ...handlers].map((part) => () => openWorker({ ...shared, ...part })),
   ]);
 }
 

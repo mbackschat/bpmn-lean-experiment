@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createHostClientRuntime } = await load("host-runtime") as typeof import("../src/host-runtime.ts");
-const { engineQueueRefusal, handlerKeysRefusal, handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { engineQueueOf, engineQueueRefusal, handlerKeysRefusal, handlerQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 
 /** The server's default bound on a Task Queue's name, in bytes (`limit.maxIDLength`, Temporal Server 1.31.2). */
@@ -37,6 +37,18 @@ test("the longest admitted engine queue and handler key give a name Temporal tak
   assert.equal(keyBytes(escaped), chainCapacity.handlerKeyBytes);
   assert.ok(bytes(handlerQueue(engineQueue, escaped)) <= temporalNameLimit);
   assert.match(engineQueueRefusal('"'.repeat(200)) ?? "", /at most 255/u, "200 quotes are written as 400 bytes");
+});
+
+test("the waiting queue's name is no handler's and no engine's, fits Temporal and gives its engine queue back", () => {
+  for (const engineQueue of ["bpmn-semantic", "q".repeat(255), 'a","b', "\\", "ü", '["a"]']) {
+    const waiting = waitingQueue(engineQueue);
+    assert.equal(engineQueueRefusal(engineQueue), null);
+    assert.ok(bytes(waiting) <= temporalNameLimit);
+    assert.notEqual(engineQueueRefusal(waiting), null, "a waiting queue is no engine queue");
+    assert.deepEqual([engineQueueOf(waiting), engineQueueOf(engineQueue)], [engineQueue, engineQueue]);
+  }
+  assert.equal(waitingQueue("bpmn-semantic"), '["bpmn-lean-waiting","bpmn-semantic"]');
+  assert.match(engineQueueRefusal(waitingQueue("bpmn-semantic")) ?? "", /waiting Activities/u);
 });
 
 test("an engine queue that is empty, too long, no text or a handler's own is refused", () => {

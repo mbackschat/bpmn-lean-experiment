@@ -18,6 +18,7 @@ import { readEffectResult } from "./kernel-port.js";
 import type { EffectResult } from "./port.js";
 import type { HostActivities } from "./protocol.js";
 import { createPopulationActivities } from "./population-activities.js";
+import type { WaitingActivity } from "./population-contract.js";
 import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
 
 export interface EffectContext {
@@ -130,10 +131,17 @@ export function createEffectActivities(handler: EffectHandler): Pick<HostActivit
   };
 }
 
-/** The Activities the engine's own Worker serves: the population's and the evaluation of Scripts, but no effect. */
-export function createEngineActivities(options: Pick<HostActivityOptions, "scriptTimeoutMs">): Omit<HostActivities, "executeEffect"> {
+/** The Activities the Worker of the waiting queue serves (`WaitingActivity`). */
+export function createWaitingActivities(): Pick<HostActivities, WaitingActivity> {
+  const { registerPopulation, emitPopulation, fireTimerStart } = createPopulationActivities();
+  return { registerPopulation, emitPopulation, fireTimerStart };
+}
+
+/** The Activities the engine's own Worker serves: the population's that wait for no other Activity, and the evaluation of Scripts, but no effect. */
+export function createEngineActivities(options: Pick<HostActivityOptions, "scriptTimeoutMs">): Omit<HostActivities, "executeEffect" | WaitingActivity> {
+  const { registerPopulation: _registers, emitPopulation: _emits, fireTimerStart: _fires, ...population } = createPopulationActivities();
   return {
-    ...createPopulationActivities(),
+    ...population,
     evaluateScript: async (request) => {
       try {
         return accepted(evaluateScript(request, { timeoutMs: scriptLimit(options.scriptTimeoutMs) }));
@@ -148,5 +156,5 @@ export function createEngineActivities(options: Pick<HostActivityOptions, "scrip
 
 /** Every Activity of the host in one, for a server that keeps no Task Queues apart; `effects` answers each effect it gets. */
 export function createHostActivities(options: HostActivityOptions): HostActivities {
-  return { ...createEngineActivities(options), ...createEffectActivities(options.effects) };
+  return { ...createEngineActivities(options), ...createWaitingActivities(), ...createEffectActivities(options.effects) };
 }

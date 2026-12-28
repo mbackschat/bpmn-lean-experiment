@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { EffectHandler } from "../src/activities.ts";
+import { serverPlaces } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { workerParts } = await load("worker") as typeof import("../src/worker.ts");
-const { handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { waitingPlaces, workerParts } = await load("worker") as typeof import("../src/worker.ts");
+const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
+const { handlerQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 
 const handler: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
@@ -26,9 +28,23 @@ test("each handler has a Worker on its own queue that serves nothing but effects
   assert.deepEqual([single?.maxConcurrentActivityTaskExecutions, single?.maxConcurrentActivityTaskPolls], [1, 1]);
 });
 
+test("the Activities that wait for the population ingress have a Worker and places of their own, and the engine's Worker takes none of them", () => {
+  const { engine, waiting } = parts();
+  assert.equal(waiting.taskQueue, waitingQueue("q"));
+  assert.deepEqual([waiting.maxConcurrentActivityTaskExecutions, waiting.maxConcurrentActivityTaskPolls], [waitingPlaces, waitingPlaces]);
+  assert.ok("registerPopulation" in waiting.activities);
+  assert.deepEqual(Object.keys(waiting.activities).filter((name) => name in engine.activities), []);
+});
+
+test("waiting Timer firings leave a waiting place that turns over, and waiting commands beside all of them an Update place that is free", () => {
+  assert.ok(waitingPlaces > populationCapacity.commandsWaiting);
+  assert.ok(waitingPlaces + populationCapacity.commandsWaiting < serverPlaces);
+});
+
 test("a list no process can serve is refused before a Worker exists", () => {
   assert.throws(() => parts({ effects: [ship, bill, { ...ship }] }), /twice/u);
   assert.throws(() => parts({ effects: [{ ...ship, operation: "" }] }), /nonempty/u);
   assert.throws(() => parts({ taskQueue: handlerQueue("q", ship) }), /handler's own/u);
+  assert.throws(() => parts({ taskQueue: waitingQueue("q") }), /waiting Activities/u);
   for (const callsPerHandler of [0, -1, 1.5, Number.NaN]) assert.throws(() => parts({ callsPerHandler }), /positive integer/u);
 });
