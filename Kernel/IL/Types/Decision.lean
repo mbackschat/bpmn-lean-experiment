@@ -20,11 +20,10 @@ spelling but the six lower-case names CIB registers a transformer for as `foreig
 (`decision.typeRef`). -/
 inductive TypeRef where
   | string | integer | boolean
-  /-- DMN `double`: carried for A3, which converts to `Value.double`; admission refuses it (`decision.typeRef`). -/
-  | double
-  /-- DMN `long` and `date` (`LongDataTypeTransformer`, `DateDataTypeTransformer`): carried so a later level converts to
-  a Java Long `Value.int` and to `Value.date` without another shape; admission refuses both (`decision.typeRef`). -/
-  | long | date
+  | double | long
+  /-- DMN `date` (`DateDataTypeTransformer`): carried so a later level converts to `Value.date` without another shape;
+  admission refuses it (`decision.typeRef`). -/
+  | date
   | foreign (name : String)
 
 inductive Comparison where

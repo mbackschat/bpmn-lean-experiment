@@ -317,10 +317,26 @@ def layout (count : Nat) (exponent : Int) : String :=
     else
       kept.take point.toNat ++ List.replicate (point.toNat - kept.length) '0' ++ '.' :: after (kept.drop point.toNat))
 
-/-- `Double.toString`: of the decimals that round to the double, the shortest one, where one digit counts as two, so
-that a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice: at `10^n ≤ value`
-their half step, `10^(n - 16) / 2`, is below a quarter of the step above a power of two, `2^-54` of it, and below half of
-any other step, more than `2^-54` of the number. -/
+/-- The decimal `Double.toString` writes for a `value` other than zero, as a count of a power of ten: of the decimals
+that round to it, the shortest one, where one digit counts as two, so that a second digit is spent on coming nearer; of
+several the nearest. Seventeen digits always suffice: at `10^n ≤ value` their half step, `10^(n - 16) / 2`, is below a
+quarter of the step above a power of two, `2^-54` of it, and below half of any other step, more than `2^-54` of the
+number. -/
+def writtenCount (value : Finite) : Nat × Int :=
+  shortest value (decimalMagnitude (raised value.significand value.exponent) (raised 1 (-value.exponent)) - 1) 15
+
+/-- The number `Double.toString` writes, as `count × 10^exponent`, or none for an infinity or a NaN: what Scala's
+`BigDecimal(double)` holds, where `new BigDecimal(double)` holds `decimalOfDouble?`. -/
+def writtenDecimal? (bits : UInt64) : Option (Int × Int) :=
+  match decode bits with
+  | .nan | .infinite _ => none
+  | .finite value =>
+    if value.significand == 0 then some (0, 0)
+    else
+      let (count, exponent) := writtenCount value
+      some (if value.negative then -(count : Int) else (count : Int), exponent)
+
+/-- `Double.toString`. -/
 def textOfDouble (bits : UInt64) : String :=
   match decode bits with
   | .nan => "NaN"
@@ -329,8 +345,7 @@ def textOfDouble (bits : UInt64) : String :=
     let sign := if value.negative then "-" else ""
     if value.significand == 0 then sign ++ "0.0"
     else
-      let magnitude := decimalMagnitude (raised value.significand value.exponent) (raised 1 (-value.exponent))
-      let (count, exponent) := shortest value (magnitude - 1) 15
+      let (count, exponent) := writtenCount value
       sign ++ layout count exponent
 
 end Kernel.Double

@@ -69,7 +69,7 @@ export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, periodMs, resol
 export {
   addDoubles, decimalBound, decimalOfDouble, digitCount, divideDoubles, doubleNumeral, doubleOfDecimal, finiteDouble, multiplyDoubles, nearestDouble,
   negateDouble, orderDoubles,
-  remainderDoubles, subtractDoubles, textOfDouble, wholeOfDouble,
+  remainderDoubles, subtractDoubles, textOfDouble, wholeOfDouble, writtenDecimal,
 } from "./il/double.js";
 export { arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, portableInteger, stringBytes, valueBytes } from "./il/values.js";
 export { admitThen, admitValues } from "./state/values.js";
