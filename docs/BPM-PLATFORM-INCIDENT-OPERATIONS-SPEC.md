@@ -432,7 +432,7 @@ An instance counts as recorded when a start in whatever state, a Timer start or 
 | the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. |
 | the platform has something else under this number (`replaced`) | Another file, profile or overlay took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
 
-Instances that a Timer start or a signal of the engine began have no record here either, whether or not the database was restored. The engine names only their deployment and not their version, so they are one number of their own, are no alarm, and stay counted until Temporal removes them.
+Instances that the engine began by itself have no record here either, whether or not the database was restored. The engine names only their deployment and not their version, so they are one number of their own, are no alarm, and stay counted until Temporal removes them.
 
 #### How the search goes on
 

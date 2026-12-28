@@ -66,7 +66,7 @@ function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
         ? <p>Deploy missing versions in the order of their numbers, before any other file of the same process: each deployment takes the next free number.</p> : null}
       {undecided === 0 ? null : <p role="status">{found === 0 ? `${instances(undecided)} without a record` : undecided === 1 ? "One more instance" : `${String(undecided)} more instances`} could not be asked yet whether {undecided === 1 ? "it" : "they"} really began.</p>}
       {startedByEngine === 0 ? null : (
-        <p>The engine began {among(startedByEngine)} by itself, through a Timer or a signal. The platform has no record of {startedByEngine === 1 ? "it" : "them"} and does not show {startedByEngine === 1 ? "it" : "them"} in its lists.</p>
+        <p>The platform has no record of {among(startedByEngine)} that the engine began by itself, and does not show {startedByEngine === 1 ? "it" : "them"} in its lists.</p>
       )}
       {foreign === 0 ? null : <p>{foreign === 1 ? "One entry" : `${String(foreign)} entries`} in the engine's list {foreign === 1 ? "is" : "are"} no instance of this platform, or cannot be read by it.</p>}
       {searchedAt === null

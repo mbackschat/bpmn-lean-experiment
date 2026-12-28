@@ -46,8 +46,9 @@ test("while the search is not through the page says that instances may be missin
 
 test("what the engine began by itself and what is no instance are told without an alarm", () => {
   const html = render({ ...nothing, startedByEngine: 1, foreign: 2 });
-  assert.match(html, /The engine began one instance by itself, through a Timer or a signal\.[\s\S]*2 entries in the engine&#x27;s list are no instance[\s\S]*has a record of every instance that was started with it before/u);
+  assert.match(html, /The platform has no record of one instance that the engine began by itself, and does not show it in its lists\.[\s\S]*2 entries in the engine&#x27;s list are no instance[\s\S]*has a record of every instance that was started with it before/u);
   assert.doesNotMatch(html, /role="alert"|restored/u);
+  assert.match(render({ ...nothing, startedByEngine: 12 }), /12 instances that the engine began by itself, and does not show them in/u);
   assert.match(render("unknown"), /role="status"[\s\S]*Reload the page to ask again/u);
   assert.equal(render(null), "");
 });
