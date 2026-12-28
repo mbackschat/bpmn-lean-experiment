@@ -45,6 +45,7 @@ export async function installFlowNodeMetricsFixtures(
     if (path.endsWith("/presentation")) {
       return json(route, presentation(exactDefinition));
     }
+    if (path.endsWith("/decision-files")) return json(route, { processId, version, files: [] });
     if (path.endsWith("/flow-node-metrics")) {
       metricsRequests += 1;
       if (version === 7) {
