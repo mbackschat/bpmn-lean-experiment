@@ -120,6 +120,7 @@ export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
 export type RecoveryHandlerContext = Readonly<{
   deadlineEpochMs: number;
   signal: AbortSignal;
+  /** Begins no write once the attempt's time is over, and says then that the lease is lost. */
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
 }>;
 
@@ -153,6 +154,7 @@ export type RecoveryLoopOptions = Readonly<{
 export type RecoveryLoopRun = Readonly<{
   claimed: number;
   completed: number;
+  /** Items that are taken again: after their delay, or after their lease where an attempt still wrote when its time was over. */
   retried: number;
   permanentlyFailed: number;
   leaseLost: number;
