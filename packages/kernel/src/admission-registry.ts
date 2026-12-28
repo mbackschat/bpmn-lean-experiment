@@ -3,8 +3,8 @@
  * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
  * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
-// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (751 nonblank lines on 2026-12-28, under
-// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,212 nonblank lines.
+// guard-exception(10): guard 8 pairs this module with `Kernel/AdmissionRegistry.lean` (764 nonblank lines on 2026-12-28, under
+// the ceiling and so not split), so a split-off TypeScript module would stand without a Lean pair. 1,228 nonblank lines.
 import {
   DeploymentErrors,
   DeploymentFactKind,
@@ -77,6 +77,7 @@ import * as FlowCheck from "./admission/flow/check.js";
 import * as FlowClosure from "./admission/flow/closure.js";
 import * as Concurrency from "./admission/flow/concurrency.js";
 import * as Level from "./admission/flow/level.js";
+import * as Occurrences from "./admission/flow/occurrences.js";
 import * as Order from "./admission/flow/order.js";
 import * as Decision from "./admission/work/decision.js";
 import * as Listeners from "./admission/listeners.js";
@@ -886,6 +887,22 @@ export function standingPlaces(program: Program): ReadonlyArray<readonly [id: El
   const read = reading(program);
   return program.elements.map((element) => [elementHeader(element).id, FlowClosure.handler(read, element),
     FlowClosure.standsIn(read, program, element)?.map((around) => elementHeader(around).id) ?? null]);
+}
+
+/**
+ * What the order check takes of the element `id` beside other work: that it never stands twice (`runsTwice`), that nothing else
+ * stands in its level (`solitary`), what its entry begins (`levelEntry`), and the elements that may stand beside it
+ * (`heldBeside`). The schedule oracle holds each state it reaches to these (`packages/differential/test/schedule-oracle-together.ts`).
+ */
+export function standingTogether(program: Program, id: ElementId):
+  readonly [once: boolean, alone: boolean, begins: readonly ElementId[], beside: readonly ElementId[]] | null {
+  const read = reading(program);
+  const element = programElement(program, id);
+  if (element === null) return null;
+  const { begun, fired } = FlowClosure.levelEntry(program, element);
+  return [!Occurrences.runsTwice(read, program, program.elements.length + 1, element), Occurrences.solitary(read, program, element),
+    [...begun, ...fired].map((child) => elementHeader(child).id),
+    program.elements.filter(Occurrences.heldBeside(read, program, id)).map((other) => elementHeader(other).id)];
 }
 
 /**

@@ -17,7 +17,8 @@ const orders = 1500;
 
 for (const { name, program, stimuli, refused, races = refused !== null } of recordWitnesses) {
   test(`${races ? "two results" : "one result"}: ${name}`, () => {
-    assert.equal(everyOrder(programOf(program), stimuli, orders).tier, races ? RaceTier.Data : RaceTier.None);
+    const { tier, misplaced } = everyOrder(programOf(program), stimuli, orders);
+    assert.deepEqual([tier, misplaced], [races ? RaceTier.Data : RaceTier.None, null]);
   });
 }
 
