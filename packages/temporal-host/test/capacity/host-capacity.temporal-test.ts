@@ -46,6 +46,7 @@ import { openShards } from "../fixtures/population-requests.ts";
 
 const { ChainState } = await import(new URL("../../dist/process-port.js", import.meta.url).href) as
   typeof import("../../src/process-port.ts");
+const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
 const { NotTakenError } = await import(new URL("../../dist/not-taken.js", import.meta.url).href) as typeof import("../../src/not-taken.ts");
 const { PopulationStandsError } = await import(new URL("../../dist/population-gone.js", import.meta.url).href) as typeof import("../../src/population-gone.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId, registryShardWorkflowId } =
@@ -741,7 +742,7 @@ test("standing: Temporal repeats a call the service refuses as invalid without a
     return activities.registerAtShard(request);
   };
   const connection = environment.nativeConnection;
-  const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities: { ...activities, registerAtShard } });
+  const engine = await EngineWorker.create({ connection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities: { ...activities, registerAtShard } });
   const waiting = await Worker.create({ connection, ...parts.waiting });
   const ingress = await createdPopulation(environment.client, queue, population, config);
   /** How often Temporal tried the pending registration. */
@@ -822,7 +823,7 @@ test("instances their Worker cannot replay: the commands that ask them are refus
   /** Without a cache, so that every Query replays its instance. */
   const served = async <T>(workflowBundle: Awaited<ReturnType<typeof loadWorkflowBundle>>, act: () => Promise<T>): Promise<T> => {
     const connection = environment.nativeConnection;
-    const engine = await Worker.create({ connection, ...parts.engine, workflowBundle, maxCachedWorkflows: 0 });
+    const engine = await EngineWorker.create({ connection, ...parts.engine, workflowBundle, maxCachedWorkflows: 0 });
     const waiting = await Worker.create({ connection, ...parts.waiting });
     return engine.runUntil(waiting.runUntil(act));
   };

@@ -14,34 +14,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
-
 import type { JsonValue } from "../src/port.ts";
+import { meshed, programOf } from "./fixtures/programs.ts";
 
 const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionService, AdmissionThreadFailed, AdmissionTookTooLong, admissionLimits } =
   await import(new URL("../dist/admission-service.js", import.meta.url).href) as typeof import("../src/admission-service.ts");
 
 /** Longer than any wait here lasts, so a test that reaches it fails by its assertion. */
 const patientMs = 30_000;
-
-async function programOf(bytes: Uint8Array): Promise<JsonValue> {
-  const read = await readKernelProgram({ bytes, overlay: null, profile: "test-standard", limits: { maxBytes: 1_048_576, parserDeadlineMs: 5_000 } },
-    kernelProfileOptions([]));
-  if (read.kind === "refused") throw new Error(`${read.code}: ${read.evidence}`);
-  return JSON.parse(JSON.stringify(read.program)) as JsonValue;
-}
-
-/** `count` Parallel Gateways, each with a Sequence Flow to every later one; `id` keeps two of them different programs. */
-function meshed(count: number, id: string): Promise<JsonValue> {
-  const gateways = Array.from({ length: count }, (_entry, index) => index + 1);
-  const flow = (from: string, to: string): string => `<sequenceFlow id="${from}_${to}" sourceRef="${from}" targetRef="${to}"/>`;
-  return programOf(new TextEncoder().encode('<?xml version="1.0" encoding="UTF-8"?>' +
-    `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:test"><process id="${id}" isExecutable="true">` +
-    `<startEvent id="Start"/><userTask id="Task"/><endEvent id="End"/>${flow("Start", "G1")}${flow(`G${String(count)}`, "Task")}${flow("Task", "End")}` +
-    gateways.map((gateway) => `<parallelGateway id="G${String(gateway)}"/>`).join("") +
-    gateways.flatMap((from) => gateways.filter((to) => to > from).map((to) => flow(`G${String(from)}`, `G${String(to)}`))).join("") +
-    "</process></definitions>"));
-}
 
 const ordinary = await programOf(await readFile(new URL("../../../scenarios/user-task-preserved-notation/process.bpmn", import.meta.url)));
 /** What `spinning-thread.ts` never finishes. */

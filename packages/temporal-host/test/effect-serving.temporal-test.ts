@@ -20,6 +20,7 @@ import { completeTask, instanceId } from "./fixtures/capacity-journey.ts";
 import { hasUserTask, probe, servedBy, until } from "./fixtures/live-instance.ts";
 import { flows, model, service, user } from "./fixtures/service-tasks.ts";
 
+const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
 const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../dist/untaken-steps.js", import.meta.url).href) as typeof import("../src/untaken-steps.ts");
 
@@ -275,7 +276,7 @@ test("forty parallel steps, thirty-two of which nobody serves: the eight others 
       return { kind: EffectResultKind.Success, outputs: [] };
     } } });
   const openSteps = async (): Promise<number> => (await processes.hostView(id)).view?.openWaits.length ?? 0;
-  const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle });
+  const engine = await EngineWorker.create({ connection, taskQueue: queue, workflowBundle });
   await engine.runUntil(async () => {
     await (await serving("here")).runUntil(async () => {
       assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
@@ -290,5 +291,5 @@ test("forty parallel steps, thirty-two of which nobody serves: the eight others 
     });
     assert.deepEqual([...called].sort(), [...away, ...here].sort(), "each once");
   });
-  for (const history of await chainHistories(environment.client, id)) await Worker.runReplayHistory({ workflowBundle }, history, id);
+  for (const history of await chainHistories(environment.client, id)) await EngineWorker.runReplayHistory({ workflowBundle }, history, id);
 });

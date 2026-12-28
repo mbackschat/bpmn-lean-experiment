@@ -55,6 +55,7 @@ const { deliveryUpdateId, deploymentWorkflowId, settledRecordWorkflowId } = awai
   typeof import("../src/population-address.ts");
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
+const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 const { handlerQueue, waitingQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
 const { openWorker } = await import(new URL("../dist/sdk-worker.js", import.meta.url).href) as typeof import("../src/sdk-worker.ts");
 const { openWorkers } = await import(new URL("../dist/worker-group.js", import.meta.url).href) as typeof import("../src/worker-group.ts");
@@ -510,7 +511,7 @@ const withoutEffects = () => createHostActivities({ effects: async () => { throw
 /** The host's Workflows and `activities` on `queue` and on the queue of those that wait for the ingress, for as long as some work runs. */
 const workerOf = async (queue: string, activities: object = withoutEffects()): Promise<Pick<Worker, "runUntil">> => {
   const [engine, waiting] = await Promise.all([
-    Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities }),
+    EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities }),
     Worker.create({ connection: environment.nativeConnection, taskQueue: waitingQueue(queue), activities }),
   ]);
   return { runUntil: <T>(work: Promise<T> | (() => Promise<T>)): Promise<T> => waiting.runUntil(() => engine.runUntil(work)) };
