@@ -1,7 +1,8 @@
 /**
- * What a person does about a step that failed. Incident operations: the open incident waits of a process, and Retry or
- * Cancel as the kernel's `retryIncident` and `cancelIncidentProcess` commands on the failed effect's occurrence. And the
- * release of a held step, whose work the host could not commit and which the kernel knows nothing of.
+ * What a person does about an instance as a whole or a step of it that failed. The cancellation of a running instance.
+ * Incident operations: the open incident waits of a process, and Retry or Cancel as the kernel's `retryIncident` and
+ * `cancelIncidentProcess` commands on the failed effect's occurrence. And the release of a held step, whose work the host
+ * could not commit and which the kernel knows nothing of.
  *
  * An operation names the incident by occurrence and generation, and the command carries both: the kernel rejects a
  * generation that is not the open incident's (`incident-generation-stale`) in the same step that would apply the
@@ -90,6 +91,23 @@ export async function submitEngineIncidentOperation(request: EngineIncidentOpera
   if (!Number.isSafeInteger(generation) || generation < 1) throw new RangeError("incident.generation must be a positive safe integer");
   return submitCommand(request.host, locator, request.hostingProcessInstanceId,
     { kind: "command", commandId, occurrence, action: { kind: request.operation.kind, generation } }, sendBeforeEpochMs);
+}
+
+export type EngineProcessCancellationRequest = EngineIncidentObservationRequest & Readonly<{ commandId: string }>;
+
+/**
+ * Ends the running instance the locator addresses, with everything open in it and in the instances it called, whether it
+ * has an incident or not. Only that instance can be named, never one it called. What handlers did stays done, and Signals
+ * thrown before are still delivered. An instance whose open work is too much for one publication is refused as
+ * `host.capacity.publicationBatch` and left as it was. A lost answer is thrown, never told as a refusal, and the same
+ * request sent again gets the first answer. From `sendBeforeEpochMs` on nothing is sent any more (`submitCommand`).
+ */
+export async function cancelEngineProcess(request: EngineProcessCancellationRequest, sendBeforeEpochMs: number): Promise<EngineCommandResult> {
+  const { host, hostingProcessInstanceId: processInstanceId } = request;
+  const commandId = requireWireString(request.commandId, "commandId");
+  // The form CIB's REST interface sends, and the only one the kernel takes (CIB-EXT-0077).
+  return submitCommand(host, parseEngineProcessLocator(request.locator), processInstanceId,
+    { kind: "cancelInstance", commandId, processInstanceId, externallyTerminated: true }, sendBeforeEpochMs);
 }
 
 export type EngineHoldReleaseRequest = EngineIncidentObservationRequest & Readonly<{ commandId: string; hold: EngineHoldId }>;

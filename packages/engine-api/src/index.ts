@@ -206,6 +206,7 @@ export {
 export {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
+  cancelEngineProcess,
   observeEngineProcessIncidents,
   releaseEngineHold,
   submitEngineIncidentOperation,
@@ -216,6 +217,7 @@ export {
   type EngineIncidentObservationResult,
   type EngineIncidentOperation,
   type EngineIncidentOperationRequest,
+  type EngineProcessCancellationRequest,
 } from "./process-operations.js";
 export {
   EnginePublicationStatus,

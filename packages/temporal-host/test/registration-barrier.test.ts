@@ -159,6 +159,22 @@ test("a start's caller waits for the start's registration under way, though a la
   assert.deepEqual([held.finds("M"), typeof settle.answered, outcome(leaving)], [[], "number", "committed"]);
 });
 
+test("a cancellation that comes before its start is confirmed ends the instance, and both callers are told of their commits once nothing is registered", async () => {
+  const run = hold(startOf(await sequence(["H1", ["M"]])));
+  const held = shard();
+  const settle = run.update("settle");
+  await run.settle();
+  const first = only(run);
+  const cancelled = run.named({ kind: "cancelInstance", commandId: "cancel", at: 1, processInstanceId: "I", externallyTerminated: true });
+  await run.settle();
+  assert.deepEqual([settle.answered, cancelled.answered], [null, null]);
+  first.answer(held.apply(first, 0));
+  await run.settle();
+  assert.deepEqual([held.finds("M"), typeof settle.answered, outcome(cancelled)], [[], "number", "committed"]);
+  assert.deepEqual(run.ended(), { kind: "ended", status: "cancelled", revision: (cancelled.answered as { readonly revision: number }).revision },
+    "a refusal that comes after the end halts nothing");
+});
+
 test("the input that ends the instance is answered once the registry holds the chain no more", async () => {
   const { run, held } = await registered(await sequence(["H1", ["M"]]));
   const ending = run.update("command", completing("H1"));

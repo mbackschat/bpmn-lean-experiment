@@ -11,6 +11,7 @@ import {
   EngineDefinitionStartStatus,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
+  cancelEngineProcess,
   engineProcessLocatorForCanonicalProcess,
   observeEngineProcessIncidents,
   releaseEngineHold,
@@ -161,6 +162,43 @@ test("Cancel ends the process when the profile lets an incident cancel it, and s
     { kind: "processClosed", commandId: "cancel-2", receipt: { processInstanceId: "incident-instance", status: "cancelled" } });
 });
 
+const cancelInstance = (host: EngineHost, commandId: string, hostingProcessInstanceId = "incident-instance", sendBeforeEpochMs = Infinity) =>
+  cancelEngineProcess({ host, locator, hostingProcessInstanceId, commandId }, sendBeforeEpochMs);
+
+test("a running instance is cancelled without an incident, once: sent again it is told the commit, and another finds it closed", async () => {
+  const host = await begun();
+  const committed = { kind: "semantic", commandId: "cancel-1", outcome: "committed", code: null };
+  assert.deepEqual(await cancelInstance(host, "cancel-1"), committed);
+  assert.deepEqual(await cancelInstance(host, "cancel-1"), committed);
+  assert.deepEqual(await cancelInstance(host, "cancel-2"),
+    { kind: "processClosed", commandId: "cancel-2", receipt: { processInstanceId: "incident-instance", status: "cancelled" } });
+});
+
+test("a cancellation finds an instance that ended by itself completed, and sends nothing to an address of another or of none", async () => {
+  const ended = await begun();
+  assert.equal((await ended.processes.arrive(workflowId, { kind: "effectResult", commandId: "answer", occurrence, outcome: { kind: "success", outputs: [] } })).outcome, "committed");
+  assert.deepEqual(await cancelInstance(ended, "cancel"),
+    { kind: "processClosed", commandId: "cancel", receipt: { processInstanceId: "incident-instance", status: "completed" } });
+  const running = await begun();
+  const before = await running.processes.hostView(workflowId);
+  assert.deepEqual(await cancelInstance(running, "cancel", "another"), { kind: "processUnknown", commandId: "cancel", processInstanceId: "another" });
+  assert.deepEqual(await running.processes.hostView(workflowId), before);
+  assert.deepEqual(await cancelInstance(testHost(), "cancel"), { kind: "processUnknown", commandId: "cancel", processInstanceId: "incident-instance" });
+});
+
+test("a cancellation's lost answer is thrown, a chain without room is not taken, and its caller's time limit is told", async () => {
+  const host = await begun();
+  const sent: unknown[] = [];
+  const at = (answer: () => Promise<unknown>): EngineHost => ({ ...host, processes: { ...host.processes,
+    command: (...given: readonly unknown[]) => { sent.push(given.at(-1)); return answer(); } } as unknown as EngineHost["processes"] });
+  await assert.rejects(cancelInstance(at(() => Promise.reject(new Error("connection refused"))), "c"), /connection refused/u);
+  assert.deepEqual(await cancelInstance(at(() => Promise.reject(new NotTakenError("host.capacity.updatesInFlight"))), "c", "incident-instance", 5),
+    { kind: "notTaken", commandId: "c", code: "host.capacity.updatesInFlight" });
+  assert.deepEqual(await cancelInstance(at(() => Promise.resolve({ outcome: "rejected", code: "host.capacity.publicationBatch", revision: null })), "c"),
+    { kind: "semantic", commandId: "c", outcome: "rejected", code: "host.capacity.publicationBatch" });
+  assert.deepEqual(sent, [Infinity, 5, Infinity]);
+});
+
 /** An instance whose effect answered what the kernel cannot read, and its one held step. */
 async function held() {
   const host = await begun();
@@ -187,6 +225,14 @@ test("a step whose answer the kernel cannot read shows as held, and its release 
   assert.equal((await answers({ kind: "success", outputs: [] })).outcome, "committed");
   assert.deepEqual([await release(step.id), await release(step.id, "late")],
     [receipt, { kind: "processClosed", commandId: "late", receipt: { processInstanceId: "incident-instance", status: "completed" } }]);
+});
+
+test("a cancellation ends an instance with a held step, whose release then finds it closed", async () => {
+  const { host, step, release } = await held();
+  assert.deepEqual(await cancelInstance(host, "cancel"), { kind: "semantic", commandId: "cancel", outcome: "committed", code: null });
+  assert.deepEqual(await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" }), { status: EngineIncidentObservationStatus.Closed });
+  assert.deepEqual(await release(step.id),
+    { kind: "processClosed", commandId: "release", receipt: { processInstanceId: "incident-instance", status: "cancelled" } });
 });
 
 test("a release that names another life, number or step is over, and one of another instance is sent to nobody", async () => {

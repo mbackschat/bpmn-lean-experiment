@@ -97,6 +97,21 @@ test("an input that comes while its Run ends goes on to the next Run at once, an
   assert.ok(temporal.history.indexOf("command W #2") < temporal.history.indexOf("command W #3"));
 });
 
+test("a cancellation that comes while its Run ends is taken by the next Run alone, and told its commit when sent again after the end", async () => {
+  const late = ({ label }: { readonly label: string }): boolean => label === "command W #2";
+  const { temporal, answers, send, once } = await begun({ ...rolling,
+    pick: (open) => Math.max(0, open.findIndex((move) => !move.timer && !late(move))),
+    meets: (request, { label }) => late(request) && label.startsWith("task W") });
+  await temporal.settle();
+  const cancelling = (commandId: string): JsonValue => ({ kind: "cancelInstance", commandId, processInstanceId: "W", externallyTerminated: true });
+  const [first, cancelled] = await answers(send(completing("T1")), send(cancelling("cancel")));
+  assert.ok(committed(cancelled!).revision! > committed(first!).revision!);
+  await temporal.settle();
+  assert.equal(temporal.run("W")!.status, "COMPLETED");
+  assert.deepEqual(await once(cancelling("cancel")), cancelled);
+  assert.equal((await once(cancelling("another"))).code, "workflow-closed");
+});
+
 test("an input sent again after its instance ended is answered as the first time, whichever Run took it", async () => {
   const { temporal, once } = await begun(rolling);
   const answers = [];

@@ -14,7 +14,7 @@ import { cured } from "./interleaving-cured.ts";
 import { known } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
 import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
-import { anyWorkload, complete, corpusWorkloads, drawn, ownWorkload, start } from "./interleaving-workloads.ts";
+import { anyWorkload, broadcast, cancel, complete, corpusWorkloads, drawn, ownWorkload, start } from "./interleaving-workloads.ts";
 
 /** What fails the test: no order explains the run, or the judge or the run came to a bound counted in work. */
 const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Unfinished, Verdict.Stuck]);
@@ -63,6 +63,18 @@ test("a call whose answer does not arrive is made again under the same Update ID
   assert.equal(verdict, Verdict.Serial, why);
   assert.ok(history.includes("  repeated: answer of command Process One"));
   assert.ok(history.includes("command Process One #2"));
+});
+
+test("some order explains a cancellation that meets a completion, a Signal its instance waits for and another cancellation", async () => {
+  const moving = await boundarySequence("signal", true, ["H1", ["M"]], ["H2", []]);
+  const workload = ownWorkload("cancelled", { moving }, [start("moving", "One"), start("moving", "Two"),
+    complete("moving", "One", "H1"), broadcast("send 1"), cancel("moving", "One", "cancel 1"), cancel("moving", "One", "cancel 2"), complete("moving", "Two", "H1"),
+    broadcast("send 2")], 2, 7);
+  for (let seed = first; seed <= Math.min(last, first + 19); seed += 1) {
+    const { scheduler, atOnce } = exploring(numbers(seed));
+    const { verdict, why } = judge(workload, await run(workload, scheduler, atOnce));
+    assert.equal(verdict, Verdict.Serial, `seed ${String(seed)}: ${why}`);
+  }
 });
 
 test("some order of the steps explains what came of every interleaving", async (context) => {

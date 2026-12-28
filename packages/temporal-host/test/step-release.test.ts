@@ -71,6 +71,7 @@ async function chain(program: JsonValue, slow: (nth: number) => EffectResult | P
     temporal, held, calls, quiet, snapshot, holds,
     complete: (elementId: string) => send(() => client.command("W", { kind: "command", commandId: `complete ${elementId}`,
       occurrence: { processInstanceId: "W", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } })),
+    cancel: () => send(() => client.command("W", { kind: "cancelInstance", commandId: "cancel", processInstanceId: "W", externallyTerminated: true })),
     /** Releases `step` as the person `commandId` does; the same twice is one Update sent again. `over` replaces what it names. */
     release: (step: HeldStep, commandId = "release", over: Partial<HoldRelease> = {}) => send(() => {
       const release: HoldRelease = { life: temporal.run("W")!.info.firstExecutionRunId, number: step.number, occurrence: step.occurrence, commandId, ...over };
@@ -100,6 +101,12 @@ async function heldSlow(third: () => EffectResult | Promise<EffectResult>, deadl
   assert.deepEqual([step.number, step.reason, step.received, step.occurrence.elementId, run.calls.length, run.snapshot().halt],
     [1, "answerUnreadable", "answer", "Slow", 2, null]);
   return { run, step, key: run.keyOf(step) };
+}
+
+/** What `sent` is answered without time passing. */
+async function answerOf<A>(run: { readonly quiet: () => Promise<boolean> }, sent: Sent<A>): Promise<A | null> {
+  await run.quiet();
+  return sent.answer;
 }
 
 function gate(): { readonly passed: Promise<EffectResult>; readonly open: () => void } {
@@ -173,6 +180,21 @@ test("a deadline withdraws a released effect, and the draining Run then continue
   await run.pass(hour);
   assert.deepEqual([run.schedules(key), run.calls.length, run.holds()], [[2, 0], 3, []]);
   assert.ok(!run.snapshot().view!.openWaits.some(({ id }) => id.elementId === "Slow"));
+});
+
+test("a cancellation ends an instance with a held step, before its release or while the released work runs", async () => {
+  const third = gate();
+  const [before, after] = [await heldSlow(() => success), await heldSlow(() => third.passed)];
+  assert.equal((await answerOf(before.run, before.run.cancel()))?.outcome, "committed");
+  assert.deepEqual([before.run.snapshot().view?.status, before.run.holds()], ["cancelled", []]);
+  assert.deepEqual(await answerOf(before.run, before.run.release(before.step)), { kind: "refused", code: "workflow-closed" });
+  assert.equal(before.run.calls.length, 2, "no attempt follows");
+
+  assert.equal((await answerOf(after.run, after.run.release(after.step)))?.kind, "released");
+  assert.equal((await answerOf(after.run, after.run.cancel()))?.outcome, "committed");
+  third.open();
+  await after.run.pass(hour);
+  assert.deepEqual([after.run.snapshot().view?.status, after.run.calls.length, after.run.temporal.sleeping("W")], ["cancelled", 3, 0]);
 });
 
 test("a job released while a sibling's registration is outstanding is judged once and held under the next number", async () => {

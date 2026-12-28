@@ -41,7 +41,7 @@ import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
 import { effectOf, firesAt } from "./fixtures/host-views.ts";
-import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, service, user } from "./fixtures/service-tasks.ts";
+import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -406,6 +406,46 @@ test("handler queues: an effect waits without an attempt while no Worker serves 
   const queues = (await environment.client.workflow.getHandle(first).fetchHistory()).events?.flatMap((event) =>
     event.activityTaskScheduledEventAttributes?.taskQueue?.name ?? []);
   assert.deepEqual([...queues ?? []].sort(), [handlerQueue(queue, probe), handlerQueue(queue, shipping)].sort());
+});
+
+test("cancellation: an operator ends an instance whose handler hangs beside a Timer and a held step, and is told so again after the end", async () => {
+  const queue = `${taskQueue}-cancellation-${randomUUID()}`;
+  const id = workflowId("cancellation");
+  const processes = new ProcessClient(environment.client, queue);
+  const program = await model(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="E2"/><bpmn:endEvent id="E3"/>`, service("Hanging"),
+    `<bpmn:boundaryEvent id="Late" attachedToRef="Hanging">${timer("PT1H")}</bpmn:boundaryEvent><bpmn:serviceTask id="Held" camunda:type="external" camunda:topic="held"/>`,
+    flows(["Start", "Split"], ["Split", "Hanging"], ["Split", "Held"], ["Hanging", "End"], ["Held", "E2"], ["Late", "E3"]));
+  let begun = 0;
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await servedBy(queue, [
+    { ...probe, handler: async () => { begun += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
+    { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: "held", handler: async () => ({ kind: EffectResultKind.Success, outputs: "no list" }) as never },
+  ], async () => {
+    try {
+      assert.equal((await processes.start({ workflowId: id, program, config: { ...withoutScenario, effectStartToCloseMs: 60_000 }, start: firstStart })).outcome, "committed");
+      const { firstRunId, holds: [step] } = await until("the held step beside the hanging handler", () => processes.hostView(id), ({ holds }) => holds.length === 1 && begun === 1);
+      const send = (commandId: string) => {
+        const stimulus = { kind: "cancelInstance", commandId, processInstanceId: instanceId, externallyTerminated: true };
+        return processes.command(id, stimulus, inputUpdateId("command", stimulus));
+      };
+      const cancelled = await send("cancel");
+      assert.equal(cancelled.outcome, "committed");
+      assert.deepEqual(await processes.result(id), { kind: ResultKind.Ended, status: "cancelled", revision: cancelled.revision });
+      assert.deepEqual(await send("cancel"), cancelled);
+      assert.equal((await send("another")).code, "workflow-closed");
+      assert.deepEqual(await processes.release(id, { life: firstRunId, number: step!.number, occurrence: step!.occurrence, commandId: "release" }, Infinity),
+        { kind: "refused", code: "workflow-closed" });
+      assert.deepEqual([(await processes.hostView(id)).holds, begun], [[], 1]);
+    } finally {
+      release();
+    }
+  });
+  const { events } = await environment.client.workflow.getHandle(id).fetchHistory();
+  assert.deepEqual([events?.filter((event) => event.timerCanceledEventAttributes != null).length,
+    events?.filter((event) => event.activityTaskCancelRequestedEventAttributes != null).length,
+    events?.filter((event) => event.activityTaskCompletedEventAttributes != null).length], [1, 1, 0]);
+  finished.push(id);
 });
 
 test("Workers opened beside one that cannot be are ended without a poll, so that their connection closes", async () => {

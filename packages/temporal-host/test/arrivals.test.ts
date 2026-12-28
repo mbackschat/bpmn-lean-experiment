@@ -69,6 +69,8 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
   };
   const complete = (elementId: string, activation = 1) => send(() => client.command("W", { kind: "command", commandId: `complete ${elementId} ${String(activation)}`,
     occurrence: { processInstanceId: "W", elementId, activation }, action: { kind: "completeUserTask", values: [] } }));
+  /** Ends the instance, as an operator does. */
+  const cancel = () => send(() => client.command("W", { kind: "cancelInstance", commandId: "cancel", processInstanceId: "W", externallyTerminated: true }));
   /** Retries the incident `generation` of `occurrence` once, as a person does. */
   const retry = (occurrence: OccurrenceId, generation: number) => send(() => client.command("W",
     { kind: "command", commandId: `retry ${String(generation)}`, occurrence, action: { kind: "retryIncident", generation } } as unknown as JsonValue));
@@ -92,7 +94,7 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
   await quiet();
   assert.equal(started.answer?.outcome, "committed", started.answer?.code ?? "no answer");
   return {
-    temporal, held, begun, complete, retry, makeReady, release, quiet, snapshot,
+    temporal, held, begun, complete, cancel, retry, makeReady, release, quiet, snapshot,
     /** The elements whose waits are open. */
     waits: (): readonly string[] => (snapshot()?.view?.openWaits ?? []).map(({ id }) => id.elementId),
     runs: (): number => temporal.run("W")!.ordinal,
@@ -353,6 +355,37 @@ test("an effect's failure for good in the task of the completion that ends the i
   const result = run.result();
   assert.ok(result?.kind === "ended", `the instance ${JSON.stringify(result)}`);
   assert.equal(result.status, "completed");
+});
+
+for (const [name, result] of [["result", success], ["failure for good", unreadable]] as const) {
+  test(`an effect's ${name} in the task of the cancellation of its instance is dropped`, async () => {
+    let cancelled: { readonly answer: CommandResult | null } | null = null;
+    const run = await inOneTask(await bounded(), result, (open) => {
+      if (cancelled === null && open.begun.length > 0 && open.temporal.now >= open.begun[0]!.at + minute) cancelled = open.cancel();
+      return open.temporal.history.some((label) => label.startsWith("command W"));
+    });
+    const ended = run.result();
+    assert.ok(ended?.kind === "ended", `the instance ${JSON.stringify(ended)}`);
+    assert.deepEqual([ended.status, (cancelled as { readonly answer: CommandResult | null } | null)?.answer?.outcome, run.snapshot()?.holds], ["cancelled", "committed", []]);
+  });
+}
+
+test("a cancellation withdraws the Activity, the Timers and the retry's wait, and one that comes after the last answer finds the instance ended", async () => {
+  const program = await retryBeside("PT1M", "PT3M");
+  const run = await chain(program, failsFirst("Slow"));
+  run.complete("U");
+  await run.pass(1_000);
+  assert.ok(run.temporal.sleeping("W") > 0);
+  const cancelled = run.cancel();
+  await run.quiet();
+  assert.equal(cancelled.answer?.outcome, "committed");
+  const effects = run.begun.length;
+  await run.pass(hour);
+  assert.deepEqual([run.begun.length, run.temporal.sleeping("W"), run.result()?.kind, run.snapshot()?.view?.status], [effects, 0, "ended", "cancelled"]);
+  const over = await chain(await model(service("S"), flows(["Start", "S"], ["S", "End"])), () => success);
+  const late = over.cancel();
+  await over.quiet();
+  assert.deepEqual([late.answer?.code, over.snapshot()?.view?.status], ["workflow-closed", "completed"]);
 });
 
 test("an effect's failure for good waits its turn behind a Timer while a registration is slow", async () => {

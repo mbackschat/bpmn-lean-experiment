@@ -162,6 +162,28 @@ async function armed(wait: "timer" | "effect" | "job", count: number): Promise<M
 
 const arm = (activation: number): JsonValue => fx.completeTask(`arm-${String(activation)}`, "Arm", activation);
 
+test("publication batch: a cancellation ends an instance with 404 open User Tasks, and refuses one with 405 as it stands, until one is completed", async () => {
+  const instanceId = "00000000-0000-4000-8000-000000000000";
+  const program = await model(user("UserTask_More"), user("UserTask_Wait"), '<bpmn:parallelGateway id="Fork"/>',
+    flows(["Start", "UserTask_More"], ["UserTask_More", "Fork"], ["Fork", "UserTask_Wait"], ["Fork", "UserTask_More"], ["UserTask_Wait", "End"]));
+  const completing = (elementId: string, activation: number): JsonValue => ({ kind: "command", commandId: `${elementId}-${String(activation)}`,
+    occurrence: { processInstanceId: instanceId, elementId, activation }, action: { kind: "completeUserTask", values: [] } });
+  const cancelling = (commandId: string): JsonValue => ({ kind: "cancelInstance", commandId, processInstanceId: instanceId, externallyTerminated: true });
+  const host = fresh();
+  // One task is open after the start, and each completion of it leaves one more.
+  await drive(host, program, durable, [{ kind: "start", commandId: "start", instanceId, variables: [] },
+    ...Array.from({ length: 404 }, (_, index) => completing("UserTask_More", index + 1))]);
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.length, 405);
+  const before = await observed(host);
+  for (const commandId of ["11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"]) {
+    assert.deepEqual(await host.command(workflowId, cancelling(commandId)), { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
+    assert.equal(firstDisagreement(await observed(host), before), null);
+  }
+  assert.equal((await host.command(workflowId, completing("UserTask_Wait", 1))).outcome, "committed");
+  assert.equal((await host.command(workflowId, cancelling("33333333-0000-4000-8000-000000000000"))).outcome, "committed");
+  assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
+});
+
 test("pending Activities: the thirty-second concurrent effect is planned, a thirty-third is refused", async () => {
   const host = await armed("effect", chainCapacity.pendingActivities);
   assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => effectOf(wait) !== undefined).length,

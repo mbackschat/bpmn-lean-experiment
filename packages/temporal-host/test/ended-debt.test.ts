@@ -138,6 +138,19 @@ test("an ended instance stays until its hand-off is settled, since only it holds
   assert.equal(run.snapshot().owed, null);
 });
 
+test("a cancelled instance still delivers the Signals it threw before, and its operator is told the first answer meanwhile and after", async () => {
+  const run = await waiting();
+  const cancelling: JsonValue = { kind: "cancelInstance", commandId: "cancel", at: 1, processInstanceId: "I", externallyTerminated: true };
+  const cancelled = await run.command(cancelling);
+  assert.equal(outcome(cancelled), "committed");
+  assert.deepEqual([run.snapshot().view?.status, run.snapshot().owed?.signals, run.result()], ["cancelled", 1, null], "it throws none itself");
+  assert.deepEqual((await run.command({ ...cancelling as Record<string, JsonValue>, commandId: "another" })).answered, closed);
+  await run.handBack();
+  await run.update("emitSettled", run.offers[0]);
+  assert.deepEqual(run.result(), { kind: "ended", status: "cancelled", revision: (cancelled.answered as CommandResult).revision });
+  assert.deepEqual((await run.command(cancelling)).answered, cancelled.answered);
+});
+
 test("a chain continues as new as often as its inputs ask for", async () => {
   const tasks = Array.from({ length: 140 }, (_, index) => `T${String(index)}`);
   const run = await open({ ...startOf(await boundarySequence("message", true, ...tasks.map((id) => [id, []] as const))), population: null } as RunProcessArgs);

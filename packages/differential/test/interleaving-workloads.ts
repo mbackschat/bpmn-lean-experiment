@@ -77,9 +77,11 @@ export const start = (definitionRef: string, instanceId: string, variables: read
 export const complete = (definitionRef: string, instanceId: string, elementId: string, commandId = `complete ${elementId} of ${instanceId}`): Json =>
   ({ kind: "instance", definitionRef, instanceId, stimulus: { kind: "command", commandId,
     occurrence: { processInstanceId: instanceId, elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } } });
+export const cancel = (definitionRef: string, instanceId: string, commandId: string): Json =>
+  ({ kind: "instance", definitionRef, instanceId, stimulus: { kind: "cancelInstance", commandId, processInstanceId: instanceId, externallyTerminated: true } });
 export const publish = (commandId: string, name = "M"): Json =>
   ({ kind: "publish", commandId, address: { name }, criteria: [], variables: [], mode: "executionsOnly" });
-const broadcast = (commandId: string): Json => ({ kind: "broadcast", commandId, address: { name: "M" }, variables: [] });
+export const broadcast = (commandId: string): Json => ({ kind: "broadcast", commandId, address: { name: "M" }, variables: [] });
 
 /**
  * Two or three instances at any of their tasks, every other of which waits for the event `M`. A caller for each takes it up
