@@ -12,6 +12,7 @@ import {
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlOperateRecoveryFenceError,
 } from "@bpmn-lean/platform-operate";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { ExecutionPublicationProjectionImage, FlowNodeOccurrenceProjectionImage } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -126,4 +127,19 @@ test("the step marks, once, that the steps of an ended instance can be read no m
     assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation }), ["undecided", []], "the stop was stored while the engine was asked");
   }
   assert.deepEqual(await attempt(retained, ended, whole), ["undecided", [["endedOutside", 2]]]);
+});
+
+test("an unknown instance is told where only its occurrences are missing, since its execution is read no more, and is not marked", async () => {
+  const over = storedExecution(firstPage(3), { ...secondPage(), current: { ...secondPage().current!, stopped: "endedOutsideEngine" } });
+  const asked = async (execution: ExecutionPublicationProjectionImage, occurrence: FlowNodeOccurrenceProjectionImage | null) => {
+    const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+      runtime: { query: async () => ({ rows: [storedPairRow(execution, occurrence)] }) } as never,
+      gateway: { observe: async () => ({ kind: "notFound" }) },
+    }).prepare(key);
+    const error = result.cause?.error;
+    return [result.kind, "apply" in result && result.apply !== undefined, error instanceof DiagnosedFailure ? error.diagnosis : null];
+  };
+  for (const occurrence of [null, retained]) assert.deepEqual(await asked(over, occurrence), ["undecided", false, FailureDiagnosis.ExecutionHistoryUnknown]);
+  assert.deepEqual(await asked(over, { ...retained, status: FlowNodeOccurrenceProjectionStatus.EndedOutside }), ["undecided", false, null], "nothing is missing");
+  assert.deepEqual(await asked(whole, retained), ["undecided", false, null], "the step of the execution tells of one that runs");
 });

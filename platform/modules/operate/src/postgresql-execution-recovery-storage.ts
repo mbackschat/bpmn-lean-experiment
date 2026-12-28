@@ -110,6 +110,16 @@ export async function applyPreparedUnknownToEngine(
   await noteUnknownToEngine(session, expectedRegistration.instance.processInstanceId);
 }
 
+/** Notes that the engine knows the instance again although it has no page of it at the moment. */
+export async function applyPreparedKnownToEngine(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  expectedImage: ExecutionPublicationProjectionImage | null,
+): Promise<void> {
+  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  await noteKnownToEngine(session, expectedRegistration.instance.processInstanceId);
+}
+
 /** Whether the instance can have a final contribution. That of a running one follows its occurrences alone. */
 function isOverForGood(image: ExecutionPublicationProjectionImage): boolean {
   return isFinal(image) || image.status === ExecutionPublicationProjectionStatus.EndedOutside;

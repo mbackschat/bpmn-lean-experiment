@@ -1,5 +1,7 @@
 import {
   decodeFlowNodeOccurrencePublicationResult,
+  DiagnosedFailure,
+  FailureDiagnosis,
   FlowNodeOccurrencePublicationResultKind,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -9,6 +11,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { isFinal } from "./execution-publication-projection.js";
 import {
   applyFlowNodeOccurrencePage,
   createEmptyFlowNodeOccurrenceProjection,
@@ -168,8 +171,11 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           },
         };
       case FlowNodeOccurrencePublicationResultKind.NotFound:
-        // The execution's step notes it and tells it.
-        return undecided(null);
+        // Of an instance that is not read to its end the step of the execution tells it. One that is, no step reads any more, so
+        // it is told here. It is no loss yet: a Worker connected to another server gets the same answer.
+        return undecided(settled || !isFinal(snapshot.execution)
+          ? null
+          : { error: new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryUnknown, { processInstanceId: identity.processInstanceId }) });
       case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,

@@ -259,6 +259,10 @@ test("an instance the engine does not know is noted and told once, asked for aga
   assert.deepEqual(await observed(null, { kind: "available", page: secondPage() }, storedExecution(firstPage(3))), ["complete", [], null]);
   assert.deepEqual(await observed("1000", { kind: "available", page: secondPage() }, storedExecution(firstPage(3))), ["complete", ["known"], null]);
   assert.deepEqual(await observed("1000", { kind: "unavailable", stopped: "endedOutsideEngine" }), ["undecided", ["known"], null]);
+  // The engine answers so of an instance it knows alone, as while it looks for one of its Runs, which can take a day.
+  assert.deepEqual(await observed("1000", { kind: "unavailable", paused: true }), ["undecided", ["known"], null]);
+  assert.deepEqual(await observed(null, { kind: "unavailable", paused: true }), ["undecided", [], null]);
+  assert.deepEqual(await observed("1000", { kind: "unavailable" }), ["retry", [], null]);
   assert.deepEqual(await observed("1000", { kind: "integrityFailure" }), ["fail", [], null]);
 });
 

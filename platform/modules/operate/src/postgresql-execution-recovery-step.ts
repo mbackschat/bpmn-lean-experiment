@@ -37,6 +37,7 @@ import {
   applyPreparedExecutionPublicationEnd,
   applyPreparedExecutionPublicationMark,
   applyPreparedExecutionPublicationPage,
+  applyPreparedKnownToEngine,
   applyPreparedUnknownToEngine,
   pastPreparedGap,
 } from "./postgresql-execution-recovery-storage.js";
@@ -126,7 +127,9 @@ export class PostgresqlExecutionRecoveryStep {
         return prepareAvailable(registration, image, structuredClone(result.page), null);
       case ExecutionPublicationResultKind.Unavailable:
         if (result.stopped !== undefined) return prepareEndedOutside(registration, image);
-        return result.paused === undefined ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null) : undecided(null);
+        if (result.paused === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
+        // The engine answers so of an instance it knows alone.
+        return undecided(null, unknownToEngine ? async (session) => { await applyPreparedKnownToEngine(session, registration, image); } : undefined);
       case ExecutionPublicationResultKind.Gap:
         return await this.#prepareGap(registration, image, { throughRevision: result.retainedAfterRevision, early: result.early });
       case ExecutionPublicationResultKind.NotFound:
