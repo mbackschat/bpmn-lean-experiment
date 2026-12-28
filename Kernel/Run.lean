@@ -386,7 +386,7 @@ def transitionJson (transition : Transition) : Json :=
 input that work brings, when it is due and which attempt it is. A `timerFire` input must name that due time. -/
 def closingJson (closing : Closing) : Json :=
   let ends (who : String) (fields : List (String × Json)) : Json :=
-    Json.mkObj ([("by", Json.str who)] ++ (closing.input.map fun tag => ("input", Json.str (inputTagName tag))).toList ++
+    Json.mkObj ([("by", Json.str who)] ++ (closing.inputTag.map fun tag => ("input", Json.str (inputTagName tag))).toList ++
       fields)
   match closing with
   | .write => ends "write" []
