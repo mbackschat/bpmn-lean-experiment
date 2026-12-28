@@ -21,6 +21,7 @@ import {
 import {
   decodeFlowNodeOccurrencePublicationResult,
   decodeHeldSteps,
+  decodeUntakenStepsReading,
   decodePublicEffectIncident,
   decodePublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
@@ -119,9 +120,32 @@ test("a step whose answer the engine could not read shows as held beside no inci
   const released = await release("allow-1");
   assert.deepEqual([released.kind, "commandId" in released && released.commandId], ["released", "allow-1"]);
   const after = await operations.observeIncidents(at);
-  assert.deepEqual(after, { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: [] });
+  assert.deepEqual(after, { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] } });
   assert.deepEqual(await release("allow-1"), released, "a repeat of the release is answered as the first");
   assert.deepEqual(await release("allow-2"), { kind: "over", commandId: "allow-2" });
+});
+
+test("a step no Worker has taken is handed over by the handler it waits for, in the contract's words", async () => {
+  const host = testHost();
+  const processInstanceId = "untaken-instance";
+  const { locator } = await start(host, await unmarkedEffectProbe(), "Process_ServiceTaskEffectProbe", incidentProfile, processInstanceId);
+  const workflowId = decodeURIComponent(locator.slice("bpmn-process:".length));
+  const [described, { view }] = [await host.processes.describe(workflowId), await host.processes.hostView(workflowId)];
+  const ends = view?.openWaits[0]?.ends;
+  assert.ok(described !== null && ends?.by === "host" && ends.input === "effectResult");
+  const { protocol, operation } = ends.effect;
+  const scheduledAtMs = Date.now() - 600_000;
+  const pending = [{ id: "1", activity: "executeEffect", taskQueue: JSON.stringify(["bpmn-lean-effect", described.taskQueue, protocol, operation]),
+    stand: "waiting", attempt: 2, scheduledAtMs }];
+  const answering = { ...host, processes: {
+    describe: async () => ({ ...described, pending }),
+    observation: (id: string) => host.processes.observation(id), hostView: (id: string) => host.processes.hostView(id),
+  } } as unknown as MemoryEngineHost;
+  const observed = await new BpmnProcessOperationsGateway(answering).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+  assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
+  assert.deepEqual(observed.untakenSteps, { known: true, untaken: [{ handler: { protocol, operation }, reason: "nextAttemptNotTaken", steps: 1,
+    since: new Date(scheduledAtMs).toISOString(), elementIds: ["ServiceTask_Record"], among: false }] });
+  assert.deepEqual(decodeUntakenStepsReading(observed.untakenSteps), observed.untakenSteps);
 });
 
 test("a completion, an incident operation and a release hand the engine the moment from which nothing may be sent any more", async () => {

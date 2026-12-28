@@ -251,7 +251,9 @@ A step is untaken when its Activity has stood in its queue for five minutes or l
 - **Two readings.** Temporal and the instance answer one after the other. When a step seems untaken, Temporal is asked a second time after the instance, and only an attempt that waits unchanged in both answers counts, so a step that ended or opened in between is not told.
 - **Which step.** The server names the queue of an Activity and not its step, so the reading takes the open effects whose handler has that queue. Where only some of them wait, it says that they are among these steps. An Activity that fits no open effect makes the reading "not known".
 - **A minimum.** A step without an Activity is not seen: a Run that is about to continue as new starts none, and beyond 32 pending Activities the others wait inside the instance. Every count is therefore at least so many.
-- **The limit.** Five minutes are more than the longest pause between two attempts, which is one minute. That they are also more than the replacement of the Workers in a release needs is a guess. The comparison uses the reader's clock, so one that is behind the server's tells a step later, never too early.
+- **The limit.** Five minutes are more than the longest pause between two attempts, which is one minute. That they are also more than the replacement of the Workers in a release needs is a guess. The comparison uses the reader's clock, so one that is behind the server's tells a step later, and one that is ahead tells it earlier by the difference.
+
+The incident list of Product 2 [tells the operations group](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken) of them.
 
 ## Message and Signal ingress
 

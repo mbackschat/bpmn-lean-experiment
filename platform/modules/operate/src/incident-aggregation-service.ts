@@ -5,6 +5,7 @@ import {
   publicHeldSteps,
   publicUnreadInstances,
   publicUnsupportedEntries,
+  publicUntakenSteps,
 } from "@bpmn-lean/platform-contracts";
 import type { PublicHeldStep, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
@@ -95,11 +96,15 @@ export class IncidentAggregationService {
     incidents.sort(comparePublicIncidents);
     const unsupportedIncidents = publicUnsupportedEntries(unsupported);
     const heldSteps = publicHeldSteps(held);
+    // Not counted against the ceiling: they are told by handler, in a bounded number of lines.
+    const untakenSteps = publicUntakenSteps(read.readings.map(({ registration: { instance }, observed }) =>
+      ({ hostingInstance: structuredClone(instance), reading: observed.untakenSteps })));
     const unread = publicUnreadInstances(read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })));
     return {
       incidents,
       ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
       ...(heldSteps === null ? {} : { heldSteps }),
+      ...(untakenSteps === null ? {} : { untakenSteps }),
       ...(unread === null ? {} : { unread }),
     };
   }

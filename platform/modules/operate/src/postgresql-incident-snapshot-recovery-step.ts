@@ -42,7 +42,7 @@ export type PostgresqlIncidentSnapshotRecoveryStepOptions = Readonly<{
   maxIncidentsPerProcess: number;
 }>;
 
-const noIncidents: PreparedIncidents = { incidents: [], unsupportedIncidents: [], heldSteps: [] };
+const noIncidents: PreparedIncidents = { incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: null };
 
 /**
  * Observes one Process outside PostgreSQL and leaves every durable write behind the fence.
@@ -122,7 +122,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
           null,
         );
       case "observed": {
-        const { unsupportedIncidents, heldSteps } = observation;
+        const { unsupportedIncidents, heldSteps, untakenSteps } = observation;
         if (observation.incidents.length + unsupportedIncidents.length + heldSteps.length > this.#options.maxIncidentsPerProcess) {
           return unreadable(new RangeError("the instance has more incidents and held steps than its ceiling allows"));
         }
@@ -134,7 +134,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
         return complete(
           prepared,
           IncidentSnapshotObservationKind.Observed,
-          { incidents, unsupportedIncidents, heldSteps },
+          { incidents, unsupportedIncidents, heldSteps, untakenSteps },
           this.#options.maxIncidentsPerProcess,
           true,
           null,
