@@ -20,7 +20,8 @@ export class PopulationGoneError extends Error {
 }
 
 /**
- * The ingress took the command and stands (`actionFailedCode`, `shardLostCode`): it settles the command, once, when it goes on, which may
+ * The ingress took the command and stands (`actionFailedCode`, `shardLostCode`, or `receiverUnansweredCode` for a step that
+ * waits too long for a Workflow, `standsAfterMs`): it settles the command, once, when it goes on, which may
  * take until an operator acted, so nobody waits for the answer meanwhile.
  */
 export class PopulationStandsError extends Error {

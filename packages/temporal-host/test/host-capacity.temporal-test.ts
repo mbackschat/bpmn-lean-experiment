@@ -10,7 +10,7 @@
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it; an ingress that stands, whose Event History stays as it is while Temporal repeats its call, and one that stands until a terminated registry shard is back; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
+ * refused uncommitted before it; an ingress that stands, whose Event History stays as it is while Temporal repeats its call, one that stands until a terminated registry shard is back, and one that goes on past an instance its Worker cannot replay; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
  * the server's limit on one execution's unfinished Updates, each answered; and a population command sent again once the
  * ingress forgot it, answered from its record while Temporal retains that, at the widest and terminated. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
@@ -53,6 +53,8 @@ const { readCommandRecord } = await import(new URL("../dist/population-client.js
   typeof import("../src/population-client.ts");
 const { commandRecordWorkflowType } = await import(new URL("../dist/population-contract.js", import.meta.url).href) as
   typeof import("../src/population-contract.ts");
+const { receiverUnansweredCode, silenceLimit } = await import(new URL("../dist/population-silent.js", import.meta.url).href) as
+  typeof import("../src/population-silent.ts");
 const { emptyIngress } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const { answerReserve, restingIngressBytes } = await import(new URL("../dist/population-carry.js", import.meta.url).href) as
   typeof import("../src/population-carry.ts");
@@ -806,6 +808,61 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   assert.equal(settled.kind === "settled" && inAWord(settled.answer), "committed");
   assert.equal(inAWord(await within("the second command", ingress.command("publish", orderPublication(2)))), "committed", "the shard still holds the other instance");
   assert.ok("deploymentId" in await within("the second deployment", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })));
+});
+
+// What a Query of such an instance fails with, and how soon, only the server and its Worker show; the stand-in's fails at
+// once (`population-silent.test.ts`).
+test("an instance its Worker cannot replay: the commands that ask it are refused, the others go on, and it takes one again once its Worker can", async (context) => {
+  const [queue, population, config] = [`${taskQueue}-silent-${randomUUID()}`, `capacity-silent-${randomUUID()}`, external(null)];
+  const parts = workerParts({ taskQueue: queue, effects: [], scriptTimeoutMs: 1_000 });
+  /** Without a cache, so that every Query replays its instance. */
+  const served = async <T>(workflowBundle: Awaited<ReturnType<typeof loadWorkflowBundle>>, act: () => Promise<T>): Promise<T> => {
+    const connection = environment.nativeConnection;
+    const engine = await Worker.create({ connection, ...parts.engine, workflowBundle, maxCachedWorkflows: 0 });
+    const waiting = await Worker.create({ connection, ...parts.waiting });
+    return engine.runUntil(waiting.runUntil(act));
+  };
+  const ingress = await createdPopulation(environment.client, queue, population, config);
+  const processes = new ProcessClient(environment.client, queue);
+  const silent = workflowId("silent");
+  const refusal = { kind: "rejected", code: receiverUnansweredCode };
+  const resolutionOf = (answer: Awaited<ReturnType<typeof ingress.command>>): unknown => "resolution" in answer ? answer.resolution : answer;
+  await served(await loadWorkflowBundle(), async () => {
+    for (const [index, order] of [Order.GoesOn, Order.Recalled].entries()) {
+      const program = await orderProgram(order);
+      assert.ok("deploymentId" in await within("a deployment", ingress.registerDeployment({ deploymentRequestId: order, digest: order, program })));
+      const { start } = orderInstances(1, 1)[index]!;
+      const started = await within("a start", processes.start({ workflowId: index === 0 ? silent : workflowId("beside"), program, config,
+        population: { population, deploymentId: index + 1 }, start }));
+      assert.equal(started.outcome, "committed");
+    }
+  });
+  const usual = silenceLimit.ms;
+  // Longer than any pause between two attempts that comes before it is over: 1, 2, 4, 8 and 16 seconds.
+  silenceLimit.ms = 25_000;
+  try {
+    const unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+    await served(unreplayable, async () => {
+      const asked = performance.now();
+      const failure = await within("a Query of the instance", environment.client.workflow.getHandle(silent).query("messageReceivers", orderPublication(0))
+        .then(() => assert.fail("it answered"), (error: unknown) => error as Error));
+      context.diagnostic(`a Query of it fails after ${String(Math.round(performance.now() - asked))} ms: ${failure.name}: ${failure.message.slice(0, 300)}`);
+      const first = ingress.command("publish", orderPublication(0));
+      const behind = ingress.command("broadcast", recall);
+      const attempts = async (): Promise<string> => (await environment.client.workflow.getHandle(populationIngressWorkflowId(population)).describe())
+        .raw.pendingActivities?.[0]?.lastFailure?.message ?? "";
+      await until("a failure that names the instance", attempts, (message) => message.startsWith(`${silent} did not answer: `));
+      assert.deepEqual(resolutionOf(await within("the first command", first)), refusal);
+      context.diagnostic(`the first command is refused after ${String(Math.round(performance.now() - asked))} ms`);
+      assert.equal(inAWord(await within("the command behind it", behind)), "committed", "it reaches the other instance");
+      assert.deepEqual(resolutionOf(await within("a second command", ingress.command("publish", orderPublication(0, "second")))), refusal);
+    });
+  } finally {
+    silenceLimit.ms = usual;
+  }
+  await served(await loadWorkflowBundle(), async () => {
+    assert.equal(inAWord(await within("a third command", ingress.command("publish", orderPublication(0, "third")))), "committed", "it still waits");
+  });
 });
 
 test("a burst of thirty commands, past the ten unfinished Updates Temporal allows the ingress, whose receivers go on with other waits or end, is answered whole", async () => {

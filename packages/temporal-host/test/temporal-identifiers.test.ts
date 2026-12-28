@@ -72,7 +72,7 @@ function recordingClient(failure: ServiceError): { readonly client: Client; read
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards } as never,
+  scanReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards, silent: [] } as never,
   readSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
   findFirstReceiver: { population: longest, deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,

@@ -141,8 +141,8 @@ export class PageFill {
   }
 
   /** The first of `workflows` with what `question` answers for each, one step's and no more than the page may still ask; only those answered count as asked. */
-  async ask<W, A>(workflows: readonly W[], question: (workflow: W) => Promise<A>): Promise<readonly (readonly [W, A])[]> {
-    const answered = await answeredFirst(workflows.slice(0, Math.min(askedTogether, this.left)), question);
+  async ask<W, A>(workflows: readonly W[], question: (workflow: W) => Promise<A>, failed?: (workflow: W) => void): Promise<readonly (readonly [W, A])[]> {
+    const answered = await answeredFirst(workflows.slice(0, Math.min(askedTogether, this.left)), question, failed);
     this.asked += answered.length;
     return answered;
   }

@@ -24,6 +24,7 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { deploymentWorkflowId, processInstanceWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
+const { PopulationStandsError } = await load("population-gone") as typeof import("../src/population-gone.ts");
 const { bothLost, mostLost } = await load("population-lost") as typeof import("../src/population-lost.ts");
 const { joinScanAnswers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { askDeployment } = await load("deployment-read") as typeof import("../src/deployment-read.ts");
@@ -72,6 +73,8 @@ async function hosted(losing: JsonValue = byMessage, { loses = () => false, chan
       return false;
     }
   };
+  /** Whether the caller of `told` heard that the population stands with its command. */
+  const stands = async (told: ReturnType<typeof calling<unknown>>): Promise<boolean> => await settles(told) && told.error instanceof PopulationStandsError;
   const answer = async <T>(told: ReturnType<typeof calling<T>>): Promise<T> => {
     assert.ok(await settles(told), "no answer");
     if (told.error !== undefined) throw told.error;
@@ -91,7 +94,7 @@ async function hosted(losing: JsonValue = byMessage, { loses = () => false, chan
   const command = (kind: string, content: { readonly commandId: string } & Readonly<Record<string, JsonValue>>) => calling(() => population.command(kind, content));
   const publish = (commandId: string, name: string, definition?: JsonValue) => command("publish",
     { commandId, address: definition === undefined ? { name } : { name, definition }, criteria: [], variables: [], mode: "any" });
-  return { temporal, processes, population, calling, settles, answer, deploy, command, publish };
+  return { temporal, processes, population, calling, stands, answer, deploy, command, publish };
 }
 type World = Awaited<ReturnType<typeof hosted>>;
 
@@ -294,9 +297,9 @@ for (const [how, begins, ends] of passing) {
     const world = await hosted();
     begins(world);
     const sent = world.publish("one", "M");
-    assert.equal(await world.settles(sent), false);
+    assert.ok(await world.stands(sent));
     ends(world);
-    assert.deepEqual(entryOf(await world.answer(sent)), [["started", startedInstance]]);
+    assert.deepEqual(entryOf(await world.answer(world.publish("one", "M"))), [["started", startedInstance]]);
   });
 }
 
@@ -368,13 +371,13 @@ test("a request that waits for a lost deployment becomes free once its Activity 
   const world: World = await hosted(byMessage, { changed: (real) => ({ ...real,
     scanReceivers: (request) => old && request.action.kind === "scanMessageStarts" && request.action.deployments.includes(1)
       ? Promise.reject(new WorkflowNotFoundError("workflow not found", first, undefined)) : real.scanReceivers(request) }) });
-  const { answer, deploy, publish, settles } = world;
+  const { answer, deploy, publish, stands } = world;
   deleted(world);
   const stuck = publish("one", "M");
-  assert.equal(await settles(stuck), false);
+  assert.ok(await stands(stuck));
   assert.equal(await deploy("again", byMessage), 4, "a new version is registered meanwhile");
-  assert.equal(await settles(stuck), false, "and frees nothing by itself");
+  assert.ok(await stands(publish("one", "M")), "and frees nothing by itself");
   old = false;
-  assert.deepEqual(resolutionOf(await answer(stuck)), refusal);
+  assert.deepEqual(resolutionOf(await answer(publish("one", "M"))), refusal);
   await goesOn(world, { kind: "noMatch" });
 });

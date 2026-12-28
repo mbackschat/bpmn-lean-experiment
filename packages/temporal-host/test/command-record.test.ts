@@ -340,12 +340,13 @@ test("a command's result stays its first answer while a repeat waits, and once t
   const looks = temporal.history.length;
   void temporal.as("a caller", () => population.command("publish", publication("m1"))).catch(() => undefined);
   assert.ok(await temporal.settle(() => temporal.history.slice(looks).some((past) => past.startsWith("readCommandRecord of Ingress")), { patient: false }));
-  assert.deepEqual(temporal.peek(ingressId, "populationResult", "m1", null), { kind: "pending" });
+  const held = () => (temporal.peek(ingressId, "populationResult", "m1", null) as { readonly kind: string }).kind;
+  assert.equal(held(), "pending");
   void temporal.as("a reader", () => population.result("m1")).then((given) => { read = given; });
   temporal.terminate(ingressId);
   await temporal.settle(() => read !== undefined);
   assert.deepEqual(read, { kind: "settled", answer: first });
-  assert.deepEqual(temporal.peek(ingressId, "populationResult", "m1", null), { kind: "pending" }, "a closed ingress says so for ever");
+  assert.equal(held(), "pending", "a closed ingress says so for ever");
   assert.deepEqual(await result(), { kind: "settled", answer: first });
 });
 

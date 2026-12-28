@@ -277,7 +277,7 @@ const isFinal = (error: ServiceError): boolean => {
 const codeOf = (error: ServiceError): number | undefined => (error.cause as { readonly code?: number } | undefined)?.code;
 
 // Code under a stand-in reads its clock and waits by it: a Run at its activation's time, a client or an Activity at the server's.
-const real = { now: Date.now, setTimeout: globalThis.setTimeout, random: Math.random };
+const real = { now: Date.now, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, random: Math.random };
 Date.now = () => {
   const context = acting.getStore();
   return context === undefined ? real.now.call(Date) : context.run?.now ?? context.temporal.read();
@@ -286,9 +286,12 @@ Math.random = () => acting.getStore() === undefined ? real.random.call(Math) : 0
 globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
   const context = acting.getStore();
   if (context === undefined || context.run !== null) return real.setTimeout(callback, ms, ...args);
-  context.temporal.after(ms, context.actor, `${context.actor} waited`, () => { callback(...args); });
-  return undefined;
-}) as typeof globalThis.setTimeout;
+  return { withdraw: context.temporal.after(ms, context.actor, `${context.actor} waited`, () => { callback(...args); }) };
+}) as unknown as typeof globalThis.setTimeout;
+globalThis.clearTimeout = ((timer: ReturnType<typeof real.setTimeout> | { readonly withdraw: () => void } | undefined) => {
+  if (typeof timer === "object" && "withdraw" in timer) timer.withdraw();
+  else real.clearTimeout(timer);
+}) as typeof globalThis.clearTimeout;
 
 export interface StandInOptions {
   /** The Workflow functions by type. */
@@ -617,9 +620,14 @@ export class TemporalStandIn {
     this.broken.set(workflowId, new Error("the Worker cannot run the chain"));
   }
 
-  /** From now on the Worker runs the chain again. */
+  /** From now on the Worker runs the chain again, whose Workflow Task that failed the server repeats. */
   mends(workflowId: string): void {
+    const broken = this.broken.get(workflowId);
     this.broken.delete(workflowId);
+    const run = this.run(workflowId);
+    if (run === undefined || run.taskFailure !== broken) return;
+    run.taskFailure = null;
+    this.schedule(run);
   }
 
   /** Asks the current Run of `workflowId` to cancel, as an operator does. */
@@ -1021,9 +1029,10 @@ export class TemporalStandIn {
       for (let attempt = 1; open && run.status === "RUNNING"; attempt += 1) {
         const waiting = this.unpolled.get(taskQueue);
         if (waiting !== undefined) await new Promise<void>((taken) => { waiting.push(taken); });
+        const currentAttemptScheduledTimestampMs = this.now;
         const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
           await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-          const environment = new MockActivityEnvironment({ taskQueue, attempt, startToCloseTimeoutMs: milliseconds(options.startToCloseTimeout), heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+          const environment = new MockActivityEnvironment({ taskQueue, attempt, currentAttemptScheduledTimestampMs, startToCloseTimeoutMs: milliseconds(options.startToCloseTimeout), heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
           environment.on("heartbeat", (details: unknown) => { heartbeatDetails = copy(details); });
           const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
             (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));

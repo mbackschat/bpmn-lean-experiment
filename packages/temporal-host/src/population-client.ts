@@ -73,6 +73,7 @@ import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
 import { shardLostCode } from "./population-shards.js";
+import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import type { PopulationHost } from "./process-port.js";
@@ -91,6 +92,9 @@ import {
 type PopulationCommand = JsonValue & { readonly commandId: string };
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
+
+/** `pending` as the ingress tells it, with when its present step began. */
+type StepPending = Extract<PopulationResult, { readonly kind: "pending" }> & { readonly stepSinceMs: number };
 
 /**
  * The Update's answer, or the refusal the ingress's validator or handler raised or answered before it took the request,
@@ -153,6 +157,15 @@ const readsPerCheck = 8;
  * times, over about forty seconds, so the client waits minutes for a look and never without end.
  */
 const refusedReads = 4;
+
+/**
+ * How long one step of the ingress takes before its callers are told that the population stands, by their own clock against
+ * the ingress's: longer than a command is refused after for an instance that does not answer, so that its caller hears that.
+ */
+const standsAfterMs = (): number => 1.5 * silenceLimit.ms;
+
+/** The pause between two looks of a caller whose command's Update is not answered. */
+const unansweredLookMs = 60_000;
 
 /** What the ingress holds of a command, `gone` when there is no ingress to ask. */
 type Held = PopulationResult | { readonly kind: "gone"; readonly error: PopulationGoneError };
@@ -330,7 +343,7 @@ export class PopulationClient implements PopulationHost {
    * failure of which nothing else is known, and a refusal for the moment is judged by what the ingress holds as well.
    */
   async command(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
-    const sending = await this.sent<PopulationCommandOutcome>(() => this.update(kind, command));
+    const sending = await this.unlessStanding(kind, command, this.sent<PopulationCommandOutcome>(() => this.update(kind, command)));
     switch (sending.kind) {
       case "answered": return sending.answer.kind === "answered" ? sending.answer.answer : this.awaited(kind, command);
       case "uncertain": return this.recordedOr(kind, command, sending.error);
@@ -344,6 +357,22 @@ export class PopulationClient implements PopulationHost {
         const earlier = await this.earlier(kind, command, sending.code);
         return earlier === null ? { refused: sending.code } : { refused: sending.code, earlier };
       }
+    }
+  }
+
+  /**
+   * What `sending` comes to, or that the ingress stands with the command, which its unanswered Update never tells: a look
+   * that fails says nothing, as the Update goes on.
+   */
+  private async unlessStanding<T>(kind: string, command: PopulationCommand, sending: Promise<T>): Promise<T> {
+    const over = sending.then(() => true, () => true);
+    for (;;) {
+      let looks: ReturnType<typeof setTimeout> | undefined;
+      const settled = await Promise.race([over, new Promise<false>((resolve) => { looks = setTimeout(() => { resolve(false); }, unansweredLookMs); })]);
+      clearTimeout(looks);
+      if (settled) return sending;
+      const held = await this.recorded(command.commandId, populationCommandDigest(kind, command)).catch(() => null);
+      if (held?.kind === "pending" && held.standing !== undefined) throw new PopulationStandsError(held.standing, this.population);
     }
   }
 
@@ -511,12 +540,15 @@ export class PopulationClient implements PopulationHost {
 
   /**
    * What the ingress holds of the command `commandId`, with `digest` of the one with that content only
-   * (`populationResult`).
+   * (`populationResult`). One whose present step takes longer than `standsAfterMs` stands.
    */
   private async recorded(commandId: string, digest: string | null): Promise<Held> {
     try {
-      const held = await this.reached(() => this.ingress().query(populationResultQuery, commandId, digest)) as PopulationResult | { readonly kind: "absent" };
-      return held.kind === "absent" ? { kind: "gone", error: new PopulationGoneError(populationAbsentCode, this.population) } : held;
+      const held = await this.reached(() => this.ingress().query(populationResultQuery, commandId, digest)) as PopulationResult | StepPending | { readonly kind: "absent" };
+      if (held.kind === "absent") return { kind: "gone", error: new PopulationGoneError(populationAbsentCode, this.population) };
+      if (held.kind !== "pending" || !("stepSinceMs" in held)) return held;
+      const { stepSinceMs, ...pending } = held;
+      return pending.standing === undefined && Date.now() - stepSinceMs >= standsAfterMs() ? { ...pending, standing: receiverUnansweredCode } : pending;
     } catch (error) {
       if (error instanceof PopulationGoneError) return { kind: "gone", error };
       throw error;

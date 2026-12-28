@@ -59,6 +59,7 @@ import {
   type PopulationIngressArgs,
   type PopulationStartAnswer,
   type RegistryShardArgs,
+  type ReceiverUnanswered,
   type Handed,
   type IdentifiedRegistration,
   type RegistrationRequest,
@@ -70,8 +71,9 @@ import {
   type TimerFiringRequest,
 } from "./population-contract.js";
 import { keyShardOf } from "./population-keys.js";
+import { Silences, isUnanswered, type Silence } from "./population-silent.js";
 import { isLost, isOpen, type AtShard, type LostShard, type ShardName } from "./population-shards.js";
-import { areRecords, isCount, isRecord, type Attempt } from "./population-attempt.js";
+import { areRecords, isCount, isRecord, type Attempt, type NotingAttempt } from "./population-attempt.js";
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
 import { withLost, type AskedDeployments } from "./population-lost.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
@@ -235,6 +237,32 @@ async function lostOr<T>(scan: () => Promise<T>): Promise<AtShard<T>> {
   }
 }
 
+/** Ends a command's scan at an instance that does not answer. */
+class NoAnswerInTime extends Error {
+  constructor(readonly silence: Silence) {
+    super(`${silence.workflowId} does not answer`);
+  }
+}
+
+/** What `scan` answers, or the instance it ended at. */
+async function unansweredOr<T>(scan: () => Promise<T>): Promise<T | ReceiverUnanswered> {
+  try {
+    return await scan();
+  } catch (error) {
+    if (error instanceof NoAnswerInTime) return { unanswered: error.silence };
+    throw error;
+  }
+}
+
+/** What `ask` answers; its failure names the Workflow asked, which the SDK's does not and an operator looks for. */
+async function answeredBy<T>(workflowId: string, ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask();
+  } catch (cause) {
+    throw ApplicationFailure.create({ message: `${workflowId} did not answer: ${cause instanceof Error ? cause.message : String(cause)}`, type: "NoAnswer", ...cause instanceof Error ? { cause } : {} });
+  }
+}
+
 /**
  * Ends a scan whose attempt was cancelled. The attempt has settled by then (`settlingOnCancellation`), but its loop would
  * ask all the rest beside the next attempt, which begins the page again and needs the same Worker's answers.
@@ -243,14 +271,16 @@ function unlessCancelled(): void {
   Context.current().cancellationSignal.throwIfAborted();
 }
 
-/** Where an attempt of a scan's page stood: the answers it gathered, and the position after them. */
+/** Where an attempt of a scan's page stood: the answers it gathered, the position after them, and the instance there if it did not answer. */
 interface ScanPlace extends Gathered, AskedDeployments {
   readonly at: ScanCursor;
+  readonly silence?: Silence;
 }
 
 function isScanPlace(left: unknown): left is ScanPlace {
   return isRecord(left) && isCount(left["asked"]) && areRecords(left["chains"]) && areRecords(left["starts"]) &&
-    isRecord(left["at"]) && isCount(left["at"]["shard"]) && isCount(left["at"]["deployment"]);
+    isRecord(left["at"]) && isCount(left["at"]["shard"]) && isCount(left["at"]["deployment"]) &&
+    (left["silence"] === undefined || isRecord(left["silence"]) && typeof left["silence"]["workflowId"] === "string" && isCount(left["silence"]["seenMs"]));
 }
 
 /** A page under way: what it gathered, and how it leaves its place. */
@@ -260,14 +290,22 @@ interface OpenPage {
   readonly starts: unknown[];
   lost: AskedDeployments;
   readonly stand: (at: ScanCursor) => void;
+  readonly silences: Silences;
+  /** Leaves word that the instance after `at` did not answer. */
+  readonly unheard: (at: ScanCursor, workflowId: string) => void;
 }
 
-function openPage({ left, leave }: Attempt<ScanPlace>): OpenPage {
+function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, known: readonly Silence[]): OpenPage {
   const [chains, starts] = [[...left?.chains ?? []], [...left?.starts ?? []]];
   const page: OpenPage = {
     fill: new PageFill(left), chains, starts, lost: left?.lost === undefined ? {} : { lost: left.lost },
-    stand: (at) => { leave({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost }); },
+    stand: (at) => { leave(place(at)); },
+    silences: new Silences([...known, ...left?.silence === undefined ? [] : [left.silence]], Context.current().info.currentAttemptScheduledTimestampMs),
+    unheard: (at, workflowId) => { note({ ...place(at), silence: page.silences.found(workflowId) }); },
   };
+  const place = (at: ScanCursor): ScanPlace => ({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost });
+  // The silence stands only once this attempt found it too: one that never came to ask the instance says nothing of it.
+  if (left?.silence !== undefined) note(place(left.at));
   return page;
 }
 
@@ -290,8 +328,15 @@ async function readChains(client: Client, { population, openShards }: ScanReques
       for (let start = 0; start < found.chains.length;) {
         if (page.fill.spent) return { shard, after, deployment: 0 };
         unlessCancelled();
-        const asked = await page.fill.ask(found.chains.slice(start), read);
+        const left = found.chains.slice(start);
+        const at = { shard, after, deployment: 0 };
+        const asked = await page.fill.ask(page.silences.together(left), read, (workflowId) => { page.unheard(at, workflowId); }).catch((error: unknown): never => {
+          // A step fails by its first question alone.
+          const silence = page.silences.found(left[0]!);
+          throw isUnanswered(silence) ? new NoAnswerInTime(silence) : error;
+        });
         for (const [workflowId, answer] of asked) {
+          page.silences.answered(workflowId);
           if (answer !== null) {
             if (!page.fill.take(answer)) return { shard, after, deployment: 0 };
             page.chains.push(answer);
@@ -335,16 +380,16 @@ type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }> | S
 /** A chain's answer to a Signal scan, `null` when it is gone or closed, or reaches no receiver. */
 async function chainSignals(client: Client, action: SignalScanAction, workflowId: string): Promise<PackedChainSignals | null> {
   const question = { address: action.address, emitter: action.emitter };
-  const answered = await askOpenChain(client, workflowId, populationSignalQuery, question);
+  const answered = await answeredBy(workflowId, () => askOpenChain(client, workflowId, populationSignalQuery, question));
   return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
 }
 
 /** A deployment's answer to a Signal scan, `null` when it is lost; only a deployment whose starts the Signal reaches is read for the summary a start reads. */
 async function deploymentSignals(client: Client, population: string, action: SignalScanAction, deploymentId: number) {
-  const asked = await askDeployment(client, population, deploymentId, async (deployment) => {
+  const asked = await answeredBy(deploymentWorkflowId(population, deploymentId), () => askDeployment(client, population, deploymentId, async (deployment) => {
     const answered = await deployment.query(deploymentSignalStartsQuery, action.address, action.variables);
     return { deploymentId, ...answered, summary: answered.receivers.length === 0 ? null : await deployment.query(deploymentSummaryQuery) };
-  });
+  }));
   return asked?.answer ?? null;
 }
 
@@ -372,14 +417,15 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: Attempt<Sna
 }
 
 /** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
-async function scan(client: Client, request: ScanRequest, attempt: Attempt<ScanPlace>): Promise<ScanPage> {
+async function scan(client: Client, request: ScanRequest, attempt: NotingAttempt<ScanPlace>): Promise<ScanPage> {
   const { population, action, from } = request;
   const at = attempt.left?.at ?? from ?? { shard: 0, after: null, deployment: 0 };
-  const page = openPage(attempt);
+  const page = openPage(attempt, request.silent);
   /** What `read` tells of a deployment, with its summary, which a start reads; `null` when it is lost. */
   const starts = async <E extends object>(deploymentId: number, read: (deployment: WorkflowHandle) => Promise<E>) => {
     // One after the other, so that a step puts no more Queries side by side than it asks Workflows (`askedTogether`).
-    const asked = await askDeployment(client, population, deploymentId, async (deployment) => ({ ...await read(deployment), summary: await deployment.query(deploymentSummaryQuery) }));
+    const asked = await answeredBy(deploymentWorkflowId(population, deploymentId), () => askDeployment(client, population, deploymentId,
+      async (deployment) => ({ ...await read(deployment), summary: await deployment.query(deploymentSummaryQuery) })));
     return asked === null ? null : { deploymentId, ...asked.answer };
   };
   const answered = (kind: ScanPage["answer"]["kind"], next: ScanCursor | null): ScanPage => {
@@ -394,7 +440,7 @@ async function scan(client: Client, request: ScanRequest, attempt: Attempt<ScanP
         await readDeployments(action.deployments, at.deployment, page, (deploymentId) => deploymentSignals(client, population, action, deploymentId)));
     case "scanMessage":
       return answered("messageScan", await readChains(client, request, action.lookup, at, page, async (workflowId) => {
-        const scanned = await askOpenChain(client, workflowId, populationMessageQuery, action.publication);
+        const scanned = await answeredBy(workflowId, () => askOpenChain(client, workflowId, populationMessageQuery, action.publication));
         return scanned === null || (scanned.kind === "receivers" && scanned.receivers.count === 0) ? null : { workflowId, scan: scanned };
       }));
     case "scanMessageStarts":
@@ -490,14 +536,17 @@ export const pageContinues = "PageContinues";
  * Worker's warnings and failure metrics.
  */
 async function continued<Place, Answer>(clock: () => number, readable: (left: unknown) => left is Place,
-  read: (attempt: Attempt<Place>) => Promise<Answer>): Promise<Answer> {
+  read: (attempt: NotingAttempt<Place>) => Promise<Answer>): Promise<Answer> {
   const context = Context.current();
   const [begun, found] = [clock(), context.info.heartbeatDetails as unknown];
   const left = readable(found) ? found : null;
   let told = -Infinity;
   let stood: Place | null = null;
   try {
-    return await read({ left, leave: (place) => {
+    return await read({ left, note: (place) => {
+      stood = place;
+      if (!context.cancellationSignal.aborted) context.heartbeat(place);
+    }, leave: (place) => {
       stood = place;
       unlessCancelled();
       const now = clock();
@@ -634,7 +683,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 /** The Activities; `clock` tells an attempt its time in milliseconds. */
 export function createPopulationActivities(clock: () => number = () => performance.now()): PopulationActivities {
   return settlingOnCancellation({
-    scanReceivers: (request) => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt))),
+    scanReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
       (action, from, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards }, page), attempt))),

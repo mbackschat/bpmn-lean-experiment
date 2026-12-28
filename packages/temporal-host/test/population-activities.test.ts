@@ -420,8 +420,8 @@ test("a Query's failure is logged when the server's records answer in its place"
 });
 
 const lookup = { kind: "signal", address: {} };
-const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null, openShards } as never;
-const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null, openShards } as never;
+const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null, openShards, silent: [] } as never;
+const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null, openShards, silent: [] } as never;
 const snapshotScan = { population: "p", action: { kind: "scanSnapshot", lookup, deployments: [], address: {}, variables: [], emitter: null, reach: 0 },
   from: null, want: 1, openShards } as never;
 /** Every Activity that asks a registered chain whether it waits. */
@@ -468,7 +468,8 @@ test("a scan leaves out a chain that is closed for good and answers nothing for 
         const { answer } = await run(name, request) as { readonly answer: { readonly chains: unknown } };
         assert.deepEqual(answer.chains, [], status);
       } else {
-        await assert.rejects(run(name, request), (error: unknown) => error instanceof QueryRejectedError && error.status === statusCodes[status], status);
+        await assert.rejects(run(name, request), ({ cause, message }: Error) =>
+          cause instanceof QueryRejectedError && cause.status === statusCodes[status] && message.startsWith("chain did not answer: "), status);
       }
       assert.deepEqual(asked.map(({ workflowId, rejectsClosed }) => [workflowId, rejectsClosed]), [["chain", true]]);
     }

@@ -54,7 +54,7 @@ function activities(answer: (id: string, query: string, args: readonly never[]) 
   });
   const { scanReceivers, readSnapshot, findFirstReceiver } = createPopulationActivities(() => 0);
   return {
-    page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanReceivers, { population: "P", action, from, openShards }) as Promise<ScanPage>,
+    page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanReceivers, { population: "P", action, from, openShards, silent: [] }) as Promise<ScanPage>,
     snapshot: (action, from, want) =>
       new MockActivityEnvironment(undefined, { client }).run(readSnapshot, { population: "P", action, from, want, openShards }) as Promise<SnapshotPage>,
     closing: (request) => new MockActivityEnvironment(undefined, { client }).run(findFirstReceiver, { ...request, openShards }) as Promise<ClosingAnswer>,

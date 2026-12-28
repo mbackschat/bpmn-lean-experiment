@@ -173,7 +173,7 @@ test("every row has a kind, every restriction names its issue, and no other kind
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
   assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode,
-    "host.population.deploymentLost", "host.population.instanceIdentityInUse"].sort());
+    "host.population.deploymentLost", "host.population.instanceIdentityInUse", "host.population.receiverUnanswered"].sort());
   assert.deepEqual(codesOf(HostRestrictionKind.Configuration), [...Object.values(engineHostRefusalCodes), populationAbsentCode, populationEndedCode].sort());
 });
 
