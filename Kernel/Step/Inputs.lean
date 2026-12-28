@@ -115,7 +115,7 @@ def occurrenceOf? (ctx : Ctx) (state : State) (ref : OccurrenceRef) : Option Occ
 
 /-- The root scope occurrence of the running process instance `id`, the root instance or a called one; `none` for an
 identity no standing instance has. -/
-def instanceScope? (state : State) (id : String) : Option ScopeOccurrenceId :=
+def namedInstanceRoot? (state : State) (id : String) : Option ScopeOccurrenceId :=
   if id == state.instanceId then some State.root
   else (state.scopes.find? fun scope => scope.calledInstance.any fun name => name.text == id).map (·.id)
 
@@ -139,7 +139,7 @@ def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPa
 (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
 Scope data), as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`);
 one addressed to a process instance, the root or a called one, starts at that instance's root scope occurrence
-(`instanceScope?`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are
+(`namedInstanceRoot?`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are
 one there. A local one addressed to an occurrence is refused, whether the occurrence owns the scope occurrence it would
 write (`variable-local`, `State.localScope?`, CIB-LIM-0214) or none (`variable-local-without-scope`, CIB-LIM-0099); one that would change a loop's counter is refused whole
 (`variable-loop-counter`, `reachesLoopCounter`), which an instance's never does, since no loop holds a counter at its top
@@ -177,7 +177,7 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   let variables (isLocal : Bool) (names : List String) (act : ScopeOccurrenceId → Signal) : Outcome :=
     match input.subject with
     | .processInstance id =>
-      match instanceScope? state id with
+      match namedInstanceRoot? state id with
       | none => .error (.rejected "unknown-process-instance")
       | some scope => .ok (state.signal (act scope))
     | .occurrence ref =>

@@ -41,7 +41,7 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
       let variables (isLocal : Bool) (names : List String) (act : ScopeOccurrenceId → Signal) : Outcome :=
         match data.subject with
         | .processInstance id =>
-          match instanceScope? state id with
+          match namedInstanceRoot? state id with
           | none => .error (.rejected "unknown-process-instance")
           | some scope => .ok (state.signal (act scope))
         | .occurrence ref =>

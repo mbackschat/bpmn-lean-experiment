@@ -33,10 +33,10 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
 }
 
 /**
- * Lean's `instanceScope?`: the root scope occurrence of the running process instance `id`, the root instance or a called
+ * Lean's `namedInstanceRoot?`: the root scope occurrence of the running process instance `id`, the root instance or a called
  * one; null for an identity no standing instance has.
  */
-function instanceScope(state: State, id: string): ScopeOccurrenceId | null {
+function namedInstanceRoot(state: State, id: string): ScopeOccurrenceId | null {
   if (id === state.instanceId) return root;
   return scopeList(state.scopes).find((scope) => scope.calledInstance !== null && instanceText(scope.calledInstance) === id)?.id ?? null;
 }
@@ -62,7 +62,7 @@ function reachesLoopCounter(ctx: Ctx, state: State, scope: ScopeOccurrenceId, na
  * occurrence (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
  * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); one
  * addressed to a process instance, the root or a called one, starts at that instance's root scope occurrence
- * (`instanceScope`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are one
+ * (`namedInstanceRoot`), as CIB's does on the process instance's execution, which has no parent scope: outward and local are one
  * there. A local one addressed to an occurrence is refused, whether the occurrence owns the scope occurrence it would
  * write (`variable-local`, `localScope`, CIB-LIM-0214) or none (`variable-local-without-scope`, CIB-LIM-0099); one that would change a loop's counter is refused whole
  * (`variable-loop-counter`, `reachesLoopCounter`), which an instance's never does, since no loop holds a counter at its top
@@ -100,7 +100,7 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
   });
   const variables = (isLocal: boolean, names: readonly string[], act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
     if (subject.tag === CommandSubjectTag.ProcessInstance) {
-      const scope = instanceScope(state, subject.processInstanceId);
+      const scope = namedInstanceRoot(state, subject.processInstanceId);
       return scope === null ? failed(FailureTag.Rejected, "unknown-process-instance") : committed(enqueue(state, act(scope)));
     }
     const occurrence = occurrenceOfRef(ctx, state, subject.ref);
