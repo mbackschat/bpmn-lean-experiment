@@ -154,6 +154,12 @@ verify_temporal() {
   return "$temporal_status"
 }
 
+# What the host holds and refuses at its limits, split from its other suites: together they held the job at 651 s of its
+# 15 minutes, 280 s of them these (Verify run 52281251816).
+verify_temporal_capacity() {
+  ./scripts/pnpm.sh run test:temporal-capacity:hosted:built
+}
+
 # The kernel's results against the real host's, over every scenario, split from the host's own suites: the two held the
 # job at 649 s of its 15 minutes, 370 s of them these (Verify run 52105643015).
 verify_temporal_differential() {
@@ -179,6 +185,7 @@ case "${1:-all}" in
     verify_differential
     verify_differential_invariance
     verify_temporal
+    verify_temporal_capacity
     verify_temporal_differential
     verify_pipeline
     ;;
@@ -192,8 +199,9 @@ case "${1:-all}" in
   differential-invariance) build_verification_typescript; verify_differential_invariance ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
+  temporal-capacity) verify_temporal_capacity ;;
   temporal-differential) verify_temporal_differential ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-differential|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-capacity|temporal-differential|pipeline]" >&2; exit 2 ;;
 esac
 exit "$verify_failed"
