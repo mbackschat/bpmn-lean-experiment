@@ -103,6 +103,7 @@ if (baseUrl === undefined) {
         maxProcesses: 10,
         maxTasks: 10,
       }),
+      registrations: repository,
       actors,
       authorization,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),

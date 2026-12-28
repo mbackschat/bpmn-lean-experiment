@@ -158,6 +158,7 @@ if (baseUrl === undefined) {
 
     const service = new PostgresqlWorkSnapshotService({
       reader,
+      registrations: repository,
       actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
       authorization: new TaskAuthorizationPolicy(),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
@@ -167,6 +168,7 @@ if (baseUrl === undefined) {
     assert.equal("unsupportedTasks" in publicRead.value, false);
     const operations = new PostgresqlWorkSnapshotService({
       reader,
+      registrations: repository,
       actors: new FakeActorResolver({ id: "demo-user", groups: ["operators"] }),
       authorization: new TaskAuthorizationPolicy(),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),

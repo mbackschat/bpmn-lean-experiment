@@ -540,8 +540,8 @@ function requirePositiveOrZero(value: unknown, label: string): number {
 }
 
 /**
- * A complete generation that asked for nobody holds ended instances only and stays right for good, so its age counts from the
- * first registration it lacks. That moment replaces the time of its completion, which such a generation has no other use for.
+ * A complete generation without an observation holds what somebody observed of nobody: ended instances only, which stay right for
+ * good, or open ones that all gave no answer, which it says of each. So its age counts from the first registration it lacks. That moment replaces the time of its completion, which such a generation has no other use for.
  */
 async function beginAgeWithFirstMissing(session: PostgresqlSession, populationHead: number): Promise<void> {
   await session.query({
