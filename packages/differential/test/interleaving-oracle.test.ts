@@ -149,6 +149,16 @@ test("what fell between two receivers of a broadcast is held to every receiver, 
   fails(workload, withCommand(outcome, "start Late", { issued: issued - 2, answered: issued - 1, ended: issued - 1 }));
 });
 
+test("what fell between two receivers of a broadcast is told under a profile that takes no Signal for one occurrence", async () => {
+  const [hears, outcome] = await hosted("within a fan-out", Verdict.WithinFanOut);
+  const workload = { ...hears, sources: hears.sources.map((source) => {
+    const { options, ...program } = source as { readonly options: Json };
+    return { ...program, options: { ...options, signalDelivery: "broadcastOnly" } };
+  }) } as Workload;
+  passes(workload, outcome, Verdict.WithinFanOut);
+  fails(workload, withResolution(outcome, "send", ({ entries, ...resolution }) => ({ ...resolution, entries: (entries as readonly JsonValue[]).slice(1) })));
+});
+
 test("a broadcast that read its receivers at two instants is held to both inputs having been under way with it", async () => {
   const [workload, outcome] = await hosted("CIB-LIM-0205", Verdict.MixedInstants);
   const { issued, ended } = named(outcome, "send");

@@ -69,6 +69,14 @@ test("a call whose answer does not arrive is made again under the same Update ID
   assert.ok(history.includes("command Process One #2"));
 });
 
+test("a command made again after its ingress continued as new is judged where it was performed, not under the number it is answered with", async () => {
+  const { verdict, why, unmet } = await replay({
+    workload: ownWorkload("numbered again", { moving: await boundarySequence("message", true, ["H1", ["M"]], ["H2", []]) }, [start("moving", "One"), publish("send 1"), publish("send 2")], 1, 3),
+    plan: { ...nothing, repeated: ["answer of command Ingress"], suggested: ["task Ingress #19"] } });
+  assert.deepEqual(unmet, []);
+  assert.equal(verdict, Verdict.Serial, why);
+});
+
 test("a delivery that throws nothing is taken at once, though its instance owes a hand-off", async () => {
   const programs = { throws: await boundarySequenceThrowing("Z", ["T1", []], ["T2", ["M"]]), waits: await boundarySequence("signal", true, ["W", ["Z"]]) };
   const { verdict, why, history } = await replay({ workload: ownWorkload("throws nothing", programs,

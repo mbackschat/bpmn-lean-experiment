@@ -71,7 +71,7 @@ export interface Answered {
   readonly gone?: boolean;
   /** The publication revision an instance input was answered with: its commit's, a start's that or a later one. */
   readonly revision?: number | null;
-  /** A population command's place in the ingress's order, `null` when its client sent it more than once. */
+  /** A population command's place in the ingress's order, where it was performed first. */
   readonly ordinal: number | null;
 }
 
@@ -230,6 +230,11 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
       value: answer.code === null ? { outcome: answer.outcome } : { outcome: answer.outcome, code: answer.code } };
   };
 
+  /** The number under which the ingress performed the command, as its record keeps it. */
+  const performedAs = (commandId: string): number | null => workflowsOf(temporal, "runCommandRecord")
+    .map((workflowId) => (temporal.run(workflowId)!.args as { readonly record: { readonly answer: { readonly commandId: string; readonly ordinal: number } } }).record.answer)
+    .find((answer) => answer.commandId === commandId)?.ordinal ?? null;
+
   /** A client of its own for the step, which sends it until an answer arrives: an error tells it nothing about the step. */
   const client = async (operation: Operation): Promise<void> => {
     const { step } = operation;
@@ -241,8 +246,9 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
     for (let attempt = 1; ; attempt += 1) {
       try {
         const answer = await send(step, deploymentId);
-        // Sent again, a command takes a new number and is answered from the ledger: the number is not where it took effect.
-        operation.answer = attempt === 1 ? answer : { ...answer, ordinal: null };
+        // Sent again, by this client or by Temporal's own when no answer arrives, a command is answered from the ledger under
+        // a new number, which is not where it took effect.
+        operation.answer = answer.ordinal === null ? answer : { ...answer, ordinal: performedAs(commandIdOf(step)) };
         break;
       } catch (error) {
         if (attempt < resends) continue;
