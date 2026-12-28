@@ -302,7 +302,6 @@ export class DefinitionScheduleService {
       expectedSha256: loaded.definition.source.sha256,
       semanticProfile: loaded.definition.semanticProfile,
       expectedProcessId: loaded.definition.processId,
-      version: loaded.definition.version,
     });
     if (result.status === "rejected") {
       throw new DefinitionScheduleIntegrityError(result.evidence);

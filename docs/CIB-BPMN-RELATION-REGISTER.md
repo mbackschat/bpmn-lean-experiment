@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 66 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 153 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 154 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -3096,6 +3096,18 @@ The reason is what a local write does to a running process. It can create a vari
 **Evidence:** The cited pinned source, read and not run; `packages/kernel/test/command-forms.test.ts` holds both refusals in both kernels, `packages/engine-api/test/process-variables.test.ts` what the engine API answers.
 
 **Boundary:** A set or remove command with `local` at an occurrence. The variables a performer reports with its work ([CIB-LIM-0099](#cib-lim-0099--cib-writes-a-local-variable-of-an-execution-that-is-not-a-scope-into-a-per-path-frame)), a delivered Message's local variables ([CIB-EXT-0025](#cib-ext-0025--message-correlation-by-api-criteria-and-delivered-variables)) and a User Task's own variables (`UserTaskUpdate.setLocals`, [CIB-LIM-0130](#cib-lim-0130--the-kernel-offers-no-non-local-task-variable-form-and-product-2-no-task-variable-operation)) are other forms with their own entries.
+
+### CIB-LIM-0215 — a document whose check the engine does not finish within 10 seconds, or within the memory one check may take, is not deployed
+
+**Status:** Limitation of the Temporal host under every profile; refused `host.admission.noVerdict` before anything is stored; a forward-compatible restriction, widened only by data; not a deviation
+
+BPMN 2.0.2 and CIB Seven `2.2.0` name no bound on what it costs to check a model. The kernel's admission has none that a program's size gives: 28 Parallel Gateways with a Sequence Flow from each to every later one, 69 KiB, took 40 s of processor time (2026-12-28). So the engine checks a model in a thread that it ends after 10 s or at 512 MB of heap, and one that is ended has no verdict: nothing is deployed, and that is no judgement of the model. The same model gets this answer for 10 minutes and is then checked again. One for which others left no room in the 21 s a deployment waits, or whose thread fails, gets the code too and may be sent again at once. The limit is one of time, so a slower machine refuses a model that a faster one admits.
+
+A version that is registered is not touched: its registration decides whether it starts, and no check does. A version that was stored and not yet registered stays pending while its check does not finish ([ARCHITECTURE](ARCHITECTURE.md)).
+
+**Evidence:** `packages/temporal-host/test/admission-service.test.ts` for the limits and the order, `packages/engine-api/test/unfinished-admission.test.ts` for what is answered of a document, a pending version and a registered one, both on the TypeScript host (2026-12-28). CIB Seven was not asked to deploy the witness.
+
+**Boundary:** Documents deployed through the engine API, and stored versions that are not registered. The kernel alone checks a program of any cost to its end.
 
 ## Extension register
 

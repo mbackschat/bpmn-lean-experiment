@@ -28,8 +28,8 @@ export type AdmissionLimits = Readonly<{
 
 /**
  * The slowest realistic program known, 125 Tasks at the byte bound, takes 1.5 to 2.6 s of processor time, so `runMs`
- * leaves it four times that. The largest heap seen, of 20 Parallel Gateways, was 102 MB, and `heapMb` is five times that:
- * Node ends the thread there and leaves the process alone (both 2026-12-28).
+ * leaves it four times that. The largest heap seen, of 20 Parallel Gateways, was 102 MB, and `heapMb` is five times that
+ * (both 2026-12-28). Node ends the thread there and leaves the process alone (`admission-service.test.ts`).
  */
 export const admissionLimits: AdmissionLimits = { quickMs: 2_000, runMs: 10_000, repeatMs: 600_000, heapMb: 512 };
 

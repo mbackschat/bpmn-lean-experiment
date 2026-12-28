@@ -137,7 +137,6 @@ test("a stored Timer start validates and its Schedule is created pending, then d
     expectedSha256: request.definition.source.sha256,
     semanticProfile: standardProfile,
     expectedProcessId: request.definition.processId,
-    version: request.definition.version,
   });
   assert.equal(validated.status, "accepted");
   assert.deepEqual(await gateway.createOrCompare(request), { phase: DefinitionScheduleHostPhase.Pending, paused: false });
