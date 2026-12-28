@@ -2,7 +2,7 @@ import {
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
-  PublicApiErrorCode as PublicApiErrorCodeValue,
+  DefinitionStartApiErrorCode,
   PublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 
@@ -29,11 +29,11 @@ export function jsonResponse(status: number, value: unknown): Response {
 
 export function errorResponse(
   status: number,
-  code: PublicApiErrorCodeValue,
+  code: DefinitionStartApiErrorCode,
   message: string,
   extraHeaders: Readonly<Record<string, string>> = {},
 ): Response {
-  const body = { error: { code, message } } as const satisfies PublicApiErrorResponse;
+  const body = { error: { code, message } } as const satisfies PublicApiErrorResponse<DefinitionStartApiErrorCode>;
   return new Response(JSON.stringify(body), {
     status,
     headers: {

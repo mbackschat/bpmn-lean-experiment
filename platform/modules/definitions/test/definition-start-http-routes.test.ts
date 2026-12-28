@@ -122,10 +122,10 @@ test("a start the engine fails to carry on is told as such, and the cause goes t
 
   const response = await routes.handle(startRequest({ initialVariables: [] }));
 
-  assert.equal(response?.status, 500, "the outcome is open, so the same start may be sent again");
+  assert.equal(response?.status, 503, "the outcome is open, so the same start may be sent again");
   assert.deepEqual(await responseJson(response), { error: {
-    code: PublicApiErrorCode.InternalFailure,
-    message: "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself. Tell the operations group.",
+    code: PublicApiErrorCode.StartFailing,
+    message: "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
   } });
   assert.equal(internal.reports[0]?.error, failing);
 });

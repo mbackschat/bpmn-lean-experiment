@@ -142,12 +142,17 @@ export class DefinitionHttpRoutes {
         request,
         error,
       );
+      if (error instanceof DefinitionStartFailingError) {
+        return errorResponse(
+          503,
+          PublicApiErrorCode.StartFailing,
+          "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
+        );
+      }
       return errorResponse(
         500,
         PublicApiErrorCode.InternalFailure,
-        error instanceof DefinitionStartFailingError
-          ? "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself. Tell the operations group."
-          : "The definition request could not be completed.",
+        "The definition request could not be completed.",
       );
     }
   }

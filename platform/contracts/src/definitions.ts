@@ -125,6 +125,7 @@ export const PublicApiErrorCode = {
   OperatorAuditUnavailable: "operatorAuditUnavailable",
   CorrelationUnavailable: "correlationUnavailable",
   ListCeilingExceeded: "listCeilingExceeded",
+  StartFailing: "startFailing",
 } as const;
 
 export type PublicApiErrorCode =
@@ -146,6 +147,11 @@ export const LegacyPublicApiErrorCodes = [
   PublicApiErrorCode.InternalFailure,
   PublicApiErrorCode.Conflict,
 ] as const satisfies readonly PublicApiErrorCode[];
+
+/** The start of a definition version tells besides that the engine has it and fails again and again to carry it on. */
+export const DefinitionStartApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing] as const;
+
+export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[number];
 
 /** Every code in the single public catalog, including route-specific Work codes. */
 export type PublicApiErrorCatalogCode =

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 
-import { DefinitionStartAttempts, rememberedStarts, repeatStartHere } from "../src/definition-start-attempt.ts";
+import { DefinitionStartAttempts, keepFailingStart, rememberedStarts, repeatStartHere } from "../src/definition-start-attempt.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/submission-refusal.ts";
 
@@ -57,6 +57,19 @@ test("a start keeps its identity until its instance is known, and the next one g
   assert.equal(await start("a"), "started");
   assert.equal(await start("a"), "started");
   assert.deepEqual(sent, ["start-1", "start-1", "start-1", "start-2"]);
+});
+
+test("a start the engine keeps failing at is never to be started anew, and starting it again here repeats it", async () => {
+  const failing = new DefinitionStartAttempts(() => "start-1").start(answering(503, "startFailing"), definition, valued("a")).then(() => null, messageOf);
+  assert.equal(await failing, `The server's message. ${keepFailingStart}`);
+  assert.match(keepFailingStart, /^Do not start it anew/u);
+  assert.match(keepFailingStart, /gives the same instance and no second one/u);
+  assert.match(keepFailingStart, /Tell the operations group/u);
+  assert.doesNotMatch(keepFailingStart, /which is a new start|look for the instance/u);
+  const { sent, start } = page(new DefinitionApiError(503, "startFailing", "It fails."), started);
+  assert.equal(await start("a"), `It fails. ${keepFailingStart}`);
+  assert.equal(await start("a"), "started");
+  assert.deepEqual(sent, ["start-1", "start-1"]);
 });
 
 test("a changed form is another start", async () => {

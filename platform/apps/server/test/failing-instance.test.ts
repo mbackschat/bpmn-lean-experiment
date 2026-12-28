@@ -80,8 +80,7 @@ test("an instance and a start the engine fails to carry on are told, and both go
 
     failing = true;
     const open = await start("second");
-    assert.equal(open.status, 500);
-    assert.match(JSON.stringify(open.body), /failed at least five times in a row to carry it on/u);
+    assert.deepEqual([open.status, (open.body as Readonly<{ error: Readonly<{ code: string }> }>).error.code], [503, "startFailing"]);
     const { instances, unnamed } = await listed();
     assert.deepEqual([instances.map(({ start: unconfirmed }) => unconfirmed), unnamed], [[false, true], 0]);
     assert.equal(instances[0]?.instance.processInstanceId, idOf(first.body));

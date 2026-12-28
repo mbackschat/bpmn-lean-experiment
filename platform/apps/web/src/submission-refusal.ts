@@ -39,15 +39,19 @@ export const lookBeforeDeployingAgain =
 
 /**
  * What `sent` answers. A failure that does not prove that nothing was done also says `advice`: what to do before sending it
- * again. `submittedBefore` is that of `refusesSubmission`.
+ * again, which may depend on the failure. `submittedBefore` is that of `refusesSubmission`.
  */
-export async function adviseUnlessRefused<Answer>(advice: string, submittedBefore: boolean, sent: Promise<Answer>): Promise<Answer> {
+export async function adviseUnlessRefused<Answer>(
+  advice: string | ((cause: unknown) => string),
+  submittedBefore: boolean,
+  sent: Promise<Answer>,
+): Promise<Answer> {
   try {
     return await sent;
   } catch (cause: unknown) {
     if (cause instanceof DefinitionApiError && refusesSubmission(cause, submittedBefore)) throw cause;
     const message = cause instanceof Error ? cause.message : "Unknown platform failure";
-    throw new Error(`${/[.!?]$/u.test(message) ? message : `${message}.`} ${advice}`, { cause });
+    throw new Error(`${/[.!?]$/u.test(message) ? message : `${message}.`} ${typeof advice === "string" ? advice : advice(cause)}`, { cause });
   }
 }
 

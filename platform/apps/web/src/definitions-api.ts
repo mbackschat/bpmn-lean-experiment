@@ -11,19 +11,20 @@ import {
   definitionVersionPresentationPath,
   definitionVersionStartPath,
   definitionVersionsPath,
+  DefinitionStartApiErrorCodes,
   definitionVersionSourcePath,
   LegacyPublicApiErrorCodes,
   parseWireJson,
   serializeDefinitionVersionStartCommand,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionStartApiErrorCode,
   DefinitionVersionStartCommand,
   DefinitionDeployResult,
   DefinitionListResponse,
   DefinitionVersionListResponse,
   DeployedDefinitionVersion,
   ProcessInstanceStartResult,
-  PublicApiErrorCode,
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
 
@@ -42,9 +43,9 @@ export type DefinitionDeploymentInput = Readonly<{
 
 export class DefinitionApiError extends Error {
   readonly status: number;
-  readonly code: PublicApiErrorCode;
+  readonly code: DefinitionStartApiErrorCode;
 
-  constructor(status: number, code: PublicApiErrorCode, message: string) {
+  constructor(status: number, code: DefinitionStartApiErrorCode, message: string) {
     super(message);
     this.name = "DefinitionApiError";
     this.status = status;
@@ -228,7 +229,7 @@ export class DefinitionApiClient {
       body: Uint8Array.from(commandBytes).buffer,
     });
     if (response.status !== 200 && response.status !== 201 && response.status !== 422) {
-      return await this.#throwApiError(response);
+      return await this.#throwApiError(response, DefinitionStartApiErrorCodes);
     }
     const result = decodeResponse(
       await readJson(response),
@@ -257,10 +258,13 @@ export class DefinitionApiClient {
     return new URL(pathname, this.#origin);
   }
 
-  async #throwApiError(response: Response): Promise<never> {
+  async #throwApiError(
+    response: Response,
+    codes: readonly DefinitionStartApiErrorCode[] = LegacyPublicApiErrorCodes,
+  ): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, codes),
       "API error response",
     );
     throw new DefinitionApiError(

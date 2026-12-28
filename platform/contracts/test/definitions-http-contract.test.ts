@@ -10,6 +10,7 @@ import {
   definitionVersionStartPath,
   definitionVersionsPath,
   definitionsCollectionPath,
+  DefinitionStartApiErrorCodes,
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -249,6 +250,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "operatorAuditUnavailable",
     "correlationUnavailable",
     "listCeilingExceeded",
+    "startFailing",
   ]);
 });
 
@@ -272,6 +274,7 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.OperatorAuditUnavailable,
     PublicApiErrorCode.CorrelationUnavailable,
     PublicApiErrorCode.ListCeilingExceeded,
+    PublicApiErrorCode.StartFailing,
   ];
   for (const route of legacyRoutes) {
     for (const code of laterRouteCodes) {
@@ -284,6 +287,12 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
       );
     }
   }
+});
+
+test("only the start of a definition tells that the engine keeps failing at it", () => {
+  const failing = { error: { code: PublicApiErrorCode.StartFailing, message: "The engine keeps failing at this start." } };
+  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.StartFailing]);
+  assert.deepEqual(decodePublicApiErrorResponse(failing, DefinitionStartApiErrorCodes), failing);
 });
 
 test("rejects unknown, empty, and private API error fields", () => {
