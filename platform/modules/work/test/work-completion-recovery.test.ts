@@ -267,6 +267,12 @@ test("a structured completion stored without its field names is readable after t
         claim_generation, ?, 'rejected', NULL
       FROM work_completions
     `).run(textBeforeFieldNames(binding).slice(0, -40));
+    earlier.exec(`
+      INSERT INTO work_completions
+      SELECT 'empty', actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation,
+        claim_generation, '', state, result_json
+      FROM work_completions WHERE action_id = 'damaged'
+    `);
     earlier.exec("PRAGMA user_version = 4");
     earlier.close();
     await assert.rejects(repository.getCompletionAction("complete-1"), WorkRepositoryStoredValueError);
@@ -274,6 +280,7 @@ test("a structured completion stored without its field names is readable after t
     await new SqliteWorkRepository(databaseFile).close();
     assert.deepEqual(await repository.getCompletionAction("complete-1"), { binding, state: "reserved", result: null });
     await assert.rejects(repository.getCompletionAction("damaged"), WorkRepositoryStoredValueError);
+    await assert.rejects(repository.getCompletionAction("empty"), WorkRepositoryStoredValueError);
     const { requests } = await start(committed);
     assert.deepEqual(requests.map(({ stimulus }) => stimulus.submittedValues),
       [binding.structuredCompletion.submittedValues.map(({ key, value }) => ({ name: key, value }))]);
