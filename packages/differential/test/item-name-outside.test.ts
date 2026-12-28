@@ -283,7 +283,7 @@ test("what a site outside an element reads ends at a called instance's root, tho
   assert.ok(value !== undefined);
   // Admission refuses a called process that holds its own Call (`work.call.cycle`), so the frames are entered by hand.
   const [called, root] = calls.enterCalled(started.value, decoded.value, call, [["callee", value]],
-    decoded.value.identity.definition);
+    { key: "Called", namespace: null, version: null, versionTag: null, deployment: null, tenant: null, sourceSha256: null });
   const [entered, own] = states.enterScope(called, call.element, root, [["own", value]], null);
   assert.deepEqual(states.visibleOutside(entered, decoded.value, call.element, own).map(([name]) => name), ["own", "callee"]);
   assert.deepEqual(states.visibleOutside(started.value, decoded.value, call.element, call.scope).map(([name]) => name), ["caller"]);
