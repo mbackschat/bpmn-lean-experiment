@@ -156,7 +156,8 @@ test("handler errors: five of a handler's own in one run are one failure of its 
   const handler: EffectHandler = async (_request, { idempotencyKey }) => {
     calls.push({ key: idempotencyKey, found: activityInfo().heartbeatDetails as unknown });
     if (!away) return { kind: EffectResultKind.Success, outputs: [] };
-    heartbeat({ call: calls.length });
+    // The fourth sends none, so the fifth finds what the third left.
+    if (calls.length !== 4) heartbeat({ call: calls.length });
     // The first Worker stops in the long pause, so none of its attempts meets its end.
     return fails(calls.length === 2 ? "3s" : "50ms");
   };
@@ -172,7 +173,7 @@ test("handler errors: five of a handler's own in one run are one failure of its 
     const runs = [...Map.groupBy(calls, ({ key }) => key).values()];
     assert.deepEqual(runs.map(({ length }) => length), [5, 5, 5], "each run of the job has its own key and its own five");
     for (const [index, run] of runs.entries()) {
-      assert.deepEqual(run.map(({ found }) => found ?? null), run.map((_, nth) => nth === 0 ? null : { call: index * 5 + nth }), "the handler reads its own details, never the count");
+      assert.deepEqual(run.map(({ found }) => found ?? null), run.map((_, nth) => nth === 0 ? null : { call: index * 5 + nth === 4 ? 3 : index * 5 + nth }), "the handler reads its own details, never the count");
     }
     away = false;
     assert.equal((await processes.command(id, { kind: "command", commandId: "retry", occurrence: wait!.id,
@@ -185,7 +186,7 @@ test("handler errors: five of a handler's own in one run are one failure of its 
   await replayClosedRuns(id, await chainHistories(environment.client, id));
 });
 
-test("handler errors: one that a handler throws after its attempt's time is not counted, so the count can only be too low", bounded, async () => {
+test("handler errors: the server refuses one that is reported after its attempt's time, so it is not counted", bounded, async () => {
   const queue = `errors-${randomUUID()}`;
   const id = `errors-${randomUUID()}`;
   const program = await model(service("Probe"), flows(["Start", "Probe"], ["Probe", "End"]));

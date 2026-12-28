@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, Context, activityInfo, heartbeat } from "@temporalio/activity";
+import { ApplicationFailure, CompleteAsyncError, Context, activityInfo, heartbeat } from "@temporalio/activity";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { EffectHandler } from "../src/activities.ts";
@@ -68,8 +68,78 @@ test("a handler keeps its own heartbeats beside the count: it reads back what it
   assert.deepEqual([outcomes.length, outcomes[4]], [5, "technicalFailure"]);
 });
 
-test("a heartbeat the count could not travel with is refused in the handler, whose error it then is", async () => {
-  for (const details of [1n, () => undefined, "x".repeat(70_000)]) {
+test("the handler's context is the Activity's own but for its details and its heartbeat", async () => {
+  const client = { withAbortSignal: (_signal: AbortSignal, call: () => unknown) => call() } as unknown as NonNullable<ConstructorParameters<typeof MockActivityEnvironment>[1]>["client"];
+  const environment = new MockActivityEnvironment({}, { client: client! });
+  const { executeEffect } = createEffectActivities(async () => {
+    const context = Context.current();
+    assert.ok(context instanceof Context);
+    assert.equal(context.client, client);
+    assert.equal(context.cancellationDetails, undefined);
+    assert.equal(context.cancellationSignal, environment.context.cancellationSignal);
+    return success;
+  });
+  assert.deepEqual(await environment.run(executeEffect, request), success);
+});
+
+test("details that a handler changes in place and never sends are not handed on", async () => {
+  const read: unknown[] = [];
+  const run = activity(async () => {
+    const details = activityInfo().heartbeatDetails as { row: number } | undefined;
+    read.push(details?.row);
+    if (details === undefined) heartbeat({ row: 1 });
+    else details.row += 10;
+    throw new Error("again");
+  });
+  await attempts(run, 4);
+  assert.deepEqual(read, [undefined, 1, 1, 1]);
+});
+
+test("a heartbeat that comes after the handler threw does not take its error back", async () => {
+  const run = activity(async () => {
+    // The throw is caught before this runs.
+    setImmediate(heartbeat, "late");
+    throw new Error("own");
+  });
+  const outcomes = [];
+  for (let nth = 0; nth < 5; nth += 1) {
+    outcomes.push(await run.attempt());
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(outcomes[4], "technicalFailure");
+});
+
+test("a handler that wants its Activity completed from outside is refused for good, at whatever count, and told why", async () => {
+  for (const before of [0, 4]) {
+    let calls = 0;
+    const run = activity(async () => { throw calls++ < before ? new Error("own") : new CompleteAsyncError(); });
+    await attempts(run, before);
+    const refusal = await run.attempt();
+    assert.ok(refusal instanceof ApplicationFailure, String(refusal));
+    assert.deepEqual([refusal.type, refusal.nonRetryable], ["CompleteAsyncError", true]);
+    assert.match(refusal.message, /must return its answer/u);
+  }
+});
+
+test("a heartbeat may carry any JSON value, and a member without a value reads the same", async () => {
+  for (const details of [null, "text", 1.5, false, [], [1, [null]], { row: 1, next: undefined, inner: { list: ["a"] } }, Object.assign(Object.create(null), { row: 1 })]) {
+    const seen: unknown[] = [];
+    const run = activity(async () => {
+      seen.push(activityInfo().heartbeatDetails);
+      heartbeat(details);
+      throw new Error("own");
+    });
+    await attempts(run, 2);
+    assert.deepEqual(seen[1], JSON.parse(JSON.stringify(details)));
+  }
+});
+
+test("a heartbeat the count could not travel with, or JSON would change, is refused in the handler, whose error it then is", async () => {
+  class Place { readonly row = 1; }
+  const cyclic: unknown[] = [];
+  cyclic.push(cyclic);
+  for (const details of [1n, () => undefined, Symbol("s"), "x".repeat(70_000), new Uint8Array([1, 2]), new ArrayBuffer(2), new Map([["row", 1]]), new Set([1]), new Date(0),
+    new Place(), Number.NaN, Infinity, [undefined], new Array(2), { inner: { bytes: Buffer.from("b") } }, { call: () => 1 }, cyclic]) {
     let refused: unknown;
     const run = activity(async () => {
       heartbeat("kept");

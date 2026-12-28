@@ -231,7 +231,7 @@ Every open effect wait runs as its own Activity, so concurrent effects, Compensa
 
 ### Errors a handler throws
 
-The fifth error a handler throws in one run of its effect ends that run as a technical failure (`handlerErrorBudget` in [`handler-errors.ts`](../packages/temporal-host/src/handler-errors.ts); five is a trial value of 2026-12-28). The first four stay between the Worker and Temporal, which calls the handler again after 1, 2, 4 and 8 seconds, so about 15 seconds and the time of the calls pass until then. The kernel gets one input for the five and never sees an attempt. Where the profile has incidents, the failure uses up one of the job's runs, three without a retry cycle, so an incident opens after 15 calls and about 45 seconds; elsewhere the step is [held](#held-steps).
+The fifth error a handler throws in one run of its effect ends that run as a technical failure (`handlerErrorBudget` in [`handler-errors.ts`](../packages/temporal-host/src/handler-errors.ts); five is a trial value of 2026-12-28). The first four stay between the Worker and Temporal, which calls the handler again after 1, 2, 4 and 8 seconds, so about 15 seconds and the time of the calls pass until then. The pauses grow with Temporal's attempts, so a crash or a timeout between two errors makes the later ones longer, up to a minute each. The kernel gets one input for the five and never sees an attempt. Where the profile has incidents, the failure uses up one of the job's runs, three without a retry cycle, so an incident opens after 15 calls, about 45 seconds and the time of the calls; elsewhere the step is [held](#held-steps).
 
 | What happens to an attempt | Counted |
 |---|---|
@@ -240,14 +240,16 @@ The fifth error a handler throws in one run of its effect ends that run as a tec
 | The handler throws after the attempt was cancelled, as when its Worker stops or its step was withdrawn | no |
 | The handler throws an error marked as not retryable (`ApplicationFailure.nonRetryable`) | no: the step is held at once |
 | The host cannot use the answer | no: the step is held at once |
+| The handler leaves its answer to something outside (`CompleteAsyncError`) | no: the step is held at once |
 
 - **The Worker counts, not the Workflow.** The count travels in the heartbeat details of the Activity. A failure carries the last ones to the server, which hands them to the next attempt, whichever Worker takes it. Event History gains nothing.
-- **The count can be too low, never too high.** An error that the Worker reports after the attempt's time is refused by the server, so the handler may be called once more than five times.
-- **A handler's own heartbeats go on beside the count.** Its next attempt reads the details it left, and never the count. They must be JSON of at most 64 KiB; the handler's `heartbeat` throws for any other.
+- **The count can be too low, never too high.** The server refuses an error that the Worker reports after the attempt's time, so for each such error the handler may be called once more. Whoever resets the Activity in Temporal keeps the count, unless the heartbeats are reset too.
+- **A handler's own heartbeats go on beside the count.** Its next attempt reads the details it left, and never the count. They must be a JSON value of at most 64 KiB; the handler's `heartbeat` throws for any other, such as bytes, a `Map` or a `Date`, which would otherwise come back changed.
+- **A handler returns its answer.** The host checks form and size of an answer in the Activity, since a wrong form would stop the instance in the Workflow. Nothing outside may therefore complete the Activity. A handler that announces it with `CompleteAsyncError` is refused, with the reason in the Worker's log; a completion by the task token without that word cannot be seen by the host.
 - **Every run begins at none.** The run after a failure, the repair of an incident and the attempt that the release of a held step permits each have five errors again. A Run that continues as new waits for its Activity first, so no count crosses into the next.
 - **Who is told.** For each of the first four, the Worker logs a warning with the error, and Temporal shows the pending Activity with its attempt and last failure; the platform shows nothing yet. At the fifth, the Worker logs the error once more, and the operator sees the next run, the incident or the held step. The error's text stays in the Worker's log, since a technical failure carries none.
 
-**More time for a service that is away.** The model gives it with a `camunda:failedJobRetryTimeCycle` on a task that has an asynchronous mark, such as `R5/PT10M` for five runs ten minutes apart. The handler gives it by an error that names its own pause (`ApplicationFailure.create({ nextRetryDelay: "5m" })`), or by waiting itself, within the time of its attempt. Until the run ends, its Activity holds back a Run that has to continue as new.
+**More time for a service that is away.** The model gives it with a `camunda:failedJobRetryTimeCycle` on a task that has an asynchronous mark, such as `R5/PT10M` for five runs ten minutes apart. The handler gives it by an error that names its own pause (`ApplicationFailure.create({ nextRetryDelay: "5m" })`), or by waiting itself, within the time of its attempt. With a pause of its own, too, the fifth error ends the run, so a handler cannot wait without end by throwing. Until the run ends, its Activity holds back a Run that has to continue as new.
 
 ### Held steps
 

@@ -48,7 +48,10 @@ export type HandlerRequest = Omit<EffectRequest, "key">;
  * A handler that throws is called again, after 1, 2, 4 and 8 seconds, until its `handlerErrorBudget`th error in one run, which
  * is that run's technical failure (`handler-errors.ts`). One that knows its failure to be such answers `technicalFailure`
  * itself, or a `businessFailure`. An error marked as not retryable (`ApplicationFailure.nonRetryable`) holds the step at once.
- * Its heartbeats and their details work as in any Activity, but the details must be JSON of at most 64 KiB.
+ * Its heartbeats and their details work as in any Activity, but the details must be a JSON value of at most 64 KiB.
+ *
+ * The answer is what the handler returns. Nothing else may complete its Activity, by its task token or otherwise, since such an
+ * answer is not checked; a handler that throws `CompleteAsyncError` for it is refused, and its step is held.
  */
 export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
 
