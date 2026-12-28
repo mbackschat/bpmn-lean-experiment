@@ -32,6 +32,8 @@ const camundaDmnNamespace = "http://camunda.org/schema/1.0/dmn";
 const layoutNamespaces: ReadonlySet<unknown> = new Set(["http://bpmn.io/schema/dmn/biodi/1.0", "http://bpmn.io/schema/dmn/biodi/2.0"]);
 const diagramNamespace = "https://www.omg.org/spec/DMN/20191111/DMNDI/";
 
+const schemaInstanceNamespace = "http://www.w3.org/2001/XMLSchema-instance";
+
 type NoteDeploymentFact = (kind: DeploymentForm, element: string | null) => void;
 type ReadContext = Readonly<{ definitions: ElementRecord; options: KernelProfileOptions; noteDeploymentFact: NoteDeploymentFact }>;
 
@@ -110,6 +112,13 @@ function camundaAttribute(ctx: ReadContext, element: ElementRecord, localName: s
 const namespaceOf = (ctx: ReadContext, element: ElementRecord, name: string): unknown =>
   name.includes(":") ? readNamespaceUriForPrefix(element, ctx.definitions, name.slice(0, name.indexOf(":"))) : null;
 
+/**
+ * Whether an attribute of the definitions tells a validator where the schema lies. moddle names it `xsi:schemaLocation` whatever
+ * prefix the file binds to that namespace, and also where the file binds none, which is no well-formed XML.
+ */
+const isSchemaLocation = (ctx: ReadContext, name: string): boolean => name === "xsi:schemaLocation" &&
+  Object.entries(asElement(ctx.definitions.$attrs) ?? {}).some(([key, uri]) => key.startsWith("xmlns:") && uri === schemaInstanceNamespace);
+
 /** An element of a foreign namespace: the diagram beside the decisions, the editor's layout among extension elements. */
 function requireForeign(parent: ElementRecord, element: ElementRecord): void {
   const namespace = asElement(asElement(element.$descriptor)?.ns)?.uri;
@@ -140,6 +149,7 @@ function requireDeclared(ctx: ReadContext, element: ElementRecord): void {
     if (name === "xmlns" || name.startsWith("xmlns:")) continue;
     const namespace = namespaceOf(ctx, element, name);
     if (layoutNamespaces.has(namespace) || namespace === modelerNamespace) continue;
+    if (element === ctx.definitions && isSchemaLocation(ctx, name)) continue;
     if (element.$type === "dmn:Decision" && namespace === camundaDmnNamespace && readsCamundaAttribute(ctx.options, localNameOf(name))) continue;
     throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, textOf(element, "id"), `${name} of ${String(namespace)}`);
   }

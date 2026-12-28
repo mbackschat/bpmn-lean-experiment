@@ -375,6 +375,7 @@ A table editor writes more into a file than the table. What has no part in a res
 | In the file | Why it has no part |
 |---|---|
 | `exporter`, `exporterVersion`, attributes in the Modeler's namespace | the tool that wrote the file, and its target |
+| `xsi:schemaLocation` on the definitions | where a validator finds the schema |
 | the diagram (`DMNDI`), attributes and extension elements of the editor's layout (`biodi`) | drawing |
 | names, `label`, `description`, `preferredOrientation`, `outputLabel`, `annotation`, `annotationEntry`, `textAnnotation`, `association` | captions and comments |
 | `inputData`, `knowledgeSource`, `authorityRequirement` | an input of the table names its variable itself; CIB follows a required decision only (`DefaultDmnTransform#getRequiredDmnDecisions`) |

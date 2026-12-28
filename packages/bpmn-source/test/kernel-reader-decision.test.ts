@@ -271,6 +271,21 @@ test("a file as an editor saves it reads as its table alone, its version tag car
   assert.deepEqual(saved.notices, []);
 });
 
+test("the schema's own place on the definitions is skipped, anywhere else and under another name refused", async () => {
+  const instance = "http://www.w3.org/2001/XMLSchema-instance";
+  const location = `s:schemaLocation="${dmn13} DMN13.xsd"`;
+  const table = scoreTable(["-"]);
+  for (const prefix of ["s", "xsi"]) {
+    const placed = dmn(table, ` xmlns:${prefix}="${instance}" ${location.replace("s:", `${prefix}:`)}`);
+    assert.deepEqual((await accepted(placed)).resources[0]?.decisions, (await accepted(dmn(table))).resources[0]?.decisions, prefix);
+  }
+  for (const text of [dmn(table, ` ${location.replace("s:", "xsi:")}`), dmn(table, ` xmlns:s="urn:other" ${location}`),
+    dmn(table, ` xmlns:xsi="urn:other" ${location.replace("s:", "xsi:")}`), dmn(table, ` xmlns:s="${instance}" s:nil="true"`),
+    dmn(table, ` xmlns:s="${instance}"`).replace(`<decision id="d"`, `<decision id="d" ${location}`)]) {
+    assert.equal((await refused(text)).code, ReadRefusalCode.UnknownAttribute, text);
+  }
+});
+
 test("an editor's attributes are known by their namespace, never by their prefix", async () => {
   const stranger = await refused(savedByEditor.replace("http://camunda.org/schema/modeler/1.0", "urn:other"));
   assert.equal(stranger.code, ReadRefusalCode.UnknownAttribute);
