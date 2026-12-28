@@ -236,7 +236,7 @@ Migration 0028 brings a shared database there and keeps its records. The Operate
 
 ### Cancelling an instance
 
-The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped.
+The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped. While the instance cannot be read there is no button, but a dialog already open stays, and the engine decides what a confirmation then does.
 
 ```ts
 type PublicCancelInstanceInteraction = DeepReadonly<{

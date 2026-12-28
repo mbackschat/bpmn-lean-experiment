@@ -26,6 +26,8 @@ import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import { downloadExecutionPublication } from "./process-execution-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
+import { ProcessExecutionDetailLoadKind } from "./process-execution-detail-load.ts";
+import type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
 import { ProcessInstanceExecutionDiagram } from "./process-instance-execution-diagram.tsx";
 import { ProcessInstanceExecutionHistory } from "./process-instance-execution-history.tsx";
 import { occurrenceRoleLabel } from "./process-instance-position-identity.ts";
@@ -40,131 +42,8 @@ import type { FocusOwed } from "./queued-focus.ts";
 import { useInstanceCancellation } from "./use-instance-cancellation.ts";
 import type { InstanceCancellation } from "./use-instance-cancellation.ts";
 
-export enum ProcessExecutionDetailLoadKind {
-  Pending = "pending",
-  Current = "current",
-  Failed = "failed",
-}
-
-export type ProcessExecutionDetailLoadState =
-  | Readonly<{
-      kind: typeof ProcessExecutionDetailLoadKind.Pending;
-      requested: PublicProcessInstanceIdentity;
-    }>
-  | Readonly<{
-      kind: typeof ProcessExecutionDetailLoadKind.Current;
-      instance: PublicProcessInstanceIdentity;
-      publication: ExecutionPublicationExport;
-    }>
-  | Readonly<{
-      kind: typeof ProcessExecutionDetailLoadKind.Failed;
-      message: string;
-      requested: PublicProcessInstanceIdentity;
-    }>;
-
-export type ProcessExecutionDetailSelection = ProcessExecutionDetailLoadState | null;
-
-type PublishSelection = (state: ProcessExecutionDetailSelection) => void;
-
-/** Corroborates a selected public identity with one fresh complete committed publication. */
-export class ProcessExecutionDetailLoader {
-  readonly #requests = new LatestRequest();
-  /** Counts how often an instance was left, by which a reading begun before finds out that nobody waits for it. */
-  #left = 0;
-
-  async load(
-    requested: PublicProcessInstanceIdentity,
-    api: ProcessExecutionApi,
-    publish: PublishSelection,
-  ): Promise<void> {
-    const generation = this.#requests.begin();
-    publish({ kind: ProcessExecutionDetailLoadKind.Pending, requested });
-    try {
-      const publication = await api.getComplete(requested);
-      if (this.#requests.isCurrent(generation)) {
-        publish({
-          kind: ProcessExecutionDetailLoadKind.Current,
-          instance: requested,
-          publication,
-        });
-      }
-    } catch (cause: unknown) {
-      if (this.#requests.isCurrent(generation)) {
-        publish({
-          kind: ProcessExecutionDetailLoadKind.Failed,
-          message: errorMessage(cause),
-          requested,
-        });
-      }
-    }
-  }
-
-  async refresh(
-    previous: Extract<ProcessExecutionDetailLoadState, { kind: "current" }>,
-    api: ProcessExecutionApi,
-    publish: PublishSelection,
-  ): Promise<void> {
-    const generation = this.#requests.begin();
-    try {
-      const publication = await api.getComplete(previous.instance);
-      if (!this.#requests.isCurrent(generation)) return;
-      if (publication.current.revision < previous.publication.current.revision) {
-        throw new TypeError("committed execution revision regressed during polling");
-      }
-      publish({
-        kind: ProcessExecutionDetailLoadKind.Current,
-        instance: previous.instance,
-        publication,
-      });
-    } catch (cause: unknown) {
-      if (this.#requests.isCurrent(generation)) {
-        publish({
-          kind: ProcessExecutionDetailLoadKind.Failed,
-          message: errorMessage(cause),
-          requested: previous.instance,
-        });
-      }
-    }
-  }
-
-  /**
-   * Reads the instance again and publishes what it read, `null` where it could not. A poll may supersede the first reading;
-   * the second supersedes that poll, and no other is due until something is published. Once the instance is left, nothing
-   * more is read of it.
-   */
-  async readAgain(
-    previous: ProcessExecutionDetailLoadState,
-    api: ProcessExecutionApi,
-    publish: PublishSelection,
-  ): Promise<CurrentCommittedExecution | null> {
-    let read: ProcessExecutionDetailSelection = null;
-    const publishRead = (state: ProcessExecutionDetailSelection): void => {
-      read = state;
-      publish(state);
-    };
-    const settled = (): ProcessExecutionDetailSelection => read;
-    const left = this.#left;
-    for (let attempt = 0; attempt < 2 && left === this.#left; attempt += 1) {
-      if (previous.kind === ProcessExecutionDetailLoadKind.Current) await this.refresh(previous, api, publishRead);
-      else await this.load(previous.requested, api, publishRead);
-      const state = settled();
-      if (state?.kind === ProcessExecutionDetailLoadKind.Current) return state.publication.current;
-      if (state?.kind === ProcessExecutionDetailLoadKind.Failed) return null;
-    }
-    return null;
-  }
-
-  clear(api: ProcessExecutionApi, publish: PublishSelection): void {
-    this.invalidate(api);
-    publish(null);
-  }
-
-  invalidate(api: ProcessExecutionApi): void {
-    this.#left += 1;
-    this.#requests.invalidate();
-    api.invalidate();
-  }
-}
+export { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "./process-execution-detail-load.ts";
+export type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
 
 export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
@@ -175,7 +54,7 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   onBack: () => void;
   /** Reads the shown instance again, `null` where it could not. */
   onReadAgain: (shown: ProcessExecutionDetailLoadState) => Promise<CurrentCommittedExecution | null>;
-  onUnavailable: (requested: PublicProcessInstanceIdentity, message: string) => void;
+  onUnavailable: (requested: PublicProcessInstanceIdentity, cause: unknown) => void;
   state: ProcessExecutionDetailSelection;
 }>;
 
@@ -204,7 +83,7 @@ export function ProcessInstanceExecutionDetailBoundary({
       instance={instance}
       onBack={onBack}
       onReadAgain={async () => await onReadAgain(state)}
-      onUnavailable={(message) => { onUnavailable(instance, message); }}
+      onUnavailable={(cause) => { onUnavailable(instance, cause); }}
       operatorAuditApi={operatorAuditApi}
       state={state}
       {...(navigation === undefined ? {} : { navigation })}
@@ -220,7 +99,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
   onReadAgain: () => Promise<CurrentCommittedExecution | null>;
-  onUnavailable: (message: string) => void;
+  onUnavailable: (cause: unknown) => void;
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
 }>;
@@ -280,7 +159,7 @@ function ProcessInstanceExecutionDetail({
       downloadExecutionPublication(exact);
     } catch (cause: unknown) {
       if (!downloadRequests.isCurrent(generation)) return;
-      onUnavailable(errorMessage(cause));
+      onUnavailable(cause);
     } finally {
       if (downloadRequests.isCurrent(generation)) setDownloadStatus(null);
     }
@@ -368,9 +247,10 @@ function ProcessInstanceExecutionDetail({
         </div>
         <div className={styles.headerActions}>
           <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
-          {state.kind === ProcessExecutionDetailLoadKind.Current ? (
-            <CancelInstance cancellation={cancellation} current={state.publication.current} />
-          ) : null}
+          <CancelInstance
+            cancellation={cancellation}
+            current={state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null}
+          />
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} />
@@ -395,17 +275,23 @@ function ProcessInstanceExecutionDetail({
   );
 }
 
-/** Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells. */
+/**
+ * Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells.
+ * Without a status (`null`) nothing is offered, but the button stays in the page, hidden: a dialog opened before stands, and
+ * gives the focus back to that same button.
+ */
 export function CancelInstance({ cancellation, current }: Readonly<{
   cancellation: InstanceCancellation;
-  current: CurrentCommittedExecution;
+  current: CurrentCommittedExecution | null;
 }>) {
   const [asked, setAsked] = useState(false);
   const { busy, notice } = cancellation;
-  if (!isCancellable(current) || notice?.over === true) return null;
+  if ((current !== null && !isCancellable(current)) || notice?.over === true) return null;
   return (
     <>
-      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
+      <span hidden={current === null}>
+        <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
+      </span>
       <CancelProcessDialog
         isOpen={asked}
         onCancel={() => { setAsked(false); }}
@@ -541,21 +427,19 @@ function ExecutionAvailability({ state, focusOwed }: Readonly<{
   focusOwed: RefObject<FocusOwed | null>;
 }>) {
   const status = useRef<HTMLParagraphElement>(null);
+  // A failure read again keeps its requested instance, so only the first of a row takes the focus.
+  const awaited = state.kind === ProcessExecutionDetailLoadKind.Current ? null : state.requested;
   useEffect(() => {
-    if (state.kind === ProcessExecutionDetailLoadKind.Current) return;
+    if (awaited === null) return;
     focusOwed.current = owedFocus();
     queueFocus(status.current, focusOwed);
-  }, [focusOwed, state]);
+  }, [focusOwed, awaited, state.kind]);
   switch (state.kind) {
     case ProcessExecutionDetailLoadKind.Current:
       return null;
     case ProcessExecutionDetailLoadKind.Pending:
       return <p className={styles.status} ref={status} role="status" tabIndex={-1}>Loading the complete committed execution publication… Operator history remains independent.</p>;
     case ProcessExecutionDetailLoadKind.Failed:
-      return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.</p>;
+      return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.{state.temporary ? " This page reads it again by itself." : null}</p>;
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown execution publication failure";
 }

@@ -1,6 +1,6 @@
 /** The cancellation of a running instance on its own page: asked once, sent as one action, and told by what the engine answered. */
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import { FailedProcessFixtureStatus, failedProcessExecutionPage, failedProcessLabels, installFailedProcessFixtures } from "./failed-process-fixtures.ts";
 import { horizontalOverflowFindings } from "./geometry.ts";
@@ -40,6 +40,39 @@ test("an instance that ended meanwhile is told as ended and not as an error", as
   await expect(page.getByRole("status").filter({ hasText: "The instance had already ended: completed." })).toBeFocused();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Cancel Process", exact: true })).toHaveCount(0);
+});
+
+test("a dialog stands while the status cannot be read for a moment, and leads back to its button", async ({ page }) => {
+  const sent = await openRunning(page, [{ state: "committed" }]);
+  let unavailable = true;
+  let answerDownload = (): void => undefined;
+  const asked = new Promise<void>((resolve) => { answerDownload = resolve; });
+  const refuse = (route: Route) => route.fulfill({
+    status: 503,
+    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
+  });
+  // The download is refused while the dialog is asked, and so is every reading after it until the instance can be read again.
+  await page.route("**/execution/export", async (route) => { await asked; await refuse(route); });
+  await page.route("**/execution?**", (route) => unavailable ? refuse(route) : route.fallback());
+  const failure = page.getByRole("alert", { includeHidden: true }).filter({ hasText: "This page reads it again by itself." });
+  const cancel = page.getByRole("button", { name: "Cancel Process", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
+  await page.getByRole("button", { name: "Download execution history" }).click();
+  await cancel.click();
+  await expect(dialog).toBeVisible();
+  answerDownload();
+  await expect(failure).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Keep Process running" })).toBeFocused();
+  unavailable = false;
+  await expect(failure).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cancel).toBeFocused();
+
+  await cancel.click();
+  await dialog.getByRole("button", { name: "Cancel root Process" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
+  expect(sent).toHaveLength(1);
 });
 
 /** Opens an instance shown as running, which reads as `ended` once an answer has arrived; `answers` are given in turn. */

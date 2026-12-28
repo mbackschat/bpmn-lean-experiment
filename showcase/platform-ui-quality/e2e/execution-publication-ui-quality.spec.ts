@@ -180,6 +180,23 @@ test("a gapped publication suppresses semantic detail while preserving Operator 
   await expect(page.locator('[data-ui="execution-diagram"]')).toHaveCount(0);
 });
 
+test("a publication unavailable for a moment appears by itself and leaves the focus where the reader put it", async ({ page }) => {
+  await openProcessInstances(page);
+  // An instance that commits faster than the server reads it is told so once; the later route answers first, and only once.
+  await page.route("**/execution?**", (route) => route.fulfill({
+    status: 503,
+    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
+  }), { times: 1 });
+  await processSelection(page).click();
+  const unavailable = page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." });
+  await expect(unavailable).toContainText("This page reads it again by itself.");
+  const operatorTab = page.getByRole("tab", { name: "Operator history" });
+  await operatorTab.focus();
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
+  await expect(operatorTab).toBeFocused();
+});
+
 test("a malformed execution export preserves independent Operator history", async ({ page }) => {
   await openExecutionDetail(page, ExecutionPublicationFixtureState.MalformedExport);
   await page.getByRole("button", { name: "Download execution history" }).click();

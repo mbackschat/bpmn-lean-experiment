@@ -44,6 +44,12 @@ test("a cancellation is offered while the instance runs, and not once it has end
   }
 });
 
+test("without a status the button is hidden where it stood, so that an open dialog and the way back to the button remain", () => {
+  assert.match(offered(null), /^<span hidden=""><button[^>]*>Cancel Process<\/button><\/span>$/u);
+  assert.doesNotMatch(offered(running), /hidden/u);
+  assert.equal(offered(null, { notice: { message: "Told.", tone: "status", resubmit: false, over: true } }), "");
+});
+
 test("a known end offers no second cancellation though the page still shows an older status, and an uncertain one closes the button", () => {
   const notice = { message: "Told.", tone: "status", resubmit: false, over: false } as const;
   assert.equal(offered(running, { notice: { ...notice, over: true } }), "");
@@ -134,6 +140,11 @@ test("the instance is read again though a poll supersedes the reading, and not a
   assert.equal((await loader.readAgain(shownRunning, api, publish))?.state.status, "cancelled");
   assert.deepEqual([reads, published.length], [3, 1]);
 
+  const unavailable = { kind: "failed", message: "Unavailable.", requested: instance, temporary: true } as const;
+  published.length = 0;
+  assert.equal((await loader.readAgain(unavailable, apiOf(() => undefined), publish))?.state.status, "cancelled");
+  assert.deepEqual(published.map((state) => state?.kind), ["current"]);
+
   reads = 0;
   published.length = 0;
   const leaving = apiOf(() => { loader.invalidate(leaving); });
@@ -170,7 +181,7 @@ function cancellationOf(over: Partial<InstanceCancellation>): InstanceCancellati
   return { notice: null, busy: false, cancel: nothing, resubmit: nothing, ...over };
 }
 
-function offered(current: CurrentCommittedExecution, over: Partial<InstanceCancellation> = {}): string {
+function offered(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}): string {
   return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current }));
 }
 
@@ -179,7 +190,7 @@ function told(over: Partial<InstanceCancellation>): string {
 }
 
 type Page = Readonly<{
-  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution }>>;
+  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null }>>;
   CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation }>>;
   ProcessExecutionDetailLoader: typeof import("../src/process-instance-execution-detail.tsx").ProcessExecutionDetailLoader;
 }>;
