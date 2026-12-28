@@ -70,15 +70,26 @@ test("a handler keeps its own heartbeats beside the count: it reads back what it
 
 test("a handler heartbeats, goes on and learns of its end by what it is given, and a library that asks Temporal finds the same", async () => {
   const read: unknown[] = [];
+  let calls = 0;
   const run = activity(async (_request, { heartbeat: tell, heartbeatDetails, cancellationSignal }) => {
+    calls += 1;
     read.push([heartbeatDetails, activityInfo().heartbeatDetails, Context.current().cancellationSignal === cancellationSignal]);
-    if (heartbeatDetails === undefined) tell({ row: 1 });
-    else heartbeat({ row: 2 });
+    if (calls === 1) tell({ row: 1 });
+    if (calls === 2) heartbeat({ row: 2 });
+    if (calls === 3) {
+      tell({ row: 3 });
+      // The Worker is lost: this heartbeat is the last that anybody hears of the attempt.
+      return new Promise<never>(() => undefined);
+    }
     throw new Error("again");
   });
-  const outcomes = await attempts(run, 5);
-  assert.deepEqual(read, [undefined, ...[1, 2, 2, 2].map((row) => ({ row }))].map((details) => [details, details, true]));
-  assert.equal(outcomes[4], "technicalFailure", "neither way takes an error back");
+  const before = await attempts(run, 2);
+  void run.attempt();
+  await new Promise((resolve) => setImmediate(resolve));
+  const after = await attempts(run, 3);
+  assert.deepEqual(read, [undefined, ...[1, 2, 3, 3, 3].map((row) => ({ row }))].map((details) => [details, details, true]));
+  assert.deepEqual([...before, ...after].map((outcome) => outcome instanceof Error), [true, true, true, true, false]);
+  assert.equal(after[2], "technicalFailure", "neither way takes an error back");
 });
 
 test("the signal a handler is given aborts when its attempt is over", async () => {

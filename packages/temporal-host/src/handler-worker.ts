@@ -53,8 +53,8 @@ export interface HandlerWorkerOptions {
 /** The Workers of one process as one: they start, stop and fail together. */
 export interface HandlerWorker {
   /**
-   * Serves until `shutdown`, SIGINT or SIGTERM, then lets the calls under way finish and closes the connection. Rejects when a Worker
-   * fails, which stops the others.
+   * Serves until `shutdown`, SIGINT or SIGTERM, then aborts the `cancellationSignal` of the calls under way, waits for them
+   * without a limit and closes the connection. Rejects when a Worker fails, which stops the others.
    */
   run(): Promise<void>;
   /** Takes no further call. An error before `run`. */

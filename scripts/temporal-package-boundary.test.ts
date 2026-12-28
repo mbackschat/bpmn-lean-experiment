@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -171,6 +171,45 @@ test("keeps the handler package unpublished, at its two entries and with the hos
   ]);
 });
 
+test("keeps the host from depending on the handler package in turn", async () => {
+  const root = await createValidHostFixture();
+  await writeSource(root, "src/unreached.ts", 'import { handlerErrorBudget } from "@bpmn-lean/effect-handlers";\n');
+  const manifestPath = path.join(root, "packages/temporal-host/package.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { dependencies: Record<string, string> };
+  await writeManifest(manifestPath, { ...manifest, devDependencies: { "@bpmn-lean/effect-handlers": "workspace:*" } });
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/temporal-host/package.json: must not depend on @bpmn-lean/effect-handlers, which depends on it",
+    "packages/temporal-host/src/unreached.ts: must not import @bpmn-lean/effect-handlers, which depends on it",
+  ]);
+});
+
+test("keeps code out of the handler package's entries, and each entry at its own module", async () => {
+  const root = await createValidHostFixture();
+  await writeIn(root, "packages/effect-handlers/src/index.ts", [
+    "/** export const inAComment = 1; */",
+    'export { handlerErrorBudget } from "@bpmn-lean/temporal-host/handlers";',
+    "export const budgetOf = (): number => 5;",
+  ].join("\n"));
+  await writeIn(root, "packages/effect-handlers/src/temporal.ts", [
+    "// Two doors: export * would do as well.",
+    'export {\n  createHandlerWorker,\n  type HandlerWorker,\n} from "@bpmn-lean/temporal-host/handler-worker";',
+    'export type * from "@bpmn-lean/temporal-host/handler-worker";',
+  ].join("\n"));
+  const handlerManifest = path.join(root, "packages/effect-handlers/package.json");
+  await writeManifest(handlerManifest, { ...JSON.parse(await readFile(handlerManifest, "utf8")) as object,
+    exports: { ".": { types: "./dist/index.d.ts", import: "./dist/temporal.js" }, "./temporal": "./dist/temporal.js" } });
+  const hostManifest = path.join(root, "packages/temporal-host/package.json");
+  const host = JSON.parse(await readFile(hostManifest, "utf8")) as { exports: object };
+  await writeManifest(hostManifest, { ...host, exports: { ...host.exports, "./handlers": "./dist/worker.js" } });
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/effect-handlers/package.json: . must point to dist/index, not ./dist/temporal.js",
+    "packages/effect-handlers/src/index.ts: holds code of its own beside what it passes on",
+    "packages/temporal-host/package.json: ./handlers must point to dist/handler-contract, not ./dist/worker.js",
+  ]);
+});
+
 test("keeps handler code to the handler package: nothing else of the engine and no file outside its own package", async () => {
   const root = await createValidHostFixture();
   await writeManifest(path.join(root, "examples/effect-worker/package.json"), {
@@ -203,6 +242,7 @@ async function createValidHostFixture(): Promise<string> {
   await writeManifest(path.join(root, "packages/temporal-host/package.json"), {
     name: "@bpmn-lean/temporal-host",
     private: true,
+    exports: { "./handlers": "./dist/handler-contract.js", "./handler-worker": "./dist/handler-worker.js" },
     dependencies: {
       "@bpmn-lean/kernel": "workspace:*",
       "@temporalio/client": fixtureSdkVersion,

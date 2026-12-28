@@ -22,10 +22,10 @@ const hostRoot = "packages/temporal-host";
 
 const handlerPackageName = "@bpmn-lean/effect-handlers";
 const handlerPackageRoot = "packages/effect-handlers";
-/** Each entry of the handler package, its module, and the one entry of the host it passes on. */
+/** Each entry of the handler package, its module, and the one entry of the host it passes on, whose module is `behind`. */
 const handlerPackageEntries = [
-  { entry: ".", module: "src/index.ts", passesOn: `${hostPackageName}/handlers` },
-  { entry: "./temporal", module: "src/temporal.ts", passesOn: `${hostPackageName}/handler-worker` },
+  { entry: ".", module: "index", passesOn: "./handlers", behind: "handler-contract" },
+  { entry: "./temporal", module: "temporal", passesOn: "./handler-worker", behind: "handler-worker" },
 ] as const;
 
 /** The workspace packages the host may depend on; the kernel is the only lower layer it executes. */
@@ -166,6 +166,15 @@ async function assessHostManifest(repositoryRoot: string, findings: string[]): P
   for (const name of hostWorkspaceDependencies) {
     if (!(name in dependencies)) findings.push(`${label}: missing workspace dependency ${name}`);
   }
+  for (const { passesOn, behind } of handlerPackageEntries) assessTarget(label, manifest, passesOn, behind, findings);
+  const inTurn = `${handlerPackageName}, which depends on it`;
+  if (declaredDependencies(manifest).some(([name]) => name === handlerPackageName)) findings.push(`${label}: must not depend on ${inTurn}`);
+  for (const sourcePath of await filesNamed(path.join(repositoryRoot, hostRoot, "src"), isSource)) {
+    if (typeScriptModuleSpecifiersFromSource(await readFile(sourcePath, "utf8")).some((specifier) =>
+      specifier === handlerPackageName || specifier.startsWith(`${handlerPackageName}/`))) {
+      findings.push(`${relative(repositoryRoot, sourcePath)}: must not import ${inTurn}`);
+    }
+  }
 }
 
 async function assessEnvironment(
@@ -222,12 +231,14 @@ async function assessHandlerPackage(repositoryRoot: string, findings: string[]):
     if (JSON.stringify(exported) !== JSON.stringify(handlerPackageEntries.map(({ entry }) => entry))) {
       findings.push(`${label}: must export . and ./temporal and nothing else`);
     }
+    for (const { entry, module } of handlerPackageEntries) assessTarget(label, manifest, entry, module, findings);
     if (JSON.stringify(declaredDependencies(manifest)) !== JSON.stringify([[hostPackageName, "workspace:*"]])) {
       findings.push(`${label}: must depend on ${hostPackageName} as workspace:* and on nothing else`);
     }
   }
   const sourceRoot = path.join(repositoryRoot, handlerPackageRoot, "src");
-  const entries = new Map(handlerPackageEntries.map(({ module, passesOn }) => [path.join(repositoryRoot, handlerPackageRoot, module), passesOn]));
+  const entries = new Map(handlerPackageEntries.map(({ module, passesOn }) =>
+    [path.join(sourceRoot, `${module}.ts`), path.posix.join(hostPackageName, passesOn)]));
   const sources = await filesNamed(sourceRoot, isSource);
   for (const entry of entries.keys()) if (!sources.includes(entry)) findings.push(`${relative(repositoryRoot, entry)}: handler package entry is missing`);
   for (const sourcePath of sources) {
@@ -237,9 +248,12 @@ async function assessHandlerPackage(repositoryRoot: string, findings: string[]):
       findings.push(`${label}: the package has code of its own beside its two entries`);
       continue;
     }
-    for (const specifier of typeScriptModuleSpecifiersFromSource(await readFile(sourcePath, "utf8"))) {
+    const source = await readFile(sourcePath, "utf8");
+    for (const specifier of typeScriptModuleSpecifiersFromSource(source)) {
       if (specifier !== passesOn) findings.push(`${label}: may re-export from ${passesOn} alone, not ${specifier}`);
     }
+    const own = source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, "").replace(/\bexport\s+(?:type\s+)?(?:\*|\{[^{}]*\})\s*from\s*"[^"\n]*"\s*;?/gu, "");
+    if (own.trim() !== "") findings.push(`${label}: holds code of its own beside what it passes on`);
   }
 }
 
@@ -247,6 +261,8 @@ async function assessHandlerPackage(repositoryRoot: string, findings: string[]):
 async function assessHandlerCode(repositoryRoot: string, findings: string[]): Promise<void> {
   for (const directory of ["examples", "packages", "platform", "showcase"]) {
     for (const manifestPath of await filesNamed(path.join(repositoryRoot, directory), (name) => name === "package.json")) {
+      // The host is no handler code: it has a finding of its own (`assessHostManifest`).
+      if (manifestPath === path.join(repositoryRoot, hostRoot, "package.json")) continue;
       const manifest = await readManifest(repositoryRoot, manifestPath, findings);
       const engine = manifest === undefined ? [] : declaredDependencies(manifest).map(([name]) => name).filter((name) => name.startsWith("@bpmn-lean/"));
       if (!engine.includes(handlerPackageName)) continue;
@@ -265,6 +281,16 @@ async function assessHandlerCode(repositoryRoot: string, findings: string[]): Pr
           }
         }
       }
+    }
+  }
+}
+
+/** Holds `entry` of a package to the built `module`: another module behind the same name would bring in all that one reaches. */
+function assessTarget(label: string, manifest: Record<string, unknown>, entry: string, module: string, findings: string[]): void {
+  const target = isRecord(manifest.exports) ? manifest.exports[entry] : undefined;
+  for (const file of isRecord(target) ? Object.values(target) : [target]) {
+    if (file !== undefined && file !== `./dist/${module}.js` && file !== `./dist/${module}.d.ts`) {
+      findings.push(`${label}: ${entry} must point to dist/${module}, not ${String(file)}`);
     }
   }
 }

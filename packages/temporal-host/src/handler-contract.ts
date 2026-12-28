@@ -37,13 +37,20 @@ export interface EffectContext {
    * answer it stored brings the unusable one again, so whoever repairs it must repair that stored answer too.
    */
   readonly idempotencyKey: string;
-  /** Aborted once nobody waits for this attempt any more, or its Worker stops. */
+  /**
+   * Aborted once nobody waits for this attempt any more, and at once when its Worker is told to stop, though an answer still counts
+   * then. Who hands it to a request that writes breaks that request off, and does not know whether the write happened.
+   */
   readonly cancellationSignal: AbortSignal;
-  /** What the attempt before this one last gave `heartbeat` in the same run, `undefined` when there is nothing. */
+  /**
+   * What the attempt before this one gave `heartbeat` in the same run, `undefined` when there is nothing: the last after an error,
+   * and after a lost Worker or an attempt that ran out of time perhaps one from up to 30 seconds before.
+   */
   readonly heartbeatDetails: unknown;
   /**
    * Tells the server that this attempt is alive and keeps `details` for the next one, should this one fail or be lost. They must be a
    * JSON value of at most 64 KiB; any other throws here. Each call replaces what the last one left, by nothing without `details`.
+   * The Worker sends the first at once and then the latest every 30 seconds, and with an error whatever it still holds.
    */
   readonly heartbeat: (details?: unknown) => void;
 }

@@ -8,19 +8,21 @@ import { EffectResultKind, type Binding, type EffectHandler, type EffectRegistra
 const externalTask = "urn:bpmn-lean:effect-protocol:camunda-external-task-v1";
 const pages = 4;
 
-/** How far the attempt before this one came. A heartbeat's details are whatever an earlier release left, so they are checked. */
+/** How far an earlier attempt came. A heartbeat's details are whatever an earlier release left, so they are checked. */
 function pagesPrinted(details: unknown): number {
   const page = typeof details === "object" && details !== null && "page" in details ? details.page : 0;
   return Number.isSafeInteger(page) ? page as number : 0;
 }
 
 /**
- * Prints a report page by page and says after each how far it is, so an attempt that follows an error or a lost Worker goes on
- * there. The printer fails once on purpose: an error thrown here is no failure of the process yet, the handler is called again.
+ * Prints a report page by page and says after each how far it is. The printer fails once on purpose: an error thrown here is no
+ * failure of the process yet, the handler is called again and goes on with the next page. After a lost Worker it may print pages
+ * again, since a heartbeat reaches the server only every 30 seconds.
  */
 const printReport: EffectHandler = async ({ occurrence }, { cancellationSignal, heartbeat, heartbeatDetails }) => {
   const before = pagesPrinted(heartbeatDetails);
   for (let page = before + 1; page <= pages; page += 1) {
+    // Between two pages it can stop: when its Worker is told to, the next one goes on here.
     cancellationSignal.throwIfAborted();
     console.log(`${occurrence.elementId}: page ${String(page)} of ${String(pages)}`);
     heartbeat({ page });
@@ -29,21 +31,37 @@ const printReport: EffectHandler = async ({ occurrence }, { cancellationSignal, 
   return { kind: EffectResultKind.Success, outputs: [] };
 };
 
+/** The text of the variable `name`, which arrives in the form that an output has below. */
 const textOf = (values: readonly Binding[], name: string): string | null => {
   const value = values.find((binding) => binding.name === name)?.value;
   return typeof value === "object" && value !== null && "value" in value && typeof value.value === "string" ? value.value : null;
 };
 
+/** Stands for a bank that charges each payment reference once, and answers a repeated one with the receipt it gave before. */
+const receipts = new Map<string, string>();
+async function charge(reference: string): Promise<string> {
+  const known = receipts.get(reference);
+  if (known !== undefined) return known;
+  const receipt = `receipt-${reference}`;
+  receipts.set(reference, receipt);
+  console.log(`charged ${reference}`);
+  return receipt;
+}
+
 /**
- * Charges a card. A card that the bank declines is an answer and no error: the process goes on where its model catches the code.
- * A real one hands the idempotency key to the bank, since it may be called again after the bank has charged the card.
+ * Charges an order. The bank gets the order's number to know a repetition by, never the `idempotencyKey`: that is another one in
+ * the next run of the step, after five errors or a repaired incident, and the bank would charge the order twice. Nor does it get
+ * the `cancellationSignal`, which would break the request off at every deployment and leave open whether the bank had charged.
  */
-const chargeCard: EffectHandler = async (request, { idempotencyKey }) => {
-  if (textOf(request.arguments, "card") === "expired") {
+const chargeCard: EffectHandler = async ({ arguments: given }) => {
+  const order = textOf(given, "order");
+  // Without an order no further call can do better, so this run ends at once.
+  if (order === null) return { kind: EffectResultKind.TechnicalFailure };
+  // A declined card is an answer and no error: the process goes on where its model catches the code.
+  if (textOf(given, "card") === "expired") {
     return { kind: EffectResultKind.BusinessFailure, code: "card-declined", message: "the card has expired", outputs: [] };
   }
-  console.log(`${request.occurrence.elementId}: charged under ${idempotencyKey}`);
-  return { kind: EffectResultKind.Success, outputs: [] };
+  return { kind: EffectResultKind.Success, outputs: [{ name: "receipt", value: { kind: "string", value: await charge(order) } }] };
 };
 
 export const handlers: readonly EffectRegistration[] = [
