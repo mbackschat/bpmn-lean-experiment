@@ -24,6 +24,7 @@ export {
 export {
   EngineDefinitionCompilationStatus,
   compileBpmnDefinition,
+  engineAdmissionNoVerdictCode,
   engineHostRefusal,
   engineHostRefusalCodes,
   engineRequestLoopCode,
@@ -116,6 +117,7 @@ export {
   EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
   compileDefinitionForDeployment,
+  compileStoredBpmnDefinition,
   engineCrossDeploymentCallCode,
   engineDefinitionNotDeployedCode,
   engineDeploymentScope,

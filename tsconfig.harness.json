@@ -39,6 +39,9 @@
       "@bpmn-lean/temporal-host/host": [
         "./packages/temporal-host/src/host.ts"
       ],
+      "@bpmn-lean/temporal-host/admission": [
+        "./packages/temporal-host/src/admission-service.ts"
+      ],
       "@bpmn-lean/temporal-host/memory-host": [
         "./packages/temporal-host/src/memory-host.ts"
       ],

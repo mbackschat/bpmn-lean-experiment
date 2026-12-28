@@ -49,6 +49,7 @@ const Environment = {
   Host: "host",
   ProcessPort: "process-port",
   MemoryHost: "memory-host",
+  Admission: "admission",
   Worker: "worker",
   HandlerContract: "handler-contract",
   HandlerWorker: "handler-worker",
@@ -94,6 +95,13 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
   },
   [Environment.MemoryHost]: {
     entry: "src/memory-host.ts",
+    nodeBuiltins: true,
+    workspacePackages: true,
+    allowedSdk: new Set(),
+  },
+  // Runs in the server too. Its thread needs a Node built-in, so the Workflow's own policy keeps every Workflow off it.
+  [Environment.Admission]: {
+    entry: "src/admission-service.ts",
     nodeBuiltins: true,
     workspacePackages: true,
     allowedSdk: new Set(),

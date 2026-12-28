@@ -29,6 +29,10 @@
       "types": "./dist/host.d.ts",
       "import": "./dist/host.js"
     },
+    "./admission": {
+      "types": "./dist/admission-service.d.ts",
+      "import": "./dist/admission-service.js"
+    },
     "./memory-host": {
       "types": "./dist/memory-host.d.ts",
       "import": "./dist/memory-host.js"

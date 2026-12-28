@@ -18,8 +18,8 @@ import {
   type EngineSourceOverlaySelection,
 } from "./common.js";
 import type { EngineStartCapability, EngineTimerSchedule } from "./definition-capabilities.js";
-import { atVersion, compileProgram, engineHostRefusal, type CompiledDefinition } from "./definition.js";
-import { registeredDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
+import { atVersion, engineHostRefusal, type CompiledDefinition } from "./definition.js";
+import { compileStoredProgram, registeredDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
 
 /** An instant no occurrence of the selected Timer start is due at (the kernel's `timerStart` refusal). */
@@ -147,7 +147,8 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const timerStart = structuredClone(request.timerStart);
   const expectedStarts = structuredClone(request.expectedStarts);
   const { host, version, expectedByteLength } = request;
-  const read = await compileProgram({
+  const read = await compileStoredProgram({
+    host, version,
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });

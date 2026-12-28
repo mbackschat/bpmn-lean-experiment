@@ -5,7 +5,6 @@
  */
 import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  admitAll,
   type AdmissionRefusal,
   capabilitiesJson,
   decodeProgram,
@@ -14,6 +13,7 @@ import {
   type Program,
 } from "@bpmn-lean/kernel";
 
+import { programAdmission, type AdmissionReporter } from "@bpmn-lean/temporal-host/admission";
 import {
   overlayIdentity,
   requireBytes,
@@ -87,10 +87,12 @@ export type CompiledDefinition = Readonly<{
   program: JsonValue;
 }>;
 
+/** Compiles one source of its own; a stored version compiles through `compileStoredBpmnDefinition`. */
 export async function compileBpmnDefinition(
   request: EngineDefinitionCompilationRequest,
 ): Promise<EngineDefinitionCompilationResult> {
-  const compiled = await compileProgram(request);
+  const read = await readDefinition(request);
+  const compiled = "decoded" in read ? await admitDefinition(read, admissionWaitMs, () => undefined) : read;
   return "program" in compiled ? compiled.compilation : compiled;
 }
 
@@ -104,24 +106,26 @@ export type ReadDefinition = Readonly<{
   notices: readonly EngineDefinitionNotice[];
 }>;
 
+/** The answer for a source whose admission did not finish (`AdmissionUnfinished`): it accepts nothing and judges nothing. */
+export const engineAdmissionNoVerdictCode = "host.admission.noVerdict";
+
 /**
- * The reader's refusals that this engine's limits cause: its byte limit, and its deadline, which a slow moment passes and
- * whose code the parser's other failures share. A stored version was read under the limits it was deployed with, so they
- * say nothing about it.
+ * How long the compilation of a document may wait for its admission: one that has to wait for the slow place still gets
+ * its run there, and 10 of the 30 s in which the platform answers a request are left for all else it does with one.
  */
-export const readingLimitCodes: ReadonlySet<string> = new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure]);
+export const admissionWaitMs = 20_000;
 
-/** Why a stored version did not compile: the reader's own code when a limit kept it from reading, else `otherwise`. */
+/**
+ * The refusals that this engine's limits cause: the reader's byte limit, its deadline, which a slow moment passes and
+ * whose code the parser's other failures share, and the end of an admission. A stored version was compiled under the
+ * limits it was deployed with, so they say nothing about it.
+ */
+export const compilationLimitCodes: ReadonlySet<string> =
+  new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure, engineAdmissionNoVerdictCode]);
+
+/** Why a stored version did not compile: the limit's own code when a limit kept it from compiling, else `otherwise`. */
 export function storedCompilationFailure({ diagnostics: [{ code, evidence }] }: EngineRejectedDefinitionCompilation, otherwise: string): EngineFailure {
-  return { code: readingLimitCodes.has(code) ? code : otherwise, evidence };
-}
-
-/** Reads, decodes and admits one source; every refusal is one diagnostic with its stable code. */
-export async function compileProgram(
-  request: EngineDefinitionCompilationRequest,
-): Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
-  const read = await readDefinition(request);
-  return "decoded" in read ? admitDefinition(read) : read;
+  return { code: compilationLimitCodes.has(code) ? code : otherwise, evidence };
 }
 
 /** Reads and decodes one source; a refusal is one diagnostic with the reader's or the decoder's code. */
@@ -168,16 +172,24 @@ function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
   return { code: refusal.code, element: refusal.element, evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}.` };
 }
 
-/** Admits a decoded source: its compilation, or every refusal the kernel reports, each naming its refused element. */
-export function admitDefinition(read: ReadDefinition): CompiledDefinition | EngineRejectedDefinitionCompilation {
-  const { source, profile, overlay, decoded, notices } = read;
-  const report = admitAll(decoded);
-  const [first, ...rest] = report.refusals.map(admissionDiagnostic);
-  if (first !== undefined) {
-    return { status: EngineDefinitionCompilationStatus.Rejected, source, diagnostics: [first, ...rest], complete: report.skipped.length === 0 };
-  }
+/**
+ * Admits a decoded source: its compilation, or every refusal the kernel reports, each naming its refused element, or after
+ * `waitMs` at the latest `host.admission.noVerdict`, whose cause `report` is told.
+ */
+export async function admitDefinition(read: ReadDefinition, waitMs: number, report: AdmissionReporter):
+  Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
+  const verdict = await programAdmission.admit(read.program, waitMs, report);
+  if (verdict === "undecodable") throw new TypeError("the admission thread could not read a program this thread decoded");
+  if ("unfinished" in verdict) return rejected(read.source, engineAdmissionNoVerdictCode, null, verdict.unfinished.evidence);
+  const [first, ...rest] = verdict.refusals.map(admissionDiagnostic);
+  if (first === undefined) return admittedDefinition(read);
+  return { status: EngineDefinitionCompilationStatus.Rejected, source: read.source, diagnostics: [first, ...rest], complete: verdict.skipped.length === 0 };
+}
+
+/** What a source compiles to once it is known to be admitted. */
+export function admittedDefinition({ source, profile, overlay, program, decoded, notices }: ReadDefinition): CompiledDefinition {
   return {
-    program: read.program,
+    program,
     compilation: {
       status: EngineDefinitionCompilationStatus.Accepted,
       source,
