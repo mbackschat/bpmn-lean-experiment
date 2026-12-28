@@ -877,8 +877,9 @@ def visibleAround (state : State) (program : Program) (scope : ScopeOccurrenceId
 `element` from `scope` outward, its own and its loop's, without the items `element` declares, then what the scope
 occurrence around them sees. Such a site is a flow out of the element, a boundary Event on it, its input or its loop: none
 is inside an occurrence of the Scope (BPMN 2.0.2 §10.4.1), yet each reads the element's own locals or its loop's. Only
-the element's own frame holds items, a loop's frames hold the loop's locals. Where `scope` is no frame of `element` this
-is `visible`. -/
+the element's own frame holds items, a loop's frames hold the loop's locals. A called instance's root has the element of
+its Call and is no frame of it: there the walk ends, as every walk outward does. Where `scope` is no frame of `element`
+this is `visible`. -/
 def visibleOutside (state : State) (program : Program) (element : ElementId) (scope : ScopeOccurrenceId) :
     List (String × Value) :=
   let rec go : (segments : List ScopeSegment) → (current : ScopeOccurrenceId) → current.segments = segments →
@@ -888,7 +889,7 @@ def visibleOutside (state : State) (program : Program) (element : ElementId) (sc
       match state.scopeOf? current with
       | none => ([], current)
       | some entry =>
-        if entry.element != some element then ([], current) else
+        if entry.element != some element || state.calledRoot current then ([], current) else
         let further := go rest (current.up segments) rfl
         let inner := (entry.occurrence.bind state.occurrence?).any (!·.role.isBody)
         ((state.ownVariables current).filter (fun binding => !(inner && program.itemScope? binding.1 == some element)) ++

@@ -7,11 +7,20 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { test } from "node:test";
 
 import { cmp, decision, input, lit, output, resource, rule, table, tests } from "../../kernel/test/decision-support.ts";
-import { admit, decodeProgram, runScenario } from "../../kernel/test/lean-paired.ts";
+import { admit, decodeProgram, runScenario, step, stimulusFromJson, valuesOf, variablesOf } from "../../kernel/test/lean-paired.ts";
+import type * as States from "../../kernel/src/state.ts";
+import type * as Calls from "../../kernel/src/state/called.ts";
 import { cibCumulativeProfile, readCaseKernelProgram } from "./kernel-program.ts";
+import { projectRoot } from "./pipeline-target-support.ts";
+
+// guard-exception(16): lean-law Kernel.State.visibleOutside: the module that holds the internal reading.
+const states = await import(path.join(projectRoot, "packages/kernel/dist/state.js")) as typeof States;
+// guard-exception(16): lean-law Kernel.State.enterCalled: the module that enters a called instance's root.
+const calls = await import(path.join(projectRoot, "packages/kernel/dist/state/called.js")) as typeof Calls;
 
 type Json = Record<string, unknown>;
 type Binding = Readonly<{ name: string; value: Readonly<{ kind: string; value: unknown }> }>;
@@ -230,6 +239,54 @@ test("a condition on the Sub-Process's own outgoing flow means the outer variabl
     </camunda:inputOutput></bpmn:extensionElements><bpmn:property`);
   const own = await run(leaving(parameter).replace("${x == 5}", "${y == 4}"), start(), complete("In"));
   assert.deepEqual([own.outcomes, Object.keys(own.waits)], [committed(2), ["Yes"]], "the Sub-Process's own input parameter stays readable");
+});
+
+test("an input parameter of the Sub-Process with its item's name sets the item, so nothing outside reads it", async () => {
+  const parameter = region(userTask("In", seen)).replace("<bpmn:property", `<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="x">5</camunda:inputParameter>
+    </camunda:inputOutput></bpmn:extensionElements><bpmn:property`);
+  const program = leaving(parameter).replace("${x == 5}", "${x == '5'}");
+  const inside = await run(program, start(integer("x", 1)));
+  assert.deepEqual([inside.outcomes, inside.waits, inside.scopes.B], [committed(1), { In: { seen: "5" } }, { x: "5" }]);
+  const written = await run(program, start(integer("x", 1)), {
+    kind: "command", commandId: "set", occurrence: { processInstanceId: "I", elementId: "In", activation: 1 },
+    action: { kind: "setVariables", values: [integer("x", 7)] },
+  });
+  assert.deepEqual(written.scopes.B, { x: 7 }, "one variable holds both, so the parameter's value is not told apart from the item's");
+  // CIB would read the parameter's 5 and take the other flow (CIB-LIM-0213).
+  const left = await run(program, start(integer("x", 1)), complete("In"));
+  assert.deepEqual([left.outcomes, Object.keys(left.waits)], [committed(2), ["No"]]);
+});
+
+test("a name only the inside writes fails the Sub-Process's own outgoing condition until an outer variable has it", async () => {
+  const failed = ["committed", "rolledBack unknown-variable"];
+  const inner = complete("In", integer("x", 5));
+  const stuck = await run(leaving(region()), start(), inner);
+  assert.deepEqual([stuck.outcomes, Object.keys(stuck.waits)], [failed, ["In"]]);
+  const outer: Json = { kind: "command", commandId: "set", processInstanceId: "I", action: { kind: "setVariables", values: [integer("x", 5)] } };
+  const freed = await run(leaving(region()), start(), outer, inner);
+  assert.deepEqual([freed.outcomes, Object.keys(freed.waits)], [committed(3), ["Yes"]]);
+  const loop = `<bpmn:loopCardinality>2</bpmn:loopCardinality><bpmn:completionCondition xsi:type="bpmn:tFormalExpression">\${x == 5}</bpmn:completionCondition>`;
+  const looped = await run(around(looping(loop).replace(`name="y">\${x}`, `name="y">0`)), start(), inner);
+  assert.deepEqual([looped.outcomes, Object.keys(looped.waits)], [failed, ["In"]], "a loop's completion condition alike");
+});
+
+test("what a site outside an element reads ends at a called instance's root, though the root has the element of its Call", async () => {
+  const decoded = decodeProgram(await programOf(after(userTask("Out"))));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const stimulus = stimulusFromJson(start(integer("caller", 1)));
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const started = step(decoded.value, null, stimulus.value[1]);
+  assert.ok(started.ok, JSON.stringify(started));
+  const call = valuesOf(started.value.occurrences).find(({ element }) => element === "In");
+  assert.ok(call !== undefined);
+  const value = variablesOf(started.value.variables)[0]?.[1][0]?.[1];
+  assert.ok(value !== undefined);
+  // Admission refuses a called process that holds its own Call (`work.call.cycle`), so the frames are entered by hand.
+  const [called, root] = calls.enterCalled(started.value, decoded.value, call, [["callee", value]],
+    decoded.value.identity.definition);
+  const [entered, own] = states.enterScope(called, call.element, root, [["own", value]], null);
+  assert.deepEqual(states.visibleOutside(entered, decoded.value, call.element, own).map(([name]) => name), ["own", "callee"]);
+  assert.deepEqual(states.visibleOutside(started.value, decoded.value, call.element, call.scope).map(([name]) => name), ["caller"]);
 });
 
 /** `S → B → E` with the boundary Event `Border` of `B`, which `trigger` defines, to the User Task `Handle`. */
