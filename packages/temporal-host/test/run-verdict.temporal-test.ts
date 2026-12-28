@@ -26,6 +26,7 @@ const { recordedAnswerQuery } = await load("protocol") as typeof import("../src/
 const { inputUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { createPopulation } = await load("population-creation") as typeof import("../src/population-creation.ts");
 const { readPages } = await load("capacity") as typeof import("../src/capacity.ts");
+const { programAdmission } = await load("admission-service") as typeof import("../src/admission-service.ts");
 const noVerdict = "host.admission.noVerdict";
 
 let environment: TestWorkflowEnvironment;
@@ -57,6 +58,11 @@ async function admittingWorker(queue: string): Promise<Worker> {
   return Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle });
 }
 
+/** Fails with the whole answer, whose code tells why the input was not taken. */
+function committed(answer: Awaited<ReturnType<ProcessClient["command"]>>): void {
+  assert.equal(answer.outcome, "committed", JSON.stringify(answer));
+}
+
 /** What the failed attempts of the instance's Workflow Task said, one that is still being repeated included. */
 async function taskFailures(id: string): Promise<readonly string[]> {
   const { events } = await environment.client.workflow.getHandle(id).fetchHistory();
@@ -86,7 +92,7 @@ for (const { what, programOf, startCode, held, readsWhenClosed } of [
       assert.match(refused.code ?? "", startCode, "a start is refused as ever");
     });
     await (await admittingWorker(queue)).runUntil(async () => {
-      assert.equal((await processes.start({ workflowId: id, program, config, start })).outcome, "committed");
+      committed(await processes.start({ workflowId: id, program, config, start }));
     });
     let completed: ReturnType<ProcessClient["command"]> | undefined;
     await servedBy(environment.nativeConnection, queue, [], async () => {
@@ -100,10 +106,10 @@ for (const { what, programOf, startCode, held, readsWhenClosed } of [
     let answer: Awaited<ReturnType<ProcessClient["command"]>> | undefined;
     await (await admittingWorker(queue)).runUntil(async () => {
       // The waiting call itself, or the same one again where its caller's time ran out meanwhile.
-      assert.equal((await completed!.catch(() => complete("T"))).outcome, "committed");
+      committed(await completed!.catch(() => complete("T")));
       await until("the second User Task", () => processes.hostView(id), hasUserTask("U"));
       answer = await complete("U");
-      assert.equal(answer.outcome, "committed");
+      committed(answer);
       assert.equal((await processes.result(id)).kind, ResultKind.Ended);
     });
     assert.equal(await status(), "COMPLETED");
@@ -156,18 +162,28 @@ test("a Worker told to stop while it waits for a verdict stops at once, and the 
   }
 });
 
-test("an instance goes on whose program was taken before, though its check does not finish now", { timeout: 120_000 }, async () => {
+test("an instance goes on whose program was taken before, though its check does not finish now", { timeout: 120_000 }, async (context) => {
   const queue = `goes-on-${randomUUID()}`;
   const id = `goes-on-${randomUUID()}`;
   const processes = new ProcessClient(environment.client, queue);
-  const program = await meshed(28, "DenseBefore");
+  const program = await meshed(28, "DenseBefore", ["T", "U"]);
   await (await admittingWorker(queue)).runUntil(async () => {
-    assert.equal((await processes.start({ workflowId: id, program, config, start })).outcome, "committed");
+    committed(await processes.start({ workflowId: id, program, config, start }));
+  });
+  // Every verdict the Worker gets of the program: were its check to finish one day, this test would show nothing any more.
+  const unfinished: boolean[] = [];
+  const admit = programAdmission.admit.bind(programAdmission);
+  context.mock.method(programAdmission, "admit", async (...given: Parameters<typeof admit>) => {
+    const verdict = await admit(...given);
+    if (JSON.stringify(given[0]) === JSON.stringify(program)) unfinished.push(typeof verdict !== "string" && "unfinished" in verdict);
+    return verdict;
   });
   await servedBy(environment.nativeConnection, queue, [], async () => {
-    assert.equal((await processes.command(id, completeTask("complete", "Task", 1))).outcome, "committed");
+    committed(await processes.command(id, completeTask("complete", "T", 1)));
+    committed(await processes.command(id, { kind: "cancelInstance", commandId: "cancel", processInstanceId: instanceId, externallyTerminated: true }));
     assert.equal((await processes.result(id)).kind, ResultKind.Ended);
   });
+  assert.ok(unfinished.length > 0 && unfinished.every((one) => one), `the checks did not finish: ${unfinished.join()}`);
   await replayClosedRuns(id, await chainHistories(environment.client, id));
 });
 

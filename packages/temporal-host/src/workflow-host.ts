@@ -293,7 +293,7 @@ function judgedProgram<P, S, I>(port: KernelPort<P, S, I>, program: JsonValue, v
 /**
  * Ends a starting Run whose program is refused, before the Run has any state. Whoever started it still gets an answer: a direct
  * start's `settle` that nothing committed, a population start its failure. A population start that finds the identity
- * taken by a direct one learns that too, from the closed Run as well, or its ingress would ask without end.
+ * taken by a direct one learns that too, from the closed Run as well.
  */
 async function programRefused(args: Exclude<RunProcessArgs, { readonly kind: RunKind.Continue }>, code: string, failure: JsonValue): Promise<ProcessResult> {
   const outcome: ReachOutcome | null = args.kind === RunKind.PopulationStart ? { kind: "failed", failure } : null;
