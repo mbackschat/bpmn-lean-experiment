@@ -360,6 +360,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/date-any-equal.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/business-rule-hit-policies/date-column-date.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -368,6 +375,27 @@
   },
   {
     "evidence": "scenarios/open-rows/business-rule-hit-policies/date-column-text.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/date-form-text-offset.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/date-output-forms.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0032"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/business-rule-hit-policies/date-unmet-tests.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-EXT-0032"
