@@ -515,7 +515,7 @@ async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): 
 
 /**
  * The Signals the chain owes for its commit at `revision`, `null` for none. The first offer of a commit of the last Run
- * holds them; without one the ingress knows of them by a refused delivery alone, and the chain ended before it handed them over.
+ * holds them. Without one, as when a refused delivery told the ingress of them first (`earlierEmitOwed`), only a replay tells.
  */
 async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
   if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
@@ -526,7 +526,7 @@ async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, re
   }
   if (!tasked) return null;
   const offer = await requested<EmitRequest>("offerEmit", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
-  return offer?.told ?? null;
+  return offer?.told ?? undefined;
 }
 
 /** How long an attempt goes on without a word: a Worker that is lost takes at most the work since with it. */

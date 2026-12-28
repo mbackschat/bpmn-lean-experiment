@@ -300,10 +300,9 @@ const recorded: readonly (readonly ["deliverPopulation" | "startPopulation" | "r
   ["startPopulation", byPopulation, never, unknown, [registers(null), ended({ kind: "ended", status: "completed", revision: 1 })]],
   ["startPopulation", byPopulation, never, unknown, [registers(null), nextTask, completed, registers(committed)]],
   ["readPopulationIntents", handed, null, held], ["readPopulationIntents", handed, never, held], ["readPopulationIntents", handed, "settled", null],
-  ["readPopulationIntents", bare, never, null], ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, never, null],
+  ["readPopulationIntents", bare, never, null], ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, never, unknown],
   ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, null, null], ["readPopulationIntents", byCaller, null, null],
-  // Ended before it offered them: a delivery it refused told the ingress of them (`earlierEmitOwed`).
-  ["readPopulationIntents", byCaller, never, null], ["readPopulationIntents", byPopulation, never, null],
+  ["readPopulationIntents", byCaller, never, unknown], ["readPopulationIntents", byPopulation, never, unknown],
 ];
 
 /** The failures of a Query: refused by the server, failed by the replay (`_queryWorkflowHandler`), and that of the reader itself. */
