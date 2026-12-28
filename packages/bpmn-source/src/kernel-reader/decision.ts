@@ -3,28 +3,36 @@
  * the project-authored DMN 1.3 moddle descriptor of the decision subset passed to `BpmnModdle` as an extra package, so
  * no parser dependency is added ([decision semantics](../../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md#parser-and-source-binding)).
  * Like the BPMN reader it chooses no semantics: every DMN element outside the descriptor is a parser warning and every
- * undeclared attribute is unknown, both refused, and within the declared types a violation of the DMN 1.3 XSD's
- * required attributes, enumerations and cardinalities, which CIB refuses at deployment (`DmnParser.java:56`), is refused
- * as `decision.schema`. A resource in another DMN namespace is kept with its namespace alone, which admission refuses
- * whole (`decision.namespace`).
+ * undeclared attribute is unknown, both refused. What the descriptor declares and the IL has no field for has no part in a
+ * decision's result: the diagram, the editor's own attributes, captions, comments, input data and knowledge sources. Lists of
+ * allowed values have one in DMN and none in CIB, so only a profile that selects decision tables skips them, with a notice
+ * (CIB-LIM-0216). Within the declared types a violation of the DMN 1.3 XSD's required attributes, enumerations and
+ * cardinalities, which CIB refuses at deployment (`DmnParser.java:56`), is refused as `decision.schema`. A
+ * resource in another DMN namespace is kept with its namespace alone, which admission refuses whole (`decision.namespace`).
  */
 import { BpmnModdle } from "bpmn-moddle";
 
-import { asElement, asElementArray } from "../moddle-graph.js";
+import { asElement, asElementArray, localNameOf, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { readMessage, withDeadline } from "../moddle-adapter.js";
 import dmnModdle from "./dmn-1.3-moddle.json" with { type: "json" };
 import { requireDepth } from "./depth.js";
 import { inputEntry, inputExpression, outputEntry } from "./feel.js";
+import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
 import { ReadRefusal, ReadRefusalCode } from "./model.js";
 import { declaredSourceEncoding, decodeUtf8, sha256Of } from "./source.js";
-import { ctor } from "./wire.js";
-import type { KernelJson } from "./wire.js";
+import type { DecisionSource, KernelSource } from "./source.js";
+import { ctor, DeploymentForm, modelerNamespace } from "./wire.js";
+import type { KernelJson, KernelProfileOptions } from "./wire.js";
 
-/** One DMN resource as a scenario or deployment binds it: its exact bytes and their SHA-256. */
-export type DecisionSource = Readonly<{ bytes: Uint8Array; sha256: string }>;
+/** CIB's extension namespace in a DMN file (`DmnModelConstants.java:58`), another than in a BPMN file. */
+const camundaDmnNamespace = "http://camunda.org/schema/1.0/dmn";
+/** The namespaces of the table editor's own attributes and elements: widths and positions. */
+const layoutNamespaces: ReadonlySet<unknown> = new Set(["http://bpmn.io/schema/dmn/biodi/1.0", "http://bpmn.io/schema/dmn/biodi/2.0"]);
+const diagramNamespace = "https://www.omg.org/spec/DMN/20191111/DMNDI/";
 
-type Limits = Readonly<{ maxBytes: number; parserDeadlineMs: number }>;
+type NoteDeploymentFact = (kind: DeploymentForm, element: string | null) => void;
+type ReadContext = Readonly<{ definitions: ElementRecord; options: KernelProfileOptions; noteDeploymentFact: NoteDeploymentFact }>;
 
 const hitPolicies: ReadonlyMap<string, string> = new Map([
   ["UNIQUE", "unique"], ["FIRST", "first"], ["ANY", "any"], ["RULE ORDER", "ruleOrder"], ["COLLECT", "collect"],
@@ -40,6 +48,29 @@ const schema = (element: ElementRecord | undefined, evidence: string): never => 
 
 const textOf = (element: ElementRecord, key: string): string | null => (typeof element[key] === "string" ? element[key] : null);
 const children = (element: ElementRecord, key: string): readonly ElementRecord[] => asElementArray(element[key]) ?? [];
+const idOf = (element: ElementRecord, what: string): string => textOf(element, "id") ?? schema(element, `${what} without an id`);
+
+/** Puts `place` before the evidence of every refusal `read` throws, so that it names the file, the decision and the rule. */
+function inside<T>(place: string | null, read: () => T): T {
+  try {
+    return read();
+  } catch (error: unknown) {
+    throw place !== null && error instanceof ReadRefusal ? new ReadRefusal(error.code, error.element, `${place}: ${error.evidence}`) : error;
+  }
+}
+
+/** What a user finds an element by, `null` for one its decision or rule already places. */
+function placeOf(element: ElementRecord, index: number): string | null {
+  const id = textOf(element, "id");
+  switch (element.$type) {
+    case "dmn:Decision":
+      return `decision ${id === null ? index + 1 : `"${id}"`}`;
+    case "dmn:DecisionRule":
+      return `rule ${index + 1}${id === null ? "" : ` (${id})`}`;
+    default:
+      return null;
+  }
+}
 
 /** The namespace of the document's root `definitions` element, `null` when the root is not one. */
 function rootNamespace(xml: string): string | null {
@@ -52,16 +83,45 @@ function rootNamespace(xml: string): string | null {
   return null;
 }
 
-/** Every DMN element of the tree: no attribute outside the descriptor but namespace declarations. */
-function requireDeclaredAttributes(element: ElementRecord): void {
+/** The attributes of a decision in CIB's DMN namespace that `options` gives a meaning. */
+const readsCamundaAttribute = (options: KernelProfileOptions, localName: string): boolean =>
+  (localName === "historyTimeToLive" && options.relations.includes("CIB-AGR-0034")) ||
+  (localName === "versionTag" && options.businessRuleTask === "decisionTable");
+
+/** The attribute `localName` of a decision in CIB's DMN namespace, `null` when it is absent or the profile selects no reading. */
+function camundaAttribute(ctx: ReadContext, element: ElementRecord, localName: string): string | null {
+  if (!readsCamundaAttribute(ctx.options, localName)) return null;
+  const name = Object.keys(asElement(element.$attrs) ?? {}).find((candidate) =>
+    localNameOf(candidate) === localName && namespaceOf(ctx, element, candidate) === camundaDmnNamespace);
+  return name === undefined ? null : textOf(asElement(element.$attrs)!, name);
+}
+
+const namespaceOf = (ctx: ReadContext, element: ElementRecord, name: string): unknown =>
+  name.includes(":") ? readNamespaceUriForPrefix(element, ctx.definitions, name.slice(0, name.indexOf(":"))) : null;
+
+/** An element of a foreign namespace: the diagram beside the decisions, the editor's layout among extension elements. */
+function requireForeign(parent: ElementRecord, element: ElementRecord): void {
+  const namespace = asElement(asElement(element.$descriptor)?.ns)?.uri;
+  const extension = parent.$type === "dmn:ExtensionElements";
+  if (extension ? layoutNamespaces.has(namespace) : namespace === diagramNamespace) return;
+  throw new ReadRefusal(extension ? ReadRefusalCode.UnknownExtension : ReadRefusalCode.UnknownElement, textOf(parent, "id"),
+    `${String(element.$type)} of ${String(namespace)}`);
+}
+
+/** Every DMN element of the tree: nothing outside the descriptor but namespace declarations, the diagram and the editor's own. */
+function requireDeclared(ctx: ReadContext, element: ElementRecord): void {
   for (const name of Object.keys(asElement(element.$attrs) ?? {})) {
     if (name === "xmlns" || name.startsWith("xmlns:")) continue;
-    throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, typeof element.id === "string" ? element.id : null, name);
+    const namespace = namespaceOf(ctx, element, name);
+    if (layoutNamespaces.has(namespace) || namespace === modelerNamespace) continue;
+    if (element.$type === "dmn:Decision" && namespace === camundaDmnNamespace && readsCamundaAttribute(ctx.options, localNameOf(name))) continue;
+    throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, textOf(element, "id"), `${name} of ${String(namespace)}`);
   }
   for (const [key, value] of Object.entries(element)) {
     if (key.startsWith("$")) continue;
-    for (const child of asElementArray(value) ?? (asElement(value) === undefined ? [] : [asElement(value)!])) {
-      if (typeof child.$type === "string") requireDeclaredAttributes(child);
+    for (const [index, child] of (asElementArray(value) ?? (asElement(value) === undefined ? [] : [asElement(value)!])).entries()) {
+      if (asElement(child.$descriptor)?.isGeneric === true) requireForeign(element, child);
+      else if (typeof child.$type === "string") inside(placeOf(child, index), () => requireDeclared(ctx, child));
     }
   }
 }
@@ -71,7 +131,19 @@ function typeRef(value: string | null): KernelJson {
   return typeRefs.has(value) ? value : ctor("foreign", { name: value });
 }
 
-function table(element: ElementRecord): KernelJson {
+/** What a column states beyond its name and type: a list of allowed values and, on an output, the value without a matching rule. */
+function requireReadColumn(ctx: ReadContext, column: ElementRecord): void {
+  const listed = column.inputValues !== undefined ? "inputValues" : column.outputValues !== undefined ? "outputValues" : null;
+  if (listed !== null && ctx.options.businessRuleTask !== "decisionTable") {
+    throw new ReadRefusal(ReadRefusalCode.UnknownElement, textOf(column, "id"), `${listed}, a list of allowed values`);
+  }
+  if (column.defaultOutputEntry !== undefined) {
+    throw new ReadRefusal(ReadRefusalCode.SourceDefaultOutputEntry, textOf(column, "id"),
+      `output ${textOf(column, "id") ?? ""} states a default output for the case that no rule matches; CIB ignores it, so deleting it keeps CIB's result`);
+  }
+}
+
+function table(ctx: ReadContext, element: ElementRecord): KernelJson {
   const declaredPolicy = textOf(element, "hitPolicy") ?? "UNIQUE";
   const hitPolicy = hitPolicies.get(declaredPolicy) ?? schema(element, `hitPolicy ${declaredPolicy}`);
   const declaredAggregation = textOf(element, "aggregation");
@@ -79,6 +151,12 @@ function table(element: ElementRecord): KernelJson {
     : aggregators.get(declaredAggregation) ?? schema(element, `aggregation ${declaredAggregation}`);
   const outputs = children(element, "output");
   if (outputs.length === 0) schema(element, "a decision table without an output");
+  for (const [what, columns] of [["an input", children(element, "input")], ["an output", outputs]] as const) {
+    for (const column of columns) {
+      idOf(column, what);
+      requireReadColumn(ctx, column);
+    }
+  }
   return {
     hitPolicy,
     aggregation,
@@ -90,16 +168,17 @@ function table(element: ElementRecord): KernelJson {
       };
     }),
     outputs: outputs.map((output) => ({ name: textOf(output, "name"), typeRef: typeRef(textOf(output, "typeRef")) })),
-    rules: children(element, "rule").map((rule) => {
+    rules: children(element, "rule").map((rule, index) => inside(placeOf(rule, index), () => {
+      const id = idOf(rule, "a rule");
       const results = children(rule, "outputEntry");
       if (results.length === 0) schema(rule, "a rule without an outputEntry");
       return {
-        id: textOf(rule, "id") ?? "",
+        id,
         inputs: children(rule, "inputEntry").map((entry) =>
           inputEntry(textOf(entry, "text") ?? schema(entry, "an inputEntry without text"), textOf(entry, "expressionLanguage"))),
         outputs: results.map((entry) => outputEntry(textOf(entry, "text") ?? "", textOf(entry, "expressionLanguage"))),
       };
-    }),
+    })),
   };
 }
 
@@ -121,14 +200,14 @@ function literalDecision(decision: ElementRecord, expression: ElementRecord): Ke
  * A decision's logic: a decision table, a literal expression, or the element it is instead (`none`). CIB reads a
  * decision's `variable` only beside a literal expression, so beside a table it is refused as unread.
  */
-function logic(decision: ElementRecord): KernelJson {
+function logic(ctx: ReadContext, decision: ElementRecord): KernelJson {
   const element = asElement(decision.decisionLogic);
   if (element?.$type !== "dmn:LiteralExpression" && asElement(decision.variable) !== undefined) {
     throw new ReadRefusal(ReadRefusalCode.UnknownElement, textOf(decision, "id"), "variable, which CIB reads only beside a literal expression");
   }
   switch (element?.$type) {
     case "dmn:DecisionTable":
-      return ctor("table", { value: table(element!) });
+      return ctor("table", { value: table(ctx, element!) });
     case "dmn:LiteralExpression":
       return literalDecision(decision, element!);
     default:
@@ -136,19 +215,43 @@ function logic(decision: ElementRecord): KernelJson {
   }
 }
 
-function decision(element: ElementRecord): KernelJson {
+/** The decision an information requirement names, none when it names input data, which has no part in a table's result. */
+function requiredDecision(requirement: ElementRecord): string[] {
+  const [decision, input] = [asElement(requirement.requiredDecision), asElement(requirement.requiredInput)];
+  if ((decision === undefined) === (input === undefined)) schema(requirement, "an informationRequirement without exactly one requirement");
+  return decision === undefined ? [] : [textOf(decision, "href") ?? ""];
+}
+
+function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
   // CIB keys a decision definition by its id (`DmnDecisionImpl#getKey`); the XSD requires a name.
-  const id = textOf(element, "id") ?? schema(element, "a decision without an id");
+  const id = idOf(element, "a decision");
   if (textOf(element, "name") === null) schema(element, "a decision without a name");
-  const requires = children(element, "informationRequirement").map((requirement) =>
-    textOf(asElement(requirement.requiredDecision) ?? asElement(requirement.requiredInput) ?? {}, "href") ?? "");
-  // A decision's `camunda:versionTag` is an attribute the DMN reader refuses (`requireDeclaredAttributes`); its version
-  // is a population's to stamp.
-  return { id, logic: logic(element), requires, version: null, versionTag: null };
+  const historyTimeToLive = camundaAttribute(ctx, element, "historyTimeToLive");
+  // CIB checks it on every decision of a deployed file, named by a task or not (`DecisionDefinitionHandler.java:49`).
+  if (historyTimeToLive !== null && !historyTimeToLiveAccepted(historyTimeToLive)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, id);
+  // The version is a population's to stamp.
+  return { id, logic: logic(ctx, element), requires: children(element, "informationRequirement").flatMap(requiredDecision), version: null,
+    versionTag: camundaAttribute(ctx, element, "versionTag") };
+}
+
+type DecisionFile = Readonly<{
+  resource: KernelJson;
+  definitionsId: string | null;
+  /** Its decisions by id, each with the first column that states a list of allowed values. */
+  decisions: ReadonlyArray<Readonly<{ id: string; listed: string | null }>>;
+}>;
+
+/** The first input or output of a decision's table that states a list of allowed values. */
+function listedColumn(element: ElementRecord): string | null {
+  const logic = asElement(element.decisionLogic) ?? {};
+  const column = [...children(logic, "input"), ...children(logic, "output")]
+    .find((candidate) => candidate.inputValues !== undefined || candidate.outputValues !== undefined);
+  return column === undefined ? null : textOf(column, "id");
 }
 
 /** Reads one DMN resource; a source the reader cannot read faithfully is refused with a `ReadRefusal`. */
-export async function readDecisionResource(source: DecisionSource, limits: Limits): Promise<KernelJson> {
+async function readDecisionFile(source: DecisionSource, limits: KernelSource["limits"], options: KernelProfileOptions,
+  noteDeploymentFact: NoteDeploymentFact): Promise<DecisionFile> {
   if (source.bytes.byteLength > limits.maxBytes) {
     throw new ReadRefusal(ReadRefusalCode.SourceTooLarge, null, `${source.bytes.byteLength} bytes`);
   }
@@ -162,7 +265,8 @@ export async function readDecisionResource(source: DecisionSource, limits: Limit
   const namespace = rootNamespace(xml);
   if (namespace === null) throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, "no DMN definitions root");
   if (namespace !== dmnModdle.uri) {
-    return { sourceSha256: sha256, namespace, expressionLanguage: null, decisions: [], deployment: null, tenant: null };
+    return { resource: { sourceSha256: sha256, namespace, expressionLanguage: null, decisions: [], deployment: null, tenant: null },
+      definitionsId: null, decisions: [] };
   }
   let imported: unknown;
   try {
@@ -177,16 +281,45 @@ export async function readDecisionResource(source: DecisionSource, limits: Limit
   for (const warning of asElementArray(result?.warnings) ?? []) {
     throw new ReadRefusal(ReadRefusalCode.ParserWarning, null, readMessage(warning, "DMN import warning"));
   }
-  requireDeclaredAttributes(definitions);
+  const ctx: ReadContext = { definitions, options, noteDeploymentFact };
+  requireDeclared(ctx, definitions);
   if (textOf(definitions, "name") === null || textOf(definitions, "namespace") === null) {
     schema(definitions, "definitions without a name or namespace");
   }
+  const definitionsId = idOf(definitions, "definitions");
+  const elements = children(definitions, "drgElement").filter((element) => element.$type === "dmn:Decision");
+  const decisions = elements.map((element, index) => inside(placeOf(element, index), () => decision(ctx, element)));
   return {
-    sourceSha256: sha256,
-    namespace,
-    expressionLanguage: textOf(definitions, "expressionLanguage"),
-    decisions: children(definitions, "drgElement").map(decision),
-    deployment: null,
-    tenant: null,
+    resource: { sourceSha256: sha256, namespace, expressionLanguage: textOf(definitions, "expressionLanguage"), decisions, deployment: null, tenant: null },
+    definitionsId,
+    decisions: elements.map((element) => ({ id: textOf(element, "id")!, listed: listedColumn(element) })),
   };
+}
+
+/**
+ * The DMN resources deployed with a source, in the order they are bound, and per decision the first column whose list of
+ * allowed values the program does not carry. The first resource refused refuses the source. Two files with one `definitions`
+ * id are refused where each holds more than one decision: CIB then stores the file as a definition of its own under that id
+ * and refuses the second (`DecisionRequirementsDefinitionDeployer.java`, `isDecisionRequirementsDefinitionPersistable`).
+ */
+export async function readDecisionResources(source: KernelSource, options: KernelProfileOptions, noteDeploymentFact: NoteDeploymentFact):
+  Promise<Readonly<{ resources: KernelJson[]; listed: ReadonlyMap<string, string> }>> {
+  const resources: KernelJson[] = [];
+  const listed = new Map<string, string>();
+  const requirementsDefinitions = new Map<string, string>();
+  for (const file of source.decisions ?? []) {
+    const read = await readDecisionFile(file, source.limits, options, noteDeploymentFact)
+      .catch((error: unknown) => inside(file.name, () => { throw error; }));
+    if (read.definitionsId !== null && read.decisions.length > 1) {
+      const other = requirementsDefinitions.get(read.definitionsId);
+      if (other !== undefined) {
+        throw new ReadRefusal(ReadRefusalCode.SourceDuplicateDefinitionsId, null,
+          `${other} and ${file.name} both have the definitions id "${read.definitionsId}" and more than one decision`);
+      }
+      requirementsDefinitions.set(read.definitionsId, file.name);
+    }
+    for (const { id, listed: column } of read.decisions) if (column !== null) listed.set(id, column);
+    resources.push(read.resource);
+  }
+  return { resources, listed };
 }

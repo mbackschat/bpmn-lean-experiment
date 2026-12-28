@@ -190,7 +190,7 @@ export const bpmnNamespace = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 /** CIB's extension namespace (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`). */
 export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
 /** The Camunda Modeler's namespace, which CIB never reads (`util/xml/Element.java:130-136`). */
-const modelerNamespace = "http://camunda.org/schema/modeler/1.0";
+export const modelerNamespace = "http://camunda.org/schema/modeler/1.0";
 
 type InertExtensionJson = KernelProfileOptions["inertExtensions"][number];
 /** The entry of an item inert on every element type but those CIB reads it on (`readOn`). */
