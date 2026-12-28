@@ -126,6 +126,8 @@ interface Rules {
   marks: "none" | "refusals" | "all";
   /** Planted: having forgotten a name, the shard takes what was handed out before; otherwise it says "old" to that and writes nothing. */
   forgetsBlindly: boolean;
+  /** Planted: W's clock stands still, and W gives the same name twice for different waits. */
+  stands: boolean;
   /** Planted: "held" is taken for whatever the ingress asked about, under `direct` the read it joined, under `sends` any entry. */
   anyHeld: boolean;
 }
@@ -144,8 +146,8 @@ interface Case {
   exact: boolean; dLedger: number;
   /** Questions of the shard that run out; receivers an action may have ahead for the ingress to carry it; registrations of strangers. */
   timeouts: number; carries: number; strangers: number;
-  /** How often the shard may forget names to keep its room. */
-  forgets: number;
+  /** How often the shard may forget names to keep its room, and how often a clock behind the others' gives a name that is old at once. */
+  forgets: number; behind: number;
   /** Batches of Signals W has room for. */
   wRoom: number;
   /** An entry that would grow is refused as well while there is no room, and the old one stays. */
@@ -194,6 +196,10 @@ interface W {
   gone?: number; stands?: number;
   /** What the shard remembers of W beside the entry (`marks`). */
   mark?: { r: number; refused: boolean };
+  /** Under `sends`: the name of W's waits, a time that never falls. It rises with every change of them, and when the shard calls it old. */
+  nm: number;
+  /** The shard has forgotten a name no earlier than `nm`, so whoever brings this one is told that it is old. */
+  nmOld?: true;
   /** An oracle: the latest name the ingress was told is held. */
   held?: number;
 }
@@ -218,7 +224,7 @@ interface State {
   /** Hand-offs performed, those recorded for closed instances, deliveries applied. A hand-off is its instance times 100 and its revision. */
   perf: number[]; rec: number[]; applied: string[];
   late: Late[];
-  plain: number; deliveries: number; terms: number; lates: number; losses: number; evicts: number; iRolls: number; sRolls: number; drops: number; timeouts: number; strangers: number; forgets: number;
+  plain: number; deliveries: number; terms: number; lates: number; losses: number; evicts: number; iRolls: number; sRolls: number; drops: number; timeouts: number; strangers: number; forgets: number; behind: number;
 }
 interface Edge { to: State; label: string; inner: boolean; roll?: boolean; iroll?: boolean; bad?: string }
 
@@ -233,7 +239,7 @@ function begin(c: Case): State {
     eff: c.steps.filter((s) => s.by === "effect" && (s.k ?? 0) === k).map((s) => s.id), hs: [], inputs: [], owed: [], here: [], told: [], settled: [],
     dl: [], hereD: [], sure: false, start: null, startStale: false,
     base: { r: 0, emits: [], inputs: [], owed: [], dl: [] },
-    shard: null, seen: [], last: null, unheard: 0, ask: null, knows: 0,
+    shard: null, seen: [], last: null, unheard: 0, ask: null, knows: 0, nm: 0,
   });
   return {
     ws: Array.from({ length: c.chains }, (_, k) => chain(k)),
@@ -241,7 +247,7 @@ function begin(c: Case): State {
     keys: !c.noKeys,
     callers: c.steps.filter((s) => s.by === "caller" || s.by === "start").map((s) => ({ x: s.id, s: "idle", v: null, r: 0, cmd: 0 })),
     left: c.steps.filter((s) => s.by === "timer").map((s) => s.id), perf: [], rec: [], applied: [], late: [],
-    plain: c.plain, deliveries: c.deliveries, terms: c.terms, lates: c.late, losses: c.losses, evicts: c.evicts, drops: c.drops, iRolls: c.iRolls, sRolls: c.sRolls, timeouts: c.timeouts, strangers: c.strangers, forgets: c.forgets,
+    plain: c.plain, deliveries: c.deliveries, terms: c.terms, lates: c.late, losses: c.losses, evicts: c.evicts, drops: c.drops, iRolls: c.iRolls, sRolls: c.sRolls, timeouts: c.timeouts, strangers: c.strangers, forgets: c.forgets, behind: c.behind,
   };
 }
 
@@ -266,9 +272,11 @@ function edges(c: Case, from: State): Edge[] {
   const clear = (w: W, r: number, asked: boolean): boolean => (!unsettled(w) || asked && rules.settlesEarly) && !w.emits.some((e) => e.st === 0 && (!rules.own && !asked || e.r <= r));
   const isKnown = (s: State, x: string): boolean => s.callers.find((k) => k.x === x)!.known === true;
   /** The name of what W hands out now. */
-  const handOut = (w: W): number => rules.numbers ? w.since : w.r;
+  const nameNow = (w: W): number => rules.sends ? w.nm : w.since;
+  const handOut = (w: W): number => rules.numbers ? nameNow(w) : w.r;
+  const rises = (w: W): void => { if (!rules.stands || w.nmOld || w.nm === 0) w.nm += 1; delete w.nmOld; };
   /** W's waits change at `r`; whatever the registry said was of others. */
-  const moves = (w: W, r: number): void => { w.since = r; if (rules.numbers) w.reg = -1; };
+  const moves = (w: W, r: number): void => { w.since = r; if (rules.sends) rises(w); if (rules.numbers) w.reg = -1; };
   /** A halt takes no revision, so what it withdraws is named by the one that never comes. */
   const halts = (w: W): void => { if (due(w) !== 0) moves(w, w.r + 1); w.halt = true; w.eff = []; };
   const noPlace = (w: W, step: { throws?: boolean }): boolean => step.throws === true && w.emits.length >= c.wRoom;
@@ -340,7 +348,7 @@ function edges(c: Case, from: State): Edge[] {
           continue;
         }
         if (rules.regFirst && w.act?.t === "off" && regOwed(w)) w.act = null;
-        if (w.act === null && regOwed(w)) { w.act = { t: "reg", r: handOut(w), a: due(w), ans: null, dirty: false }; continue; }
+        if (w.act === null && regOwed(w)) { w.act = { t: "reg", r: handOut(w), a: due(w), ans: null, dirty: false, ...w.nmOld ? { old: true } : {} }; continue; }
         if (w.act === null && offers.length > 0) {
           const { r } = offers[0]!;
           w.act = { t: "off", r, a: 0, ans: null, dirty: false };
@@ -396,13 +404,13 @@ function edges(c: Case, from: State): Edge[] {
   const toShard = (s: State, k: number, r: number, a: number, old?: true): Said => {
     const w = s.ws[k]!;
     if (w.shard !== null && w.shard.r >= r) return "current";
-    if (w.mark !== undefined && w.mark.r >= r) return w.mark.r === r && w.mark.refused ? "refused" : "current";
+    if (w.mark !== undefined && w.mark.r >= r) return w.mark.refused ? "refused" : "current";
     // A withdrawal needs no name kept: whatever it outranks was handed out before it and is as old.
     if (old && !rules.forgetsBlindly) { if (a === 0) { w.shard = null; delete w.mark; return "current"; } return "old"; }
     w.seen.push(`${r}/${a}`);
     if (a !== 0 && noKeysFor(s, w, a)) {
       if (rules.marks !== "none") w.mark = { r, refused: true };
-      if (w.open && !over(w) && w.since === r) w.unheard = r;
+      if (w.open && !over(w) && nameNow(w) === r) w.unheard = r;
       return "refused";
     }
     delete w.mark;
@@ -469,7 +477,7 @@ function edges(c: Case, from: State): Edge[] {
   /** An answer of W to the ingress: with it goes the registration the registry has yet to acknowledge. */
   const handOver = (w: W): Due | null => {
     if (!unsettled(w)) return null;
-    if (past) return [w.since, due(w)];
+    if (past) return w.nmOld ? [handOut(w), due(w), true] : [rules.direct ? w.since : handOut(w), due(w)];
     if (rules.landed) w.gone = w.r;
     const a = due(w), r = handOut(w);
     if (w.act?.t === "reg" && w.act.r === r && w.act.a === a) return [r, a];
@@ -550,8 +558,11 @@ function edges(c: Case, from: State): Edge[] {
     if (asksFirst(s, k, r, a)) { w.ask = { r, a, by: "delivery", yes: null }; return undefined; }
     const v = toShard(s, k, r, a, old);
     if (v !== "old") return answered(s, k, r, v);
-    // It asks W, by a Query, whether that name is still the present one; then W's own way decides it, and the ingress asks again.
-    return !w.open || w.since > r ? answered(s, k, r, "current") : undefined;
+    // It asks W, by a Query, for the present name and brings that. The same one stays old, and W's own way decides it.
+    const now = w.open ? handOver(w) : null;
+    if (now === null) return answered(s, k, r, "current");
+    if (c.exact) s.i.cur!.ans!.reg = now; else s.i.cur!.reg = now;
+    return undefined;
   };
   /** Refused once, it hears the same until something changes. */
   const inVain = (k: number, r: number): boolean => { const { mark, open } = from.ws[k]!; return open && !rules.goesOn && mark?.refused === true && mark.r === r; };
@@ -713,11 +724,12 @@ function edges(c: Case, from: State): Edge[] {
           if (heard.t === "reg" && rules.firstVerdict && v.unheard === heard.r && heard.ans === "current") return `5: the registration of ${heard.r} was refused, that answer was lost, and ${nameOf(k)} hears "current"`;
           if (heard.t === "reg" && rules.numbers) {
             // An answer for another registration than the present one says nothing, and "unheld" lets W make it again.
-            if (heard.r === v.since && heard.ans === "refused" && !over(v)) {
+            if (heard.r === nameNow(v) && heard.ans === "refused" && !over(v)) {
               if (past && (v.held ?? 0) >= heard.r) return `5: ${nameOf(k)} halts for a refusal of ${heard.r}, which the ingress was told is held`;
               halts(v);
             }
-            else if (heard.r === v.since && heard.ans === "current") v.reg = heard.a;
+            else if (heard.r === nameNow(v) && heard.ans === "current") v.reg = heard.a;
+            else if (heard.r === nameNow(v) && heard.ans === "old") rises(v);
             if (v.unheard === heard.r || heard.ans === "current" && v.unheard < heard.r) v.unheard = 0;
           } else if (heard.t === "reg") {
             if (rules.landed && heard.ans === "current") v.stands = Math.max(v.stands ?? -1, heard.r);
@@ -771,7 +783,7 @@ function edges(c: Case, from: State): Edge[] {
           done(s);
           return undefined;
         });
-      } else if (yes === null) go(`the shard asks ${nameOf(k)} whether it still waits as of ${r}`, true, (s) => { const w2 = s.ws[k]!; w2.ask!.yes = w2.open && due(w2) === a && (!rules.numbers || rules.asksContent || w2.since === r); });
+      } else if (yes === null) go(`the shard asks ${nameOf(k)} whether it still waits as of ${r}`, true, (s) => { const w2 = s.ws[k]!; w2.ask!.yes = w2.open && due(w2) === a && (!rules.numbers || rules.asksContent || nameNow(w2) === r); });
       else go(`the shard decides ${named(k * 100 + r)}: ${yes ? "written if there is room" : "passed over"}`, true, (s) => {
         const w2 = s.ws[k]!;
         w2.ask = null;
@@ -969,7 +981,7 @@ function edges(c: Case, from: State): Edge[] {
         if (w2.open && !over(w2)) {
           w2.n += 1; w2.took = true;
           commit(w2, { a: c.dA });
-          if (rules.sends && unsettled(w2)) { Object.assign(s.i.cur!, { ph: "settle", reg: [w2.since, due(w2)] }); return undefined; }
+          if (rules.sends && unsettled(w2)) { Object.assign(s.i.cur!, { ph: "settle", reg: handOver(w2)! }); return undefined; }
           if (unsettled(w2)) {
             const r = handOut(w2);
             w2.reg = -1;
@@ -1007,6 +1019,7 @@ function edges(c: Case, from: State): Edge[] {
     const age = (s: State, k: number | null, to: number): void => {
       for (const [n, w] of s.ws.entries()) if (k === null || n === k) {
         delete w.mark;
+        if (w.nm <= to) w.nmOld = true;
         if (w.act?.t === "reg" && w.act.r <= to) w.act.old = true;
         for (const h of w.hereD) if (h.reg !== null && h.reg[0] <= to) h.reg[2] = true;
       }
@@ -1017,6 +1030,16 @@ function edges(c: Case, from: State): Edge[] {
     from.ws.forEach((w, k) => { if (w.mark !== undefined) go(`the shard forgets the name ${named(k * 100 + w.mark.r)}`, false, (s) => { s.forgets -= 1; age(s, k, w.mark!.r); }); });
     go("the shard forgets all names", false, (s) => { s.forgets -= 1; age(s, null, Infinity); });
   }
+  if (from.behind > 0 && rules.sends) from.ws.forEach((w, k) => {
+    if (w.act?.t === "reg" && w.act.ans === null && w.act.old === undefined && w.act.a !== 0 && w.act.r === w.nm) go(`${nameOf(k)}'s clock is behind, and ${w.act.r} is old at once`, false, (s) => {
+      s.behind -= 1;
+      s.ws[k]!.act!.old = true;
+      s.ws[k]!.nmOld = true;
+      const { cur } = s.i, target = cur?.ph === "do" && c.exact ? cur.todo![0]!.to : 0;
+      for (const reg of [cur?.reg, cur?.ans?.reg]) if (reg !== undefined && reg !== null && target === k && reg[0] <= w.nm) reg[2] = true;
+      for (const h of s.ws[k]!.hereD) if (h.reg !== null && h.reg[0] <= w.nm) h.reg[2] = true;
+    });
+  });
   if (!from.keys) go("the registry gets room", false, (s) => { s.keys = true; });
   return out;
 }
@@ -1052,7 +1075,7 @@ function slim(c: Case, s: State): State {
   if (s.terms === 0 && !c.noKeys && !c.steps.some((k) => k.ends)) for (const w of ws) if (w.open) {
     w.told = []; w.settled = []; w.base = { r: 0, emits: [], inputs: [], owed: [], dl: [] };
   }
-  for (const w of ws) if (w.held !== undefined && w.held !== w.since) delete w.held;
+  for (const w of ws) if (w.held !== undefined && w.held !== (c.rules.sends ? w.nm : w.since)) delete w.held;
   // Whoever has its answer for good reads W no more.
   if (s.losses === 0) {
     const answered = (x: string): boolean => s.callers.find((k) => k.x === x)!.s === "end";
@@ -1282,7 +1305,7 @@ function components(n: number, starts: Ints, next: Ints): Int32Array {
 // The rules compared.
 const today: Rules = { offer: "defer", end: "all", caller: "hold", own: false, regPasses: false, settle: "update", leaves: false, closedRecord: false, verify: false, withdraws: false, progress: "any", honest: false,
   keepsReach: false, regFirst: false, awaits: "none", anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false,
-  numbers: false, renews: false, settles: false, nested: "inside", arrival: "halts", target: false, shares: false, direct: false, landed: false, firstVerdict: false, lateWrites: false, settlesEarly: false, asksContent: false, anyRefusal: false, goesOn: false, sends: false, marks: "none", anyHeld: false, forgetsBlindly: false };
+  numbers: false, renews: false, settles: false, nested: "inside", arrival: "halts", target: false, shares: false, direct: false, landed: false, firstVerdict: false, lateWrites: false, settlesEarly: false, asksContent: false, anyRefusal: false, goesOn: false, sends: false, marks: "none", anyHeld: false, forgetsBlindly: false, stands: false };
 const v4: Rules = { ...today, offer: "refuse", end: "nothing", caller: "unconfirmed" };
 const v5: Rules = { ...today, offer: "refuse", end: "registration", regPasses: true, progress: "news", honest: true };
 const variants: Record<string, Rules> = {
@@ -1359,6 +1382,7 @@ const lacking2: Record<string, Partial<Rules>> = {
 for (const [name, part] of Object.entries(lacking2)) variants[`d2-${name}`] = { ...d2, ...part };
 variants["plant2-goesOn"] = { ...d2, goesOn: true };
 variants["plant2-forgetsBlindly"] = { ...d2, forgetsBlindly: true };
+variants["plant2-stands"] = { ...d2, stands: true };
 variants["plant2-anyHeld"] = { ...d2, anyHeld: true };
 // The smallest part that could stand alone, on today's rules: the way to the registry, and nothing in W waits for an offer; then with more of the rest.
 const part2: Rules = { ...variants["today+loop"]!, sends: true, numbers: true, marks: "all", anyReach: true, landed: false, regFirst: true, awaits: "registration" };
@@ -1382,7 +1406,7 @@ for (const [name, part] of Object.entries(plants8)) variants[`plant8-${name}`] =
 const small: Omit<Case, "name" | "rules" | "steps"> = {
   wCallers: 2, wServer: 3, iOthers: 3, iServer: 4, room: 2, wLedger: 9, plain: 0, deliveries: 0, dA: 2,
   terms: 0, late: 0, losses: 0, evicts: 0, iRolls: 0, sRolls: 0, drops: 0, noKeys: false, always: false, commands: true,
-  timeouts: 0, carries: 9, strangers: 0, wRoom: 9, notices: false, grows: false, forgets: 0,
+  timeouts: 0, carries: 9, strangers: 0, wRoom: 9, notices: false, grows: false, forgets: 0, behind: 0,
   exact: false, dLedger: 9, chains: 1, unborn: [], mortal: [0], receivers: [],
 };
 const x = (id: string, more: Partial<Step> = {}): Step => ({ id, by: "caller", ...more });
@@ -1468,6 +1492,9 @@ const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
   lateForgets: { steps: [x("x", { a: 1 }), x("y", { a: 0 }), x("z")], late: 1, sRolls: 1, forgets: 1, commands: false },
   refusedForgets: { steps: [x("x", { a: 1 }), timer("t", { a: 3 })], exact: true, deliveries: 1, noKeys: true, grows: true, drops: 1, late: 1, forgets: 1, commands: false },
   reopenForgets: { steps: [x("x", { a: 1 }), timer("t", { a: 0 }), timer("u", { a: 1 })], exact: true, deliveries: 1, dA: 0, drops: 1, late: 1, forgets: 2, commands: false },
+  // An instance whose clock is behind what the shard forgot last, for one turn or two.
+  behind: { steps: [x("x", { a: 1 }), timer("t", { a: 3 })], exact: true, deliveries: 1, behind: 2, drops: 1, always: true, commands: false },
+  behindRefused: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], exact: true, deliveries: 1, behind: 2, forgets: 1, noKeys: true, commands: false },
   // The shard's question runs out.
   runsOut: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], timeouts: 2, commands: false },
   runsOutDelivery: { steps: [x("x")], exact: true, deliveries: 1, timeouts: 2, commands: false },
@@ -1494,7 +1521,7 @@ const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
   mixed: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0, throws: true })], terms: 1, late: 1, losses: 1, iRolls: 1, sRolls: 1, evicts: 1, room: 1, plain: 1 },
   mixedKeys: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0 }), effect("e", { a: 2, throws: true })], deliveries: 1, late: 1, iRolls: 1, noKeys: true, room: 1 },
   // Many of the rare events together, for a large machine.
-  mixedReopen: { steps: [x("x", { a: 1, throws: true, insists: true }), timer("t", { a: 0 }), timer("u", { a: 1 })], exact: true, deliveries: 1, dA: 2, late: 1, forgets: 1, drops: 1, timeouts: 1, iRolls: 1, sRolls: 1, noKeys: true, notices: true, wLedger: 1, room: 1, commands: false },
+  mixedReopen: { steps: [x("x", { a: 1, throws: true, insists: true }), timer("t", { a: 0 }), timer("u", { a: 1 })], exact: true, deliveries: 1, dA: 2, late: 1, forgets: 1, behind: 1, drops: 1, timeouts: 1, iRolls: 1, sRolls: 1, noKeys: true, notices: true, wLedger: 1, room: 1, commands: false },
   mixedNested: { steps: [x("v", { k: 1, throws: true }), x("x", { throws: true }), effect("e", { a: 2 }), timer("t", { throws: true })], exact: true, chains: 2, mortal: [0], wCallers: 1, wServer: 2,
     receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1, throws: true }]], late: 1, drops: 1, terms: 1, timeouts: 1, iRolls: 1, commands: false },
   mixedDeliveries: { steps: [x("x", { a: 1, throws: true }), timer("t", { a: 0 })], exact: true, deliveries: 2, dA: 2, late: 1, drops: 1, losses: 1, iRolls: 1, sRolls: 1, terms: 1, plain: 1, commands: false },
@@ -1517,7 +1544,7 @@ const expected: Record<string, Record<string, string>> = {
 /** Where a part taken away or a fault put back has to show. */
 const planted: Record<string, [situation: string, rule: string]> = {
   "d2-first": ["offerFirst", "7"], "d2-record": ["killedLate", "2"], "d2-honest": ["lostClosed", "4"], "d2-settles": ["asksClosed", "4"], "d2-end": ["reopen", "6"], "d2-numbers": ["reopenBoth", "6"],
-  "d2-marks": ["lateReg", "6"], "d2-sticks": ["refusedLate", "5"], "plant2-goesOn": ["refusedLate", "6"], "plant2-anyHeld": ["joins", "6"], "plant2-forgetsBlindly": ["lateForgets", "6"], "d1b-sticks": ["refusedLate", "5"], "d1b+anyHeld": ["joins", "6"],
+  "d2-marks": ["lateReg", "6"], "d2-sticks": ["refusedLate", "5"], "plant2-goesOn": ["refusedLate", "6"], "plant2-anyHeld": ["joins", "6"], "plant2-forgetsBlindly": ["lateForgets", "6"], "plant2-stands": ["reopenBoth", "6"], "d1b-sticks": ["refusedLate", "5"], "d1b+anyHeld": ["joins", "6"],
   "d1-first": ["offerFirst", "7"], "d1-record": ["killedLate", "2"], "d1-honest": ["lostClosed", "4"], "d1-settles": ["asksClosed", "4"], "d1-end": ["reopen", "6"],
   "d1-renews": ["runsOut", "7"], "plantD-numbers": ["reopenBoth", "6"], "plantD-lateWrites": ["runsOut", "6"], "plantD-goesOn": ["refusedLate", "6"],
 };
