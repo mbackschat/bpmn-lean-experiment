@@ -150,6 +150,7 @@ The recovery-worker composition must own all current autonomous repair rather th
 | Flow-node occurrence | pull and apply strict contiguous occurrence suffixes after the corresponding execution head exists |
 | Work snapshot | replace one Process's current open-task snapshot from one exact Product 1 observation |
 | Incident snapshot | replace one Process's current incident snapshot from one exact Product 1 observation |
+| Step metrics | count the instances that were stored before the sums were ([contract](#stored-sums-of-the-step-metrics)) |
 | Replaced snapshots of Work, and of incidents | delete the generations nobody needs any more ([contract](#generations-that-are-kept)) |
 
 API readiness checks only configuration, database connectivity, exact schema epoch, and required dependency health. It never scans the Process population. Recovery-worker readiness likewise proves it can claim work and reach required gateways, not that the backlog is empty.
@@ -224,7 +225,27 @@ A generation from before migration 0031 has an item for each closed instance too
 
 The age budget is a correctness configuration, not a measured service level. Shared mode refuses to start without an explicit value. A later public contract may select a different freshness model, but an implementation may not silently omit the headers, return an older generation, or convert unavailability into stale success.
 
-Work and incident snapshots are replaceable per-Process current images, while committed execution and occurrences are append-only suffix projections. Metrics aggregate only a complete exact-definition population from those retained projections. Work claim and release remain local Product 2 compare-and-set operations after the exact current-task check. Completion and incident action still use content-bound commands against Product 1, so a Process change after a valid projection snapshot can produce the existing semantic rejection or conflict rather than a false commit.
+Work and incident snapshots are replaceable per-Process current images, while committed execution and occurrences are append-only suffix projections. Metrics aggregate only a complete exact-definition population: the stored sums of its finished instances and the retained projections of the others ([contract](#stored-sums-of-the-step-metrics)). Work claim and release remain local Product 2 compare-and-set operations after the exact current-task check. Completion and incident action still use content-bound commands against Product 1, so a Process change after a valid projection snapshot can produce the existing semantic rejection or conflict rather than a false commit.
+
+### Stored sums of the step metrics
+
+An answer of the metrics must not read the history of every instance that ever ran. So the store keeps what each instance adds to its definition version, its contribution, and the sums over the contributions that are final.
+
+| Table (migration 0032) | Holds |
+|---|---|
+| `operate_step_contributions` | for each instance the head it was counted at, whether it is final, the reason of a stop, and for each step the open, completed and cancelled runs |
+| `operate_step_population_totals` | for each definition version how many final instances it has, how many of them stopped for each reason, and how many have no steps |
+| `operate_step_totals` | for each step of a definition version the sums of the three counts over the final instances |
+
+A contribution comes from the two stored projections of the instance and from nothing else. It is final when the instance has ended or stopped, and all of its steps are stored, or when it was ended outside the engine and can be read no more. The transaction that writes a projection replaces the contribution and changes the sums by the difference between the old one and the new one. A page that is read twice, a rebuilt history, a reason that arrives after the last step and a gap that is found later therefore need no rules of their own.
+
+One statement reads the sums and every instance that is not final, so an instance that ends meanwhile is in one of the two. At most 1,000 such instances are read; with more, the metrics of the version are unavailable. How many finished instances there are is not limited. Damage in the stored history of an instance that is counted already does not show in the metrics.
+
+Instances of one version that end at the same time wait for each other, since they change the same sums. The sums are therefore written last, those of the version before those of its steps, so that two of them never wait for each other. Measurements of the wait and of an answer over 100,000 finished instances are printed by the [test of the stored sums](../platform/apps/recovery-worker/test/postgresql/postgresql-step-statistics.test.ts).
+
+The migration creates empty tables. The family `operate.step-statistics` counts the instances from before it, one in each transaction, and an answer reads the histories of up to 100 that are not counted yet. While a version has more of them, its metrics are unavailable. An instance whose stored history is damaged fails alone.
+
+Local mode keeps the same three tables in SQLite. There an answer counts at most 100 instances from before the tables. It asks the engine for each instance that is not final, so its limit is 100. An instance that was ended outside the engine and can be read no more is asked for with every answer too, and counts toward that limit.
 
 ## Schema and migration contract
 

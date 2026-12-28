@@ -18,6 +18,8 @@ The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which i
 
 The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; each of their runs then says `completed: 1`. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
+The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
+
 Standard output has one JSON line for each batch, with counts only. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 
 | `event` | When | Fields |
