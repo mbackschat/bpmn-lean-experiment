@@ -383,6 +383,7 @@ async function createHarness(options: Readonly<{
     },
   };
   const work = new WorkService({
+    ends: { hasKnownEnd: async () => false },
     repository,
     gateway,
     actors,

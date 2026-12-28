@@ -345,6 +345,11 @@ function createDomainRecoveryBindings(
   const workSnapshot = new PostgresqlWorkSnapshotRecoveryStep({
     runtime: database,
     gateway: engine.processWork,
+    ends: {
+      // Operate closes a registration only when the engine told the end or when the end is retained.
+      hasKnownEnd: async (processInstanceId) =>
+        (await operate.getRegistration(processInstanceId))?.observation === "closed",
+    },
     catalogs: {
       readHumanTaskCatalog: async (reference) =>
         await definitions.getHumanTaskCatalog(reference),

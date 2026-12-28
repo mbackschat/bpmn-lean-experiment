@@ -112,6 +112,97 @@ test("tells damage in what the engine published apart from an engine that does n
   await assert.rejects(createService({ "host-a": { status: "unavailable" }, "host-b": { status: "unavailable" } }).listTasks(), WorkSnapshotUnavailableError);
 });
 
+test("an instance the engine does not know leaves the list once its end is known, and only then", async () => {
+  const observations: Record<string, WorkObservation> = {
+    "host-a": { status: "open", openUserTasks: [] }, "host-b": { status: "unknown" }, "host-c": { status: "unavailable" },
+  };
+  const registrations = Object.keys(observations).map((id) => registration(id));
+  const failure = new Error("the other store is away");
+  for (const [answer, told, reports] of [
+    [async () => true, [["host-c", "unanswered"]], 0],
+    [async () => false, [["host-b", "unknown"], ["host-c", "unanswered"]], 0],
+    [async () => { throw failure; }, [["host-b", "unknown"], ["host-c", "unanswered"]], 1],
+    [() => { throw failure; }, [["host-b", "unknown"], ["host-c", "unanswered"]], 1],
+  ] as const) {
+    const asked: string[] = [];
+    const recorded: unknown[] = [];
+    const reported: Error[] = [];
+    const service = createService(observations, {
+      registrations, reported,
+      recordObservation: async (id: string, observation: string) => { recorded.push([id, observation]); },
+      hasKnownEnd: (id) => { asked.push(id); return answer(); },
+    });
+    for (let read = 1; read <= 2; read += 1) {
+      const { unread } = await service.observeSystemTasks();
+      assert.deepEqual(unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), told);
+      assert.deepEqual(asked, Array.from({ length: read }, () => "host-b"));
+    }
+    assert.deepEqual(recorded.slice(0, 3), [["host-a", "active"], ["host-b", told.length === 1 ? "closed" : "indeterminate"], ["host-c", "indeterminate"]]);
+    assert.deepEqual(reported.map(({ cause }) => cause), Array.from({ length: reports }, () => failure), "a lasting failure is told once");
+  }
+});
+
+test("the ends of a hundred unknown instances are asked for at the same time", { timeout: 5_000 }, async () => {
+  const registrations = Array.from({ length: 100 }, (_, index) => registration(`host-${String(index).padStart(3, "0")}`));
+  let asked = 0;
+  let open = () => {};
+  const all = new Promise<void>((resolve) => { open = resolve; });
+  const service = createService({}, {
+    registrations, limits: { maxProcesses: 100, maxTasks: 20 },
+    observe: async () => ({ status: "unknown" }),
+    hasKnownEnd: async () => {
+      asked += 1;
+      if (asked === registrations.length) open();
+      await all;
+      return true;
+    },
+  });
+  assert.deepEqual(await service.listTasks(), { tasks: [] });
+  assert.equal(asked, 100);
+});
+
+test("a question for an end that nobody answers neither hides the open tasks nor stops a list above its ceiling", { timeout: 5_000 }, async () => {
+  const observations: Record<string, WorkObservation> = {
+    "host-a": { status: "unknown" }, "host-b": { status: "closed" }, "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] },
+  };
+  const hasKnownEnd = async () => await new Promise<never>(() => undefined);
+  const { tasks, unread } = await createService({ ...observations, "host-b": observations["host-c"]! }, { reported: [], hasKnownEnd, registrations: ["host-a", "host-b"].map((id) => registration(id)) }).listTasks();
+  assert.deepEqual([tasks.length, unread?.causes.map(({ cause }) => cause)], [1, ["unknown"]]);
+  await withRepository(async (repository) => {
+    for (const id of Object.keys(observations)) {
+      const { instance, locator } = registration(id);
+      await repository.recordConfirmedProcessInstance({ instance, locator });
+    }
+    const service = createService(observations, { repository, reported: [], hasKnownEnd, limits: { maxProcesses: 2, maxTasks: 20 } });
+    assert.equal((await service.listTasks()).tasks.length, 1);
+  });
+
+  const lost = Array.from({ length: 4 }, (_, index) => registration(`lost-${index}`));
+  const reported: Error[] = [];
+  let asked = 0;
+  const crowded = createService({}, {
+    registrations: lost, reported, limits: { maxProcesses: 3, maxTasks: 20 }, observe: async () => ({ status: "unknown" }),
+    hasKnownEnd: async () => { asked += 1; return await hasKnownEnd(); },
+  });
+  for (let read = 0; read < 2; read += 1) await assert.rejects(crowded.listTasks(), WorkSnapshotUnavailableError);
+  assert.deepEqual([asked, reported.length], [1, 1], "a list that asks one instance after another waits for one silence, not for each");
+});
+
+test("known ends bring a list below its ceiling again", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["host-a", "host-b", "host-c"]) {
+      const { instance, locator } = registration(id);
+      await repository.recordConfirmedProcessInstance({ instance, locator });
+    }
+    let known = false;
+    const service = createService({ "host-a": { status: "unknown" }, "host-b": { status: "unknown" }, "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } },
+      { repository, limits: { maxProcesses: 2, maxTasks: 20 }, hasKnownEnd: async () => known });
+    await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
+    known = true;
+    assert.equal((await service.listTasks()).tasks.length, 1);
+  });
+});
+
 test("projects actor-visible tasks only after exact system aggregation", async () => {
   const service = createService({
     "host-a": {
@@ -337,10 +428,11 @@ type ServiceOptions = Readonly<{
   limits?: Readonly<{ maxProcesses: number; maxTasks: number }>;
   actorGroups?: string[];
   /** Where the reported failures go; without it a report fails the test. */
-  reported?: DiagnosedFailure[];
+  reported?: Error[];
   readHumanTaskCatalog?: () => Promise<ReturnType<typeof humanTaskCatalog> | null>;
   repository?: SqliteWorkRepository;
   observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
+  hasKnownEnd?: (processInstanceId: string) => Promise<boolean>;
 }>;
 
 async function withRepository(run: (repository: SqliteWorkRepository) => Promise<void>): Promise<void> {
@@ -374,6 +466,7 @@ function createService(
         structuredClone(withNotices(options.observe === undefined
           ? observations[hostingProcessInstanceId] : await options.observe(hostingProcessInstanceId))) as never,
     },
+    ends: { hasKnownEnd: options.hasKnownEnd ?? (async () => false) },
     actors: new FakeActorResolver({ id: "demo-user", groups: options.actorGroups ?? ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
