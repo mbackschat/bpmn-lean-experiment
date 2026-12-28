@@ -20,16 +20,20 @@ import {
 } from "./public-origin.js";
 import type { ValidatedPublicOrigin } from "./public-origin.js";
 
+/**
+ * One family of entries, `null` for a request of another. A request has its answer limit whether its route reads the body or
+ * not; what a route has under way when the limit passes goes on, so it must record what comes of it by itself.
+ */
 export type PlatformHttpRoute = (
   request: Request,
 ) => Promise<Response | null>;
 
 /**
- * How long a request that was read may wait for its answer. An engine without a Worker never answers a command or a start, so
- * neither would the request, and a server that closes would wait for it. A judgement: a Message publication among 8,192
- * instances took 19.9 s (2026-12-27), and proxies commonly wait 60 s.
+ * How long a request may wait for its answer, from the last of it that the server took. An engine without a Worker never
+ * answers a command or a start, so neither would the request, and a server that closes would wait for it. A judgement: a
+ * Message publication among 8,192 instances took 19.9 s (2026-12-27), and proxies commonly wait 60 s.
  */
-const defaultAnswerLimitMs = 30_000;
+export const defaultAnswerLimitMs = 30_000;
 
 export type PlatformHttpServerOptions = Readonly<{
   publicOrigin: string;
@@ -50,7 +54,7 @@ export function createPlatformHttpServer(
     publicOrigin: validatePublicOrigin(options.publicOrigin),
     routes: options.routes,
     reportInternalFailure: options.reportInternalFailure,
-    ...(options.answerLimitMs === undefined ? {} : { answerLimitMs: options.answerLimitMs }),
+    answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
   });
 }
 
@@ -59,13 +63,13 @@ export function createPlatformHttpServerFromValidatedOrigin(
     publicOrigin: ValidatedPublicOrigin;
     routes: ReadonlyArray<PlatformHttpRoute>;
     reportInternalFailure: InternalFailureReporter;
-    answerLimitMs?: number;
+    answerLimitMs: number;
   }>,
 ): Server {
   const publicOrigin = options.publicOrigin;
   const routes = snapshotRoutes(options.routes);
   const reportInternalFailure = options.reportInternalFailure;
-  const answerLimitMs = options.answerLimitMs ?? defaultAnswerLimitMs;
+  const { answerLimitMs } = options;
   return createServer((incoming, outgoing) => {
     void serveIncomingRequest(
       publicOrigin,
@@ -124,8 +128,9 @@ async function serveIncomingRequest(
 }
 
 /**
- * What `work` answers, or a failure once the request was read and `limitMs` have passed. Nothing is taken back then: the work
- * goes on and records what comes of it, as the services do for an answer that is late, and a failure of it is reported.
+ * What `work` answers, or a failure once the server took nothing more of the request for `limitMs` and waits for none of it.
+ * Nothing is taken back then: the work goes on and records what comes of it, as the services do for an answer that is late, and
+ * a failure of it is reported.
  */
 async function answerWithin(
   limitMs: number,
@@ -136,15 +141,22 @@ async function answerWithin(
   let expire!: () => void;
   const expired = new Promise<typeof unanswered>((resolve) => { expire = () => { resolve(unanswered); }; });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const begin = (): void => { timer = setTimeout(expire, limitMs); };
-  // A client may take its time to send a body, for which Node has a limit of its own (`Server.requestTimeout`).
-  if (incoming.method === "GET" || incoming.method === "HEAD") begin();
-  else incoming.once("end", begin);
+  const begin = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      // The stream still flows, so the client is slow with its body, for which Node has a limit of its own
+      // (`Server.requestTimeout`). One nobody reads stops flowing once its buffer is full, and has this limit.
+      if (incoming.readableFlowing === true && !incoming.readableEnded && !incoming.destroyed) begin();
+      else expire();
+    }, limitMs);
+  };
+  begin();
+  incoming.on("data", begin).on("end", begin);
   try {
     const answer = await Promise.race([work, expired]);
     if (answer !== unanswered) return answer;
   } finally {
-    incoming.off("end", begin);
+    incoming.off("data", begin).off("end", begin);
     clearTimeout(timer);
   }
   work.then(async (late) => { await late?.body?.cancel(); }).catch(reportLate);

@@ -91,6 +91,7 @@ import type {
   ValidatedPlatformServerConfig,
 } from "./config.js";
 import {
+  defaultAnswerLimitMs,
   createPlatformHttpServerFromValidatedOrigin,
 } from "./http-adapter.js";
 import type { PlatformHttpRoute } from "./http-adapter.js";
@@ -144,6 +145,8 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
   reportServiceFailure?: ServiceFailureReporter;
+  /** How long a request may wait for its answer (`defaultAnswerLimitMs`). */
+  answerLimitMs?: number;
 }>;
 
 /** Creates one PostgreSQL-only API replica with no startup reconciliation or fleet query. */
@@ -175,6 +178,7 @@ export async function createSharedPlatformServer(
       config.projectionMaxAgeMs,
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
       reportServiceFailure,
+      overrides.answerLimitMs ?? defaultAnswerLimitMs,
     );
   } catch (error: unknown) {
     return await closeAfterFailure(error, () => closeResources(engine === null ? [database] : [database, engine]));
@@ -189,6 +193,7 @@ function composeSharedPlatformServer(
   projectionMaxAgeMs: number,
   reportInternalFailure: InternalFailureReporter,
   reportServiceFailure: ServiceFailureReporter,
+  answerLimitMs: number,
 ): PlatformServerRuntime {
   const artifacts = new PostgresqlExactArtifactStore(database);
   const definitions = new PostgresqlDefinitionRepository(database);
@@ -370,6 +375,7 @@ function composeSharedPlatformServer(
     publicOrigin: config.publicOrigin,
     routes,
     reportInternalFailure,
+    answerLimitMs,
   });
   const resources: CloseableResource[] = [database, engine];
   return new NodePlatformServerRuntime(server, resources, config);

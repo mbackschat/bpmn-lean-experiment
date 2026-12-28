@@ -97,6 +97,7 @@ import type {
   ValidatedPlatformServerConfig,
 } from "./config.js";
 import {
+  defaultAnswerLimitMs,
   createPlatformHttpServerFromValidatedOrigin,
 } from "./http-adapter.js";
 import {
@@ -139,6 +140,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
   reportServiceFailure?: ServiceFailureReporter;
+  /** How long a request may wait for its answer (`defaultAnswerLimitMs`). */
+  answerLimitMs?: number;
 }>;
 
 /** Selects exactly one complete local or shared storage composition. */
@@ -149,11 +152,12 @@ export async function createPlatformServer(
   const snapshot = snapshotPlatformServerConfig(config);
   const reportInternalFailure = overrides.reportInternalFailure ?? createStderrInternalFailureReporter();
   const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
+  const answerLimitMs = overrides.answerLimitMs ?? defaultAnswerLimitMs;
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs)))(snapshot);
     case PlatformStorageMode.Shared:
-      return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure })))(snapshot);
+      return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs })))(snapshot);
   }
 }
 
@@ -163,6 +167,7 @@ async function createLocalPlatformServer(
   engineHostRuntime: EngineHostRuntime | undefined,
   reportInternalFailure: InternalFailureReporter,
   reportServiceFailure: ServiceFailureReporter,
+  answerLimitMs: number,
 ): Promise<PlatformServerRuntime> {
   const staticAssets = snapshot.webAssetDirectory === null
     ? []
@@ -562,6 +567,7 @@ async function createLocalPlatformServer(
     const server = createPlatformHttpServerFromValidatedOrigin({
       publicOrigin: snapshot.publicOrigin,
       reportInternalFailure,
+      answerLimitMs,
       routes: [
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),

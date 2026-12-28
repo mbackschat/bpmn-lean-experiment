@@ -90,6 +90,26 @@ export function reportPlatformServerFailure(
   writeFailureLine({ event: "serverFailure", message }, cause, writeLine);
 }
 
+/**
+ * Runs one server as this process and ends with it. Closing a connection to Temporal does not end a call that waits on it, which
+ * without a Worker would keep the process alive as long as that lasts. Once the server closed, its stores are closed as
+ * well, so what still runs could record nothing any more: all that is lost is the line it would have ended with.
+ */
+export async function runPlatformServerProcess(
+  environment: NodeJS.ProcessEnv = process.env,
+  overrides: PlatformServerMainOverrides = {},
+): Promise<never> {
+  try {
+    await runPlatformServer(environment, overrides);
+  } catch (error: unknown) {
+    process.exitCode = 1;
+    reportPlatformServerFailure(error);
+  }
+  // `process.exit` drops what a pipe has not taken yet, and the callback comes after every line before it.
+  await new Promise<void>((resolve) => { process.stderr.write("", () => { resolve(); }); });
+  process.exit();
+}
+
 function writeOrigin(origin: string): void {
   process.stdout.write(`${origin}\n`);
 }
@@ -100,8 +120,5 @@ function isEntryPoint(moduleUrl: string, argvEntry: string | undefined): boolean
 }
 
 if (isEntryPoint(import.meta.url, process.argv[1])) {
-  void runPlatformServer().catch((error: unknown) => {
-    process.exitCode = 1;
-    reportPlatformServerFailure(error);
-  });
+  void runPlatformServerProcess();
 }

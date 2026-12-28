@@ -70,6 +70,17 @@ test("the time a client takes to send its request does not count", async () => {
   assert.equal(failures.reports.length, 0);
 });
 
+test("a body that its route leaves unread does not hold the limit up", async () => {
+  const failures = recordingInternalFailures();
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example", reportInternalFailure: failures.reporter, answerLimitMs,
+    routes: [() => new Promise<never>(() => undefined)],
+  });
+  await withListeningServer(server, async (port) => {
+    assert.equal((await send(port, "PUT", ["x".repeat(1_000_000)])).status, 500);
+  });
+});
+
 test("a request that sends no body is answered in time whatever its method", async () => {
   const failures = recordingInternalFailures();
   const server = createPlatformHttpServer({

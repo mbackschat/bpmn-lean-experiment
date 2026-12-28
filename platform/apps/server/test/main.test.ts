@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { test } from "node:test";
 
 import {
@@ -90,6 +91,20 @@ test("reports both failures when a signal comes during a listen that fails and t
   listen.reject(new Error("listen failed"));
   await assert.rejects(running, (error: unknown) => /listen failed/u.test(String((error as { errors?: unknown[] }).errors ?? error)));
   await new Promise((resolve) => { setImmediate(resolve); });
+});
+
+test("the process ends once the server closed, whatever still waits for the engine", async () => {
+  const waiting = `import { runPlatformServerProcess } from ${JSON.stringify(import.meta.resolve("@bpmn-lean/platform-server"))};
+    setInterval(() => undefined, 1_000);
+    await runPlatformServerProcess(${JSON.stringify(environment)}, { createServer: async () => ({
+      listen: async () => "listening", close: async () => { process.stderr.write("closed\\n"); },
+    }) });`;
+  const server = spawn(process.execPath, [...process.execArgv, "--input-type=module", "--eval", waiting], { timeout: 10_000, killSignal: "SIGKILL" });
+  let told = "";
+  server.stderr.setEncoding("utf8").on("data", (text: string) => { told += text; });
+  server.stdout.once("data", () => { server.kill("SIGTERM"); });
+  assert.deepEqual(await once(server, "close"), [0, null]);
+  assert.equal(told, "closed\n");
 });
 
 test("closes when publishing the origin fails", async () => {
