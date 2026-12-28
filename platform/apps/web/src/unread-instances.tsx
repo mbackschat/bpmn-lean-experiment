@@ -59,6 +59,18 @@ export function NewInstances({ unread, entries }: Readonly<{ unread: PublicUnrea
   );
 }
 
+/**
+ * The line about instances that the platform found in the engine and has not taken up. It stands before the entries, because it can
+ * last for as long as a version is missing, and says only what holds for one that has no open task or has ended, too.
+ */
+export function UnrecordedInstances() {
+  return (
+    <div className={styles.notices} data-ui="unrecorded-instances">
+      <p role="status">The platform found Process instances in the engine that it has not taken up. Their tasks may be missing here. Operators find more about them on the Incidents page.</p>
+    </div>
+  );
+}
+
 /** Says that a list lacks the entries of instances whose reading failed, and which ones when the server tells it to this person. */
 export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances; entries: "Tasks" | "Incidents, held steps and untaken steps" }>) {
   const heading = "This list is incomplete";

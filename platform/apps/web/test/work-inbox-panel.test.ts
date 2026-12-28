@@ -463,6 +463,21 @@ test("new instances that were not read yet are told in a line behind the tasks, 
   assert.doesNotMatch(both, /new-1/u);
 });
 
+test("an inbox that lacks instances without a record says so above its tasks, sends nobody to a page, and does not call itself empty", () => {
+  const render = (snapshot: object) => {
+    const client = new QueryClient();
+    client.setQueryData(["work", "tasks"], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
+  };
+  const line = "The platform found Process instances in the engine that it has not taken up. Their tasks may be missing here. Operators find more about them on the Incidents page.";
+  const empty = render({ tasks: [], unrecordedInstances: true });
+  assert.ok(empty.includes(line));
+  assert.doesNotMatch(empty, /No current tasks|role="alert"|<a /u);
+  const some = render({ tasks: [task], unrecordedInstances: true });
+  assert.ok(some.indexOf(line) < some.indexOf("Current tasks") && some.includes(line));
+  assert.ok(!render({ tasks: [task] }).includes("not taken up"));
+});
+
 test("falls back to the collection heading when the selected task disappears", () => {
   assert.match(
     workInboxSource,

@@ -122,6 +122,30 @@ test("an instance whose start committed is taken up with what its chain tells, o
   assert.equal(at.taken.length, 2, "one that is recorded is taken up no more");
 });
 
+test("the task list lacks instances for as long as one that was found is not taken up, whatever keeps it", async () => {
+  const { at, service, step, round } = platform();
+  at.versions = held;
+  assert.equal(await service.hasUnrecorded(), false);
+  at.held = [direct("runs", at.now - day)];
+  await step();
+  assert.equal(await service.hasUnrecorded(), true, "not asked yet");
+  at.run = "run-2";
+  assert.equal(await service.hasUnrecorded(), false, "what was found at another engine is none of this one");
+  at.run = "run-1";
+  await round();
+  assert.deepEqual([names(at.taken), await service.hasUnrecorded()], [["runs"], false]);
+  for (const [name, found] of [["of a missing version", direct("missing", at.now, 5)], ["by itself", { ...direct("signal", at.now), definition: null, deploymentId: 7 }]] as const) {
+    at.held = [found];
+    at.now += day;
+    await round();
+    assert.equal(await service.hasUnrecorded(), true, name);
+    at.recorded.add(found.processInstanceId);
+    at.now += day;
+    await round();
+    assert.equal(await service.hasUnrecorded(), false, name);
+  }
+});
+
 test("the instances of a version that arrives are taken up in the round after it, though they were asked for this day", async () => {
   const { at, round } = platform();
   at.held = [direct("waits", at.now - day), direct("waits for another", at.now - day, 5)];

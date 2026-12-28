@@ -46,9 +46,10 @@ Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-IN
 - The answer of `GET /api/v1/instance-search` has the new required field `takenUp` with their number.
 - `contentCompared` can now be `false`, where a taken-up start is repeated and the engine compiles its version to another program than before.
 
-A start no longer takes the shared lists of tasks and incidents away until they are read again. No migration belongs to this. While servers of the version before still run, those answer as before. Callers of the API meet two changes with it:
+A start no longer takes the shared lists of tasks and incidents away until they are read again. No migration belongs to this. While servers of the version before still run, those answer as before. Callers of the API meet three changes with it:
 
 - `unread` in the answers of `GET /api/v1/work-tasks` and `GET /api/v1/incidents` has a new cause, `notReadYet`, for the instances that were registered after the list was read. A caller that took an answer with 200 for a complete list has to look at `unread`, or it takes a new task for absent.
+- The answer of `GET /api/v1/work-tasks` has the new optional field `unrecordedInstances`, always `true`, while the platform knows of instances in the engine that it has not taken up. Their tasks may be missing in the list, and the inbox says so.
 - 503 `workSnapshotUnavailable` for a task that a list with this cause does not hold says to try again in a moment.
 
 ## Tests

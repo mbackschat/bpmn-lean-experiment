@@ -566,6 +566,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     },
     audit: workAudit,
     outbox: backgroundAuditDelivery,
+    hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
     reportInternalFailure,
   });
   const operatorAuditRoutes = new OperatorAuditExportHttpRoutes({
