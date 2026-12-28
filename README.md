@@ -11,7 +11,7 @@ The goal is practical BPMN 2.0.2 execution within **CIB Seven's implemented elem
 
 ## Evaluate the current kernel
 
-The qualified evaluation distribution of the current kernel is the evaluation stack built from a repository checkout; no bundle of it is published yet, and the [browser walkthrough](docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md) and its screenshots describe it ([decision](docs/kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path)). From the checkout, with Docker Compose only, run these commands and open `http://localhost:3000/`; `docker compose down --volumes` removes the stack and its data:
+The qualified evaluation distribution of the current kernel is the evaluation stack built from a repository checkout; no bundle of it is published yet, and the [browser walkthrough](docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md) and its screenshots describe it ([decision](docs/kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path)). From the checkout, with Docker Compose only, run these commands once and open `http://localhost:3000/`; afterwards the last one alone starts the stack again, and `docker compose down --volumes` removes it with its data:
 
 ```sh
 docker compose build

@@ -63,7 +63,8 @@ services:
       target: bpmn-worker
     environment:
       BPMN_TEMPORAL_ADDRESS: temporal:7233
-      BPMN_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-default}
+      # Not the server's own `default`, which exists from its first start on, so that `initialize-fresh-namespace` would refuse it.
+      BPMN_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       BPMN_TEMPORAL_TASK_QUEUE: bpmn-semantic
       # One handler per effect descriptor that a model this distribution advertises binds; the platform test derives
       # that set from the showcase catalog, the published bundle and the walkthrough, and holds each result to its
@@ -104,7 +105,7 @@ services:
       PLATFORM_PUBLIC_ORIGIN: ${BPMN_EVALUATION_ORIGIN:-http://localhost:3000}
       PLATFORM_STORAGE_MODE: shared
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
-      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-default}
+      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
       PLATFORM_WEB_ASSET_DIRECTORY: /app/platform-web
     depends_on:
@@ -137,7 +138,7 @@ services:
       PLATFORM_PROJECTION_REFRESH_AFTER_MS: ${BPMN_EVALUATION_PROJECTION_REFRESH_AFTER_MS:-5000}
       PLATFORM_RECOVERY_WORKER_ID: evaluation-recovery-worker
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
-      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-default}
+      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
     depends_on:
       platform-migrate:
