@@ -3,12 +3,16 @@
  * admission for long, and one that does not finish, for whatever reason, is no verdict and never a refusal.
  *
  * The witness is 24 Parallel Gateways with a Sequence Flow to every later one: about 55 KiB whose admission takes more
- * than 10 s of processor time. The limits here are short, so each test ends it long before that. Every claim about waiting
- * is one about order, and all but the witness's use a thread that never ends an admission, so no machine's speed decides.
+ * than 10 s of processor time. The limits here are shorter, so each test ends it before that. Every claim about waiting is one
+ * about order. An ordinary program keeps its place before an extreme one if a new thread answers it within 2 s, which takes
+ * 0.2 s (2026-12-28), so only a machine that stands still for longer than that could reverse an order.
  */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
@@ -68,7 +72,7 @@ test("an admission says what the kernel says of a program", async () => {
 });
 
 test("while an extreme program is checked, ordinary ones are answered, and it ends without a verdict", async () => {
-  const service = new AdmissionService({ ...admissionLimits, quickMs: 700, runMs: 2_000 });
+  const service = new AdmissionService({ ...admissionLimits, quickMs: 2_000, runMs: 6_000 });
   const { reported, report } = errors();
   const order: string[] = [];
   const checking = service.admit(await meshed(24, "Extreme"), patientMs, report).then((verdict) => { order.push("extreme"); return verdict; });
@@ -80,12 +84,12 @@ test("while an extreme program is checked, ordinary ones are answered, and it en
   order.push("second");
   const { evidence } = unfinishedOf(await checking);
   assert.deepEqual(order, ["ordinary", "second", "extreme"]);
-  assert.match(evidence, /did not finish checking the model within 2 seconds, so it did not accept it\. That is no judgement of the model\./u);
+  assert.match(evidence, /did not finish checking the model within 6 seconds, so it did not accept it\. That is no judgement of the model\./u);
   assert.deepEqual(reported.map((error) => error.constructor), [AdmissionTookTooLong]);
 });
 
 test("two extreme programs at once: an ordinary one waits for neither, and both get their run", async () => {
-  const service = new AdmissionService({ ...admissionLimits, quickMs: 200, runMs: 1_200 }, spinning);
+  const service = new AdmissionService({ ...admissionLimits, quickMs: 2_000, runMs: 6_000 }, spinning);
   const { reported, report } = errors();
   const order: string[] = [];
   const checking = [endless(1), endless(2)].map(async (program, index) => {
@@ -136,6 +140,16 @@ for (const [what, file, expected] of [
     assert.ok(unfinished.cause !== undefined, "the log can tell what ended the thread");
   });
 }
+
+test("Node ends a thread that really fills its heap, and the process lives on", async () => {
+  // The heap limit the project's test wrapper sets for this process would replace the thread's in the child as well.
+  const { NODE_OPTIONS: options = "", ...env } = process.env;
+  const { stdout } = await promisify(execFile)(process.execPath, [fileURLToPath(new URL("./fixtures/filled-heap.ts", import.meta.url))],
+    { timeout: 60_000, env: { ...env, NODE_OPTIONS: options.replaceAll(/--max[-_]old[-_]space[-_]size=\S+/gu, "") } });
+  const { limit, unfinished } = JSON.parse(stdout) as { readonly limit: number; readonly unfinished: unknown };
+  assert.ok(limit < 256 * 1_048_576, `the thread's own limit of 32 MB held, with ${String(limit)} bytes for its whole heap`);
+  assert.equal(unfinished, "AdmissionOutOfMemory");
+});
 
 test("after a thread failed, the next request gets a new thread", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
