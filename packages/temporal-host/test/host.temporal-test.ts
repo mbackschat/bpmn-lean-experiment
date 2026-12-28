@@ -37,7 +37,7 @@ import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type Sto
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
+import { boundarySequence, startedBy, wireProgram } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
 import { effectOf, firesAt } from "./fixtures/host-views.ts";
@@ -457,6 +457,49 @@ test("closed receiver: a population whose receiver is terminated before it regis
       await assert.rejects(ask, (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === "AcceptedUpdateCompletedWorkflow");
     }
+  });
+});
+
+// The offer of `First` is held back, so the ingress learns of it by the refusal of its delivery alone, whose details the server
+// carries (`interleaving-cured.ts` decides the orders).
+test("order of Signals: a broadcast that meets an instance whose earlier Signal is still on its way performs that one first", async () => {
+  const queue = `${taskQueue}-signal-order`;
+  const event = (element: string, id: string, signal: string): string =>
+    `<bpmn:${element} id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="${signal}"/></bpmn:${element}>`;
+  const inLine = (...ids: readonly string[]): string => flows(...ids.slice(1).map((target, index) => [ids[index]!, target] as const));
+  const programs = [
+    await wireProgram("signal", ["One", "M", "Two"], [user("Task"), event("intermediateThrowEvent", "ThrowOne", "One"),
+      event("intermediateCatchEvent", "Catch", "M"), event("intermediateThrowEvent", "ThrowTwo", "Two"), inLine("Start", "Task", "ThrowOne", "Catch", "ThrowTwo", "End")].join("")),
+    await wireProgram("signal", ["One", "Two"], [event("intermediateCatchEvent", "HearOne", "One"), event("intermediateCatchEvent", "HearTwo", "Two"),
+      inLine("Start", "HearOne", "HearTwo", "End")].join(""), null, { key: "Hears" }),
+  ];
+  const [offered, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const activities = withoutEffects();
+  const holding = await workerOf(queue, { ...activities, offerEmit: async (request: Parameters<typeof activities.offerEmit>[0]) => {
+    offered.resolve();
+    await answered.promise;
+    return activities.offerEmit(request);
+  } });
+  await holding.runUntil(async () => {
+    const processes = new ProcessClient(environment.client, queue);
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const name = `witness-${randomUUID()}`;
+    const population = await createdPopulation(environment.client, queue, name, config);
+    const chains = [workflowId("signal-order-throws"), workflowId("signal-order-hears")] as const;
+    for (const [index, program] of programs.entries()) {
+      const deployed = await population.registerDeployment({ deploymentRequestId: String(index), digest: "d", program });
+      assert.equal("deploymentId" in deployed && deployed.deploymentId, index + 1);
+      assert.equal((await processes.start({ workflowId: chains[index]!, program, config, population: { population: name, deploymentId: index + 1 },
+        start: { kind: "start", commandId: "start", instanceId: index === 0 ? instanceId : "hears", variables: [] } })).outcome, "committed");
+    }
+    const completed = processes.command(chains[0], completeTask("task", "Task", 1));
+    await offered.promise;
+    const answer = await population.command("broadcast", { commandId: "send", address: { name: "M" }, variables: [] });
+    answered.resolve();
+    assert.equal((await completed).outcome, "committed");
+    if ("refused" in answer) throw new Error(answer.refused);
+    assert.equal((answer.resolution as { readonly entries: readonly unknown[] }).entries.length, 2, JSON.stringify(answer.resolution));
+    assert.equal((await processes.result(chains[1])).kind, ResultKind.Ended);
   });
 });
 
