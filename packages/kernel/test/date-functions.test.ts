@@ -189,3 +189,78 @@ test("a chain is refused unless its own calls read it and toDate() ends it", () 
   }
   assert.equal(refused(chain([["plusDays", whole("2147483")]])), "7849-08-11T00:00:00Z");
 });
+
+const text = (value: string): Json => ({ stringLiteral: { value } });
+const dot = (base: number, property: string): Json => ({ dot: { base, property } });
+const bracket = (base: number, property: number): Json => ({ bracket: { base, property } });
+const composite = (...parts: number[]): Json => ({ composite: { parts } });
+const either = (condition: number, whenTrue: number, whenFalse: number): Json => ({ choice: { payload: { condition, whenTrue, whenFalse } } });
+const admitted = (nodes: readonly Json[]): unknown => {
+  const decoded = decodeProgram(wired(underJuel(task(activity("T", userWork(), { inputs: [mapping("r", juel(...nodes))] }))(base()))));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return admit(decoded.value);
+};
+const comparisons = ["eq", "ne", "lt", "le", "gt", "ge"];
+
+test("a Date read as text or asked for a property wherever the formula runs is refused at deployment", () => {
+  for (const moment of [[clock("now")], inAWeek]) {
+    const uses: Readonly<Record<string, Json[]>> = {
+      composite: then(moment, (last) => [{ text: { value: "Created " } }, composite(last + 1, last)]),
+      "composite in a comparison": then(moment, (last) => [{ text: { value: " " } }, composite(last + 1, last), read("x"), binary("eq", last + 2, last + 3)]),
+      property: then(moment, (last) => [dot(last, "time")]), "unknown property": then(moment, (last) => [dot(last, "before")]),
+      "bracketed property": then(moment, (last) => [text("time"), bracket(last, last + 1)]),
+      "condition of a choice": then(moment, (last) => [text("2026"), binary("eq", last, last + 1), whole("1"), whole("2"), either(last + 2, last + 3, last + 4)]),
+      "left of and": then(moment, (last) => [text("2026"), binary("eq", last, last + 1), read("x"), binary("and", last + 2, last + 3)]),
+      "argument of a method": then(moment, (last) => [dot(last, "time"), read("x"), call(last + 2, "contains", last + 1)]),
+      "in one branch and beside it": then(moment, (last) => [dot(last, "time"), read("c"), either(last + 2, last + 1, last + 2), binary("eq", last + 3, last + 1)]),
+    };
+    for (const op of comparisons) {
+      uses[`${op} text`] = then(moment, (last) => [text("2026"), binary(op, last, last + 1)]);
+      uses[`text ${op}`] = then(moment, (last) => [text("2026"), binary(op, last + 1, last)]);
+    }
+    for (const [name, nodes] of Object.entries(uses)) assert.equal(admitted(nodes), "expression.juel.dateUse", name);
+  }
+});
+
+test("the same use stays a run's answer where a path leaves it out or a variable decides it", () => {
+  const time = [clock("now"), dot(0, "time")];
+  const formulas: Readonly<Record<string, Json[]>> = {
+    "a branch": [...time, read("c"), clock("now"), either(2, 1, 3)], "the other branch": [...time, read("c"), clock("now"), either(2, 3, 1)],
+    "right of and": [...time, read("c"), binary("and", 2, 1)], "right of or": [...time, read("c"), binary("or", 2, 1)],
+    "below a branch": [...time, whole("1"), binary("eq", 1, 2), read("c"), either(4, 3, 4)],
+    "a key read only of a base": [...time, read("x"), bracket(2, 1)],
+    "a variable beside a Date": [clock("now"), read("x"), binary("eq", 0, 1)], "a property a variable names": [clock("now"), read("x"), bracket(0, 1)],
+    "a null property": [clock("now"), "null" as unknown as Json, bracket(0, 1)], "a stored Date": [read("x"), { text: { value: "at " } }, composite(1, 0)],
+    "a choice of Dates": [clock("now"), read("c"), either(1, 0, 0), { text: { value: "at " } }, composite(3, 2)],
+    "Dates compared": [clock("now"), clock("now"), binary("lt", 0, 1)], empty: [clock("now"), { unary: { op: "empty", operand: 0 } }],
+    "a text beside it": [clock("now"), read("x"), binary("eq", 0, 1), text("x"), either(2, 3, 3)],
+  };
+  for (const [name, nodes] of Object.entries(formulas)) assert.equal(admitted(nodes), null, name);
+});
+
+test("no formula that some run answers is refused for how it uses a Date", () => {
+  const atoms: ReadonlyArray<Json> = [clock("now"), text("a"), read("x"), read("c"), whole("1"), "null" as unknown as Json];
+  const over = atoms.length;
+  const uses: Json[] = [dot(0, "time"), composite(1, 0), composite(1, 2), composite(0)];
+  for (let left = 0; left < over; left += 1) {
+    for (let right = 0; right < over; right += 1) {
+      uses.push(bracket(left, right), ...[...comparisons, "add", "div", "and", "or"].map((op) => binary(op, left, right)));
+    }
+  }
+  const around: ReadonlyArray<readonly Json[]> = [[], [either(3, over, 0)], [either(3, 0, over)], [either(over, 0, 1)], [binary("and", 3, over)], [binary("or", 3, over)],
+    [binary("and", over, 3)], [bracket(2, over)], [bracket(over, 1)], [composite(1, over)], [{ unary: { op: "empty", operand: over } }]];
+  const values: readonly Json[] = [{ kind: "null" }, { kind: "string", value: "a" }, { kind: "boolean", value: true }, { kind: "boolean", value: false },
+    { kind: "date", epochMs: "5" }, { kind: "list", value: [{ kind: "integer", value: 1 }] }, { kind: "map", value: [{ name: "a", value: { kind: "boolean", value: true } }] }];
+  let refused = 0;
+  for (const use of uses) {
+    for (const wrapped of around) {
+      const nodes = [...atoms, use, ...wrapped];
+      if (admitted(nodes) !== "expression.juel.dateUse") continue;
+      refused += 1;
+      for (const x of values) for (const c of values) {
+        assert.ok(!("value" in (answered(nodes, 5, [["c", c], ["x", x]]) as object)), JSON.stringify({ use, wrapped, x, c }));
+      }
+    }
+  }
+  assert.ok(refused > 50, String(refused));
+});

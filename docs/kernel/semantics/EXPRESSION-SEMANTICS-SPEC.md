@@ -173,7 +173,7 @@ A User Task's `camunda:dueDate` and `camunda:followUpDate`, a Timer's value belo
 - An instant outside the years 1 to 9999, after a function or a step, is `unsupported` (`juel.dateRange`).
 - Only the next call of a chain reads a `DateTime`, so the evaluator holds one as the `Date` it becomes. Admission refuses any other reader, and a formula that is an open chain, as `expression.juel.dateTime`.
 
-A Date in a formula: `==` compares two Dates by instant and is false beside null, a List and a Map; `<`, `<=`, `>` and `>=` order two Dates, are false beside null and fail beside a List or Map. Beside a Boolean or a number every comparison fails, as do arithmetic, `!`, `&&`, `||` and a choice's condition. `empty` is false. Its text, a comparison with a String included, is `unsupported` (`juel.dateText`, [CIB-LIM-0211](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0211--a-formula-that-turns-a-date-into-text-counts-a-step-by-anything-but-an-int-or-leaves-the-years-1-to-9999-is-unsupported)).
+A Date in a formula: `==` compares two Dates by instant and is false beside null, a List and a Map; `<`, `<=`, `>` and `>=` order two Dates, are false beside null and fail beside a List or Map. Beside a Boolean or a number every comparison fails, as do arithmetic, `!`, `&&`, `||` and a choice's condition. `empty` is false. Its text, a comparison with a String included, is `unsupported` (`juel.dateText`), and refused at deployment where the formula alone decides it (`expression.juel.dateUse`, [CIB-LIM-0211](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0211--a-formula-that-turns-a-date-into-text-counts-a-step-by-anything-but-an-int-or-leaves-the-years-1-to-9999-is-unsupported)).
 
 ### Results at a site
 
@@ -224,6 +224,7 @@ Under a profile selecting `Evaluator.juel`, `Kernel.Admission.Data` refuses at a
 | `expression.juel.function` | any function call but `now()` and `dateTime()` in a task's dates, a Timer and a mapping; CIB registers `currentUser` and `currentUserGroups` beside them | JUEL decision; [Dates](#dates) |
 | `expression.juel.dateTime` | a `dateTime()` chain without `toDate()`: one read by anything but its next call, or the formula's result | CIB deploys it and throws at each use (CIB-EXT-0078) |
 | `expression.juel.dateCount` | a literal that is no whole number within `int` as the count of a chain's step | CIB-LIM-0211 |
+| `expression.juel.dateUse` | `now()` or a chain ended by `toDate()`, joined to a text, compared with a text literal or asked for a property, where every evaluation of the formula reaches it: not under a branch of a choice, right of `&&` or `||`, or in brackets | no evaluation has an answer (CIB-LIM-0211); decided after every node's own refusal and before the depth |
 | `expression.juel.method`, `expression.juel.computedMethod` | a call to an unlisted name or argument count, mutating methods included; a method on a bracket target | the closed list |
 | `expression.juel.malformed` | an empty node table; a child index not below its parent's; an integer lexeme that is not digits only or exceeds 2^63−1 | the reader's output contract; never reachable from a well-formed reader |
 | `expression.juel.depth` | a node table nested more than 200 levels, a leaf counting one | the evaluator recurses over the table ([CIB-LIM-0210](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0210--an-expression-a-source-or-a-submitted-value-that-nests-more-than-200-levels-is-refused)); a text whose nesting leaves no node is the reader's `source.expressionDepth` |
@@ -232,9 +233,9 @@ Under a profile selecting `Evaluator.juel`, `Kernel.Admission.Data` refuses at a
 
 At a site Core does not admit, `Kernel.Admission.Subscriptions` and `Kernel.Admission.Data` (a Data Association mapping) refuse `.juel` as `expression.juel.site` under either evaluator. Under the standards profile `.juel` is refused as `mapping.expression` in a mapping and `flow.condition.foreign` in a condition, the codes `foreign` has there. `profile.evaluator.juel` is deleted: a profile may now select the evaluator.
 
-The evaluator answers every refused shape with the admission code as `unsupported` (guard 20), so no refused shape evaluates. The depth is no shape of a node: admission alone decides it, and every host admits a program before it runs one.
+The evaluator answers every refused shape with the admission code as `unsupported` (guard 20), so no refused shape evaluates. Two refusals are no shape of a node, and admission alone decides them, as every host admits a program before it runs one: the depth, and the use of a Date (`expression.juel.dateUse`), whose evaluation has the codes of its own that a variable's Date meets.
 
-A new node form states its children and its refusal in one match, `juelNode`, in both languages. Its children are what admission checks to be earlier nodes and measures the depth over, so a form is bounded once it compiles.
+A new node form states its children and its refusal in one match, `juelNode`, in both languages. Its children are what admission checks to be earlier nodes and measures the depth over, so a form is bounded once it compiles. It also states which children it reads as text or asks for a property, and how many of the last some evaluation leaves out, from which `dateUse` decides.
 
 ## IL shape and placement
 

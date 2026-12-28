@@ -16,7 +16,8 @@ import {
   scriptSourceRefusal,
 } from "../il/types.js";
 import {
-  JuelCallTag, JuelClock, JuelDateMethod, JuelNodeTag, juelClock, juelDateArguments, juelMethodCounts, type JuelCallNode, type JuelNode,
+  JuelBinary, JuelCallTag, JuelClock, JuelDateMethod, JuelNodeTag, juelClock, juelDateArguments, juelMethodCounts,
+  type JuelBinaryNode, type JuelCallNode, type JuelNode,
 } from "../il/types/juel.js";
 import { expressionReads } from "../il/reads.js";
 import { decimalBound, digitCount, doubleNumeral } from "../il/double.js";
@@ -296,9 +297,9 @@ function juelMeasure(measured: readonly JuelMeasure[], children: readonly number
 
 /**
  * The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's own
- * refusal (`juelNode`, `chainRefusal`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
- * then where an evaluation may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table
- * through this one check.
+ * refusal (`juelNode`, `chainRefusal`). A table every node of which is admitted is refused where it uses a Date as only
+ * Java's own answers (`dateUse`), then where it nests deeper than `juelDepthLimit`, then where an evaluation
+ * may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table through this one check.
  */
 export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstances): string | null {
   if (nodes.length === 0) return "expression.juel.malformed";
@@ -313,6 +314,8 @@ export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstan
     measured.push(juelMeasure(measured, reading.children));
   }
   if (stated.at(-1)?.chain === true) return "expression.juel.dateTime";
+  const used = dateUse(stated);
+  if (used !== null) return used;
   if (measured.some(({ levels }) => levels > juelDepthLimit)) return "expression.juel.depth";
   return measured.some(({ visits }) => visits > juelVisitLimit) ? "expression.juel.visits" : null;
 }
@@ -393,7 +396,7 @@ export function loopCardinality(bounds: Bounds, count: Expression): string | nul
 
 /**
  * All a node states of itself: every child, which `juelNodes` checks and measures the depth over, the refusal that holds
- * once the children are earlier nodes, and its part in a `dateTime()` chain.
+ * once the children are earlier nodes, its part in a `dateTime()` chain and what it does with a Date.
  */
 type NodeReading = Readonly<{
   children: readonly number[];
@@ -404,10 +407,20 @@ type NodeReading = Readonly<{
   chained: number | null;
   /** A literal that counts no steps of a chain: no whole number, or one beyond `int`. */
   countless: boolean;
+  /** A Date whatever the data: `now()`, or a chain `toDate()` ends. */
+  date: boolean;
+  /** A text literal. */
+  literalText: boolean;
+  /** The children this node reads as text or asks for a property, which a Date does not answer (CIB-LIM-0211). */
+  undated: readonly number[];
+  /** Pairs of children of which the first is read so only where the second is a text. */
+  undatedByText: ReadonlyArray<readonly [moment: number, text: number]>;
+  /** How many of the last children some evaluation of this node leaves out. */
+  skipped: number;
 }>;
 
 const nodeReading = (children: readonly number[], refused: string | null = null, over: Partial<NodeReading> = {}): NodeReading =>
-  ({ children, refused, chain: false, chained: null, countless: false, ...over });
+  ({ children, refused, chain: false, chained: null, countless: false, date: false, literalText: false, undated: [], undatedByText: [], skipped: 0, ...over });
 
 /** A new node form answers for all of `NodeReading` here. */
 function juelNode(site: Site, node: JuelNode): NodeReading {
@@ -416,8 +429,9 @@ function juelNode(site: Site, node: JuelNode): NodeReading {
       return nodeReading([], site.cardinality === true && node.value === "" ? "multiInstance.emptyCardinality" : null, { countless: true });
     case JuelNodeTag.Null:
     case JuelNodeTag.Bool:
-    case JuelNodeTag.StringLiteral:
       return nodeReading([], null, { countless: true });
+    case JuelNodeTag.StringLiteral:
+      return nodeReading([], null, { countless: true, literalText: true });
     case JuelNodeTag.Identifier:
       return nodeReading([], juelName(site, node.name));
     case JuelNodeTag.Integer: {
@@ -429,14 +443,15 @@ function juelNode(site: Site, node: JuelNode): NodeReading {
     case JuelNodeTag.Function: {
       const clock = juelClock(node.payload);
       return nodeReading(node.payload.args, site.dates === true && clock !== null ? null : "expression.juel.function",
-        { chain: clock === JuelClock.DateTime });
+        { chain: clock === JuelClock.DateTime, date: clock === JuelClock.Now });
     }
     case JuelNodeTag.Composite:
-      return nodeReading(node.parts);
+      return nodeReading(node.parts, null, { undated: node.parts });
     case JuelNodeTag.Dot:
-      return nodeReading([node.base]);
+      return nodeReading([node.base], null, { undated: [node.base] });
     case JuelNodeTag.Bracket:
-      return nodeReading([node.base, node.property]);
+      // A null base answers before its property is read.
+      return nodeReading([node.base, node.property], null, { undatedByText: [[node.base, node.property]], skipped: 1 });
     case JuelNodeTag.Call:
       return juelCall(node.payload);
     case JuelNodeTag.ComputedCall:
@@ -444,9 +459,9 @@ function juelNode(site: Site, node: JuelNode): NodeReading {
     case JuelNodeTag.Unary:
       return nodeReading([node.operand]);
     case JuelNodeTag.Binary:
-      return nodeReading([node.payload.left, node.payload.right]);
+      return juelBinary(node.payload);
     case JuelNodeTag.Choice:
-      return nodeReading([node.payload.condition, node.payload.whenTrue, node.payload.whenFalse]);
+      return nodeReading([node.payload.condition, node.payload.whenTrue, node.payload.whenFalse], null, { skipped: 2 });
   }
   return assertNever(node);
 }
@@ -462,6 +477,33 @@ function chainRefusal(stated: readonly NodeReading[], node: NodeReading): string
   if (!chain(node.chained)) return "expression.juel.method";
   if (counts.some(chain)) return "expression.juel.dateTime";
   return counts.some((child) => stated[child]?.countless === true) ? "expression.juel.dateCount" : null;
+}
+
+/**
+ * The nodes every evaluation of the table visits, or fails before: the root, and of a visited node the children it does
+ * not skip. A parent is a later node, so the table is read from its end.
+ */
+function alwaysVisited(stated: readonly NodeReading[]): ReadonlySet<number> {
+  const visited = new Set([stated.length - 1]);
+  for (let position = stated.length - 1; position >= 0; position -= 1) {
+    if (!visited.has(position)) continue;
+    const { children, skipped } = stated[position]!;
+    for (const child of children.slice(0, children.length - skipped)) visited.add(child);
+  }
+  return visited;
+}
+
+/**
+ * A Date used as only Java's own Date answers, wherever the formula runs (CIB-LIM-0211): joined to a text, compared with a
+ * text literal or asked for a property. What a variable or a skipped branch decides is the evaluation's (`juel.dateText`,
+ * `juel.beanProperty`), so no formula some run answers is refused.
+ */
+function dateUse(stated: readonly NodeReading[]): string | null {
+  const date = (child: number): boolean => stated[child]?.date === true;
+  const visited = alwaysVisited(stated);
+  const used = stated.some(({ undated, undatedByText }, position) => visited.has(position) &&
+    (undated.some(date) || undatedByText.some(([moment, text]) => date(moment) && stated[text]?.literalText === true)));
+  return used ? "expression.juel.dateUse" : null;
 }
 
 /** A floating literal of more digits than a text converted while the instance runs may have (CIB-LIM-0209). */
@@ -480,11 +522,34 @@ function juelCall({ target, receiver, args }: JuelCallNode): NodeReading {
       return nodeReading(children, listed(juelMethodCounts[target.method].includes(args.length)));
     case JuelCallTag.Date:
       return nodeReading(children, listed(juelDateArguments(target.method) === args.length),
-        { chain: target.method !== JuelDateMethod.ToDate, chained: receiver });
+        { chain: target.method !== JuelDateMethod.ToDate, chained: receiver, date: target.method === JuelDateMethod.ToDate });
     case JuelCallTag.Other:
       return nodeReading(children, listed(false));
   }
   return assertNever(target);
+}
+
+function juelBinary({ op, left, right }: JuelBinaryNode): NodeReading {
+  const children = [left, right];
+  switch (op) {
+    case JuelBinary.And:
+    case JuelBinary.Or:
+      return nodeReading(children, null, { skipped: 1 });
+    case JuelBinary.Eq:
+    case JuelBinary.Ne:
+    case JuelBinary.Lt:
+    case JuelBinary.Gt:
+    case JuelBinary.Le:
+    case JuelBinary.Ge:
+      return nodeReading(children, null, { undatedByText: [[left, right], [right, left]] });
+    case JuelBinary.Add:
+    case JuelBinary.Sub:
+    case JuelBinary.Mul:
+    case JuelBinary.Div:
+    case JuelBinary.Mod:
+      return nodeReading(children);
+  }
+  return assertNever(op);
 }
 
 /**

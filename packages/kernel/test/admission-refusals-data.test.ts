@@ -267,12 +267,12 @@ export const rows: readonly Row[] = [
     // The first refused node decides before the depth does.
     code: "expression.juel.function",
     description: "a function call above a sum too deep",
-    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "now", args: [] } } }),
+    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "currentUser", args: [] } } }),
   },
   {
     code: "expression.juel.function",
     description: "a function call",
-    mutate: juelInput({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
+    mutate: juelInput({ function: { payload: { qualifier: null, name: "currentUser", args: [] } } }),
     control: juelInput(a),
   },
   {
@@ -286,6 +286,12 @@ export const rows: readonly Row[] = [
     description: "a due date a text of days from now",
     mutate: dueIn(...daysFromNow({ stringLiteral: { value: "1" } })),
     control: dueIn(...daysFromNow(one)),
+  },
+  {
+    code: "expression.juel.dateUse",
+    description: "a due date that joins now() to a text",
+    mutate: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }, { text: { value: "at " } }, { composite: { parts: [1, 0] } }),
+    control: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
   },
   {
     code: "expression.juel.method",

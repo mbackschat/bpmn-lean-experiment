@@ -706,6 +706,7 @@
         "expression.juel.computedMethod",
         "expression.juel.dateCount",
         "expression.juel.dateTime",
+        "expression.juel.dateUse",
         "expression.juel.decisionResult",
         "expression.juel.depth",
         "expression.juel.engineContext",

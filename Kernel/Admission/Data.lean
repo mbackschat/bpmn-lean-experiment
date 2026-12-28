@@ -188,7 +188,7 @@ def floatLexeme (lexeme : String) : Option String :=
   | some numeral => if numeral.digitCount > Double.decimalBound then some "expression.juel.floatLiteral" else none
 
 /-- All a node states of itself: every `child`, which `juelNodes` checks and measures the depth over, the refusal that
-holds once the children are earlier nodes, and its part in a `dateTime()` chain. -/
+holds once the children are earlier nodes, its part in a `dateTime()` chain and what it does with a Date. -/
 structure NodeReading where
   children : List Nat := []
   refused : Option String := none
@@ -198,6 +198,16 @@ structure NodeReading where
   chained : Option Nat := none
   /-- A literal that counts no steps of a chain: no whole number, or one beyond `int`. -/
   countless : Bool := false
+  /-- A Date whatever the data: `now()`, or a chain `toDate()` ends. -/
+  date : Bool := false
+  /-- A text literal. -/
+  literalText : Bool := false
+  /-- The children this node reads as text or asks for a property, which a Date does not answer (CIB-LIM-0211). -/
+  undated : List Nat := []
+  /-- Pairs of children of which the first is read so only where the second is a text. -/
+  undatedByText : List (Nat × Nat) := []
+  /-- How many of the last children some evaluation of this node leaves out. -/
+  skipped : Nat := 0
 
 /-- A method call, refused outside the closed list, by name or by argument count. -/
 def juelCall (payload : JuelCallNode) : NodeReading :=
@@ -207,8 +217,16 @@ def juelCall (payload : JuelCallNode) : NodeReading :=
   | .listed method => { children, refused := listed (method.admits payload.args.length) }
   | .date method =>
     { children, refused := listed (method.arguments == payload.args.length), chain := method != .toDate,
-      chained := some payload.receiver }
+      chained := some payload.receiver, date := method == .toDate }
   | .other _ => { children, refused := listed false }
+
+def juelBinary (payload : JuelBinaryNode) : NodeReading :=
+  let children := [payload.left, payload.right]
+  match payload.op with
+  | .and | .or => { children, skipped := 1 }
+  | .eq | .ne | .lt | .gt | .le | .ge =>
+    { children, undatedByText := [(payload.left, payload.right), (payload.right, payload.left)] }
+  | .add | .sub | .mul | .div | .mod => { children }
 
 /-- A new node form answers for all of `NodeReading` here. -/
 def juelNode (site : Site) (node : JuelNode) : NodeReading :=
@@ -217,7 +235,7 @@ def juelNode (site : Site) (node : JuelNode) : NodeReading :=
     { refused := if site.cardinality && value.isEmpty then some "multiInstance.emptyCardinality" else none, countless := true }
   | .null => { countless := true }
   | .bool _ => { countless := true }
-  | .stringLiteral _ => { countless := true }
+  | .stringLiteral _ => { countless := true, literalText := true }
   | .identifier name => { refused := juelName site name }
   | .integer digits =>
     match integerLexeme? digits with
@@ -226,22 +244,26 @@ def juelNode (site : Site) (node : JuelNode) : NodeReading :=
   | .float lexeme => { refused := floatLexeme lexeme, countless := true }
   | .function payload =>
     let refused := if site.dates && payload.clock?.isSome then none else some "expression.juel.function"
-    { children := payload.args, refused, chain := payload.clock? == some .dateTime }
-  | .composite parts => { children := parts }
-  | .dot base _ => { children := [base] }
-  | .bracket base property => { children := [base, property] }
+    { children := payload.args, refused, chain := payload.clock? == some .dateTime, date := payload.clock? == some .now }
+  | .composite parts => { children := parts, undated := parts }
+  | .dot base _ => { children := [base], undated := [base] }
+  -- A null base answers before its property is read.
+  | .bracket base property => { children := [base, property], undatedByText := [(base, property)], skipped := 1 }
   | .call payload =>
     juelCall payload
   | .computedCall payload =>
     { children := payload.receiver :: payload.name :: payload.args, refused := some "expression.juel.computedMethod" }
   | .unary _ operand => { children := [operand] }
-  | .binary payload => { children := [payload.left, payload.right] }
-  | .choice payload => { children := [payload.condition, payload.whenTrue, payload.whenFalse] }
+  | .binary payload => juelBinary payload
+  | .choice payload => { children := [payload.condition, payload.whenTrue, payload.whenFalse], skipped := 2 }
+
+/-- Whether node `child` states `part` of itself. -/
+def childStates (stated : Array NodeReading) (part : NodeReading → Bool) (child : Nat) : Bool := (stated[child]?).any part
 
 /-- A `dateTime()` chain is read by its own methods alone, each counting by a whole number, and ends in `toDate()`: CIB
 deploys a chain without it, and every task or Timer that takes its value then throws. -/
 def chainRefusal (stated : Array NodeReading) (node : NodeReading) : Option String :=
-  let at_ (part : NodeReading → Bool) (child : Nat) : Bool := (stated[child]?).any part
+  let at_ := childStates stated
   match node.chained with
   | none => if node.children.any (at_ (·.chain)) then some "expression.juel.dateTime" else none
   | some receiver =>
@@ -250,6 +272,27 @@ def chainRefusal (stated : Array NodeReading) (node : NodeReading) : Option Stri
     else if counts.any (at_ (·.chain)) then some "expression.juel.dateTime"
     else if counts.any (at_ (·.countless)) then some "expression.juel.dateCount"
     else none
+
+/-- The nodes every evaluation of the table visits, or fails before: the root, and of a visited node the children it does
+not skip. A parent is a later node, so the table is read from its end. -/
+def alwaysVisited (stated : Array NodeReading) : Array Bool :=
+  stated.toList.zipIdx.foldr (init := (Array.replicate stated.size false).setIfInBounds (stated.size - 1) true)
+    fun (node, position) visited =>
+      if visited[position]? == some true then
+        (node.children.take (node.children.length - node.skipped)).foldl (init := visited) fun visited child =>
+          visited.setIfInBounds child true
+      else visited
+
+/-- A Date used as only Java's own Date answers, wherever the formula runs (CIB-LIM-0211): joined to a text, compared with a
+text literal or asked for a property. What a variable or a skipped branch decides is the evaluation's (`juel.dateText`,
+`juel.beanProperty`), so no formula some run answers is refused. -/
+def dateUse (stated : Array NodeReading) : Option String :=
+  let at_ := childStates stated
+  let visited := alwaysVisited stated
+  let used := stated.toList.zipIdx.any fun (node, position) => visited[position]? == some true &&
+    (node.undated.any (at_ (·.date)) ||
+      node.undatedByText.any fun (moment, text) => at_ (·.date) moment && at_ (·.literalText) text)
+  if used then some "expression.juel.dateUse" else none
 
 /-- The most levels a node table nests, a leaf one (CIB-LIM-0210): what a host's stack holds is no answer a model may
 reach (`packages/kernel/src/admission/data.ts` states the measurement). -/
@@ -267,9 +310,9 @@ def juelMeasure (measured : Array (Nat × Nat)) (children : List Nat) : Nat × N
     below.foldl (init := 1) fun visits child => min (juelVisitLimit + 1) (visits + child.2))
 
 /-- The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's
-own refusal (`juelNode`, `chainRefusal`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
-then where an evaluation may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table
-through this one check. -/
+own refusal (`juelNode`, `chainRefusal`). A table every node of which is admitted is refused where it uses a Date as only
+Java's own answers (`dateUse`), then where it nests deeper than `juelDepthLimit`, then where an evaluation may
+visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table through this one check. -/
 def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
   if nodes.isEmpty then some "expression.juel.malformed"
   else
@@ -280,6 +323,7 @@ def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
     (stated.zipIdx.findSome? fun (node, position) =>
       if node.children.all (· < position) then node.refused <|> chainRefusal table node else some "expression.juel.malformed") <|>
     (if (stated.getLast?).any (·.chain) then some "expression.juel.dateTime" else none) <|>
+    dateUse table <|>
     if measured.any (·.1 > juelDepthLimit) then some "expression.juel.depth"
     else if measured.any (·.2 > juelVisitLimit) then some "expression.juel.visits"
     else none
