@@ -60,6 +60,13 @@ const calledWithoutStart = (program: Json): Json => {
     processes: (called.processes as Json[]).map((process) => ({ ...process, children: ["QT"] })) };
 };
 
+/** The Sub-Process `H` is marked for compensation, the handler of `T` when `named`, with `env` on it. */
+const handlerSubProcess = (env: Json = {}, named = true) => (program: Json): Json => {
+  const sub = scope("H", "embedded", {}, { incoming: [], outgoing: [], forCompensation: true, ...env });
+  return withFlows(append(named ? handledBy(sub)(program) : append(program, sub),
+    start("HS", null, [], "H"), activity("HT", "manual", {}, "H"), end("HE", "none", "H")), flow("h1", "HS", "HT"), flow("h2", "HT", "HE"));
+};
+
 /** `E` becomes a Multiple End Event throwing an Error and an Escalation (BPMN 2.0.2 §10.5.1). */
 const multipleEnd = (alternatives: Array<Json | string>) => (program: Json): Json =>
   replace(program, "E", end("E", { error: { payload: { code: "E1", message: null } } }, null, alternatives));
@@ -140,7 +147,7 @@ export const rows: readonly Row[] = [
     control: compensationEventSubProcess(false, undefined, true),
   },
   {
-    // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Crossing`) would read.
+    // CIB-DEV-0021: CIB runs a looping compensation handler once, whatever its loop says (`CompensationEventHandler.java:73-78`).
     code: "compensation.handlerMultiInstance",
     description: "a compensation handler with Multi-Instance loop characteristics",
     mutate: handledBy(handler(serviceWork(), { multiInstance: loop({ outputDataItem: null }) })),
@@ -151,6 +158,18 @@ export const rows: readonly Row[] = [
     description: "an Activity marked for compensation that no Association names, with Multi-Instance loop characteristics",
     mutate: (program) => append(program, handler(serviceWork(), { multiInstance: loop({ outputDataItem: null }) })),
     control: (program) => append(program, handler(serviceWork())),
+  },
+  {
+    code: "compensation.handlerMultiInstance",
+    description: "a Sub-Process as compensation handler with Multi-Instance loop characteristics",
+    mutate: handlerSubProcess({ multiInstance: loop({ outputDataItem: null }) }),
+    control: handlerSubProcess(),
+  },
+  {
+    code: "compensation.handlerMultiInstance",
+    description: "a Sub-Process marked for compensation that no Association names, with Multi-Instance loop characteristics",
+    mutate: handlerSubProcess({ multiInstance: loop({ outputDataItem: null }) }, false),
+    control: handlerSubProcess({}, false),
   },
   {
     code: "process.definition.binding",

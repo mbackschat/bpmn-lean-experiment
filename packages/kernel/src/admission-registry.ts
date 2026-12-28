@@ -103,8 +103,6 @@ function associated(program: Program, id: ElementId): boolean {
  * (`feature/work.ts#behaveActivity`), so it may have inputs and do any admitted work.
  */
 function activityOrigin(program: Program, header: Header, payload: ActivityPayload): string | null {
-  // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `state/journal.ts` `marks` would read.
-  if (payload.envelope.forCompensation && payload.envelope.multiInstance !== null) return "compensation.handlerMultiInstance";
   if (Scopes.implicitChild(program, header) && !Work.beginsWithoutToken(payload.work)) return "scope.implicitStart";
   return null;
 }
@@ -117,24 +115,30 @@ function activityOrigin(program: Program, header: Header, payload: ActivityPaylo
  * under every profile (`compensation.handlerBoundary`, CIB-LIM-0096): a handler runs in a compensation context, which its
  * run leaves once the handler completes, so a boundary's path there would have no place to run (`compensation.ts`
  * `handlerCompleted`); BPMN 2.0.2 does not forbid the boundary, and CIB refuses it at deployment, as it parses boundaries
- * before handlers (`BpmnParse.java:729-743`, `:3283-3286`). An Event Sub-Process, whose start is `eventSubProcess`, is
- * a handler by that start, not by a mark: a handler list may name it only when the start is a Compensation start, the
- * one Event Sub-Process §10.7.1 and §13.5.5 make a handler, which `compensation.ts` `beginHandler` would otherwise begin
- * as one whatever its trigger (`compensation.handlerEventSubProcessStart`, under every profile; CIB makes an Event
- * Sub-Process its scope's handler only from a Compensation start, `BpmnParse.java:1182-1195`, and refuses an Association
- * to one not marked, `:905-910`). It is placed by `processEventSubProcess`. Where a handler sits relative to its subject
- * is `admission/flow.ts` `handlerReference` (`compensation.handlerPlacement`).
+ * before handlers (`BpmnParse.java:729-743`, `:3283-3286`). A marked one with a Multi-Instance loop is refused under
+ * every profile (`compensation.handlerMultiInstance`, CIB-DEV-0021): BPMN 2.0.2 lets the two markers stand together
+ * (§10.3.3, §10.3.5), while CIB runs the handler once, whatever its loop says. An Event Sub-Process, whose start is
+ * `eventSubProcess`, is a handler by that start, not by a mark: it may carry the mark, or a handler list name it, only
+ * when the start is a Compensation start, the one Event Sub-Process §10.7.1 and §13.5.5 make a handler
+ * (`compensation.handlerEventSubProcessStart`, under every profile). `compensation.ts` `beginHandler` would otherwise
+ * begin a listed one as a handler whatever its trigger, and every reader of the mark would take a marked one, which its
+ * own trigger starts, for a handler: the closure walk would miss that its end completes its parent (`handler` in
+ * `admission/flow/closure.ts`), `deferredPosition` its asynchronous marks. Table 10.3 activates a marked Activity by
+ * compensation alone; CIB starts such a one by its trigger (CIB-DEV-0019), makes an Event Sub-Process its scope's
+ * handler only from a Compensation start (`BpmnParse.java:1182-1195`) and refuses an Association to one not marked
+ * (`:905-910`). `processEventSubProcess` places it, `handlerReference` in `admission/flow.ts` a handler by its subject.
  */
 function handlerPlacement(
   program: Program, header: Header, envelope: Envelope, eventSubProcess: Subscription | null,
 ): string | null {
   if (eventSubProcess !== null) {
-    return associated(program, header.id) && !Subscriptions.compensates(eventSubProcess)
+    return (envelope.forCompensation || associated(program, header.id)) && !Subscriptions.compensates(eventSubProcess)
       ? "compensation.handlerEventSubProcessStart" : null;
   }
   if (associated(program, header.id) && !envelope.forCompensation) return "compensation.handlerNotForCompensation";
   if (envelope.forCompensation && (envelope.incoming.length > 0 || envelope.outgoing.length > 0)) return "compensation.handlerFlow";
   if (envelope.forCompensation && envelope.boundaries.length > 0) return "compensation.handlerBoundary";
+  if (envelope.forCompensation && envelope.multiInstance !== null) return "compensation.handlerMultiInstance";
   return null;
 }
 

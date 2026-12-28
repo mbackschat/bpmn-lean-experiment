@@ -233,7 +233,8 @@ def catchers (reading : Reading) (program : Program) (element : Element) : List 
     levelCatchers reading program origin ++ (callersOf program origin).map Visit.passes
 
 /-- Whether an element is a compensation handler: a Compensation Activity (`Element.isCompensationActivity`) or a
-Compensation Event Sub-Process. -/
+Compensation Event Sub-Process. An admitted program marks no Event Sub-Process with another start
+(`Kernel.Laws.AdmissionRegistry.markedStart_of_admit`), whose end completes its parent as a handler's does not. -/
 def handler (reading : Reading) (element : Element) : Bool :=
   element.isCompensationActivity ||
     ((element.scope?).bind fun (_, payload) => payload.kind.start?).any reading.compensationStart
