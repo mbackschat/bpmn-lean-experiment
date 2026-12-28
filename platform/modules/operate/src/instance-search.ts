@@ -252,14 +252,18 @@ export class InstanceSearchService {
 
   /** What the platform has of the version, and the version itself where it is that one. */
   async #held(definition: PublicationDefinitionIdentity): Promise<
-    | Readonly<{ state: "present"; version: DeployedDefinitionVersion }> | Readonly<{ state: "missing" | "replaced" }>
+    | Readonly<{ state: "present"; version: DeployedDefinitionVersion }> | Readonly<{ state: "missing" | "replaced" | "unconfirmed" }>
   > {
     const held = await this.options.version(definition.ref.definitionKey, definition.ref.version);
     // An instance does not tell its DMN files. The engine refuses to register the version with others, so its answer is needed
     // before an instance is taken for one of the version.
-    if (held === null || held.registration === "pending") return { state: UnrecordedVersionState.Missing };
-    return held.registration === "registered" && samePublicationDefinition(publicationDefinition(held.definition), definition)
-      ? { state: UnrecordedVersionState.Present, version: held.definition } : { state: UnrecordedVersionState.Replaced };
+    if (held === null) return { state: UnrecordedVersionState.Missing };
+    if (!samePublicationDefinition(publicationDefinition(held.definition), definition)) return { state: UnrecordedVersionState.Replaced };
+    switch (held.registration) {
+      case "registered": return { state: UnrecordedVersionState.Present, version: held.definition };
+      case "pending": return { state: UnrecordedVersionState.Unconfirmed };
+      case "refused": return { state: UnrecordedVersionState.Replaced };
+    }
   }
 
   /** The versions that the platform has by now of instances that wait for theirs. */

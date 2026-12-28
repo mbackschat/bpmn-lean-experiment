@@ -87,12 +87,12 @@ function platform({ pageSize = 500 } = {}) {
 test("an installation without a time searches everything, and each instance without a record is told with the version it runs", async () => {
   const { at, repository, step, round, told, state } = platform({ pageSize: 2 });
   const old = at.now - 30 * day;
-  at.held = [direct("known", old), direct("lost-1", old), direct("lost-2", old, 5), direct("lost-3", old, 6), direct("lost-4", old, 7), direct("lost-5", old, 8), { ...direct("signal", old), definition: null, deploymentId: 7 }];
+  at.held = [direct("known", old), direct("lost-1", old), direct("lost-2", old, 5), direct("lost-3", old, 6), direct("lost-4", old, 7), direct("lost-5", old, 8), direct("lost-6", old, 9), { ...direct("signal", old), definition: null, deploymentId: 7 }];
   at.foreign = 1;
   at.recorded.add("known");
-  at.versions = new Map([[4, "11".repeat(32)], [5, "00".repeat(32)], [7, "5f".repeat(32)], [8, "5f".repeat(32)]]);
+  at.versions = new Map([[4, "11".repeat(32)], [5, "00".repeat(32)], [7, "5f".repeat(32)], [8, "5f".repeat(32)], [9, "00".repeat(32)]]);
   // The same BPMN file, which the engine refused or has not answered yet: its DMN files may be others.
-  at.registrations = new Map([[7, "refused"], [8, "pending"]]);
+  at.registrations = new Map([[7, "refused"], [8, "pending"], [9, "pending"]]);
   assert.deepEqual(await told(), { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 });
   await step();
   assert.deepEqual(await repository.due(at.now, 10), [{ processInstanceId: "lost-1", committed: false, definition: orderVersion(4), begun: false }], "one with a record gets no row");
@@ -100,7 +100,7 @@ test("an installation without a time searches everything, and each instance with
   const version = (number: number, held: string) => ({ processId: "Order_Process", version: number, sourceSha256: "5f".repeat(32), state: held, instances: 1 });
   // The engine tells one foreign Workflow with each of the four pages.
   assert.deepEqual(await told(), {
-    looking: false, searchedAt: new Date(at.now - 20 * minute).toISOString(), versions: [version(4, "replaced"), version(5, "replaced"), version(6, "missing"), version(7, "replaced"), version(8, "missing")],
+    looking: false, searchedAt: new Date(at.now - 20 * minute).toISOString(), versions: [version(4, "replaced"), version(5, "replaced"), version(6, "missing"), version(7, "replaced"), version(8, "unconfirmed"), version(9, "replaced")],
     moreVersions: false, startedByEngine: 1, undecided: 0, takenUp: 0, foreign: 4,
   });
   assert.deepEqual(at.listed, [null, null, null, null]);

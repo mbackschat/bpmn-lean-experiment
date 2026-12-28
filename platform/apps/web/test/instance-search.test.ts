@@ -52,6 +52,12 @@ test("what was taken up is told with what is left of it, and is no alarm", () =>
   assert.doesNotMatch(all, /unavailable|still to be/u);
 });
 
+test("a version that the engine has not confirmed yet is told as waiting, and asks for no deployment", () => {
+  const html = render({ ...nothing, versions: [version(4, "unconfirmed", 2)] });
+  assert.match(html, /2 instances run version 4 of Order_Process, which the platform has, but the engine has not confirmed that version yet\. Once it does, they are taken up\./u);
+  assert.doesNotMatch(html, /Deploy|something else/u);
+});
+
 test("while the search is not through the page says that instances may be missing, and names no restore where none was found", () => {
   const html = render({ ...nothing, looking: true, searchedAt: null, undecided: 1 });
   assert.match(html, /role="status">The platform is still looking for instances that it has no record of\. Some may be missing in the lists\.[\s\S]*One instance without a record could not be asked yet whether it really began\./u);

@@ -413,7 +413,7 @@ type PublicInstanceSearch = DeepReadonly<{
     processId: string;
     version: number;
     sourceSha256: string;
-    state: "present" | "missing" | "replaced";
+    state: "present" | "unconfirmed" | "missing" | "replaced";
     instances: number;
   }[];
   moreVersions: boolean;
@@ -433,6 +433,7 @@ An instance counts as recorded when a confirmed direct start, a Timer start or a
 | What the page says of a version | What to do |
 |---|---|
 | the platform has it (`present`) | Nothing: its instances are [being taken up](#taking-an-instance-up), at the latest with the next round. |
+| the platform has it, but the engine has not confirmed it (`unconfirmed`) | Nothing in shared mode: Product 2 asks the engine again by itself, and the round after the answer takes the instances up. In local mode it asks when the server starts, so restart it. If it stays so, the log tells why the registration fails. |
 | the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay and the DMN files it had. The next round takes its instances up. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. |
 | the platform has something else under this number (`replaced`) | Another file, profile or overlay, or the same file with other DMN files, took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
 
@@ -451,7 +452,7 @@ An instance is taken up when the engine says that its start went through, Produc
 
 ##### The DMN files of an instance taken up
 
-An instance does not name the DMN files of its version, so the same BPMN file proves nothing about them. The engine's registration does: the engine keeps one registration for each version number and never replaces it, and it refuses the number with other DMN files. So Product 2 takes an instance up only under a version that the engine has registered. A version that the engine refused counts as `replaced`, and one whose registration is still open as `missing` until it is answered.
+An instance does not name the DMN files of its version, so the same BPMN file proves nothing about them. The engine's registration does: the engine keeps one registration for each version number and never replaces it, and it refuses the number with other DMN files. So Product 2 takes an instance up only under a version that the engine has registered. A version that the engine refused counts as `replaced`, and one whose registration is still open as `unconfirmed`.
 
 One case cannot be told apart. Where Temporal no longer holds the registered program, because somebody deleted or terminated its Workflow, the engine cannot compare the files and confirms the number all the same. If the number was deployed after the restore with other DMN files, its page then shows those, while the instance goes on with the ones it started with. The page of every instance taken up says that this is possible.
 

@@ -7,7 +7,7 @@ const version = { processId: "Order_Process", version: 4, sourceSha256: "5f".rep
 const search = { looking: false, searchedAt: "2026-12-28T00:00:00.000Z", versions: [version], moreVersions: false, startedByEngine: 2, undecided: 1, takenUp: 3, foreign: 0 };
 
 test("the answer is read as it is", () => {
-  for (const told of [search, { ...search, looking: true, searchedAt: null, versions: [] }, { ...search, versions: [{ ...version, state: "present" }, { ...version, state: "replaced" }] }]) {
+  for (const told of [search, { ...search, looking: true, searchedAt: null, versions: [] }, { ...search, versions: [{ ...version, state: "present" }, { ...version, state: "replaced" }, { ...version, state: "unconfirmed" }] }]) {
     assert.deepEqual(decodePublicInstanceSearch(told), told);
   }
   assert.deepEqual(decodeInstanceSearchApiResponse({ error: { code: "forbidden", message: "no" } }), { error: { code: "forbidden", message: "no" } });
