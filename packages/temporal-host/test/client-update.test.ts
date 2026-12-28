@@ -18,7 +18,7 @@ const { ChainState } = await import(new URL("../dist/process-port.js", import.me
   typeof import("../src/process-port.ts");
 const { rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
-const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
+const { CapacityBound, capacityCode, instanceTaskTimeout } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
   typeof import("../src/capacity.ts");
 const { currentTransmissions } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
@@ -265,7 +265,8 @@ test("a Run that says it is closing for longer than a Workflow Task lasts leaves
   assert.equal(chain.sent.length, waits.length + 1);
   assert.deepEqual([...new Set(runsSent(chain))], ["run-0"]);
   const waitedMs = waits.reduce((sum, ms) => sum + ms, 0);
-  assert.ok(waitedMs > 10_000 && waitedMs < 15_000, String(waitedMs));
+  const taskMs = 1_000 * Number.parseInt(instanceTaskTimeout, 10);
+  assert.ok(waitedMs > taskMs && waitedMs < taskMs + 5_000, String(waitedMs));
 });
 
 test("a closing Run is asked no more once the caller no longer waits", async () => {

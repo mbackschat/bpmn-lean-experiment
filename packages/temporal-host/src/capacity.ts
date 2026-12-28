@@ -75,7 +75,9 @@ export const chainCapacity = {
  * The time of one Workflow Task of an instance, set at its start; every Run that continues the chain keeps it. A Worker that
  * does not hold a Run replays it within its first Task, and in Temporal's own 10 s one of 13,000 Events was accepted at
  * the fifth attempt only, a minute later (28 December 2026; owner's decision of that day). The price: an instance whose Worker
- * dies during a Task stands still for up to as long. The SDK's 5 s for each uninterrupted piece of code stay as they are.
+ * dies during a Task stands still for up to as long, and so it does between two attempts of a Task that keeps failing, since
+ * the SDK reports the first failure alone and lets the later attempts run out. The SDK's 5 s for each uninterrupted piece of
+ * code stay as they are.
  */
 export const instanceTaskTimeout = "30s";
 

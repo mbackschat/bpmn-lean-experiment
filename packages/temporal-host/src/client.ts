@@ -91,10 +91,10 @@ type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 const runsAsked = 3;
 
 /**
- * The waits before a Run that says it is closing, and still runs, is asked again, in all thirteen seconds: its Workflow Task
- * decides whether it closes, and may take the ten seconds of Temporal's default timeout.
+ * The waits before a Run that says it is closing, and still runs, is asked again, in all 31 seconds: its Workflow Task
+ * decides whether it closes, and may take `instanceTaskTimeout`.
  */
-const closingWaitsMs = [100, 200, 400, 800, 1_600, 2_000, 2_000, 2_000, 2_000, 2_000];
+const closingWaitsMs = [100, 200, 400, 800, 1_600, ...Array<number>(14).fill(2_000)];
 
 /** What a caller sends to a chain as an Update: `Told` is what the Update answers, `Answer` what the caller is told. */
 interface Submission<Told, Answer> {

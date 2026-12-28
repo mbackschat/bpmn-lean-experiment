@@ -148,7 +148,7 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const expectedStarts = structuredClone(request.expectedStarts);
   const { host, version, expectedByteLength } = request;
   const read = await compileStoredProgram({
-    host, version,
+    host,
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });

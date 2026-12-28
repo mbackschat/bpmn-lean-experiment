@@ -110,10 +110,11 @@ export type ReadDefinition = Readonly<{
 export const engineAdmissionNoVerdictCode = "host.admission.noVerdict";
 
 /**
- * How long the compilation of a document may wait for its admission: one that has to wait for the slow place still gets
- * its run there, and 10 of the 30 s in which the platform answers a request are left for all else it does with one.
+ * How long the compilation of a document may wait for its admission: two runs and a second more, so of two extreme models
+ * sent at once both get their run and their own answer. A third at the same moment is not reached. Of the 30 s in which the
+ * platform answers a request, 9 are left for all else it does with one, at most 5 of them for a Call into another deployment.
  */
-export const admissionWaitMs = 20_000;
+export const admissionWaitMs = 21_000;
 
 /**
  * The refusals that this engine's limits cause: the reader's byte limit, its deadline, which a slow moment passes and
@@ -182,12 +183,12 @@ export async function admitDefinition(read: ReadDefinition, waitMs: number, repo
   if (verdict === "undecodable") throw new TypeError("the admission thread could not read a program this thread decoded");
   if ("unfinished" in verdict) return rejected(read.source, engineAdmissionNoVerdictCode, null, verdict.unfinished.evidence);
   const [first, ...rest] = verdict.refusals.map(admissionDiagnostic);
-  if (first === undefined) return admittedDefinition(read);
+  if (first === undefined) return compiledDefinition(read);
   return { status: EngineDefinitionCompilationStatus.Rejected, source: read.source, diagnostics: [first, ...rest], complete: verdict.skipped.length === 0 };
 }
 
-/** What a source compiles to once it is known to be admitted. */
-export function admittedDefinition({ source, profile, overlay, program, decoded, notices }: ReadDefinition): CompiledDefinition {
+/** What a source compiles to, for a caller that knows it is admitted or lets its registration decide. */
+export function compiledDefinition({ source, profile, overlay, program, decoded, notices }: ReadDefinition): CompiledDefinition {
   return {
     program,
     compilation: {

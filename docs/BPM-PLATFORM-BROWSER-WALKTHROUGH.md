@@ -87,7 +87,7 @@ Download and unpack that artifact on a compatible Docker host. No repository che
 ./deploy/evaluation/demo status
 ```
 
-`prepare` pulls only the exact recorded digests, verifies every project image's source labels, removes only the bundle's demo volumes, initializes its fresh `bpmn-evaluation` Namespace with seven days of retention, and starts Compose with `--no-build`. It then verifies and deploys the three retained interactive human processes through the public definition API, leaving their instances unstarted for the evaluator. The default project is `bpmn-lean-evaluation-published`, separate from earlier unversioned demo volumes. The publishing workflow logs out of GHCR and executes this same command before offering the artifact, proving anonymous pull, exact published-image startup, and process admission.
+`prepare` pulls only the exact recorded digests, verifies every project image's source labels, removes only the bundle's demo volumes, initializes its fresh `bpmn-evaluation` Namespace, and starts Compose with `--no-build`. It then verifies and deploys the three retained interactive human processes through the public definition API, leaving their instances unstarted for the evaluator. The default project is `bpmn-lean-evaluation-published`, separate from earlier unversioned demo volumes. The publishing workflow logs out of GHCR and executes this same command before offering the artifact, proving anonymous pull, exact published-image startup, and process admission. Temporal keeps a finished instance for one day with `v0.2.0-rc.1`, and for seven days with a bundle built from this source.
 
 After preparation, show-time restart performs no build, registry request, or pull:
 

@@ -93,24 +93,28 @@ test("refuses partial triples, empty selected overlays, malformed identities and
 
 /** The workspace with no definition selected, as it first shows the answer to a deployment. */
 function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
+  return workspaceAfter({
+    status: "deployed",
+    definition: {
+      processId: "Process_Review", version: 3, semanticProfile: "literal-profile", sourceOverlay: null,
+      source: {
+        kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 1,
+        declaredEncoding: null, decodedAs: "UTF-8",
+      },
+      startCapabilities: { messageStarts: [], timerStarts: [] },
+    },
+    notices,
+  });
+}
+
+function workspaceAfter(deployment: unknown): string {
   const unused = {} as never;
   return renderToStaticMarkup(createElement(DefinitionWorkspace, {
     api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
     definitions: [], versions: [], selected: null, error: null, loading: false,
     onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
-    deployment: {
-      status: "deployed",
-      definition: {
-        processId: "Process_Review", version: 3, semanticProfile: "literal-profile", sourceOverlay: null,
-        source: {
-          kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 1,
-          declaredEncoding: null, decodedAs: "UTF-8",
-        },
-        startCapabilities: { messageStarts: [], timerStarts: [] },
-      },
-      notices,
-    },
-  }));
+    deployment,
+  } as never));
 }
 
 test("lists a deployment's notices as sentences, not as an error", () => {
@@ -131,6 +135,16 @@ test("lists a deployment's notices as sentences, not as an error", () => {
   // A code this page does not know is shown with what it names, never dropped and never a crash.
   assert.match(html, /<li>Element <code>Task_Approve<\/code>:[^<]*<code>reader\.futureNotice<\/code>[^<]*<code>Flow_9<\/code>/u);
   assert.doesNotMatch(html, /role="alert"|Not deployed|rejected/u);
+});
+
+test("a refusal counts its findings, and a check that did not finish passes for none", () => {
+  const refused = (...codes: readonly string[]) => workspaceAfter({ status: "rejected", complete: false, source: null,
+    diagnostics: codes.map((code) => ({ code, element: null, evidence: `Because of ${code}.` })) });
+  assert.match(refused("gateway.fork", "gateway.join"), /returned (?:<!-- -->)?2(?:<!-- -->)? admission finding(?:<!-- -->)?s/u);
+  const unfinished = refused("host.admission.noVerdict");
+  assert.match(unfinished, /The engine did not finish checking this model\./u);
+  assert.doesNotMatch(unfinished, /finding/u);
+  assert.match(unfinished, /Because of host\.admission\.noVerdict\./u);
 });
 
 test("a deployment without notices shows no list", () => {

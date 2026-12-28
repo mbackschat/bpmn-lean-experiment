@@ -39,9 +39,9 @@ import {
 import {
   admissionWaitMs,
   admitDefinition,
-  admittedDefinition,
   atVersion,
   compilationLimitCodes,
+  compiledDefinition,
   engineAdmissionNoVerdictCode,
   readDefinition,
   rejected,
@@ -220,10 +220,7 @@ export async function compileDefinitionForDeployment(
     "A Call names a process only another registered deployment carries, and the host does not assemble cross-deployment callees.");
 }
 
-/**
- * How long an operation waits for an admission whose answer it can do without: classifying a refusal, and starting a
- * version that is registered.
- */
+/** How long an operation waits for an admission whose answer it can do without: classifying a refusal, and whatever is asked of a stored version. */
 const dispensableWaitMs = 5_000;
 
 /**
@@ -241,13 +238,14 @@ async function admittedWithRegistered(host: EngineHost, program: JsonValue): Pro
   return verdict !== "undecodable" && "refusals" in verdict && verdict.refusals.length === 0;
 }
 
-/** A stored version's source with the version the platform stored it under. */
-export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost; version: number }>;
+export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>;
 
 /**
- * Compiles a stored version for an operation of it. When its admission does not finish, a registered deployment of the
- * version with the very same program stands in for the verdict, since a program is admitted before it registers: a start
- * then depends on no clock.
+ * Compiles a stored version for an operation of it. An admission that does not finish keeps none back, since the version's
+ * registration decides afterwards, and a program registers only after a verdict: nothing starts that is not registered
+ * with this very program, because each start compares the registration and its digest (`registeredDeployment`,
+ * `sendableStart`). A Message to the version's instances starts nothing and needs the registration alone. So no clock
+ * decides whether a deployed version runs, and one that cannot run is told by its true cause.
  */
 export async function compileStoredProgram(request: EngineStoredCompilationRequest):
   Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
@@ -255,10 +253,7 @@ export async function compileStoredProgram(request: EngineStoredCompilationReque
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
   const admitted = await admitDefinition(read, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
-  if ("program" in admitted || admitted.diagnostics[0].code !== engineAdmissionNoVerdictCode) return admitted;
-  const compiled = admittedDefinition(read);
-  const deployment = await engineDeployment(host, atVersion(compiled, request.version).compilation.definition);
-  return "code" in deployment || deployment.programSha256 !== programSha256(compiled) ? admitted : compiled;
+  return "program" in admitted || admitted.diagnostics[0].code !== engineAdmissionNoVerdictCode ? admitted : compiledDefinition(read);
 }
 
 /** `compileBpmnDefinition` for a stored version (`compileStoredProgram`). */

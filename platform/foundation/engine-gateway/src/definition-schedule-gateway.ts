@@ -40,8 +40,6 @@ export type DefinitionScheduleValidationRequest = Readonly<{
   expectedSha256: string;
   semanticProfile: string;
   expectedProcessId: string;
-  /** The stored version; its registration stands in for an admission that does not finish. */
-  version: number;
   sourceOverlay?: EngineSourceOverlaySelection | null;
 }>;
 
@@ -142,7 +140,6 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
     if (profile === null) return { status: "rejected", evidence: `The profile catalog does not hold ${request.semanticProfile}.` };
     const result = await compileStoredBpmnDefinition({
       host: this.#context.host,
-      version: request.version,
       bytes: request.bytes,
       sourceId: request.sourceId,
       expectedSha256: request.expectedSha256,
