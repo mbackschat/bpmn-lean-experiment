@@ -203,17 +203,9 @@ test("a Double priority is a whole number within int", () => {
   assert.deepEqual([2147483648, -2147483649, Number.NaN, Infinity].map(priority), Array(4).fill("unsupported task-priority-range"));
 });
 
-/** `x.replace('', x)` of a text `x` of 33,824 units, itself computed: a text past the evaluator's capacity (CIB-LIM-0209). */
-const tooLong = ((): Json => {
-  const nodes: Json[] = [];
-  const add = (node: Json): number => nodes.push(node) - 1;
-  const inserted = (receiver: number, replacement: number): number =>
-    add({ call: { payload: { receiver, target: "replace", args: [add({ stringLiteral: { value: "" } }), replacement] } } });
-  const page = (length: number): number => add({ stringLiteral: { value: "a".repeat(length) } });
-  const [receiver, replacement] = [inserted(page(1024), page(32)), inserted(page(1024), page(32))];
-  inserted(receiver, replacement);
-  return juel(...nodes);
-})();
+/** 32 units in each of the 1,025 places between 1,024, 33,824 in all: a text past the evaluator's capacity (CIB-LIM-0209). */
+const tooLong = juel({ stringLiteral: { value: "a".repeat(1024) } }, { stringLiteral: { value: "" } }, { stringLiteral: { value: "a".repeat(32) } },
+  { call: { payload: { receiver: 0, target: "replace", args: [1, 2] } } });
 /** `price < '9…9'` with 4,097 digits: a number past the evaluator's capacity. */
 const tooManyDigits = juel({ identifier: { name: "price" } }, { stringLiteral: { value: "9".repeat(4097) } }, { binary: { payload: { op: "lt", left: 0, right: 1 } } });
 /** `price / '1e-4096'`: a quotient of 4,098 digits from operands within the capacity. */

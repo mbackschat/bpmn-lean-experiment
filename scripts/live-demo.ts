@@ -103,7 +103,7 @@ export async function prepareLiveDemo(
     beforeStart: async () => {
       await run({ command: "docker", args: [...composePrefix, "build"], environment });
       await run({ command: "docker", args: [...composePrefix, "up", "--no-build", "--wait", "temporal"], environment });
-      await run({ command: "docker", args: [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400", "--effect-start-to-close-ms", "30000"], environment });
+      await run({ command: "docker", args: [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400"], environment });
     },
     upArgs: [...composePrefix, "up", "--no-build", "--wait"],
     cleanupArgs: [...composePrefix, "down", "--volumes", "--remove-orphans"],

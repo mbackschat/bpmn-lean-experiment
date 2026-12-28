@@ -56,7 +56,7 @@ function shard() {
 }
 
 const startOf = (program: JsonValue): RunProcessArgs => ({
-  kind: "start", program, config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null },
+  kind: "start", program, config: { scheduling: "external", historyEventBudget: null },
   population: { population: "P", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId: "I", at: 1, variables: [] },
 } as RunProcessArgs);
 
@@ -343,9 +343,9 @@ test("the answer to a registration under way does not stand for the waits an ans
   assert.deepEqual([outcome(before), outcome(back), held.finds("M")], ["committed", "committed", ["M"]]);
 });
 
-test("an attempt to register or to offer a Signal is given up after a minute, however long the adopter's effects may take", async () => {
+test("an attempt to register or to offer a Signal is given up after a minute", async () => {
   const start = startOf(await boundarySequenceThrowing("S", ["H1", ["M"]], ["H2", ["M"]]));
-  const run = hold({ ...start, config: { ...start.config, effectStartToCloseMs: 3_600_000 } });
+  const run = hold(start);
   const held = shard();
   await run.settle();
   run.update("command", completing("H1"));

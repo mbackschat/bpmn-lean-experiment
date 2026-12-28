@@ -169,16 +169,13 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
   const taskQueue = options.taskQueue ?? "engine-memory";
   const now = options.now ?? Date.now;
   const processes = createMemoryProcessHost({ taskQueue, now });
-  const effectStartToCloseMs = 1_000;
-  const config = engineHostConfig({ effectStartToCloseMs });
-  const population = options.created === false ? processes.population(taskQueue, config) : processes.createPopulation(taskQueue, config);
+  const population = options.created === false ? processes.population(taskQueue, engineHostConfig) : processes.createPopulation(taskQueue, engineHostConfig);
   return {
     processes,
     schedules: memoryScheduleHost(taskQueue, population, now),
     population,
     taskQueue,
     served: options.served ?? servesEverything,
-    effectStartToCloseMs,
     reportFailure: options.reportFailure ?? (() => undefined),
   };
 }

@@ -18,8 +18,8 @@ try {
     identity: setting("BPMN_WORKER_IDENTITY"),
     handlers,
   });
-  // SIGINT and SIGTERM end it: it takes no further call, aborts the `cancellationSignal` of those under way and waits for them, for
-  // good if one never returns. So whatever stops this process must kill it after a time of its own.
+  // SIGINT and SIGTERM end it: it takes no further call, aborts the `cancellationSignal` of those under way and waits for each
+  // until it answers or its time is over. What a call does after that may keep the process alive, so whatever stops it must kill it at last.
   await worker.run();
 } catch (error) {
   console.error("The Worker failed:", error);

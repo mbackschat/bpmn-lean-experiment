@@ -47,6 +47,8 @@ export type {
   EngineStartTrigger,
   EngineTimerSchedule,
 } from "./definition-capabilities.js";
+/** The refusal of every sending to a population that another version of the project made: within one version all name the same settings. */
+export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
 export {
   createEngineHostRuntime,
   engineDefinitionScheduleId,
@@ -65,8 +67,6 @@ export {
 } from "./process-locator.js";
 /** How a deployment's engine host reaches its Temporal server by TLS, and the reader of the settings that say so. */
 export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-lean/temporal-host/host";
-/** The refusal of a sending whose settings are not those its population runs with (`EngineHostRuntimeOptions.effectStartToCloseMs`). */
-export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
 /**
  * What a call throws while the deployment's population is not there or stands, and the code of a request it did not take
  * then; only an operator ends either.

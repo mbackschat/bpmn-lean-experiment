@@ -44,10 +44,10 @@ before(async () => {
     effects: [],
   });
   running = worker.run();
-  await setUpEnginePopulation(environment.client, taskQueue, 10_000);
+  await setUpEnginePopulation(environment.client, taskQueue);
   runtime = createEngineHostRuntime({
     address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
-    served: servesEverything, effectStartToCloseMs: 10_000, taskQueue, reportFailure: () => undefined,
+    served: servesEverything, taskQueue, reportFailure: () => undefined,
   });
 });
 

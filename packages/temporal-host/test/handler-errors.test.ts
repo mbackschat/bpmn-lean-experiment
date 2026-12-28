@@ -1,11 +1,12 @@
 /**
- * How many errors of its own a handler has within one run of its effect (`handler-errors.ts`), in the SDK's Activity environment.
+ * How an attempt of a handler ends (`handler-errors.ts`): how many errors of its own the handler has within one run of its effect, and
+ * how long one call may take, in the SDK's Activity environment.
  * What a failed attempt last heartbeat is handed to the next as the server does it, which `effect-serving.temporal-test.ts` shows.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, CompleteAsyncError, Context, activityInfo, heartbeat } from "@temporalio/activity";
+import { ApplicationFailure, CancelledFailure, CompleteAsyncError, Context, activityInfo, heartbeat, sleep } from "@temporalio/activity";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { EffectHandler } from "../src/handler-contract.ts";
@@ -13,14 +14,17 @@ import type { EffectResult } from "../src/port.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createEffectActivities } = await load("effect-activities") as typeof import("../src/effect-activities.ts");
-const { handlerErrorBudget } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
+const { attemptBeatMs, handlerErrorBudget, handlerTimeoutMs } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
+
+const { effectActivityOptions } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
+const { heartbeatTimeout: heartbeatTimeoutMs } = effectActivityOptions;
 
 const success = { kind: "success", outputs: [] } as unknown as EffectResult;
 const request = { key: "k", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, protocol: "p", operation: "o", arguments: [], failures: 0 };
 
 /** One Activity that runs `handler`: each `attempt` gets what the one before it left, and tells its answer or its error. */
-function activity(handler: EffectHandler, left?: unknown, before?: number) {
-  const { executeEffect } = createEffectActivities(handler);
+function activity(handler: EffectHandler, left?: unknown, before?: number, timeoutMs?: number) {
+  const { executeEffect } = createEffectActivities({ handler, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
   const logged: { readonly message: string; readonly meta: Readonly<Record<string, unknown>> }[] = [];
   const note = (message: string, meta = {}): void => { logged.push({ message, meta }); };
   const quiet = (): void => undefined;
@@ -35,9 +39,15 @@ function activity(handler: EffectHandler, left?: unknown, before?: number) {
   };
   return { attempt, logged };
 }
-const attempts = async (run: ReturnType<typeof activity>, count: number): Promise<unknown[]> => {
+const attempts = async (run: ReturnType<typeof activity>, count: number, during?: (environment: MockActivityEnvironment) => void): Promise<unknown[]> => {
   const outcomes = [];
-  for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt());
+  // An attempt's own timers keep no process alive, as a Worker's connection does.
+  const alive = setInterval(() => undefined, 1_000);
+  try {
+    for (let nth = 0; nth < count; nth += 1) outcomes.push(await run.attempt(during));
+  } finally {
+    clearInterval(alive);
+  }
   return outcomes;
 };
 
@@ -112,18 +122,134 @@ test("the signal a handler is given aborts when its attempt is over", async () =
   assert.deepEqual(seen, [false, true]);
 });
 
-test("the handler's context is the Activity's own but for its details and its heartbeat", async () => {
+test("a call under way when its Activity is paused goes on within its time and hears nothing of it, while a reset ends it", async () => {
+  const heard: unknown[] = [];
+  const answering = activity(async (_request, { cancellationSignal }) => {
+    Context.current().cancelled.catch((error: unknown) => { heard.push((error as Error).message); });
+    await new Promise((resolve) => setImmediate(resolve));
+    heard.push(cancellationSignal.aborted, Context.current().cancellationSignal.aborted);
+    await sleep(1);
+    return success;
+  });
+  assert.deepEqual(await attempts(answering, 1, (environment) => { environment.cancel("PAUSED"); }), ["success"]);
+  assert.deepEqual(heard.splice(0), [false, false]);
+  const [reset] = await attempts(answering, 1, (environment) => { environment.cancel("RESET"); });
+  assert.ok(reset instanceof CancelledFailure, String(reset));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(heard, ["RESET", true, true]);
+
+  const ends: unknown[] = [];
+  const hanging = activity((_request, { cancellationSignal }) => {
+    cancellationSignal.addEventListener("abort", () => { ends.push("aborted"); });
+    Context.current().cancelled.catch((error: unknown) => { ends.push((error as Error).message); });
+    return new Promise<never>(() => undefined);
+  }, undefined, undefined, 5);
+  const [late] = await attempts(hanging, 1, (environment) => { environment.cancel("PAUSED"); });
+  assert.match(String(late), /did not answer within 5 ms/u);
+  assert.deepEqual(ends, ["aborted", "TIMED_OUT"], "its own time still ends it");
+});
+
+// The SDK would report either as a cancellation, which the server refuses where nobody requested one.
+test("an error thrown after a pause is the handler's own and counts, also one that looks like a cancellation", async () => {
+  for (const thrown of [Object.assign(new Error("the request was broken off"), { name: "AbortError" }), new CancelledFailure("its own")]) {
+    const run = activity(async () => { await new Promise((resolve) => setImmediate(resolve)); throw thrown; });
+    const outcomes = await attempts(run, 5, (environment) => { environment.cancel("PAUSED"); });
+    for (const outcome of outcomes.slice(0, 4)) {
+      assert.ok(outcome instanceof ApplicationFailure && outcome.nonRetryable === false && outcome.message === thrown.message, String(outcome));
+    }
+    assert.equal(outcomes[4], "technicalFailure");
+  }
+  const run = activity((_request, { cancellationSignal }) => new Promise<never>((_, reject) => {
+    cancellationSignal.addEventListener("abort", () => { reject(Object.assign(new Error("broken off"), { name: "AbortError" })); });
+  }));
+  const [reset] = await attempts(run, 1, (environment) => { environment.cancel("RESET"); });
+  assert.ok(reset instanceof CancelledFailure && reset.message === "RESET", "after a reset the reset itself is reported");
+});
+
+test("the handler's context is the Activity's own but for its details, its heartbeat, its time and its end", async () => {
   const client = { withAbortSignal: (_signal: AbortSignal, call: () => unknown) => call() } as unknown as NonNullable<ConstructorParameters<typeof MockActivityEnvironment>[1]>["client"];
   const environment = new MockActivityEnvironment({}, { client: client! });
-  const { executeEffect } = createEffectActivities(async () => {
+  const { executeEffect } = createEffectActivities({ handler: async () => {
     const context = Context.current();
     assert.ok(context instanceof Context);
     assert.equal(context.client, client);
     assert.equal(context.cancellationDetails, undefined);
-    assert.equal(context.cancellationSignal, environment.context.cancellationSignal);
+    assert.equal(context.metricMeter, environment.context.metricMeter);
+    assert.deepEqual([context.info.startToCloseTimeoutMs, activityInfo().startToCloseTimeoutMs], [7_000, 7_000]);
     return success;
-  });
+  }, timeoutMs: 7_000 });
   assert.deepEqual(await environment.run(executeEffect, request), success);
+});
+
+test("a handler has the time of its registration for each call, and what it left goes to the next, which has no error more", async () => {
+  assert.equal(handlerTimeoutMs, 30_000);
+  const signals: AbortSignal[] = [];
+  const read: unknown[] = [];
+  const run = activity(async (_request, { cancellationSignal, heartbeat: tell, heartbeatDetails }) => {
+    signals.push(cancellationSignal);
+    read.push(heartbeatDetails);
+    tell({ row: signals.length });
+    if (signals.length < 8) return new Promise<never>(() => undefined);
+    throw new Error("own");
+  }, undefined, undefined, 5);
+  const outcomes = await attempts(run, 7);
+  for (const outcome of outcomes) {
+    assert.ok(outcome instanceof ApplicationFailure && !(outcome.nonRetryable ?? false), String(outcome));
+    assert.match(outcome.message, /did not answer within 5 ms/u);
+  }
+  assert.ok(signals.slice(0, 7).every(({ aborted }) => aborted), "each was told");
+  assert.deepEqual((await attempts(run, 5)).map((outcome) => outcome instanceof Error), [true, true, true, true, false], "its own errors count from one");
+  assert.deepEqual(read.slice(0, 9), [undefined, ...[1, 2, 3, 4, 5, 6, 7, 8].map((row) => ({ row }))]);
+});
+
+test("a handler that waits by the SDK's own functions is ended with its time, and neither its error nor its answer counts then", async () => {
+  const ended: unknown[] = [];
+  const run = activity(async () => {
+    await sleep("1m").catch((error: unknown) => { ended.push(error); });
+    if (ended.length % 2 === 1) throw new Error("own");
+    return success;
+  }, undefined, 4, 5);
+  for (const outcome of await attempts(run, 4)) assert.match(String(outcome), /did not answer within/u);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(ended.length === 4 && ended.every((error) => error instanceof CancelledFailure));
+});
+
+test("the Worker heartbeats by itself while a handler runs, with the count and the handler's last details, and no longer", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const sent: unknown[] = [];
+  let answer = (_: EffectResult): void => undefined;
+  const { executeEffect } = createEffectActivities({ handler: (_request, { heartbeat: tell }) => {
+    tell({ row: 1 });
+    return new Promise((resolve) => { answer = resolve; });
+  }, timeoutMs: 600_000 });
+  const environment = new MockActivityEnvironment();
+  environment.on("heartbeat", (details: unknown) => { sent.push(details); });
+  const outcome = environment.run(executeEffect, request, 2);
+  await Promise.resolve();
+  const state = { handlerErrors: 2, details: { row: 1 } };
+  assert.deepEqual(sent, [state]);
+  t.mock.timers.tick(attemptBeatMs * 3);
+  assert.deepEqual(sent, [state, state, state, state]);
+  assert.ok(attemptBeatMs * 2 < heartbeatTimeoutMs, "one that comes late is no loss of the Worker");
+  answer(success);
+  assert.deepEqual(await outcome, success);
+  t.mock.timers.tick(600_000);
+  assert.equal(sent.length, 4);
+});
+
+test("an attempt that nobody waits for any more sends nothing further, whatever its handler goes on to do", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let tell: (details?: unknown) => void = () => assert.fail("not called");
+  const { executeEffect } = createEffectActivities({ handler: (_request, context) => { tell = context.heartbeat; return new Promise<never>(() => undefined); } });
+  const environment = new MockActivityEnvironment();
+  let sent = 0;
+  environment.on("heartbeat", () => { sent += 1; });
+  const outcome = environment.run(executeEffect, request);
+  environment.cancel("CANCELLED");
+  await assert.rejects(outcome, CancelledFailure);
+  tell({ row: 1 });
+  t.mock.timers.tick(attemptBeatMs * 2);
+  assert.equal(sent, 0);
 });
 
 test("details that a handler changes in place and never sends are not handed on", async () => {
@@ -206,7 +332,7 @@ test("only the handler's own errors count: none of an attempt that is over or wh
   });
   await attempts(run, 4);
   const own = failing.throws;
-  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "CANCELLED"] as const) {
+  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "RESET", "CANCELLED"] as const) {
     assert.ok(await run.attempt((environment) => { environment.cancel(reason); }) instanceof Error, reason);
   }
   const final = ApplicationFailure.nonRetryable("the account is closed");

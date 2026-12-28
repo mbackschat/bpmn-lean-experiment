@@ -23,7 +23,7 @@ type EmitReference = import("../src/population.ts").EmitReference;
 const { takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
   typeof import("../src/population-record.ts");
 
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 const ingressBytes = (state: IngressState) => carry.restingIngressBytes(frame, state);

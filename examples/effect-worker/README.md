@@ -40,7 +40,7 @@ A step that came before the process waits until it is there. So does one whose t
 
 ## Stop it
 
-SIGINT and SIGTERM end it. It takes no further call, aborts the `cancellationSignal` of the calls under way and waits for them, without a limit. A handler that never returns keeps the process alive, so whatever stops it, such as a container's supervisor, needs a time after which it kills it. The step is then called again once the attempt's time is over.
+SIGINT and SIGTERM end it. It takes no further call, aborts the `cancellationSignal` of the calls under way and waits for each until it answers or its time is over. What such a call still does after that can keep the process alive, so whatever stops it, such as a container's supervisor, needs a time after which it kills it. A step whose call was killed is called again about a minute later.
 
 ## Copy it
 

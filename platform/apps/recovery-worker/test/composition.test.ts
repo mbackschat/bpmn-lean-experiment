@@ -15,7 +15,6 @@ const config = readRecoveryWorkerConfig({
   PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({
     profiles: {},
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-    effectStartToCloseMs: 30_000,
   }),
 });
 

@@ -1,5 +1,5 @@
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { DefinitionRegistrationStatus, definitionRegistrationSettingsCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionRegistrationStatus, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
@@ -40,7 +40,7 @@ export async function readPendingVersion(
  * record. The engine answers a repeated registration as the first, so every caller may register a version again
  * until an answer is recorded. A recorded one is never asked for again, so only an answer that every later registration
  * would get is one: a registration the engine had no room for throws `DefinitionRegistrationNotTakenError`, and one it
- * refused for this deployment's settings or for the moment, or a version left pending, `DefinitionRegistrationUndecidedError`.
+ * refused for this deployment or for the moment, or a version left pending, `DefinitionRegistrationUndecidedError`.
  */
 export async function registerRetainedDefinitionVersion(
   registrar: DefinitionVersionRegistrar,
@@ -75,10 +75,10 @@ export async function registerRetainedDefinitionVersion(
 
 function undecidedDiagnosis(code: string): FailureDiagnosis {
   switch (code) {
-    case definitionRegistrationSettingsCode:
-      return FailureDiagnosis.EngineSettings;
     case unknownProfileCode:
       return FailureDiagnosis.EngineProfileUnknown;
+    case definitionRegistrationOtherVersionCode:
+      return FailureDiagnosis.EnginePopulationOtherVersion;
     default:
       return FailureDiagnosis.EngineRegistrationUndecided;
   }

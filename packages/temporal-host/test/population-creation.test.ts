@@ -19,7 +19,7 @@ const { PopulationGoneError } = await load("population-gone") as typeof import("
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
-const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: 1_000, historyEventBudget: null };
+const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
 const ingressId = populationIngressWorkflowId("P");
 const program = await startedBy("message", "S");
 const request = { deploymentRequestId: "r", digest: "d", program };

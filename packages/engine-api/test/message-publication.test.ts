@@ -323,7 +323,7 @@ test("a population running under another chain configuration refuses a registrat
   const host = await waitingOrders();
   const conflicting: EngineHost = {
     ...host,
-    population: host.processes.population(testPopulation, { scheduling: Scheduling.Durable, effectStartToCloseMs: 2_000, historyEventBudget: null }),
+    population: host.processes.population(testPopulation, { scheduling: Scheduling.Durable, historyEventBudget: 5 }),
   };
   const code = "host.population.configurationConflict";
   const bytes = await scenarioBytes(intake.path);
@@ -350,7 +350,7 @@ test("under another chain configuration a registered version is registered still
   const host = await waitingOrders();
   const conflicting: EngineHost = {
     ...host,
-    population: host.processes.population(testPopulation, { scheduling: Scheduling.Durable, effectStartToCloseMs: 2_000, historyEventBudget: null }),
+    population: host.processes.population(testPopulation, { scheduling: Scheduling.Durable, historyEventBudget: 5 }),
   };
   const code = "host.population.configurationConflict";
   const bytes = await scenarioBytes(orders.path);

@@ -59,6 +59,6 @@ export async function createPopulation(client: Client, taskQueue: string, popula
 }
 
 /** Creates the one population of an engine deployment, which its Task Queue names. */
-export function createEnginePopulation(client: Client, taskQueue: string, effectStartToCloseMs: number): Promise<void> {
-  return createPopulation(client, taskQueue, taskQueue, engineConfig(effectStartToCloseMs));
+export function createEnginePopulation(client: Client, taskQueue: string): Promise<void> {
+  return createPopulation(client, taskQueue, taskQueue, engineConfig);
 }

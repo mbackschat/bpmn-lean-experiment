@@ -5,6 +5,8 @@
  */
 import type { ActivityOptions } from "@temporalio/workflow";
 
+import { longestAttemptMs } from "./handler-contract.js";
+
 /** The type of an Activity's failure whose request the service will never take (`population-activities.ts`). */
 export const invalidRequestType = "TemporalInvalidArgument";
 
@@ -20,3 +22,22 @@ export const refusableRetry = {
   ...transportRetry,
   nonRetryableErrorTypes: [invalidRequestType],
 } satisfies NonNullable<ActivityOptions["retry"]>;
+
+/**
+ * An effect's Activity. Temporal keeps these for every attempt, so they hold what no handler needs to have changed: a Worker that was
+ * lost is noticed by its missing heartbeats, and the handler's own time is its Worker's to keep.
+ */
+export const effectActivityOptions = {
+  startToCloseTimeout: longestAttemptMs,
+  heartbeatTimeout: 60_000,
+  retry: transportRetry,
+} satisfies ActivityOptions;
+
+/** A Script's Activity. A Script holds the thread of its Worker, which cannot heartbeat meanwhile, so a lost one is noticed only by this time. */
+export const scriptActivityOptions = { startToCloseTimeout: 60_000, retry: transportRetry } satisfies ActivityOptions;
+
+/** What an attempt of a Script keeps of that time to begin it and to report its result. */
+export const scriptReportMs = 5_000;
+
+/** The longest limit a Worker may be given for one Script: a longer one could not be kept, since the attempt would end before it. */
+export const longestScriptMs = scriptActivityOptions.startToCloseTimeout - scriptReportMs;

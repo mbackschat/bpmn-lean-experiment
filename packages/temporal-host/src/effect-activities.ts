@@ -5,12 +5,12 @@
  */
 import { createHash } from "node:crypto";
 
-import { ApplicationFailure, CancelledFailure, Context, activityInfo } from "@temporalio/activity";
+import { ApplicationFailure, activityInfo, type Context } from "@temporalio/activity";
 
 import { canonicalJson, jsonText } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
-import type { EffectContext, EffectHandler } from "./handler-contract.js";
-import { withinErrorBudget } from "./handler-errors.js";
+import { handlerTimeoutMs, longestAttemptMs, type EffectContext, type EffectRegistration } from "./handler-contract.js";
+import { attempted } from "./handler-errors.js";
 import { malformedEffectResult } from "./host-contract.js";
 import type { EffectRequest } from "./host-machine.js";
 import { readEffectResult } from "./kernel-port.js";
@@ -40,31 +40,18 @@ function idempotencyKey(key: string): string {
   return `effect-sha256:${createHash("sha256").update(canonicalJson([namespace, workflowExecution.workflowId, key])).digest("hex")}`;
 }
 
-/** The reason a stopping Worker cancels its attempts with (`coresdk.activity_task.ActivityCancelReason`). */
-const workerShutdown = "WORKER_SHUTDOWN";
-
-/**
- * Fails once nobody waits for the attempt any more. The Worker cancels an attempt 5 s past its start-to-close time, also
- * without a heartbeat, but holds the attempt's slot until its Activity settles (`@temporalio/core-bridge` 1.27.0,
- * `sdk-core/crates/sdk-core/src/worker/activities.rs`, `ActivityLocalTimers` and `complete`), so without this a few
- * handlers that never return would take every slot from the population's Activities too. A stopping Worker cancels as
- * well, but takes the answers of what it has under way, and an attempt abandoned then would only repeat its effect.
- */
-async function abandoned(): Promise<never> {
-  try {
-    return await Context.current().cancelled;
-  } catch (error) {
-    if (error instanceof CancelledFailure && error.message === workerShutdown) return new Promise<never>(() => undefined);
-    throw error;
-  }
+/** Why a Worker cannot keep `timeoutMs` as a handler's time, `null` when it can. Temporal ends an attempt at the longest time itself. */
+export function timeRefusal(name: string, timeoutMs: EffectRegistration["timeoutMs"]): string | null {
+  return timeoutMs === undefined || (Number.isInteger(timeoutMs) && timeoutMs >= 1_000 && timeoutMs <= longestAttemptMs) ? null
+    : `${name} must be a whole number from 1000 to ${String(longestAttemptMs)}, not ${String(timeoutMs)}`;
 }
 
 /** The one Activity a handler's own Worker serves. */
-export function createEffectActivities(handler: EffectHandler): { readonly executeEffect: (request: EffectRequest, handlerErrors?: number) => Promise<EffectResult> } {
+export function createEffectActivities({ handler, timeoutMs = handlerTimeoutMs }: Pick<EffectRegistration, "handler" | "timeoutMs">): { readonly executeEffect: (request: EffectRequest, handlerErrors?: number) => Promise<EffectResult> } {
   return {
     executeEffect: async ({ key, ...request }, handlerErrors = 0) => {
       const run = async (context: Context): Promise<EffectResult> => handler(request, given(idempotencyKey(key), context));
-      return accepted(await Promise.race([withinErrorBudget(run, handlerErrors), abandoned()]));
+      return accepted(await attempted(run, handlerErrors, timeoutMs));
     },
   };
 }

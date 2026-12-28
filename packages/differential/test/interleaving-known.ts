@@ -42,7 +42,7 @@ function alone(program: JsonValue) {
     if (!await temporal.settle(() => answer !== undefined)) throw new Error("no answer");
     return answer!.value;
   };
-  const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as Parameters<typeof client.start>[0]["config"];
+  const config = { scheduling: "external", historyEventBudget: null } as Parameters<typeof client.start>[0]["config"];
   return { temporal, client, answered, start: () => answered(() => client.start({ workflowId: "W", program, config, start: startOf("W") })) };
 }
 

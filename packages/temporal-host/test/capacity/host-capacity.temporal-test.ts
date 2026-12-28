@@ -80,9 +80,9 @@ const taskQueue = "bpmn-lean-temporal-host-capacity-test";
 const deadlineMs = 60_000;
 
 const external = (historyEventBudget: number | null): HostConfig =>
-  ({ scheduling: Scheduling.External, effectStartToCloseMs: 10_000, historyEventBudget });
+  ({ scheduling: Scheduling.External, historyEventBudget });
 const durable = (historyEventBudget: number | null): HostConfig =>
-  ({ scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget });
+  ({ scheduling: Scheduling.Durable, historyEventBudget });
 
 /** The one handler the models of this file name (`fixtures/capacity-journey.ts`, `service`). */
 const probe = { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1" };
