@@ -380,11 +380,29 @@ function layout(count: bigint, exponent: number): string {
 }
 
 /**
- * `Double.toString`: of the decimals that round to the double, the shortest one, where one digit counts as two, so that
- * a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice: at `10^n ≤ value`
- * their half step, `10^(n - 16) / 2`, is below a quarter of the step above a power of two, `2^-54` of it, and below half
- * of any other step, more than `2^-54` of the number.
+ * The decimal `Double.toString` writes for a `value` other than zero, as a count of a power of ten: of the decimals that
+ * round to it, the shortest one, where one digit counts as two, so that a second digit is spent on coming nearer; of
+ * several the nearest. Seventeen digits always suffice: at `10^n ≤ value` their half step, `10^(n - 16) / 2`, is below a
+ * quarter of the step above a power of two, `2^-54` of it, and below half of any other step, more than `2^-54` of the
+ * number.
  */
+function writtenCount(value: Finite): readonly [count: bigint, exponent: number] {
+  return shortest(value, decimalMagnitude(raised(value.significand, value.exponent), raised(1n, -value.exponent)) - 1, 15);
+}
+
+/**
+ * The number `Double.toString` writes, as `count × 10^exponent`, or null for an infinity or a NaN: what Scala's
+ * `BigDecimal(double)` holds, where `new BigDecimal(double)` holds `decimalOfDouble`.
+ */
+export function writtenDecimal(bits: bigint): readonly [count: bigint, exponent: number] | null {
+  const decoded = decode(bits);
+  if (decoded.tag !== DecodedTag.Finite) return null;
+  if (decoded.value.significand === 0n) return [0n, 0];
+  const [count, exponent] = writtenCount(decoded.value);
+  return [decoded.value.negative ? -count : count, exponent];
+}
+
+/** `Double.toString`. */
 export function textOfDouble(bits: bigint): string {
   const decoded = decode(bits);
   switch (decoded.tag) {
@@ -396,8 +414,7 @@ export function textOfDouble(bits: bigint): string {
       const { value } = decoded;
       const sign = value.negative ? "-" : "";
       if (value.significand === 0n) return `${sign}0.0`;
-      const magnitude = decimalMagnitude(raised(value.significand, value.exponent), raised(1n, -value.exponent));
-      return sign + layout(...shortest(value, magnitude - 1, 15));
+      return sign + layout(...writtenCount(value));
     }
   }
   return assertNever(decoded);

@@ -13,13 +13,12 @@ export enum TypeRefTag {
   String = "string",
   Integer = "integer",
   Boolean = "boolean",
-  /** DMN `double`: carried for A3, which converts to `Value` Double; admission refuses it (`decision.typeRef`). */
   Double = "double",
-  /**
-   * DMN `long` and `date` (`LongDataTypeTransformer`, `DateDataTypeTransformer`): carried so a later level converts to a
-   * Java Long Integer and to a Date without another shape; admission refuses both (`decision.typeRef`).
-   */
   Long = "long",
+  /**
+   * DMN `date` (`DateDataTypeTransformer`): carried so a later level converts to a Date without another shape; admission
+   * refuses it (`decision.typeRef`).
+   */
   Date = "date",
   Foreign = "foreign",
 }

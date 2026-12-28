@@ -19,7 +19,9 @@ import {
   assertNever,
   compareStrings,
   isAscii,
+  keptDouble,
   parseJavaInt,
+  parseJavaLong,
   programDecisionFor,
   withinJavaInt,
   type Program,
@@ -49,7 +51,9 @@ import {
   type TypeRef,
   type UnaryTest,
 } from "../il/types/decision.js";
-import { decimalOfDouble, inValueDomain } from "../hooks.js";
+import {
+  decimalBound, decimalOfDouble, digitCount, doubleNumeral, doubleOfDecimal, finiteDouble, inValueDomain, nearestDouble, portableInteger, writtenDecimal,
+} from "../hooks.js";
 import { FailureTag, committed, failed, type Binding, type DecisionEvaluation, type Result } from "../state.js";
 
 type Entries = readonly Binding[];
@@ -59,6 +63,20 @@ type Entries = readonly Binding[];
  * rollback (EXPRESSION-SEMANTICS-SPEC, failure outcomes per stimulus).
  */
 const decisionFailed = <T>(): Result<T> => failed(FailureTag.RolledBack, "decision-failed");
+
+/** A whole number as a Java `Long`, within the range a value may hold (CIB-LIM-0014). */
+const longValue = (whole: bigint): Result<Value> =>
+  portableInteger(whole)
+    ? committed(intValue(Number(whole), IntClass.Long))
+    // dynamic-only(extension CIB-EXT-0032): CIB goes on with a `Long` no value holds
+    : failed(FailureTag.Unsupported, "decision-conversion-range");
+
+/** A Java `Double`, which may be any but a negative zero (CIB-LIM-0014). */
+function doubleValue(bits: bigint): Result<Value> {
+  const kept = keptDouble(bits);
+  // dynamic-only(extension CIB-EXT-0032): only a text names a negative zero, which CIB goes on with
+  return kept === null ? failed(FailureTag.Unsupported, "decision-conversion-range") : committed({ tag: ValueTag.Double, bits: kept });
+}
 
 /**
  * CIB's `typeRef` transformers for the values the kernel holds (item 7, `DmnTypeDefinitionImpl.java:41-58`): null is
@@ -74,9 +92,8 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
       // dynamic-only(extension CIB-EXT-0032): a collection is the run's data
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Double:
-      if (ref.tag === TypeRefTag.Integer) return toInteger(value);
-      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data; no other conversion of it is witnessed
-      return failed(FailureTag.Unsupported, "decision-input-kind");
+      // FEEL reads the input expression before any conversion, and gives null for a NaN and an infinity (`DefaultValueMapper.scala:69`).
+      return finiteDouble(value.bits) ? convertScalar(ref, value) : committed(untypedNull);
     case ValueTag.Date:
       // dynamic-only(extension CIB-EXT-0032): no input carries a Date
       return failed(FailureTag.Unsupported, "decision-input-kind");
@@ -100,9 +117,11 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
       return toBoolean(value);
     case TypeRefTag.String:
       return toTextValue(value);
-    // admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
-    case TypeRefTag.Double:
     case TypeRefTag.Long:
+      return toLong(value);
+    case TypeRefTag.Double:
+      return toDouble(value);
+    // admission refuses a `date` typeRef until a level converts to it (`decision.typeRef`)
     case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-type-ref");
@@ -132,8 +151,7 @@ function toInteger(value: Value): Result<Value> {
     }
     case ValueTag.Double: {
       const exact = decimalOfDouble(value.bits);
-      // dynamic-only(extension CIB-EXT-0032): feel-scala hands a NaN and an infinity on as null, which no retained CIB answer shows
-      if (exact === null) return failed(FailureTag.Unsupported, "decision-input-kind");
+      if (exact === null) return committed(untypedNull);
       // At its least scale a fraction alone has one; `(int) doubleValue` equals no number beyond `int` (`:54-57`).
       const [coefficient, scale] = exact;
       return scale === 0n && withinJavaInt(coefficient) ? committed(intValue(Number(coefficient), IntClass.Integer)) : decisionFailed();
@@ -143,6 +161,73 @@ function toInteger(value: Value): Result<Value> {
     case ValueTag.Date:
       // dynamic-only(extension CIB-EXT-0032): `convert` hands no Date here
       return failed(FailureTag.Unsupported, "decision-input-kind");
+    case ValueTag.Null:
+    case ValueTag.List:
+    case ValueTag.Map:
+    case ValueTag.StringList:
+    case ValueTag.Opaque:
+      return committed(value);
+  }
+  return assertNever(value);
+}
+
+/** Every converted value is a Java `Long`: `LongDataTypeTransformer` gives `Variables.longValue` (`:32-39`). */
+function toLong(value: Value): Result<Value> {
+  switch (value.tag) {
+    case ValueTag.Int:
+      return longValue(BigInt(value.value));
+    case ValueTag.Decimal: {
+      const unit = 10n ** BigInt(value.scale);
+      if (value.coefficient % unit === 0n) return longValue(value.coefficient / unit);
+      // dynamic-only(extension CIB-EXT-0032): CIB looks for a fraction through `doubleValue` (`:55-58`), which rounds one away beyond 15 digits
+      return significantDigits(value.coefficient) > 15 ? failed(FailureTag.Unsupported, "decision-conversion-range") : decisionFailed();
+    }
+    case ValueTag.String: {
+      // dynamic-only(extension CIB-EXT-0032): `Long.parseLong` reads Unicode decimal digits the kernel does not decide
+      if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
+      const parsed = parseJavaLong(value.value);
+      return parsed === null ? decisionFailed() : longValue(parsed);
+    }
+    case ValueTag.Double: {
+      const exact = decimalOfDouble(value.bits);
+      if (exact === null) return committed(untypedNull);
+      const [coefficient, scale] = exact;
+      return scale === 0n ? longValue(coefficient) : decisionFailed();
+    }
+    case ValueTag.Bool:
+      return decisionFailed();
+    case ValueTag.Date:
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Date here
+      return failed(FailureTag.Unsupported, "decision-input-kind");
+    case ValueTag.Null:
+    case ValueTag.List:
+    case ValueTag.Map:
+    case ValueTag.StringList:
+    case ValueTag.Opaque:
+      return committed(value);
+  }
+  return assertNever(value);
+}
+
+/** Every converted value is a Java `Double`: a number's `doubleValue` and a text's `Double.parseDouble` (`DoubleDataTypeTransformer.java:31-52`). */
+function toDouble(value: Value): Result<Value> {
+  switch (value.tag) {
+    case ValueTag.Int:
+      return doubleValue(doubleOfDecimal(BigInt(value.value), 0n));
+    case ValueTag.Decimal:
+      return doubleValue(doubleOfDecimal(value.coefficient, BigInt(value.scale)));
+    case ValueTag.String: {
+      const numeral = doubleNumeral(value.value);
+      if (numeral === null) return decisionFailed();
+      // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them
+      return digitCount(numeral) > decimalBound ? failed(FailureTag.Unsupported, "decision-conversion-digits") : doubleValue(nearestDouble(numeral));
+    }
+    case ValueTag.Bool:
+      return decisionFailed();
+    case ValueTag.Date:
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Date here
+      return failed(FailureTag.Unsupported, "decision-input-kind");
+    case ValueTag.Double:
     case ValueTag.Null:
     case ValueTag.List:
     case ValueTag.Map:
@@ -169,7 +254,7 @@ function toBoolean(value: Value): Result<Value> {
       return decisionFailed();
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here
+      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data, whose failure no retained CIB answer shows; `convert` hands no Date here
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:
@@ -194,7 +279,7 @@ function toTextValue(value: Value): Result<Value> {
       return failed(FailureTag.Unsupported, "decision-conversion-kind");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here
+      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data, whose text no retained CIB answer shows; `convert` hands no Date here
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:
@@ -225,9 +310,9 @@ function readInput(variables: Entries, input: DecisionInput): Result<Value> {
 }
 
 /**
- * A literal as the value FEEL yields: a whole number within `int` is a Java integral number. Its class stays unknown,
- * since admission lets a number output through only under `integer`, whose conversion makes it an `Integer`, or under
- * `string`; feel-scala's `JavaValueMapper` yields a `Long` for it, which an untyped number output would keep.
+ * A literal as the value FEEL yields: a whole number a value may hold is a Java integral number, any other a Decimal. Its
+ * class stays unknown, since admission lets a number output through only under a `typeRef`, whose conversion decides its
+ * Java type; feel-scala's `JavaValueMapper` yields a `Long` for it, which an untyped number output would keep.
  */
 function literalValue(literal: FeelLiteral): Result<Value> {
   switch (literal.tag) {
@@ -238,25 +323,37 @@ function literalValue(literal: FeelLiteral): Result<Value> {
     case FeelLiteralTag.String:
       return committed({ tag: ValueTag.String, value: literal.value });
     case FeelLiteralTag.Number:
-      return literal.scale === 0 && withinJavaInt(literal.coefficient)
-        ? committed(intValue(Number(literal.coefficient), IntClass.Unknown))
+      if (literal.scale === 0 && portableInteger(literal.coefficient)) return committed(intValue(Number(literal.coefficient), IntClass.Unknown));
+      return significantDigits(literal.coefficient) <= 15
+        ? committed({ tag: ValueTag.Decimal, coefficient: literal.coefficient, scale: literal.scale })
         : failed(FailureTag.Unsupported, "decision-number");
   }
   return assertNever(literal);
 }
 
-/** Three-valued FEEL comparison of a converted input with a number literal: `null` is FEEL's null. */
+/** `count × 10^exponent` against `coefficient × 10^-scale`: the sign of the difference. */
+function compareNumber(count: bigint, exponent: number, coefficient: bigint, scale: number): number {
+  const shift = exponent + scale;
+  const difference = count * 10n ** BigInt(Math.max(shift, 0)) - coefficient * 10n ** BigInt(Math.max(-shift, 0));
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+
+/**
+ * Three-valued FEEL comparison of a converted input with a number literal: `null` is FEEL's null, which a NaN and an
+ * infinity are too. FEEL's numbers are decimals, and it reads a Double by the decimal Java writes for it, so 0.1 equals `0.1`.
+ */
 function ordering(value: Value, bound: FeelLiteral): number | null {
   if (bound.tag !== FeelLiteralTag.Number) return null;
   switch (value.tag) {
-    case ValueTag.Int: {
-      const difference = BigInt(value.value) * 10n ** BigInt(bound.scale) - bound.coefficient;
-      return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+    case ValueTag.Int:
+      return compareNumber(BigInt(value.value), 0, bound.coefficient, bound.scale);
+    case ValueTag.Double: {
+      const written = writtenDecimal(value.bits);
+      return written === null ? null : compareNumber(...written, bound.coefficient, bound.scale);
     }
     case ValueTag.Null:
     case ValueTag.Bool:
     case ValueTag.Decimal:
-    case ValueTag.Double:
     case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.StringList:
@@ -289,10 +386,11 @@ function equalsLiteral(value: Value, literal: FeelLiteral): boolean {
       switch (value.tag) {
         case ValueTag.Null:
           return true;
+        case ValueTag.Double:
+          return !finiteDouble(value.bits);
         case ValueTag.Bool:
         case ValueTag.Int:
         case ValueTag.Decimal:
-        case ValueTag.Double:
         case ValueTag.Date:
         case ValueTag.String:
         case ValueTag.StringList:
@@ -492,8 +590,24 @@ function sameValue(left: Value, right: Value): boolean {
           return false;
       }
       return assertNever(right);
-    case ValueTag.Decimal:
     case ValueTag.Double:
+      switch (right.tag) {
+        case ValueTag.Double:
+          return right.bits === left.bits;
+        case ValueTag.Null:
+        case ValueTag.Bool:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.Date:
+        case ValueTag.String:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+        case ValueTag.Opaque:
+          return false;
+      }
+      return assertNever(right);
+    case ValueTag.Decimal:
     case ValueTag.Date:
     case ValueTag.StringList:
     case ValueTag.List:

@@ -1,6 +1,8 @@
 module
 
+public import Kernel.IL.Double
 public import Kernel.IL.Types
+public import Kernel.IL.Values
 
 /-! # Admission of Business Rule Tasks and the DMN decision tables they name
 
@@ -29,32 +31,34 @@ def typeRef : TypeRef → Option String
   | .string => none
   | .integer => none
   | .boolean => none
-  | .double | .long | .date | .foreign _ => some "decision.typeRef"
+  | .double => none
+  | .long => none
+  | .date | .foreign _ => some "decision.typeRef"
 
-/-- A literal a test of an input with `typeRef` may name (item 3): numbers under `integer`, Strings under `string`,
-`true` and `false` under `boolean`, `null` under every one. -/
+/-- A literal a test of an input with `typeRef` may name (item 3): numbers under `integer`, `long` and `double`, Strings
+under `string`, `true` and `false` under `boolean`, `null` under every one. -/
 def testLiteral (typeRef : TypeRef) : FeelLiteral → Option String
   | .null => none
   | .number coefficient scale =>
     match typeRef with
-    | .integer => if portableNumber coefficient scale then none else some "decision.number"
+    | .integer | .long | .double => if portableNumber coefficient scale then none else some "decision.number"
     | .string => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .double | .long | .date | .foreign _ => some "decision.typeRef"
+    | .date | .foreign _ => some "decision.typeRef"
   | .string _ =>
     match typeRef with
     | .string => none
-    | .integer => some "decision.testKind"
+    | .integer | .long | .double => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .double | .long | .date | .foreign _ => some "decision.typeRef"
+    | .date | .foreign _ => some "decision.typeRef"
   | .bool _ =>
     match typeRef with
     | .boolean => none
-    | .integer => some "decision.testKind"
+    | .integer | .long | .double => some "decision.testKind"
     | .string => some "decision.testKind"
-    | .double | .long | .date | .foreign _ => some "decision.typeRef"
+    | .date | .foreign _ => some "decision.typeRef"
 
-/-- A number bound, the only one a comparison or an interval has in the grammar; under `integer` only. -/
+/-- A number bound, the only one a comparison or an interval has in the grammar; under a number type only. -/
 def bound (typeRef : TypeRef) : FeelLiteral → Option String
   | .number coefficient scale => testLiteral typeRef (.number coefficient scale)
   | .null => some "decision.testKind"
@@ -72,25 +76,41 @@ def inputEntry (typeRef : TypeRef) : InputEntry → Option String
   | .foreign _ => some "decision.feel"
 
 /-- A literal written as text is at most `textBytes` long, so the written String lies in the value domain
-(CIB-LIM-0140). -/
+(CIB-LIM-0140); one read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits
+(CIB-LIM-0209). A text that is no such number fails when its rule matches, as in CIB. -/
 def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Option String :=
   match typeRef with
   | none | some .string => if text.utf8ByteSize > bounds.textBytes then some "decision.textTooLong" else none
-  | some .integer | some .boolean | some .double | some .long | some .date | some (.foreign _) => none
+  | some .long =>
+    match parseJavaLong? text with
+    | none => none
+    | some value => if portableInteger value then none else some "decision.number"
+  | some .double =>
+    match Double.doubleNumeral? text with
+    | none => none
+    | some numeral =>
+      if numeral.digitCount > Double.decimalBound then some "decision.textTooLong"
+      else if (KeptDouble.of? numeral.nearest).isNone then some "decision.number"
+      else none
+  | some .integer | some .boolean | some .date | some (.foreign _) => none
 
-/-- An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds
-an untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3). -/
+/-- A number output (item 3): an `int` under `integer` or `string`, a whole number a value may hold under `long`, any in
+the portable domain under `double`; none without a type, since CIB holds an untyped number as a `Long` or `Double`, and
+none under `boolean`, which refuses every number. -/
+def numberOutput (typeRef : Option TypeRef) (coefficient : Int) (scale : Nat) : Option String :=
+  match typeRef with
+  | some .integer | some .string => if scale == 0 && withinJavaInt coefficient then none else some "decision.number"
+  | some .long => if scale == 0 && portableInteger coefficient then none else some "decision.number"
+  | some .double => if portableNumber coefficient scale then none else some "decision.number"
+  | some .boolean => some "decision.number"
+  | some .date | some (.foreign _) => some "decision.typeRef"
+  | none => some "decision.number"
+
+/-- An output entry is a non-blank literal. -/
 def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → Option String
   | .blank => some "decision.blankOutput"
   | .foreign _ => some "decision.feel"
-  | .literal (.number coefficient scale) =>
-    if scale != 0 || !withinJavaInt coefficient then some "decision.number"
-    else
-      match typeRef with
-      | some .integer | some .string => none
-      | some .boolean => some "decision.number"
-      | some .double | some .long | some .date | some (.foreign _) => some "decision.typeRef"
-      | none => some "decision.number"
+  | .literal (.number coefficient scale) => numberOutput typeRef coefficient scale
   | .literal .null => none
   | .literal (.bool _) => none
   | .literal (.string text) => textOutput bounds typeRef text

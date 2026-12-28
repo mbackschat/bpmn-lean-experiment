@@ -106,6 +106,14 @@ def bindingOrder : String := "codec.bindingOrder"
 refuses; its own code and text only say that sending it again fails again. -/
 def valueOutsideDomain : String := "codec.valueOutsideDomain"
 
+/-- An Integer value's number: a whole one beyond the range a value may hold is refused as such, apart from the
+malformed. -/
+def integerNumber (json : Json) : Except String Int := do
+  -- guard-exception(11): the bounded decoder of an Integer value reads the raw number.
+  let value ← json.getInt?
+  if value.natAbs ≤ maxSafeInteger then pure value
+  else throw s!"{valueOutsideDomain}: the integer {value} cannot be represented; sending it again fails again"
+
 /-- Whether `names` strictly ascend. -/
 def namesAscend : List String → Bool
   | first :: second :: rest => decide (first < second) && namesAscend (second :: rest)
@@ -127,7 +135,7 @@ partial def valueFromJson (json : Json) : Except String Value := do
   | "null" => .null <$> nullTypeOf json
   | "boolean" => .bool <$> json.getObjValAs? Bool "value"
   | "integer" => do
-    let value ← json.getObjValAs? Int "value"
+    let value ← integerNumber (← json.getObjVal? "value")
     let carrier ← intClassOf json
     if carrier.inRange value then pure (.int value carrier) else throw s!"integer {value} outside its carrier's range"
   | "decimal" =>
