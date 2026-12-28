@@ -189,6 +189,7 @@ export {
   type EngineOpenWait,
   type EngineStateObservation,
 } from "./process-observation.js";
+export { UntakenReason as EngineUntakenReason, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
 export {
   EngineOpenWorkStatus,
   EngineWorkDetailStatus,

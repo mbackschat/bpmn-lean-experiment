@@ -216,7 +216,7 @@ An effect's Activity goes to a Task Queue of its handler's own, named by the eng
 For who operates the Workers, this means:
 
 - **An effect nobody serves costs its instance more than the wait.** It takes one of the instance's 32 pending Activities, and no time limit ends it: the start-to-close time begins only with an attempt, so there is no failed attempt, no incident and no halt. Once the Run has to continue as new, it waits for this effect as for any Activity under way, and until then starts no other effect, served ones included; past the Run's hard marks it refuses callers' inputs (below), but for one that ends the instance. Starting a Worker with the handler ends all of it.
-- **An open instance says nothing about its Workers.** `running` means that the instance has not ended, and its open waits do not tell an effect in a handler's hands from one nobody serves. That shows only in Temporal: the pending Activity stands scheduled, and nobody polls its Task Queue. The missing poller is the reliable sign, since the attempt is a later one where a Worker was lost during an earlier. A Worker process that is healthy proves only that it serves its own handlers, not that every handler in use is served.
+- **An open instance says nothing about its Workers.** `running` means that the instance has not ended, and its open waits do not tell an effect in a handler's hands from one nobody serves. Only Temporal knows it, and [the reading of untaken steps](#untaken-steps) asks. The pollers of a Task Queue do not tell it: a Worker whose places are all taken polls no more, while one that died stays listed for up to five minutes. A Worker process that is healthy proves only that it serves its own handlers, not that every handler in use is served.
 - **The same queue is not the same idempotency key.** Every attempt Temporal makes of one run of an effect has the same key, whichever Workflow Run it belongs to. The run after a technical failure goes to the same queue under a new key; the attempt that the release of a [held step](#held-steps) permits keeps the old one.
 - **`callsPerHandler` counts Activity places, not running code.** An attempt whose time is over or whose effect was withdrawn frees its place, while a handler that ignores the cancellation still runs, so more calls than this can be at work.
 
@@ -241,6 +241,25 @@ A step is held when the host cannot commit what its own work brought: the kernel
 - **A release does not make room.** A step held with `limitReached` is held again for as long as its instance stands at the bound. If no other path and no cancellation of an incident beside it ends the instance, only a termination in Temporal does.
 
 The kernel's host view states in `closing` how each open wait may end. For a Timer or a job it carries the due time, the failures and the retries left and nothing else, so the host reads what a firing needs without a second copy of the wait's details.
+
+### Untaken steps
+
+A step is untaken when its Activity has stood in its queue for five minutes or longer and no Worker took it ([`untaken-steps.ts`](../packages/temporal-host/src/untaken-steps.ts)). Nothing records it: the reading asks Temporal for the pending Activities of the instance's current Run when somebody reads, and adds nothing to the Workflow, its history or the kernel's state. It says that nobody took the step, never why: the Worker may be missing, stopped or busy.
+
+| State of the pending Activity on the server | Reads as |
+|---|---|
+| `SCHEDULED` | nobody has taken this attempt; it counts from five minutes after the attempt's own time, which lies ahead during a retry pause |
+| `STARTED`, `PAUSE_REQUESTED` | a Worker has it |
+| `CANCEL_REQUESTED` | the step has ended, and nobody need take it |
+| `PAUSED`, and any state this release does not know | not known, since a paused Activity is offered to no Worker |
+
+- **Two reasons.** An attempt 1 that waits means that no Worker took the step since it became due; an earlier run of it that failed or was held may have been taken, under an Activity of its own. A later attempt means that an earlier attempt ended without a result, as where its Worker died, and that nobody took the next.
+- **Two readings.** Temporal and the instance answer one after the other. When a step seems untaken, Temporal is asked a second time after the instance, and only an attempt that waits unchanged in both answers counts, so a step that ended or opened in between is not told.
+- **Which step.** The server names the queue of an Activity and not its step, so the reading takes the open effects whose handler has that queue. Where only some of them wait, it says that they are among these steps. An Activity that fits no open effect makes the reading "not known".
+- **A minimum.** A step without an Activity is not seen: a Run that is about to continue as new starts none, and beyond 32 pending Activities the others wait inside the instance. Every count is therefore at least so many.
+- **The limit.** Five minutes are more than the longest pause between two attempts, which is one minute. That they are also more than the replacement of the Workers in a release needs is a guess. The comparison uses the reader's clock, so one that is behind the server's tells a step later, and one that is ahead tells it earlier by the difference.
+
+The incident list of Product 2 [tells the operations group](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken) of them.
 
 ## Message and Signal ingress
 

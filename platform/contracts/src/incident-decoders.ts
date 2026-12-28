@@ -38,6 +38,7 @@ import type {
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedIncident } from "./unsupported-entries.js";
+import { decodePublicUntakenSteps } from "./untaken-steps.js";
 
 /** Decodes one complete public incident identity. */
 export function decodePublicEffectOccurrenceId(
@@ -226,11 +227,13 @@ export function decodePublicIncidentSnapshot(
   const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
   const hasUnread = Object.hasOwn(value, "unread");
   const hasHeldSteps = Object.hasOwn(value, "heldSteps");
+  const hasUntakenSteps = Object.hasOwn(value, "untakenSteps");
   requireExactKeys(value, "public incident snapshot", [
     ...(hasHeldSteps ? ["heldSteps"] : []),
     "incidents",
     ...(hasUnread ? ["unread"] : []),
     ...(hasUnsupported ? ["unsupportedIncidents"] : []),
+    ...(hasUntakenSteps ? ["untakenSteps"] : []),
   ]);
   const incidentsValue = readOwn(value, "incidents");
   if (!Array.isArray(incidentsValue)) {
@@ -262,6 +265,9 @@ export function decodePublicIncidentSnapshot(
       : {}),
     ...(hasHeldSteps
       ? { heldSteps: decodePublicHeldSteps(readOwn(value, "heldSteps"), "public incident snapshot.heldSteps") }
+      : {}),
+    ...(hasUntakenSteps
+      ? { untakenSteps: decodePublicUntakenSteps(readOwn(value, "untakenSteps"), "public incident snapshot.untakenSteps") }
       : {}),
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "public incident snapshot.unread") }

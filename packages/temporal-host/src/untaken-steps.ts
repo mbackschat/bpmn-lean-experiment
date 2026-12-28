@@ -1,0 +1,136 @@
+/**
+ * The steps whose work no Worker has taken. Nothing in the engine knows of them: a Workflow is not told whether its Activity
+ * was started, and nobody refuses a deployment whose handlers no Worker serves, so such a step waits without an error. Only
+ * the server knows, and it is asked when somebody reads (`ProcessHost.describe`); state and history gain nothing.
+ *
+ * It says that nobody took the step, never that no Worker runs. The Task Queue's pollers would not say that either: a Worker
+ * reserves a place for the task before it polls (`@temporalio/core-bridge` 1.27.0,
+ * `sdk-core/crates/sdk-core/src/pollers/poll_buffer.rs`), so one whose places are all taken polls no more, while one that
+ * died stays listed for five minutes (`matching.PollerHistoryTTL`, Temporal Server 1.31.2).
+ */
+import { scriptProtocol } from "@bpmn-lean/kernel";
+
+import { handlerQueue, type HandlerKey } from "./handler-queue.js";
+import { sameOccurrence } from "./held-steps.js";
+import type { HostSnapshot } from "./host-contract.js";
+import { WorkKind, hostWork, type EffectRun } from "./host-machine.js";
+
+/** How the server says that an Activity stands with the Workers. */
+export enum PendingStand {
+  /** In its queue, or in the pause before its next attempt, which `scheduledAtMs` then has still ahead. */
+  Waiting = "waiting",
+  Taken = "taken",
+  /** Its cancellation is requested: the step ended, and nobody need take it. */
+  Over = "over",
+  /** Somebody paused it on the server, which hides whether a Worker would take it, or the state is none this host knows. */
+  Unknown = "unknown",
+}
+
+/** One pending Activity that does a step's work, as the server describes it. */
+export interface PendingStep {
+  /** Unique within a Run. */
+  readonly id: string;
+  readonly activity: EffectRun["activity"];
+  readonly taskQueue: string;
+  readonly stand: PendingStand;
+  /** From 1. */
+  readonly attempt: number;
+  /** When this attempt entered its queue, or will after a pause, by the server's clock. */
+  readonly scheduledAtMs: number;
+}
+
+export enum UntakenReason {
+  /** No Worker took it since it became due. An earlier run of the step, which failed or was held, may have been taken. */
+  NotTaken = "notTaken",
+  /** An attempt was taken and ended without a result, as where its Worker died, and nobody took the next one. */
+  NextAttemptNotTaken = "nextAttemptNotTaken",
+}
+
+/** The untaken steps of one instance that wait for one handler for one reason. */
+export interface UntakenSteps {
+  /** `null` for Scripts, which the engine's own Worker evaluates. */
+  readonly handler: HandlerKey | null;
+  readonly reason: UntakenReason;
+  /** At least one. A step without an Activity is not counted: a Run that drains starts none. */
+  readonly steps: number;
+  /** Since when the one that waits longest does. */
+  readonly sinceMs: number;
+  readonly elementIds: readonly string[];
+  /** Whether only some of the open steps of `elementIds` wait so: the server names an Activity's queue, not its step. */
+  readonly among: boolean;
+}
+
+/** `known` is whether the server told of every pending Activity of a step how it stands; without that, `untaken` lacks some. */
+export interface UntakenReading {
+  readonly known: boolean;
+  readonly untaken: readonly UntakenSteps[];
+}
+
+/**
+ * How long a step waits before it counts: more than the longest pause between two attempts (`transportRetry`, one minute) and
+ * than a release that replaces the Workers needs, which is a guess. Too late is better here than wrong.
+ */
+export const untakenAfterMs = 300_000;
+
+/** The queue on which the work of an effect waits, Scripts apart from the handlers. */
+const place = (activity: EffectRun["activity"], taskQueue: string): string => activity === "evaluateScript" ? activity : taskQueue;
+
+/**
+ * The untaken steps of the instance `snapshot` shows, at `nowMs` of the reader's clock. The server and the instance answer
+ * one after the other, so a step may end or open between them: what waits by the answer `first` counts only if it waits
+ * unchanged in the answer `again` gives after `snapshot`, for then its step was open in it. `again` answers `undefined` once
+ * the chain runs no more, and is asked only when there is something to tell. An answer is `null` where it was incomplete.
+ */
+export async function readUntakenSteps(first: readonly PendingStep[] | null, { view, holds }: HostSnapshot, engineQueue: string, nowMs: number,
+  again: () => Promise<readonly PendingStep[] | null | undefined>): Promise<UntakenReading> {
+  if (first === null) return { known: false, untaken: [] };
+  let known = first.every(({ stand }) => stand !== PendingStand.Unknown);
+  const candidates = first.filter(({ stand, scheduledAtMs }) => stand === PendingStand.Waiting && nowMs - scheduledAtMs >= untakenAfterMs);
+  if (candidates.length === 0) return { known, untaken: [] };
+  const second = await again();
+  if (second === undefined) return { known: true, untaken: [] };
+  if (second === null) return { known: false, untaken: [] };
+  known &&= second.every(({ stand }) => stand !== PendingStand.Unknown);
+  const waiting = new Map<string, PendingStep[]>();
+  for (const step of candidates) {
+    const now = second.find(({ id, scheduledAtMs }) => id === step.id && scheduledAtMs === step.scheduledAtMs);
+    if (now?.stand !== PendingStand.Waiting || now.attempt !== step.attempt) continue;
+    const at = place(step.activity, step.taskQueue);
+    waiting.set(at, [...waiting.get(at) ?? [], step]);
+  }
+  const open = new Map<string, { readonly handler: HandlerKey | null; readonly elementIds: string[] }>();
+  for (const wait of view?.openWaits ?? []) {
+    const work = hostWork(wait);
+    if (work?.kind !== WorkKind.Effect || work.dueMs !== null && work.dueMs > nowMs) continue;
+    if (holds.some(({ occurrence }) => sameOccurrence(occurrence, wait.id))) continue;
+    const { protocol, operation } = work.effect;
+    const handler = { protocol, operation };
+    const opens = (at: string, waitsFor: HandlerKey | null): void => {
+      const others = open.get(at);
+      if (others === undefined) open.set(at, { handler: waitsFor, elementIds: [wait.id.elementId] });
+      else others.elementIds.push(wait.id.elementId);
+    };
+    opens(place("executeEffect", handlerQueue(engineQueue, handler)), handler);
+    // Every Script has this protocol, and a Service Task may be bound to it too, so only its Activity tells which it is.
+    if (protocol === scriptProtocol) opens(place("evaluateScript", engineQueue), null);
+  }
+  const untaken: UntakenSteps[] = [];
+  for (const [at, steps] of waiting) {
+    const opened = open.get(at);
+    // Each of them was open while the instance answered, so an instance that shows fewer contradicts the server.
+    if (opened === undefined || opened.elementIds.length < steps.length) {
+      known = false;
+      continue;
+    }
+    const elementIds = [...new Set(opened.elementIds)].sort();
+    for (const [reason, waits] of [
+      [UntakenReason.NotTaken, steps.filter(({ attempt }) => attempt === 1)],
+      [UntakenReason.NextAttemptNotTaken, steps.filter(({ attempt }) => attempt !== 1)],
+    ] as const) {
+      if (waits.length === 0) continue;
+      untaken.push({ handler: opened.handler, reason, steps: waits.length, sinceMs: Math.min(...waits.map(({ scheduledAtMs }) => scheduledAtMs)),
+        elementIds, among: elementIds.length > 1 && waits.length < opened.elementIds.length });
+    }
+  }
+  return { known, untaken: untaken.sort((left, right) => left.sinceMs - right.sinceMs) };
+}

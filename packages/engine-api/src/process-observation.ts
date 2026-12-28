@@ -7,6 +7,7 @@
 import {
   NotTakenError,
   inputUpdateId,
+  readUntakenSteps,
   workflowClosed,
   workflowUnknown,
   ChainState,
@@ -14,6 +15,7 @@ import {
   type HoldReceived,
   type HostSnapshot,
   type ProcessDescription,
+  type UntakenReading,
 } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
@@ -64,6 +66,8 @@ export type Observed =
       waits: EngineObservedWaits;
       /** Read after `state`, so a step may be held, or released, that its waits show otherwise. */
       holds: readonly EngineHeldStep[];
+      /** What `holds` was read from, itself after `description`. */
+      snapshot: HostSnapshot;
     }>
   | Readonly<{ kind: ObservedKind.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
@@ -92,7 +96,7 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
     const snapshot = await host.processes.hostView(workflowId);
     if (snapshot.halt !== null) return { kind: ObservedKind.Closed };
-    return { kind: ObservedKind.Running, workflowId, description, state, waits, holds: heldSteps(snapshot) };
+    return { kind: ObservedKind.Running, workflowId, description, state, waits, holds: heldSteps(snapshot), snapshot };
   } catch (error) {
     if (error instanceof EngineObservationIntegrityError) return { kind: ObservedKind.Unreadable, cause: error };
     reportUnanswered(host, error);
@@ -103,6 +107,23 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
 /** The holds of `snapshot`, each named by the life that same snapshot tells. */
 function heldSteps({ firstRunId, holds }: HostSnapshot): readonly EngineHeldStep[] {
   return holds.map(({ number, atMs, reason, received, occurrence }) => ({ id: { life: firstRunId, number, occurrence }, atMs, reason, received }));
+}
+
+/**
+ * The steps of the instance `observed` that no Worker has taken for `untakenAfterMs`, at `nowEpochMs` of this process. Not
+ * having learned it takes nothing else from the reading: it is `known: false`, never an empty answer that would pass for none.
+ */
+export async function untakenSteps(host: EngineHost, observed: Extract<Observed, { kind: ObservedKind.Running }>, nowEpochMs: number): Promise<UntakenReading> {
+  const { workflowId, description, snapshot } = observed;
+  try {
+    return await readUntakenSteps(description.pending, snapshot, description.taskQueue, nowEpochMs, async () => {
+      const again = await host.processes.describe(workflowId);
+      return again?.chain === ChainState.Running ? again.pending : undefined;
+    });
+  } catch (error) {
+    reportUnanswered(host, error);
+    return { known: false, untaken: [] };
+  }
 }
 
 export function sameOccurrence(left: EngineOccurrenceId, right: EngineOccurrenceId): boolean {

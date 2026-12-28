@@ -104,6 +104,7 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     item_process_instance_id: columns.process_instance_id,
     unsupported_incidents_json: "[]",
     held_steps_json: "[]",
+    untaken_steps_json: null,
     unread_cause: null,
     unread_since_at: null,
     incident_json: `{"${marker}":?}`,

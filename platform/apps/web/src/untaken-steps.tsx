@@ -1,0 +1,90 @@
+import type { PublicUntakenHandler, PublicUntakenSteps, UntakenStepHandler, UntakenStepReason } from "@bpmn-lean/platform-contracts";
+import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
+import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
+
+import styles from "./untaken-steps.module.css";
+
+const reasonText: Readonly<Record<UntakenStepReason, string>> = {
+  notTaken: "No Worker has taken this step since it became due",
+  nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
+};
+
+const heading = "Steps no Worker has taken";
+
+/**
+ * The steps that wait for a Worker, by the handler they wait for. They are no failures and there is no operation on them:
+ * they go on by themselves once a Worker takes them. A step the engine has not handed out yet is missing from every count,
+ * so each is told as a minimum.
+ */
+export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untaken: PublicUntakenSteps; openInstance?: (processInstanceId: string) => void }>) {
+  const { handlers, moreHandlers, unknownInstances } = untaken;
+  return (
+    <section className={styles.untaken} data-ui="untaken-steps" aria-label={heading}>
+      <h3>{heading}</h3>
+      {handlers.length === 0 ? null : (
+        <>
+          <p>
+            These steps have waited for five minutes or longer. Their Worker may be missing, stopped or busy.
+            Each one goes on by itself once a Worker takes it.
+          </p>
+          <DataTable
+            aria-label={heading}
+            columns={columnsFor(openInstance)}
+            responsiveMode={DataTableResponsiveMode.Cards}
+            rowId={({ handler, reason }) => JSON.stringify([handler?.protocol ?? null, handler?.operation ?? null, reason])}
+            rows={handlers}
+          />
+        </>
+      )}
+      {moreHandlers === 0 ? null : <p>And {counted(moreHandlers, "more line", "more lines")}, whose steps have waited less long.</p>}
+      {unknownInstances === 0 ? null : (
+        <p role="status">
+          Whether a Worker has taken every step is not known for {counted(unknownInstances, "Process instance", "Process instances")}, so more steps may wait.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function columnsFor(openInstance: ((processInstanceId: string) => void) | undefined): readonly DataTableColumn<PublicUntakenHandler>[] {
+  return [{
+    id: "handler", header: "Waits for", responsiveLabel: "Waits for", cardWidth: DataTableCardWidth.Full,
+    cell: ({ handler }) => <Handler handler={handler} />,
+  }, {
+    id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
+    cell: ({ reason }) => reasonText[reason],
+  }, {
+    id: "steps", header: "Steps", responsiveLabel: "Steps",
+    cell: ({ steps, instances }) => `At least ${counted(steps, "step", "steps")} in at least ${counted(instances, "Process instance", "Process instances")}`,
+  }, {
+    id: "since", header: "Longest since", responsiveLabel: "Longest since",
+    cell: ({ since }) => <time dateTime={since}>{new Date(since).toLocaleString()}</time>,
+  }, {
+    id: "places", header: "Where", responsiveLabel: "Where", cardWidth: DataTableCardWidth.Full,
+    cell: ({ places, morePlaces }) => (
+      <ul>
+        {places.map(({ processId, version, elementId, among }) => (
+          <li key={JSON.stringify([processId, version, elementId])}>
+            {among ? "Perhaps " : null}<code>{elementId}</code> in <code>{processId}</code> version {version}
+          </li>
+        ))}
+        {morePlaces === 0 ? null : <li>and {morePlaces} more</li>}
+      </ul>
+    ),
+  }, {
+    id: "example", header: "Waits longest", responsiveLabel: "Waits longest", cardWidth: DataTableCardWidth.Full,
+    cell: ({ example: { processInstanceId } }) => openInstance === undefined ? <code>{processInstanceId}</code> : (
+      <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+        {processInstanceId}
+      </Button>
+    ),
+  }];
+}
+
+function Handler({ handler }: Readonly<{ handler: UntakenStepHandler }>) {
+  return handler === null ? "Scripts" : <>The handler <code>{handler.operation}</code> of <code>{handler.protocol}</code></>;
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}

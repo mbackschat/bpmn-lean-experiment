@@ -12,6 +12,7 @@ import {
   type EngineIncidentWait,
   type EngineObservationIntegrityError,
   type EngineOccurrenceId,
+  type EngineUntakenReading,
 } from "@bpmn-lean/engine-api";
 import type {
   HeldStep,
@@ -20,6 +21,8 @@ import type {
   PublicHeldStepId,
   PublicRetryIncidentInteraction,
   UnsupportedIncident,
+  UntakenSteps,
+  UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
 import { unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
@@ -42,6 +45,7 @@ export type ProcessIncidentObservationResult =
       incidents: readonly ProcessIncident[];
       unsupportedIncidents: readonly UnsupportedIncident[];
       heldSteps: readonly HeldStep[];
+      untakenSteps: UntakenStepsReading;
     }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
@@ -77,6 +81,18 @@ export type ProcessHeldStepReleaseRequest = ProcessIncidentObservationRequest & 
 /** The step of one hold as the engine tells it, which is all of it: no value and no text of its handler reaches Product 2. */
 export function processHeldStep({ id: { life, number, occurrence }, atMs, reason, received }: EngineHeldStep): HeldStep {
   return { id: { life, number, occurrence: occurrenceId(occurrence) }, heldAt: new Date(atMs).toISOString(), reason, received };
+}
+
+/** The steps no Worker has taken, by the handler they wait for. */
+function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenStepsReading {
+  return { known, untaken: untaken.map(({ handler, reason, steps, sinceMs, elementIds, among }): UntakenSteps => {
+    const [first, ...rest] = elementIds;
+    if (first === undefined) throw new TypeError("untaken steps name no step");
+    return {
+      handler: handler === null ? null : { protocol: handler.protocol, operation: handler.operation },
+      reason, steps, since: new Date(sinceMs).toISOString(), elementIds: [first, ...rest], among,
+    };
+  }) };
 }
 
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
@@ -125,7 +141,7 @@ export class BpmnProcessOperationsGateway {
       else incidents.push(incident);
     }
     const heldSteps = result.holds.map(processHeldStep).toSorted((left, right) => left.id.number - right.id.number);
-    return { status: result.status, incidents, unsupportedIncidents, heldSteps };
+    return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps: processUntakenSteps(result.untaken) };
   }
 
   /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */

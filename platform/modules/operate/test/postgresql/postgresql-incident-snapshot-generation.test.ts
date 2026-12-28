@@ -72,7 +72,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await list(source, 10), []);
     const step = recovery(runtime, async () => {
       gatewayCalls += 1;
-      return { status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] };
+      return { status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
     });
     assert.ok(step);
     assert.equal(gatewayCalls, 0);
@@ -137,7 +137,7 @@ if (baseUrl === undefined) {
     assert.ok(key);
     const prepared = await recovery(runtime, async () => ({
       status: "observed",
-      heldSteps: [], unsupportedIncidents: [notice("closing")],
+      heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [notice("closing")],
       incidents: [operationsIncident("closing", "Service\u0000Task")],
     })).prepare(key, attempt);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
@@ -159,9 +159,9 @@ if (baseUrl === undefined) {
       [{ status: "unknown" }, PostgresqlOperateRecoveryStepKind.Undecided],
       [{ status: "unavailable" }, PostgresqlOperateRecoveryStepKind.Undecided],
       [{ status: "unreadable", cause: new TypeError("damaged") }, PostgresqlOperateRecoveryStepKind.Complete],
-      [{ status: "observed", incidents: [{}], heldSteps: [], unsupportedIncidents: [] },
+      [{ status: "observed", incidents: [{}], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] },
         PostgresqlOperateRecoveryStepKind.Complete],
-      [{ status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [{ ...notice("retry"), reason: "weather" }] }, PostgresqlOperateRecoveryStepKind.Complete],
+      [{ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [{ ...notice("retry"), reason: "weather" }] }, PostgresqlOperateRecoveryStepKind.Complete],
     ] as const) {
       await resetOperateDatabase(runtime);
       await new PostgresqlProcessInstanceRepository(runtime)
@@ -242,7 +242,7 @@ if (baseUrl === undefined) {
       const observed = {
         status: "observed",
         incidents: Array.from({ length: incidents }, (_, index) => operationsIncident("damaged", `Task-${String(index)}`)),
-        heldSteps: [], unsupportedIncidents: Array.from({ length: notices }, (_, index) => ({ ...notice("damaged"), elementId: `Timer-${String(index)}` })),
+        heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: Array.from({ length: notices }, (_, index) => ({ ...notice("damaged"), elementId: `Timer-${String(index)}` })),
       };
       await completeOne(async () => observed);
       const read = reader(runtime, { perProcess: 1, total: 100 }).read();
@@ -293,6 +293,7 @@ if (baseUrl === undefined) {
       `UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_element_id = decode('78', 'hex');`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET expected_process_locator = decode('78', 'hex');`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET held_steps_json = '[ ]';`,
+      `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET untaken_steps_json = '{ "known": true, "untaken": [] }';`,
       `UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = population_head + 1;`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET observed_at = clock_timestamp() + interval '1 day';`,
     ];
@@ -306,6 +307,16 @@ if (baseUrl === undefined) {
     }
   });
 
+  test("an item stored before the untaken steps were asked for tells them as not known, until its instance is read again", async () => {
+    await resetOperateDatabase(runtime);
+    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication("earlier"));
+    await completeCandidates(runtime, await list(candidates(runtime), 10), "earlier");
+    assert.equal((await reader(runtime).read()).value.untakenSteps, undefined);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET untaken_steps_json = NULL" });
+    const { incidents, untakenSteps } = (await reader(runtime).read()).value;
+    assert.deepEqual([incidents.length, untakenSteps], [1, { handlers: [], moreHandlers: 0, unknownInstances: 1 }]);
+  });
+
   test("reader enforces both ceilings, detaches results, uses one query, and leaves runtime open", async () => {
     await resetOperateDatabase(runtime);
     await new PostgresqlProcessInstanceRepository(runtime)
@@ -314,11 +325,13 @@ if (baseUrl === undefined) {
       id: { life: "life-1", number: 3, occurrence: { processInstanceId: "called", elementId: "Held\u0000Step", activation: 1, role: "job" } },
       heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
     };
+    const waiting = { handler: { protocol: "demo", operation: "ship\u0000it" }, reason: "notTaken", steps: 2, since: "2026-12-28T00:00:00.000Z" } as const;
+    const untakenSteps = { known: true, untaken: [{ ...waiting, elementIds: ["Ship"], among: false }] };
     const [key] = await list(candidates(runtime), 10);
     assert.ok(key);
     const prepared = await recovery(runtime, async () => ({
       status: "observed",
-      heldSteps: [held], unsupportedIncidents: [notice("ceiling")],
+      heldSteps: [held], untakenSteps, unsupportedIncidents: [notice("ceiling")],
       incidents: [
         operationsIncident("ceiling", "A"),
         operationsIncident("ceiling", "B"),
@@ -338,6 +351,8 @@ if (baseUrl === undefined) {
     assert.deepEqual(read.value.unsupportedIncidents?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry]),
       [["ceiling", notice("ceiling")]]);
     assert.deepEqual(read.value.heldSteps?.map(({ hostingInstance, heldStep }) => [hostingInstance.processInstanceId, heldStep]), [["ceiling", held]]);
+    assert.deepEqual(read.value.untakenSteps, { moreHandlers: 0, unknownInstances: 0, handlers: [{ ...waiting, instances: 1, morePlaces: 0,
+      places: [{ processId: "Process_Operate", version: 1, elementId: "Ship", among: false }], example: processPublication("ceiling").instance }] });
     const original = read.value.incidents[0]!.incident.effect.descriptor.operation;
     (read.value.incidents[0]!.incident.effect.descriptor as { operation: string }).operation = "mutated";
     assert.equal(
@@ -388,7 +403,7 @@ async function completeCandidates(
     const processInstanceId = decodeOperateRecoveryCandidateKey(key);
     const prepared = await recovery(runtime, async () => ({
       status: "observed",
-      heldSteps: [], unsupportedIncidents: [],
+      heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
       incidents: [operationsIncident(processInstanceId, `Task-${suffix}`)],
     })).prepare(key, attempt);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);

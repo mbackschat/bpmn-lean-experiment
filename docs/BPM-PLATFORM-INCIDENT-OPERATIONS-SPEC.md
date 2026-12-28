@@ -133,6 +133,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
+  untakenSteps?: PublicUntakenSteps;
 }>;
 ```
 
@@ -233,6 +234,41 @@ After an earlier submission without a certain end, each of the three refusals be
 A new release is checked against the held steps Product 2 reads at that moment: 409 when a complete reading does not show the hold, 503 when the reading is incomplete.
 
 Migration 0028 brings a shared database there and keeps its records. The Operate store (epoch 7) and the incident-audit store (epoch 5) of a local data directory widen the tables of the epoch before at their first opening and keep every action and event.
+
+### Steps no Worker has taken
+
+A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
+
+```ts
+type PublicUntakenSteps = DeepReadonly<{
+  /** At most 100, the longest wait first. */
+  handlers: PublicUntakenHandler[];
+  moreHandlers: number;
+  unknownInstances: number;
+}>;
+
+type PublicUntakenHandler = DeepReadonly<{
+  /** `null` for Scripts, which the engine's own Worker evaluates. */
+  handler: { protocol: string; operation: string } | null;
+  reason: "notTaken" | "nextAttemptNotTaken";
+  steps: number;
+  instances: number;
+  since: string;
+  /** The first three; `among` says that only some of the open steps it is told with wait. */
+  places: [PublicUntakenPlace, ...PublicUntakenPlace[]];
+  morePlaces: number;
+  /** The instance whose step waits longest. */
+  example: PublicProcessInstanceIdentity;
+}>;
+
+type PublicUntakenPlace = DeepReadonly<{ processId: string; version: number; elementId: string; among: boolean }>;
+```
+
+One missing Worker can stop thousands of steps, so there is one line for each handler and reason and not one for each step. The number of lines is bounded, and they do not count toward the ceilings of the incidents: a missing Worker must not make the list of incidents unavailable. Every number of steps and instances is told as "at least", since a step the engine has not handed out yet is not seen.
+
+What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, or the stored reading is older than this feature. The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
+
+A local list asks when it is read. A shared list tells what the instance's last observation found, five minutes counted at that moment, and `untaken_steps_json` of the generation item keeps it. Migration 0029 adds that column without a value for the items stored before, which therefore read as not known until their instances are read again.
 
 ## Authorization
 

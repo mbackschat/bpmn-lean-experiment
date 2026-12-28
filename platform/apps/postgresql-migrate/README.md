@@ -18,6 +18,8 @@ After the migration, a user who repeats a structured completion sent before it i
 
 Across migration 0028 all of them must stop as well. An earlier recovery Worker cannot read the [release of a held step](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#held-steps) and fails that action for good, and a list that an earlier process builds leaves out the held steps without saying so.
 
+After migration 0029 the incident list says for every open instance that it is not known whether a Worker has taken its steps, until the recovery Workers have read the instance again. That is no failure and passes with the next generation.
+
 ## Tests
 
 The ordinary package loop is database-free:

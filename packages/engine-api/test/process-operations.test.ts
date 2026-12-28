@@ -11,6 +11,7 @@ import {
   EngineDefinitionStartStatus,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
+  EngineUntakenReason,
   cancelEngineProcess,
   engineProcessLocatorForCanonicalProcess,
   observeEngineProcessIncidents,
@@ -21,7 +22,9 @@ import {
   type EngineHost,
 } from "@bpmn-lean/engine-api";
 
-import { ChainState, NotTakenError } from "@bpmn-lean/temporal-host/host";
+import {
+  ChainState, NotTakenError, PendingStand, untakenAfterMs, type PendingStep, type ProcessDescription,
+} from "@bpmn-lean/temporal-host/host";
 
 import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -95,7 +98,7 @@ test("Retry of the open generation commits and closes the incident", async () =>
   }, Infinity);
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
   const observed = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" });
-  assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [] });
+  assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: true, untaken: [] } });
 });
 
 test("an operation on a generation that is not open is rejected by the kernel as stale and changes nothing", async () => {
@@ -145,6 +148,38 @@ test("an instance that ended or halted is closed though its chain still runs, an
   await submitEngineIncidentOperation({ host: ended, locator, hostingProcessInstanceId: "incident-instance",
     operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } }, Infinity);
   assert.equal(await observed(ended, (id) => ended.processes.hostView(id)), EngineIncidentObservationStatus.Closed);
+});
+
+test("a step no Worker has taken for five minutes is told beside the incidents, and not having learned it takes nothing from them", async () => {
+  const host = await begun();
+  const { processes } = host;
+  const now = Date.now();
+  const ends = (await processes.hostView(workflowId)).view?.openWaits[0]?.ends;
+  assert.ok(ends?.by === "host" && ends.input === "effectResult");
+  const handler = { protocol: ends.effect.protocol, operation: ends.effect.operation };
+  const described = await processes.describe(workflowId);
+  assert.ok(described !== null);
+  const step: PendingStep = { id: "1", activity: "executeEffect", taskQueue: JSON.stringify(["bpmn-lean-effect", described.taskQueue, handler.protocol, handler.operation]),
+    stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: now - untakenAfterMs };
+  /** The reading while the server's descriptions tell `answers`, one after the other; `null` in their place is a failure. */
+  const observed = async (...answers: readonly (Partial<ProcessDescription> | null)[]) => {
+    const left = [...answers];
+    const answering = { describe: async () => {
+      const next = left.shift();
+      if (next === null || next === undefined) throw new Error("the server is gone");
+      return { ...described, ...next };
+    }, observation: (id: string) => processes.observation(id), hostView: (id: string) => processes.hostView(id) } as unknown as EngineHost["processes"];
+    const result = await observeEngineProcessIncidents({ host: { ...host, processes: answering }, locator, hostingProcessInstanceId: "incident-instance" }, now);
+    assert.ok(result.status === EngineIncidentObservationStatus.Observed);
+    assert.deepEqual([result.incidents, result.holds, left], [[], [], []]);
+    return result.untaken;
+  };
+  const untaken = [{ handler, reason: EngineUntakenReason.NotTaken, steps: 1, sinceMs: now - untakenAfterMs, elementIds: ["ServiceTask_Record"], among: false }];
+  assert.deepEqual(await observed({ pending: [step] }, { pending: [step] }), { known: true, untaken });
+  assert.deepEqual(await observed({ pending: [{ ...step, scheduledAtMs: now }] }), { known: true, untaken: [] });
+  assert.deepEqual(await observed({ pending: [step] }, { chain: ChainState.Ended }), { known: true, untaken: [] });
+  assert.deepEqual(await observed({ pending: [step] }, null), { known: false, untaken: [] });
+  assert.deepEqual(await observed({ pending: null }), { known: false, untaken: [] });
 });
 
 test("Cancel ends the process when the profile lets an incident cancel it, and sent again is told so", async () => {
@@ -220,7 +255,7 @@ test("a step whose answer the kernel cannot read shows as held, and its release 
   const receipt = { kind: "released", commandId: "release", revision };
   assert.deepEqual(await release(step.id), receipt);
   assert.deepEqual(await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" }),
-    { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [] });
+    { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: true, untaken: [] } });
   assert.deepEqual([await release(step.id), await release(step.id, "another")], [receipt, { kind: "over", commandId: "another" }]);
   assert.equal((await answers({ kind: "success", outputs: [] })).outcome, "committed");
   assert.deepEqual([await release(step.id), await release(step.id, "late")],

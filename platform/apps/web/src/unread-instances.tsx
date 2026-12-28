@@ -32,7 +32,7 @@ const columns: readonly DataTableColumn<PublicUnreadInstance>[] = [{
 }];
 
 /** Says that a list lacks the entries of some instances, and which ones when the server tells it to this person. */
-export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances; entries: "Tasks" | "Incidents and held steps" }>) {
+export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances; entries: "Tasks" | "Incidents, held steps and untaken steps" }>) {
   const heading = "This list is incomplete";
   return (
     <section className={styles.notices} aria-label={heading}>

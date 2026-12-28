@@ -1,4 +1,4 @@
-/** Migrations 0023 to 0028 over a database whose actions an earlier worker left open: what the engine's refusal then makes of them, and a release beside them. */
+/** Migrations 0023 to 0029 over a database whose actions an earlier worker left open: what the engine's refusal then makes of them, and a release beside them. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -96,7 +96,7 @@ if (baseUrl === undefined) {
     const stored = async () => (await runtime.query({ text: "SELECT * FROM bpmn_platform.operate_incident_actions ORDER BY action_id" })).rows;
     const storedBefore = await stored();
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 28 }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 29 }]);
     assert.deepEqual(await stored(), storedBefore.map((row) => ({ ...row, held_step_life: null, held_step_number: null })));
     assert.deepEqual(await sink.search({ limit: 100 }), auditBefore);
 
