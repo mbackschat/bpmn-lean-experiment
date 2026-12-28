@@ -59,7 +59,7 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
   });
   await new Promise((resolve) => setTimeout(resolve, 6_000));
   assert.equal(await failing(), null, "the Timer has fired, and no Worker is there");
-  assert.deepEqual(await processes.failing(queue), { chains: [], more: false });
+  assert.deepEqual(await processes.failing(queue), { chains: [], more: false, population: { parts: [], more: false } });
 
   const other = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleWorkflowCode({
     workflowsPath: fileURLToPath(new URL("fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }) });
@@ -72,7 +72,7 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
     // The server runs on this computer, by the same clock.
     const since = chains[0]!.sinceMs;
     assert.ok(since !== null && since >= began + 3_000 && since <= began + 20_000, "since the Timer fired, not since the last attempt");
-    assert.deepEqual(await processes.failing(`${queue}-other`), { chains: [], more: false }, "another engine on the same server is not told of it");
+    assert.deepEqual(await processes.failing(`${queue}-other`), { chains: [], more: false, population: { parts: [], more: false } }, "another engine on the same server is not told of it");
   } finally {
     other.shutdown();
     await over;
