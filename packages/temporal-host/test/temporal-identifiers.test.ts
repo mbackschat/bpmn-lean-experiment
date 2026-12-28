@@ -76,7 +76,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   readSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
   findFirstReceiver: { population: longest, deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
-  deliverPopulation: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
+  deliverInOrder: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
   startPopulation: { population: longest, config: {}, deploymentId: 1, instanceId: longest, request: {} } as never,
   readPopulationIntents: { workflowId: "chain", revision: 1 },
   settlePopulationEmit: { workflowId: "chain", revision: 1 },

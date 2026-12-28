@@ -207,7 +207,7 @@ test("a caller whose command waits as pending hears that the population stands a
   const host = await withInstance();
   const { temporal, publishing, before, population, calling, settled } = host;
   // The instance falls silent once it was asked, so its delivery is under way.
-  before("deliverPopulation", () => { temporal.breaks("One"); });
+  before("deliverInOrder", () => { temporal.breaks("One"); });
   const commands = Array.from({ length: 6 }, (_, index) => publishing(`m${String(index)}`));
   await passes(host, 14);
   assert.ok(commands.every((told) => !told.settled));

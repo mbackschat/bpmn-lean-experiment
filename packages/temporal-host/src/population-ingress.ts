@@ -336,7 +336,7 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
     case "readRegistry":
       return { kind: "registry", records: await readAsked(calls, shards, population.population, action.ask) };
     case "deliver": {
-      const outcome = await collected(await calls.deliverPopulation({ ...action, reach }));
+      const outcome = await collected(await calls.deliverInOrder({ ...action, reach }));
       return outcome.kind === "owes" ? { kind: "owes", workflowId: action.workflowId, emit: outcome.emit } : { kind: "reached", outcome };
     }
     case "start":

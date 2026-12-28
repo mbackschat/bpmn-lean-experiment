@@ -234,7 +234,7 @@ const faults: readonly (Readonly<{ what: string; name: string } & ({ loses: stri
   { what: "the answer to the start of the record's Workflow is lost", name: "M", loses: "start CommandRecord" },
   { what: "the Run ends before the look", name: "M", endsAfter: "" },
   { what: "the Run ends after the look", name: "M", endsAfter: "readCommandRecord of Ingress" },
-  { what: "the Run ends between the delivery and the write", name: "M", endsAfter: "deliverPopulation of Ingress" },
+  { what: "the Run ends between the delivery and the write", name: "M", endsAfter: "deliverInOrder of Ingress" },
   { what: "the Run ends with the answer still to be written", name: "nobody", endsAfter: "askReceivers of Ingress" },
   { what: "the Run ends after the write", name: "M", endsAfter: "writeCommandRecord of Ingress" },
 ];
@@ -414,7 +414,7 @@ test("a caller whose ingress is ended after the command's record was written get
     await start("One");
     let told: unknown;
     void temporal.as("a caller", () => population.command("publish", publication("m1"))).then((answer) => { told = targetOf(answer); }, (error: unknown) => { told = error; });
-    const reached = written ? "answer of start CommandRecord" : "answer of deliverPopulation of Ingress";
+    const reached = written ? "answer of start CommandRecord" : "answer of deliverInOrder of Ingress";
     assert.ok(await temporal.settle(() => temporal.history.some((past) => past.startsWith(reached)), { patient: false }));
     temporal.terminate(ingressId);
     await temporal.settle(() => told !== undefined);

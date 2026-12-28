@@ -662,7 +662,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     askReceivers: settling(activities.askReceivers),
     readSnapshot: settling(activities.readSnapshot),
     findFirstReceiver: settling(activities.findFirstReceiver),
-    deliverPopulation: settling(activities.deliverPopulation),
+    deliverInOrder: settling(activities.deliverInOrder),
     startPopulation: settling(activities.startPopulation),
     refuseRegistration: settling(activities.refuseRegistration),
     readPopulationIntents: settling(activities.readPopulationIntents),
@@ -694,7 +694,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
       (action, from, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards }, page), attempt))),
-    deliverPopulation: async (request) => {
+    deliverInOrder: async (request) => {
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);

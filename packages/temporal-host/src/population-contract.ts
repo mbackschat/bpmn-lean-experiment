@@ -451,7 +451,7 @@ export interface PopulationActivities {
   readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
   readonly findFirstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;
-  readonly deliverPopulation: (request: DeliverRequest) => Promise<Handed<ReachOutcome | OwesEarlier | { readonly kind: "gone" }>>;
+  readonly deliverInOrder: (request: DeliverRequest) => Promise<Handed<ReachOutcome | OwesEarlier | { readonly kind: "gone" }>>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
   /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
   readonly refuseRegistration: (request: RegistrationRefusal) => Promise<void>;

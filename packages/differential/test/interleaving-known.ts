@@ -79,6 +79,6 @@ export const known: readonly Known[] = [
     id: "within a fan-out", what: "an input falls between two receivers of one broadcast, as the engine contract allows and the kernel's runner, whose commands are one step each, cannot order",
     shows: judged(Verdict.WithinFanOut, async () => ownWorkload("within a fan-out", await relaying(),
       [start("relay", "One"), start("relay", "Two"), signal, start("waits", "Late")], 2, 4),
-    { ranks: [["client of start Late", 0.3]], held: ["deliverPopulation of Ingress #2 begins"] }),
+    { ranks: [["client of start Late", 0.3]], held: ["deliverInOrder of Ingress #2 begins"] }),
   },
 ];
