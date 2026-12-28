@@ -774,9 +774,9 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   const shardOf = (id: string): number => registryShardOf(id, registryCapacity.shards);
   const first = workflowId("lost-shard");
   const beside = Array.from({ length: 10_000 }, () => workflowId("lost-shard")).find((id) => shardOf(id) === shardOf(first)) ?? assert.fail("no chain of the same shard");
-  const instances = orderInstances(2, 0);
-  for (const [index, id] of [first, beside].entries()) {
-    const started = await within("a start", client.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start: instances[index]!.start }));
+  const [one, , other] = orderInstances(3, 0);
+  for (const [id, { start }] of [[first, one!], [beside, other!]] as const) {
+    const started = await within("a start", client.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start }));
     assert.equal(started.outcome, "committed");
   }
   const shard = environment.client.workflow.getHandle(registryShardWorkflowId(population, shardOf(first)));
@@ -784,12 +784,18 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   // The scan still reads what the terminated shard held; the registration of what the instance waits for next does not get in.
   await assert.rejects(within("the first command", ingress.command("publish", orderPublication(0))),
     (error: unknown) => error instanceof PopulationStandsError && error.code === code);
-  const taken = await fetchRunHistory(environment.client, populationIngressWorkflowId(population));
-  await assert.rejects(within("a command while it stands", ingress.command("publish", orderPublication(1))),
+  const written = async (): Promise<number> => (await fetchRunHistory(environment.client, populationIngressWorkflowId(population))).events.length;
+  // The instance's own question about its registration may still arrive.
+  const [taken] = await until("a history at rest", async () => {
+    const before = await written();
+    await sleep(1_000);
+    return [before, await written()] as const;
+  }, ([before, after]) => before === after);
+  await assert.rejects(within("a command while it stands", ingress.command("publish", orderPublication(2))),
     (error: unknown) => error instanceof NotTakenError && error.code === code);
   await assert.rejects(within("a deployment while it stands", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })),
     (error: unknown) => error instanceof NotTakenError && error.code === code);
-  assert.equal((await fetchRunHistory(environment.client, populationIngressWorkflowId(population))).events.length, taken.events.length);
+  assert.equal(await written(), taken);
   const last = (await shard.fetchHistory()).events?.findLast((event) => event.workflowTaskCompletedEventAttributes != null) ?? assert.fail("the shard completed no Workflow Task");
   await environment.client.workflowService.resetWorkflowExecution({
     namespace: environment.client.options.namespace, workflowExecution: { workflowId: shard.workflowId }, requestId: randomUUID(),
@@ -797,7 +803,7 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   });
   const settled = await until("the first command's answer", () => ingress.result(orderPublication(0).commandId), ({ kind }) => kind === "settled");
   assert.equal(settled.kind === "settled" && inAWord(settled.answer), "committed");
-  assert.equal(inAWord(await within("the second command", ingress.command("publish", orderPublication(1)))), "committed", "the shard still holds the other instance");
+  assert.equal(inAWord(await within("the second command", ingress.command("publish", orderPublication(2)))), "committed", "the shard still holds the other instance");
   assert.ok("deploymentId" in await within("the second deployment", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })));
 });
 

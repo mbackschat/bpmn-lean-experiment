@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { TemporalStandIn } from "./temporal-stand-in.ts";
+import { boundarySequence } from "./fixtures/boundary-sequence.ts";
 import { hosted, withInstance } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -119,6 +120,24 @@ test("a registry shard that ended still answers what it held, so a Message whose
   starting("Two");
   await temporal.settle(() => false, { patient: false });
   await assert.rejects(settled(publishing("m2")), notTaken);
+});
+
+test("a Message delivered over a registry shard that ended is answered once what its instance waits for since is registered", async () => {
+  const host = await hosted();
+  const { temporal, settled, deploying, starting, publishing, population, calling, took } = host;
+  const moving = await boundarySequence("message", true, ["H1", ["M"]]);
+  assert.ok("deploymentId" in await settled(deploying("first", moving), true));
+  assert.equal((await settled(starting("One", moving), true)).outcome, "committed");
+  temporal.terminate(registryShardId);
+  await assert.rejects(settled(publishing("m1")), stands);
+  assert.equal(took(), 1);
+  await standsStill(host);
+  temporal.reset(registryShardId);
+  await temporal.settle();
+  const result = await settled(calling(() => population.result("m1")));
+  assert.equal(result.kind === "settled" && kindOf(result.answer), "committed");
+  assert.equal(took(), 1);
+  assert.equal(kindOf(await settled(publishing("m2"), true)), "noMatch", "the registry no longer names the instance");
 });
 
 test("a shard that is gone before it was opened is begun again, and only then written", async () => {
