@@ -99,9 +99,12 @@ test("says that every step number is incomplete while instances add no steps", (
   assert.match(missing(2)!, /leaves out 2 stopped Process instances,/u);
   assert.equal(missing(0, 1), "Every number below is incomplete: it leaves out 1 new Process instance, whose steps have not been read yet.");
   assert.equal(missing(1, 2), "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 new Process instances, whose steps have not been read yet.");
-  assert.equal(missing(0, 0, 1), "Every number below is incomplete: it leaves out 1 Process instance, some of whose steps Product 2 can no longer reach.");
-  assert.match(missing(1, 1, 2)!, /before the end, 2 Process instances, some of whose steps Product 2 can no longer reach, and 1 new Process instance,/u);
+  assert.equal(missing(0, 0, 1), "Every number below is incomplete: it leaves out 1 Process instance, whose steps the platform could not count in full.");
+  assert.match(missing(1, 1, 2)!, /before the end, 2 Process instances, whose steps the platform could not count in full, and 1 new Process instance,/u);
   assert.equal(missing(0, 3), "No steps have been read yet: all 3 Process instances are new.");
   assert.equal(missingStepsText({ ...snapshot, population: { ...snapshot.population, processInstances: 1, notYetCounted: 1, withGap: 0 } }),
     "No steps have been read yet: the only Process instance is new.");
+  assert.equal(missing(0, 0, 3), "There are no numbers: the platform could not count the steps of any of the 3 Process instances in full.");
+  assert.equal(missingStepsText({ ...snapshot, population: { ...snapshot.population, processInstances: 1, withGap: 1 } }),
+    "There are no numbers: the platform could not count the steps of the only Process instance in full.");
 });

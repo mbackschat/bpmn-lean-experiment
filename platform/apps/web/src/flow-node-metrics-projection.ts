@@ -56,10 +56,13 @@ export function missingStepsText({ population: { processInstances, withoutSteps,
   if (notYetCounted > 0 && notYetCounted === processInstances) {
     return `No steps have been read yet: ${processInstances === 1 ? "the only Process instance is" : `all ${processInstances} Process instances are`} new.`;
   }
+  if (withGap > 0 && withGap === processInstances) {
+    return `There are no numbers: the platform could not count the steps of ${processInstances === 1 ? "the only Process instance" : `any of the ${processInstances} Process instances`} in full.`;
+  }
   const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
   const stopped = withoutSteps === 0 ? null : `${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`;
   const unread = notYetCounted === 0 ? null : `${instances(notYetCounted, "new")}, whose steps have not been read yet`;
-  const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, some of whose steps Product 2 can no longer reach`;
+  const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, whose steps the platform could not count in full`;
   const left = [stopped, gap, unread].filter((text) => text !== null);
   if (left.length === 0) return null;
   const last = left.pop()!;

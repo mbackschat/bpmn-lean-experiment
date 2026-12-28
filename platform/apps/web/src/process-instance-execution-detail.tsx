@@ -322,7 +322,7 @@ function demonstrationStatus({ state: { status }, stopped }: CurrentCommittedExe
   }
 }
 
-function ExecutionOverview({
+export function ExecutionOverview({
   busy,
   instance,
   onDownload,
@@ -349,7 +349,7 @@ function ExecutionOverview({
         <Fact label="Head revision" value={String(publication.headRevision)} />
         <Fact label="Current status" value={currentStatus(publication.current)} />
         <Fact label="Logical time" value={`${publication.current.state.logicalTimeMs} ms`} />
-        {publication.gaps === undefined ? null : (
+        {publication.gaps.length === 0 ? null : (
           <Fact label="History" value={`Incomplete: ${missingRevisions(publication.gaps)} missing (see the History tab)`} />
         )}
       </dl>
@@ -358,6 +358,7 @@ function ExecutionOverview({
       )}
       <MuePreviewAlphaProgress
         batches={publication.batches}
+        isWhole={publication.gaps.length === 0}
         current={publication.current}
         definition={instance.definition}
       />

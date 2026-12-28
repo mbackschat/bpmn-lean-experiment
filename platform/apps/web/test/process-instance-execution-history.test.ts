@@ -26,7 +26,8 @@ const historyModule = await import(
     .replaceAll('"@bpmn-lean/platform-contracts"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-contracts"))))
     .toString("base64")}`
 ) as Readonly<{
-  ProcessInstanceExecutionHistory: ComponentType<Readonly<{ batches: readonly CommittedTransitionBatch[]; gaps?: readonly ExecutionHistoryGap[] }>>;
+  missingRevisions: (gaps: readonly ExecutionHistoryGap[]) => string;
+  ProcessInstanceExecutionHistory: ComponentType<Readonly<{ batches: readonly CommittedTransitionBatch[]; gaps: readonly ExecutionHistoryGap[] }>>;
 }>;
 
 const batches = [{
@@ -62,7 +63,7 @@ const batches = [{
 }] as const satisfies readonly CommittedTransitionBatch[];
 
 test("shows each record's role, element and element type in revision order, and no scope ordinal", () => {
-  const markup = renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, { batches }));
+  const markup = renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, { batches, gaps: [] }));
 
   assert.deepEqual([...markup.matchAll(/data-revision="(\d+)"/gu)].map((match) => match[1]), ["1", "2", "3", "4"]);
   assert.match(markup, /<strong>Start<\/strong>/u);
@@ -72,15 +73,23 @@ test("shows each record's role, element and element type in revision order, and 
   assert.doesNotMatch(markup, /Logical time|Stimulus|Operation|Owner scope|Idle scope/u);
 });
 
-test("shows in its place which steps Product 2 can no longer reach, when it noticed, and whether nobody expected it", () => {
+test("shows in its place which steps the platform can no longer reach, when it noticed, and whether nobody expected it", () => {
   const show = (gaps: readonly ExecutionHistoryGap[]) => renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, {
     batches: [batches[0], { ...batches[1], fromRevision: 9, throughRevision: 10, transitions: [{ ...batches[1].transitions[0], revision: 10 }] }], gaps,
   }));
   const gap = { afterRevision: 3, throughRevision: 8, noticedAtEpochMs: Date.UTC(2026, 11, 28, 12) };
   const markup = show([gap, { afterRevision: 8, throughRevision: 9, noticedAtEpochMs: gap.noticedAtEpochMs, early: true }]);
   assert.deepEqual([...markup.matchAll(/data-(?:revision|gap)="(\d+)"/gu)].map((match) => match[1]), ["1", "2", "3", "4", "9", "10"]);
-  assert.match(markup, /data-gap="4"[^>]*><div[^>]*><strong>Product 2 can no longer reach these steps<\/strong><span>Revisions 4 to 8<\/span>/u);
+  assert.match(markup, /data-gap="4"[^>]*><div[^>]*><strong>The platform can no longer reach these steps<\/strong><span>Revisions 4 to 8<\/span>/u);
   assert.match(markup, /<time dateTime="2026-12-28T12:00:00.000Z">/u);
-  assert.match(markup, /<span>Revision 9<\/span>[\s\S]*Temporal should still have kept these steps/u);
+  assert.match(markup, /<span>Revision 9<\/span>[\s\S]*Temporal should still have kept these steps\. Somebody deleted them in Temporal, or the platform was connected to another server/u);
   assert.doesNotMatch(show([gap]), /should still have kept|deleted/u);
+});
+
+test("names the first three ranges that are missing and how many more there are", () => {
+  const gaps = [1, 4, 10, 20, 30].map((afterRevision) => ({ afterRevision, throughRevision: afterRevision + (afterRevision === 4 ? 1 : 2), noticedAtEpochMs: 1 }));
+  assert.equal(historyModule.missingRevisions(gaps.slice(1, 2)), "revision 5");
+  assert.equal(historyModule.missingRevisions(gaps.slice(0, 3)), "revisions 2 to 3, 5, 11 to 12");
+  assert.equal(historyModule.missingRevisions(gaps), "revisions 2 to 3, 5, 11 to 12 and 2 more ranges");
+  assert.equal(historyModule.missingRevisions(gaps.slice(0, 4)), "revisions 2 to 3, 5, 11 to 12 and 1 more range");
 });
