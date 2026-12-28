@@ -55,7 +55,7 @@ async function committedWithoutAnswer() {
   } } } as unknown as typeof client;
   const host = { processes: new ProcessClient(repeating, "q"), population: { population: "P" } } as unknown as EngineHost;
   /** Completes `elementId` and holds what the engine API answers or throws, `null` until it does. */
-  const completing = (elementId: string, sendBeforeEpochMs?: number): { answer: EngineCommandResult | Error | null } => {
+  const completing = (elementId: string, sendBeforeEpochMs = Infinity): { answer: EngineCommandResult | Error | null } => {
     const sent: { answer: EngineCommandResult | Error | null } = { answer: null };
     void temporal.as(`client of ${elementId}`, () => completeWork({ host, locator: engineProcessLocatorForCanonicalProcess("P", "I"), hostingProcessInstanceId: "I",
       completion: { commandId: `complete-${elementId}`, taskId: { processInstanceId: "I", elementId, activation: 1 }, values: [] } }, sendBeforeEpochMs))

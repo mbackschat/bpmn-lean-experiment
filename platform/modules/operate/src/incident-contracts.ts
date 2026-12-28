@@ -64,8 +64,8 @@ export interface IncidentOperationsGateway {
     locator: string;
     hostingProcessInstanceId: string;
   }>): Promise<unknown>;
-  /** Sends nothing any more from `sendBeforeEpochMs` on, when given: somebody else may have settled the action by then. */
-  submitIncidentOperation(request: IncidentOperationSubmission, sendBeforeEpochMs?: number): Promise<unknown>;
+  /** Sends nothing any more from `sendBeforeEpochMs` on: somebody else may have settled the action by then. */
+  submitIncidentOperation(request: IncidentOperationSubmission, sendBeforeEpochMs: number): Promise<unknown>;
 }
 
 export type IncidentOperationStimulus =

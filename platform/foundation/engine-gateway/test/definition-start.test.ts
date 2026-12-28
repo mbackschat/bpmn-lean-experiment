@@ -95,7 +95,7 @@ test("the started process's Work shows its task, reads its detail and completes 
     assert.deepEqual(detail.detail.inputVariables, [{ name: "requester", value: { kind: "string", value: "ada" } }]);
   }
   const stimulus = { kind: "completeUserTaskInstance", commandId: "complete-1", taskId, submittedValues: [] } as const;
-  assert.deepEqual(await work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus }),
+  assert.deepEqual(await work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus }, Infinity),
     { kind: "semantic", commandId: "complete-1", outcome: "committed", code: null });
   assert.deepEqual(await work.observeOpenWork({ locator, hostingProcessInstanceId: processInstanceId }),
     { status: ProcessWorkObservationStatus.Closed });
@@ -104,6 +104,6 @@ test("the started process's Work shows its task, reads its detail and completes 
 test("completing Work through a locator the host holds no instance for is processUnknown, not processClosed", async () => {
   const work = new BpmnProcessWorkGateway(testHost());
   const stimulus = { kind: "completeUserTaskInstance", commandId: "complete-1", taskId, submittedValues: [] } as const;
-  assert.deepEqual(await work.completeWork({ locator: work.canonicalLocator(processInstanceId), hostingProcessInstanceId: processInstanceId, stimulus }),
+  assert.deepEqual(await work.completeWork({ locator: work.canonicalLocator(processInstanceId), hostingProcessInstanceId: processInstanceId, stimulus }, Infinity),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId });
 });

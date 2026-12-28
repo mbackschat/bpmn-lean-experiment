@@ -83,7 +83,7 @@ test("Retry of the open generation commits and closes the incident", async () =>
   const retried = await submitEngineIncidentOperation({
     host, locator, hostingProcessInstanceId: "incident-instance",
     operation: { kind: EngineIncidentOperationKind.RetryIncident, commandId: "retry-1", incident: { occurrence, generation: 1 } },
-  });
+  }, Infinity);
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
   const observed = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" });
   assert.deepEqual(observed, { status: EngineIncidentObservationStatus.Observed, incidents: [] });
@@ -96,7 +96,7 @@ test("an operation on a generation that is not open is rejected by the kernel as
     const stale = await submitEngineIncidentOperation({
       host, locator, hostingProcessInstanceId: "incident-instance",
       operation: { kind, commandId: `${kind}-2`, incident: { occurrence, generation: 2 } },
-    });
+    }, Infinity);
     assert.deepEqual(stale, { kind: "semantic", commandId: `${kind}-2`, outcome: "rejected", code: "incident-generation-stale" });
   }
   assert.deepEqual(await host.processes.hostView(workflowId), before);
@@ -107,7 +107,7 @@ test("an operation for an instance the locator does not name is unknown, sent to
   const cancel = (hostingProcessInstanceId: string, commandId: string) => submitEngineIncidentOperation({
     host, locator, hostingProcessInstanceId,
     operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId, incident: { occurrence, generation: 1 } },
-  });
+  }, Infinity);
   const before = await host.processes.hostView(workflowId);
   assert.deepEqual(await cancel("another", "cancel-1"), { kind: "processUnknown", commandId: "cancel-1", processInstanceId: "another" });
   assert.deepEqual(await host.processes.hostView(workflowId), before);
@@ -133,7 +133,7 @@ test("an instance that ended or halted is closed though its chain still runs, an
   assert.equal(await observed(open, () => Promise.reject(new Error("no Worker answers"))), EngineIncidentObservationStatus.Unavailable);
   const ended = await failed();
   await submitEngineIncidentOperation({ host: ended, locator, hostingProcessInstanceId: "incident-instance",
-    operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } });
+    operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } }, Infinity);
   assert.equal(await observed(ended, (id) => ended.processes.hostView(id)), EngineIncidentObservationStatus.Closed);
 });
 
@@ -142,7 +142,7 @@ test("Cancel ends the process when the profile lets an incident cancel it, and s
   const cancel = (commandId: string) => submitEngineIncidentOperation({
     host, locator, hostingProcessInstanceId: "incident-instance",
     operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId, incident: { occurrence, generation: 1 } },
-  });
+  }, Infinity);
   const committed = { kind: "semantic", commandId: "cancel-1", outcome: "committed", code: null };
   assert.deepEqual(await cancel("cancel-1"), committed);
   assert.deepEqual(await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: "incident-instance" }),

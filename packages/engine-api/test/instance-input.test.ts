@@ -39,7 +39,7 @@ test("a value nested deeper than the kernel decodes is refused before anything i
     host: { ...host, processes: { ...host.processes, command } as typeof host.processes },
     locator: engineProcessLocatorForCanonicalProcess(testPopulation, "I"), hostingProcessInstanceId: "I",
     completion: { commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, values: [{ name: "x", value }] },
-  });
+  }, Infinity);
   for (const depth of [100, 5_000]) await assert.rejects(complete(lists(depth)), /^TypeError: values\.value nests too many levels/u);
   assert.deepEqual(sent, []);
   await complete(lists(4));
@@ -57,7 +57,7 @@ test("equal content has one name whatever the order of its keys, other content a
     host: { ...host, processes: { ...host.processes, command } as typeof host.processes },
     locator: engineProcessLocatorForCanonicalProcess(testPopulation, "I"), hostingProcessInstanceId: "I",
     completion: { commandId, taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, values },
-  });
+  }, Infinity);
   await complete([{ name: "x", value: { kind: "string", value: "a" } }]);
   await complete([{ value: { value: "a", kind: "string" }, name: "x" }]);
   await complete([{ name: "x", value: { kind: "string", value: "b" } }]);

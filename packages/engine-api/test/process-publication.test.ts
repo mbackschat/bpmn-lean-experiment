@@ -65,7 +65,7 @@ test("a page that reaches the head carries the committed state at the head; an e
   const [task] = (await observeOpenWork(work) as Extract<Awaited<ReturnType<typeof observeOpenWork>>, { openUserTasks: unknown }>)
     .openUserTasks;
   if (task === undefined) throw new Error("no open task");
-  await completeWork({ ...work, completion: { commandId: "complete", taskId: task.id, values: [] } });
+  await completeWork({ ...work, completion: { commandId: "complete", taskId: task.id, values: [] } }, Infinity);
   const request = { host, locator, definition, processInstanceId: "published", afterRevision: 0 };
   const first = await observeEngineProcessExecution({ ...request, limit: 1 });
   assert.equal(first.status, EnginePublicationStatus.Available);
@@ -103,7 +103,7 @@ test("the state at the head tells why an instance stopped without an end, and no
   const work = { host, locator, hostingProcessInstanceId: "published" };
   const open = await observeOpenWork(work);
   if (!("openUserTasks" in open)) return assert.fail(open.status);
-  await completeWork({ ...work, completion: { commandId: "complete", taskId: open.openUserTasks[0]!.id, values: [] } });
+  await completeWork({ ...work, completion: { commandId: "complete", taskId: open.openUserTasks[0]!.id, values: [] } }, Infinity);
   assert.deepEqual(await stopped(ChainState.EndedOutside), ["completed", undefined]);
 });
 

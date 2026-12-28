@@ -96,7 +96,7 @@ async function complete(host: TestHost, elementId: string, values: readonly Engi
   const result = await completeWork({
     host, locator, hostingProcessInstanceId: instance,
     completion: { commandId: nextCommand(elementId), taskId: at(elementId, processInstanceId), values },
-  });
+  }, Infinity);
   return result.kind === "semantic" ? result.outcome : result.kind;
 }
 

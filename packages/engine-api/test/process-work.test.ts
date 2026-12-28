@@ -70,11 +70,11 @@ test("a completion sent again is told the one commit, though it ended the proces
   const host = await started();
   const completion = { commandId: "complete-1", taskId, values: [] };
   const committed = { kind: "semantic", commandId: "complete-1", outcome: "committed", code: null };
-  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }), committed);
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }, Infinity), committed);
   assert.deepEqual(await observeOpenWork({ host, locator, hostingProcessInstanceId: "work-instance" }),
     { status: EngineOpenWorkStatus.Closed });
-  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }), committed);
-  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion: { ...completion, commandId: "complete-2" } }),
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }, Infinity), committed);
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion: { ...completion, commandId: "complete-2" } }, Infinity),
     { kind: "processClosed", commandId: "complete-2", receipt: { processInstanceId: "work-instance", status: "completed" } });
 });
 
@@ -83,7 +83,7 @@ test("a stale completion is the kernel's rejection with its code", async () => {
   const result = await completeWork({
     host, locator, hostingProcessInstanceId: "work-instance",
     completion: { commandId: "stale", taskId: { ...taskId, activation: 7 }, values: [] },
-  });
+  }, Infinity);
   assert.equal(result.kind, "semantic");
   if (result.kind === "semantic") {
     assert.equal(result.outcome, "rejected");
@@ -104,9 +104,9 @@ test("completion through a locator the host holds no chain for is processUnknown
   const host = await started();
   const completion = { commandId: "complete-1", taskId: { ...taskId, processInstanceId: "nobody" }, values: [] };
   assert.deepEqual(await completeWork({
-    host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), hostingProcessInstanceId: "nobody", completion }),
+    host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), hostingProcessInstanceId: "nobody", completion }, Infinity),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" });
-  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "nobody", completion: { ...completion, taskId } }),
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "nobody", completion: { ...completion, taskId } }, Infinity),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" }, "a locator minted for another instance");
 });
 
@@ -115,10 +115,10 @@ test("a completion the chain has no room for at that moment is not taken, and a 
   const refusing = (error: Error) => ({ ...host, processes: { ...host.processes, command: () => Promise.reject(error) } });
   const completion = { commandId: "complete-1", taskId, values: [] };
   assert.deepEqual(await completeWork({
-    host: refusing(new NotTakenError("host.capacity.updatesInFlight")), locator, hostingProcessInstanceId: "work-instance", completion }),
+    host: refusing(new NotTakenError("host.capacity.updatesInFlight")), locator, hostingProcessInstanceId: "work-instance", completion }, Infinity),
     { kind: "notTaken", commandId: "complete-1", code: "host.capacity.updatesInFlight" });
   await assert.rejects(completeWork({
-    host: refusing(new Error("connection lost")), locator, hostingProcessInstanceId: "work-instance", completion }), /connection lost/u);
+    host: refusing(new Error("connection lost")), locator, hostingProcessInstanceId: "work-instance", completion }, Infinity), /connection lost/u);
 });
 
 const documented = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>

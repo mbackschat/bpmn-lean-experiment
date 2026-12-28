@@ -353,14 +353,15 @@ export class IncidentMutationService {
     earlier: EarlierSubmission,
     attempt?: IncidentActionRecoveryAttempt,
   ): Promise<Readonly<{ result: IncidentActionResult; cause: RecoveryCause }>> {
-    const ask = (sendBeforeEpochMs?: number) => this.#options.gateway.submitIncidentOperation({
+    const ask = (sendBeforeEpochMs: number) => this.#options.gateway.submitIncidentOperation({
       locator: binding.locator,
       hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
       stimulus: stimulusFor(binding),
     }, sendBeforeEpochMs);
     try {
       const result = classifyEngineResult(
-        attempt === undefined ? await ask() : await answerWithinAttempt(ask, attempt),
+        // No limit: a user's request has the action for no stated time, and whoever takes it over expects a late one (`EarlierSubmission`).
+        attempt === undefined ? await ask(Infinity) : await answerWithinAttempt(ask, attempt),
         binding,
       );
       return {
