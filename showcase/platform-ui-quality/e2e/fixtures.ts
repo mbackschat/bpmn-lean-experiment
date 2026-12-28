@@ -12,6 +12,7 @@ export enum FixtureWorkState {
   EmptyAfterDetail = "emptyAfterDetail",
   Unsupported = "unsupported",
   Incomplete = "incomplete",
+  NewInstance = "newInstance",
   AboveCeiling = "aboveCeiling",
 }
 
@@ -91,6 +92,7 @@ export async function installPublicApiFixtures(
   options: PublicApiFixtureOptions = {},
 ): Promise<void> {
   let completionAttempt = 0;
+  let newUntil: number | undefined;
   let detailRequested = false;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -120,6 +122,9 @@ export async function installPublicApiFixtures(
         const [{ hostingInstance, task }] = candidates;
         const { processInstanceId, elementId } = task.id;
         return json(route, { tasks: [], unsupportedTasks: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "severalGroups" } }] });
+      }
+      if (work === FixtureWorkState.NewInstance && Date.now() < (newUntil ??= Date.now() + 3_000)) {
+        return json(route, { tasks: candidates.slice(1), unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
       }
       if (work === FixtureWorkState.Incomplete) {
         return json(route, { tasks: candidates, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });

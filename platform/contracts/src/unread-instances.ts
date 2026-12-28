@@ -9,8 +9,10 @@ import {
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** Why a list could not read an open instance. */
+/** Why a list lacks an open instance. */
 export const UnreadCause = {
+  /** The instance was registered after the list was read, and the next reading, which is under way, asks for it. */
+  NotReadYet: "notReadYet",
   /** The engine did not answer. */
   Unanswered: "unanswered",
   /** The engine does not know the instance. */
@@ -21,7 +23,7 @@ export const UnreadCause = {
 
 export type UnreadCause = typeof UnreadCause[keyof typeof UnreadCause];
 
-/** One open instance a list could not read. `sinceEpochMs` is its first failed reading after the last good one. */
+/** One open instance a list lacks. `sinceEpochMs` is its first failed reading after the last good one, and for one not read yet the time the list is from. */
 export type PublicUnreadInstance = Readonly<{
   hostingInstance: PublicProcessInstanceIdentity;
   cause: UnreadCause;

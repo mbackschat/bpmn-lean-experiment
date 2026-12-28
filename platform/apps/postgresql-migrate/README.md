@@ -40,11 +40,17 @@ Migration 0037 lets a start end as `addressTaken`, when [the engine holds anothe
 - A start or a Message start whose address belongs to another one is answered with 409 and no longer with 500, and the message says why.
 - `GET` of such a Message start is answered with 404.
 
-Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) the instances that the engine has and the platform lost. It changes no row, but reads the table of the direct starts once and meanwhile holds up everyone who reads or writes it. Right after it, the instances that the search has found already are taken up, up to 100 a step; the lists of tasks and incidents can be unavailable until that is through, and the step statistics of their versions until the history of each was read. A local data directory of the version before is brought there at its first start. Callers of the API meet three changes with it:
+Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) the instances that the engine has and the platform lost. It changes no row, but reads the table of the direct starts once and meanwhile holds up everyone who reads or writes it. Right after it, the instances that the search has found already are taken up, up to 100 a step. The lists of tasks and incidents stay readable meanwhile and [say how many](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) of the instances taken up they have not read yet, unless more instances run than they can hold. The step statistics of their versions can be unavailable until the history of each was read. A local data directory of the version before is brought there at its first start. Callers of the API meet three changes with it:
 
 - A page of `GET /api/v1/process-instances` has the new required field `takenUp` with the IDs of those instances.
 - The answer of `GET /api/v1/instance-search` has the new required field `takenUp` with their number.
 - `contentCompared` can now be `false`, where a taken-up start is repeated and the engine compiles its version to another program than before.
+
+A start no longer takes the shared lists of tasks and incidents away until they are read again. No migration belongs to this. While servers of the version before still run, those answer as before. Callers of the API meet three changes with it:
+
+- `unread` in the answers of `GET /api/v1/work-tasks` and `GET /api/v1/incidents` has a new cause, `notReadYet`, for the instances that were registered after the list was read. A caller that took an answer with 200 for a complete list has to look at `unread`, or it takes a new task for absent.
+- The answer of `GET /api/v1/work-tasks` has the new optional field `unrecordedInstances`, always `true`, while the platform knows of instances in the engine that it has not taken up. Their tasks may be missing in the list, and the inbox says so.
+- 503 `workSnapshotUnavailable` for a task that a list with this cause does not hold says to try again in a moment.
 
 ## Tests
 

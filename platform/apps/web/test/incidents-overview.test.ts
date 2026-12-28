@@ -50,6 +50,14 @@ test("instances without a record keep the page from calling itself empty and sta
   assert.ok(html.indexOf("Instances without a record") > html.indexOf("Charge"));
 });
 
+test("new instances that were not read yet keep the page from calling itself empty, and are no alarm", () => {
+  const unread = { causes: [{ cause: "notReadYet", processInstances: 2, sinceEpochMs: 1 }] };
+  const html = render({ unread, incidents: [incident] });
+  const line = "2 new Process instances have not been read yet. If they have incidents, held steps or untaken steps, these appear here by themselves.";
+  assert.ok(html.indexOf("Charge") < html.indexOf(line));
+  assert.doesNotMatch(render({ unread }), /No current incidents\.|incomplete|role="alert"/u);
+});
+
 test("the losses with a deadline stand before the incidents, and those without one behind what goes wrong now", () => {
   const order = (losses: unknown): readonly number[] => {
     const html = render({ losses, incidents: [incident], failing });

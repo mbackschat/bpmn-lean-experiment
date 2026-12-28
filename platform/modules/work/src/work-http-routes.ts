@@ -81,9 +81,9 @@ type WorkHttpRoutesOptions = Readonly<{
   tasks: WorkTaskOperations;
   audit: WorkAuditOperations;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
+  /** Whether the platform found instances in the engine that it has not taken up, so that the list lacks their tasks. */
+  hasUnrecordedInstances(): Promise<boolean>;
   reportInternalFailure: InternalFailureReporter;
-  /** How many instances found in the engine the platform has yet to ask for or to record; each new record makes the shared list be built again. */
-  instancesLeftToTakeUp?: () => Promise<number>;
 }>;
 
 const RouteKind = {
@@ -140,20 +140,11 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable(await this.#leftToTakeUp(request)) : ceilingExceeded(error.ceiling);
+        return error.ceiling === null ? snapshotUnavailable(error.awaited) : ceilingExceeded(error.ceiling);
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
       return this.#internalFailure(request, error);
-    }
-  }
-
-  async #leftToTakeUp(request: Request): Promise<number> {
-    try {
-      return await this.options.instancesLeftToTakeUp?.() ?? 0;
-    } catch (error: unknown) {
-      this.#report(request, error);
-      return 0;
     }
   }
 
@@ -176,7 +167,7 @@ export class WorkHttpRoutes {
       case RouteKind.Tasks:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return taskSnapshotResponse(await this.options.tasks.listTasks());
+        return await this.#tasks();
       case RouteKind.Detail:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
@@ -199,6 +190,13 @@ export class WorkHttpRoutes {
         await requireEmptyBody(request);
         return jsonResponse(200, await this.options.audit.search(route.request));
     }
+  }
+
+  async #tasks(): Promise<Response> {
+    // Asked first: an instance taken up between the two reads is then told once too often, and never left out unnoticed.
+    const unrecorded = await this.options.hasUnrecordedInstances();
+    const { value, freshness } = await this.options.tasks.listTasks();
+    return taskSnapshotResponse({ value: unrecorded ? { ...value, unrecordedInstances: true } : value, freshness });
   }
 
   async #detail(taskId: PublicWorkTaskId): Promise<Response> {
@@ -398,9 +396,10 @@ function forbidden(): Response {
   return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
 }
 
-function snapshotUnavailable(leftToTakeUp: number): Response {
-  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, leftToTakeUp === 0 ? "The current Work snapshot is unavailable."
-    : `The task list cannot be shown at the moment. The platform found ${leftToTakeUp === 1 ? "one instance" : `${String(leftToTakeUp)} instances`} in the engine that it has not taken up yet, as after its database was restored from a backup. The list is built again once it has looked at ${leftToTakeUp === 1 ? "it" : "them"}.`);
+function snapshotUnavailable(awaited: boolean): Response {
+  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, awaited
+    ? "This task is not in the task list, and new Process instances have not been read into it yet. Try again in a moment."
+    : "The current Work snapshot is unavailable.");
 }
 
 function ceilingExceeded(ceiling: ListCeiling): Response {

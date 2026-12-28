@@ -36,7 +36,7 @@ import type {
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
-import { UnreadInstances } from "./unread-instances.tsx";
+import { NewInstances, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -312,7 +312,8 @@ export function WorkInboxPanel({
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
-      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined
+      {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
+      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined
         ? <p>No current tasks.</p>
         : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
@@ -326,6 +327,7 @@ export function WorkInboxPanel({
           />
         </div>
       )}
+      <NewInstances unread={tasks.data?.unread} entries="open tasks" />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );

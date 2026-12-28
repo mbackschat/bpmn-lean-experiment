@@ -112,6 +112,8 @@ export interface InstanceSearchRepository {
   }>[]>;
   /** The versions of the instances whose start committed and that are due only after `nowEpochMs`. */
   waiting(nowEpochMs: number): Promise<readonly PublicationDefinitionIdentity[]>;
+  /** Whether an instance is there that `tell` tells of, other than one whose start is undecided. */
+  hasUnrecorded(): Promise<boolean>;
   /** The instances found, without those that Operate holds by now other than from a taking up, which ends only with the start's record. */
   tell(unaskedSinceEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
 }
@@ -217,37 +219,38 @@ export class InstanceSearchService {
 
   /** What the page of the operators tells. */
   async tell(): Promise<PublicInstanceSearch> {
-    return (await this.#tell(maximumUnrecordedVersions)).told;
-  }
-
-  /** How many of the instances found are still to be asked for or to be recorded, without those whose version the platform lacks. */
-  async leftToTakeUp(): Promise<number> {
-    const { told: { versions }, toAsk } = await this.#tell(Number.MAX_SAFE_INTEGER - 1);
-    return versions.reduce((sum, { state, instances }) => sum + (state === UnrecordedVersionState.Present ? instances : 0), toAsk);
-  }
-
-  async #tell(versionsAtMost: number): Promise<Readonly<{ told: PublicInstanceSearch; toAsk: number }>> {
     const { repository, population } = this.options;
     const { state, nowEpochMs } = await repository.read();
     // The store follows another engine before the search does, and what was found at the former one is none of its instances.
     if (state === null || state.firstRunId !== ((await population.known())?.firstRunId ?? null)) {
-      return { told: { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 }, toAsk: 0 };
+      return { looking: true, searchedAt: null, versions: [], moreVersions: false, startedByEngine: 0, undecided: 0, takenUp: 0, foreign: 0 };
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
-    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, takenUp, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, versionsAtMost + 1);
+    const { firstUnaskedAtEpochMs, unasked, undecided, startedByEngine, takenUp, versions } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
-    return { toAsk: unasked - leftOut, told: {
+    return {
       looking: away || behind || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
-      versions: await Promise.all(versions.slice(0, versionsAtMost).map(async ({ definition, instances }) => {
+      versions: await Promise.all(versions.slice(0, maximumUnrecordedVersions).map(async ({ definition, instances }) => {
         const { definitionKey: processId, version: number, sha256: sourceSha256 } = definition.ref;
         return { processId, version: number, sourceSha256, state: (await this.#held(definition)).state, instances };
       })),
-      moreVersions: versions.length > versionsAtMost, startedByEngine, undecided: undecided + leftOut, takenUp, foreign,
-    } };
+      moreVersions: versions.length > maximumUnrecordedVersions, startedByEngine, undecided: undecided + leftOut, takenUp, foreign,
+    };
+  }
+
+  /**
+   * Whether the platform found instances that it has not taken up. Those not asked yet count, since they may run; one whose start
+   * is undecided does not. It is asked with every reading of the task list, so the common answer takes one query.
+   */
+  async hasUnrecorded(): Promise<boolean> {
+    const { repository, population } = this.options;
+    if (!await repository.hasUnrecorded()) return false;
+    const { state } = await repository.read();
+    return state !== null && state.firstRunId === ((await population.known())?.firstRunId ?? null);
   }
 
   /** What the platform has of the version, and the version itself where it is that one. */

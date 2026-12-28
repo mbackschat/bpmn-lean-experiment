@@ -67,8 +67,8 @@ function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
       {waiting === 0 && takenUp === 0 ? null : (
         <p role="status">
           {takenUp === 0 ? null : <>The platform found {among(takenUp)} in the engine that it had no record of, and has taken {takenUp === 1 ? "it" : "them"} up: the lists show {takenUp === 1 ? "it" : "them"}, and the page of each says so. </>}
-          {waiting === 0 ? null : <>{moreVersions ? "At least " : ""}{takenUp > 0 ? `${String(waiting)} more` : `${moreVersions ? among(waiting) : instances(waiting)} that the platform found in the engine`} {waiting === 1 ? "is" : "are"} still to be taken up. </>}
-          {waiting === 0 && !looking ? null : <>Until all are taken up, the lists of tasks and incidents and the step statistics can be unavailable, because none of them leaves out an instance that the platform knows. The statistics need the history of each instance too, which is read afterwards, and a list stays unavailable while more instances run than it can hold.</>}
+          {waiting === 0 ? null : <>{moreVersions ? "At least " : ""}{takenUp > 0 ? `${String(waiting)} more` : `${moreVersions ? among(waiting) : instances(waiting)} that the platform found in the engine`} {waiting === 1 ? "is" : "are"} still to be taken up. Until then the lists do not show {waiting === 1 ? "its" : "their"} tasks and incidents. </>}
+          {waiting === 0 && !looking ? null : <>The step statistics of a version can be unavailable until the history of each instance taken up was read. A list stays unavailable while more instances run than it can hold.</>}
         </p>
       )}
       {versions.length === 0 ? null : <ul>{versions.map((version) => <li key={`${String(version.version)} ${version.sourceSha256} ${version.processId} ${version.state}`}><Version version={version} /></li>)}</ul>}

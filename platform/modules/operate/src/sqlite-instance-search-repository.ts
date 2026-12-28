@@ -86,6 +86,10 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
     `).all(nowEpochMs).map((row) => readDefinition(row.definition_json));
   }
 
+  async hasUnrecorded(): ReturnType<InstanceSearchRepository["hasUnrecorded"]> {
+    return this.#database.prepare(`SELECT 1 ${told} AND start_state <> 'undecided' LIMIT 1`).get() !== undefined;
+  }
+
   async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
     const counts = this.#database.prepare(`
       SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,

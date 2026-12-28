@@ -62,11 +62,16 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   requireObject(value, "Work task snapshot");
   const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
   const hasUnread = Object.hasOwn(value, "unread");
+  const lacksUnrecorded = Object.hasOwn(value, "unrecordedInstances");
   requireExactKeys(value, "Work task snapshot", [
     "tasks",
     ...(hasUnread ? ["unread"] : []),
+    ...(lacksUnrecorded ? ["unrecordedInstances"] : []),
     ...(hasUnsupported ? ["unsupportedTasks"] : []),
   ]);
+  if (lacksUnrecorded && readOwn(value, "unrecordedInstances") !== true) {
+    throw new TypeError("Work task snapshot.unrecordedInstances must be true where it is present");
+  }
   const tasksValue = readOwn(value, "tasks");
   if (!Array.isArray(tasksValue)) {
     throw new TypeError("Work task snapshot.tasks must be an array");
@@ -96,6 +101,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "Work task snapshot.unread") }
       : {}),
+    ...(lacksUnrecorded ? { unrecordedInstances: true } : {}),
   };
 }
 

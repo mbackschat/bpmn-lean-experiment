@@ -16,6 +16,7 @@ const audits = {
       tasks: {} as never,
       audit: { search: async (request) => await service.search({ ...request, actorId: "actor-1" } as never) },
       outbox: { reconcileAll: async () => undefined },
+      hasUnrecordedInstances: async () => false,
       reportInternalFailure,
     });
   },

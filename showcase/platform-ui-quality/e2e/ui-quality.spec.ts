@@ -291,6 +291,18 @@ test("an incomplete inbox says so above its tasks without naming the instance @r
   expect((await note.boundingBox())!.y).toBeLessThan((await tasks.boundingBox())!.y);
 });
 
+test("a new instance is told in a line behind the tasks, which goes by itself once its task is there @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.NewInstance });
+  const line = page.getByText("1 new Process instance has not been read yet. If it has open tasks, they appear here by themselves.");
+  const tasks = page.getByRole("table", { name: "Current tasks" });
+  await expect(line).toBeVisible();
+  await expect(tasks).not.toContainText(fixtureLabels.task);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await line.boundingBox())!.y).toBeGreaterThan((await tasks.boundingBox())!.y);
+  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  await expect(tasks).toContainText(fixtureLabels.task);
+});
+
 test("empty task snapshots keep Refresh content-sized in narrow containers @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.Empty });
   await expect(page.getByText("No current tasks.", { exact: true })).toBeVisible();

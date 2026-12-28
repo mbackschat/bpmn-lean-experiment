@@ -140,10 +140,14 @@ type PublicWorkTask = DeepReadonly<{
 type WorkTaskSnapshot = DeepReadonly<{
   tasks: readonly PublicWorkTask[];
   unsupportedTasks?: readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
+  unread?: PublicUnreadInstances;
+  unrecordedInstances?: true;
 }>;
 ```
 
 `task.id.processInstanceId` is the semantic owner of the task occurrence. `hostingInstance.processInstanceId` is the root Process whose private locator addresses the Workflow. They may differ for a called Process and are never collapsed.
+
+`unread` and `unrecordedInstances` say that the list lacks tasks: those of [instances it could not read](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet).
 
 The snapshot is sorted by exact Unicode scalar order of hosting Process identity, task Process identity, BPMN element identity, then numeric activation. No locale collation, normalization, host order, database row order, or Workflow identity enters ordering.
 
@@ -306,7 +310,7 @@ The default fake policy permits an actor to read only audit events whose `actorI
 
 The new error codes extend the single project-owned code catalog and generic `PublicApiErrorResponse<Code>` envelope rather than introducing a parallel error shape. The single public error-decoder owner accepts an explicit route-owned readonly code set and returns the corresponding parameterized envelope. Existing clients pass their exact legacy subsets and keep byte-identical error bodies and accepted codes; the Work client alone passes the Work subset. The no-argument global decoder is replaced rather than broadened.
 
-`GET` success is HTTP 200. A new claim is 201 and an idempotent claim or release is 200. A completion is 200 for `committed` or `rejected` and 202 for `indeterminate`; an engine nonsuccess is a typed domain result, not an invented HTTP failure. Hidden, unknown, no-longer-current, or policy-filtered tasks are uniformly 404, and a task absent from an incomplete list is 503, because its absence is not known. A disallowed cross-actor audit filter is 403, a claim race loss, stale generation, or changed action content is 409, incompatible current form value or structured form validation failure is 422, and an unavailable snapshot or a list above its ceiling is 503. Transport errors are 400, 405, 415, or 413 as applicable; a noncanonical numeral anywhere in the request, including a structured field, is a 400 under the [exact scalar boundary](../contracts/README.md#exact-scalar-and-json-boundary) before form validation; an unclassified repository or gateway failure is 500. `formValidationFailed` adds an ordered nonempty issue list with only stable code and field/action/form target, while every other error uses `WorkApiErrorResponse`; neither exposes private evidence, Zod internals, source XML, stack data, or submitted values.
+`GET` success is HTTP 200. A new claim is 201 and an idempotent claim or release is 200. A completion is 200 for `committed` or `rejected` and 202 for `indeterminate`; an engine nonsuccess is a typed domain result, not an invented HTTP failure. Hidden, unknown, no-longer-current, or policy-filtered tasks are uniformly 404, and a task absent from an incomplete list is 503, because its absence is not known; where the list only lacks instances that were [not read yet](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read), the message says to try again in a moment. A disallowed cross-actor audit filter is 403, a claim race loss, stale generation, or changed action content is 409, incompatible current form value or structured form validation failure is 422, and an unavailable snapshot or a list above its ceiling is 503. Transport errors are 400, 405, 415, or 413 as applicable; a noncanonical numeral anywhere in the request, including a structured field, is a 400 under the [exact scalar boundary](../contracts/README.md#exact-scalar-and-json-boundary) before form validation; an unclassified repository or gateway failure is 500. `formValidationFailed` adds an ordered nonempty issue list with only stable code and field/action/form target, while every other error uses `WorkApiErrorResponse`; neither exposes private evidence, Zod internals, source XML, stack data, or submitted values.
 
 ## Completion lifecycle
 

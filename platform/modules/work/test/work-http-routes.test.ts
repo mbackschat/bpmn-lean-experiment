@@ -8,6 +8,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import {
+  PostgresqlWorkSnapshotService,
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
 } from "@bpmn-lean/platform-work";
@@ -42,6 +43,23 @@ test("serves the strict task snapshot and refuses a GET body before service entr
   assert.equal(invalid?.status, 400);
   assert.equal(calls, 1);
   assert.equal(reconciliations, 2);
+});
+
+test("the task list says that instances without a record exist, asks for them before it is read, and is not given where nobody knows", async () => {
+  const order: string[] = [];
+  const list = async (hasUnrecordedInstances: () => Promise<boolean>, reporter = unexpectedInternalFailure) => {
+    const routes = createRoutes({ listTasks: async () => {
+      order.push("list");
+      return { value: { tasks: [] }, freshness: { observedAfterEpochMs: 1, maxAgeMs: 5_000 } };
+    } }, undefined, reporter, hasUnrecordedInstances);
+    return await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
+  };
+  const some = await list(async () => { order.push("asked"); return true; });
+  assert.deepEqual([await some?.json(), some?.headers.get("Bpmn-Projection-Max-Age-Ms"), order], [{ tasks: [], unrecordedInstances: true }, "5000", ["asked", "list"]]);
+  assert.deepEqual(await (await list(async () => false))?.json(), { tasks: [] });
+  const recorded = recordingInternalFailures();
+  const failed = await list(async () => { throw new Error("private store failure"); }, recorded.reporter);
+  assert.deepEqual([failed?.status, recorded.reports.length], [500, 1], "a list that may lack tasks is never told as a whole one");
 });
 
 test("adds exact freshness headers only to a shared Work list success", async () => {
@@ -191,20 +209,20 @@ test("answers a list above its ceiling with a code and words of its own", async 
   }
 });
 
-test("an unavailable list says how many instances are still taken up, where that is what it waits for", async () => {
-  const message = "The task list cannot be shown at the moment. The platform found ";
-  const failure = new Error("private store failure");
-  for (const [left, told, reported] of [
-    [async () => 40, `${message}40 instances in the engine that it has not taken up yet, as after its database was restored from a backup. The list is built again once it has looked at them.`, []],
-    [async () => 1, `${message}one instance in the engine that it has not taken up yet, as after its database was restored from a backup. The list is built again once it has looked at it.`, []],
-    [async () => 0, "The current Work snapshot is unavailable.", []],
-    [async () => { throw failure; }, "The current Work snapshot is unavailable.", [failure]],
+test("a task that is not listed while new instances are read is no 404, and the answer says to try again", async () => {
+  const missing = (cause: string) => ({ hostingInstance: { processInstanceId: "new" }, cause, sinceEpochMs: 1 });
+  const later = "This task is not in the task list, and new Process instances have not been read into it yet. Try again in a moment.";
+  for (const [unread, status, message] of [
+    [[missing("notReadYet")], 503, later], [[missing("unanswered"), missing("notReadYet")], 503, later],
+    [[missing("unanswered")], 503, "The current Work snapshot is unavailable."], [[], 404, "The Work task was not found."],
   ] as const) {
+    const snapshot = new PostgresqlWorkSnapshotService({ reader: { read: async () => ({ value: { tasks: [], unsupportedTasks: [], unread }, freshness: null }) } } as never);
     const recorded = recordingInternalFailures();
-    const routes = createRoutes({ listTasks: async () => { throw new WorkSnapshotUnavailableError(); } }, undefined, recorded.reporter, left);
-    const response = await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
-    assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "workSnapshotUnavailable", message: told } }]);
-    assert.deepEqual(recorded.reports.map(({ error }) => error), reported);
+    const routes = createRoutes({ getTaskDetail: async (id: PublicWorkTaskId) => await snapshot.findTaskCandidate(id) as never }, undefined, recorded.reporter);
+    const response = await routes.handle(new Request(taskUrl()));
+    assert.equal(response?.status, status);
+    assert.equal((await response?.json() as { error: { message: string } }).error.message, message);
+    assert.deepEqual(recorded.reports, []);
   }
 });
 
@@ -478,7 +496,7 @@ function createRoutes(
   overrides: Record<string, unknown>,
   reconcileAll: () => Promise<void> = async () => undefined,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
-  instancesLeftToTakeUp: () => Promise<number> = async () => 0,
+  hasUnrecordedInstances: () => Promise<boolean> = async () => false,
 ): WorkHttpRoutes {
   return new WorkHttpRoutes({
     tasks: {
@@ -487,8 +505,8 @@ function createRoutes(
     } as never,
     audit: { search: async () => ({ events: [], nextCursor: null }) },
     outbox: { reconcileAll },
+    hasUnrecordedInstances,
     reportInternalFailure,
-    instancesLeftToTakeUp,
   });
 }
 

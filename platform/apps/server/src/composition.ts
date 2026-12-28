@@ -653,6 +653,7 @@ async function createLocalPlatformServer(
       },
       audit: workAudit,
       outbox: auditOutbox,
+      hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportInternalFailure,
     });
     const server = createPlatformHttpServerFromValidatedOrigin({
