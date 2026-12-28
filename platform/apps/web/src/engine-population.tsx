@@ -47,7 +47,7 @@ export function EnginePopulationSection({ view }: Readonly<{ view: EnginePopulat
   );
 }
 
-function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulation }>) {
+function Finding({ view: { look, hasRegisteredVersion, known } }: Readonly<{ view: PublicEnginePopulation }>) {
   switch (look) {
     case "other":
       return (
@@ -59,7 +59,7 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
         </p>
       );
     case "absent":
-      return known === null
+      return !hasRegisteredVersion
         ? <p role="status">Temporal has no engine at the configured address yet. Check the address in the configuration of the platform and of its engine Worker. The engine Worker's command create-population makes a new one.</p>
         : (
           <p role="alert">
@@ -68,8 +68,8 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
           </p>
         );
     case "ended":
-      return known === null
-        ? <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. Check the address, the Namespace and the Task Queue. If nothing was deployed yet, nothing is lost: choose another Task Queue for the platform and its engine Worker, and make a new engine there with create-population.</p>
+      return !hasRegisteredVersion
+        ? <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. Check the address, the Namespace and the Task Queue. Nothing was deployed yet, so nothing is lost: choose another Task Queue for the platform and its engine Worker, and make a new engine there with create-population.</p>
         : <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. If the address, the Namespace or the Task Queue was changed, check that
         first. If it is right, restore Temporal from its backup.</p>;
     case "unanswered":
@@ -86,16 +86,18 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
   }
 }
 
-function Known({ view: { look, known } }: Readonly<{ view: PublicEnginePopulation }>) {
+function Known({ view: { look, hasRegisteredVersion, known } }: Readonly<{ view: PublicEnginePopulation }>) {
   return (
     <>
       {known === null ? null : (
         <p>{look === "same" ? "The platform found the engine that it has known since" : "The platform has known its engine since"} <Moment at={known.recordedAt} />.</p>
       )}
-      <p>
-        The platform stays for good with the engine that takes the first deployed version. Before that deployment, compare the line{" "}
-        <code>engineRecorded</code> in the log of the platform's server or recovery Worker with the address that you mean.
-      </p>
+      {hasRegisteredVersion ? null : (
+        <p>
+          The platform stays for good with the engine that takes the first deployed version. Before that deployment, compare the line{" "}
+          <code>engineRecorded</code> in the log of the platform's server or recovery Worker with the address that you mean.
+        </p>
+      )}
     </>
   );
 }

@@ -64,15 +64,15 @@ test("the losses with a deadline stand before the incidents, and those without o
 test("another engine than the known one is told before everything it makes doubtful, and the known one last", () => {
   const known = { recordedAt: "2026-12-28T00:00:00.000Z", sameSince: null, seenAt: "2026-12-28T00:00:00.000Z", olderSince: null };
   const order = (look: string, sameSince: string | null): readonly number[] => {
-    const html = render({ engine: { look, known: { ...known, sameSince } }, losses: atRisk, incidents: [incident], failing });
+    const html = render({ engine: { look, hasRegisteredVersion: true, known: { ...known, sameSince } }, losses: atRisk, incidents: [incident], failing });
     return ["The engine of this environment", "Incomplete histories", "Steps the engine fails to carry out"].map((text) => html.indexOf(text));
   };
   const [foreign, losses] = order("other", null);
   assert.ok(0 < foreign! && foreign! < losses!);
   const [same, , failed] = order("same", known.seenAt);
   assert.ok(0 < failed! && failed! < same!);
-  assert.equal(render({ engine: { look: "absent", known: null } }).includes("No current incidents."), false);
-  assert.equal(render({ engine: { look: "unanswered", known: null } }).includes("No current incidents."), true);
+  assert.equal(render({ engine: { look: "absent", hasRegisteredVersion: false, known: null } }).includes("No current incidents."), false);
+  assert.equal(render({ engine: { look: "unanswered", hasRegisteredVersion: false, known: null } }).includes("No current incidents."), true);
 });
 
 /** Builds the page without the detail of one incident, whose diagram needs a browser. */

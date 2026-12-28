@@ -339,6 +339,8 @@ Product 2 cannot tell a deleted instance from a wrong Temporal address by asking
 type PublicEnginePopulation = DeepReadonly<{
   /** `same` is also told of an engine met for the first time. `unanswered`: Temporal gave no answer or refused it. */
   look: "same" | "other" | "absent" | "ended" | "unanswered";
+  /** Whether an engine has registered a version of this store, so that the store needs that very engine and no new one. */
+  hasRegisteredVersion: boolean;
   /** The engine the store belongs to, null while none was ever met. */
   known: {
     recordedAt: string;
@@ -361,9 +363,9 @@ In shared mode the recovery Workers look every ten minutes; in local mode the se
 | What the page says | What to do |
 |---|---|
 | another engine | Check the address, the Namespace and the Task Queue, and deploy or start nothing before they are right. The line `engineOther` names what was asked and both engines. |
-| no engine, one was known | Check the address first. If it is right, the server was emptied or replaced: stop, make no new engine with `create-population`, and restore Temporal from its backup. Product 2 does not go on with a new engine, since the instances, their waits and the registered versions exist only in the lost one. |
-| no engine, none was known | The installation has no engine yet: check the address, then run `create-population` of the engine Worker, as the [walkthrough](BPM-PLATFORM-BROWSER-WALKTHROUGH.md) shows. |
-| the engine has ended | Nothing begins it again. Check the address first. If it is right, restore Temporal from its backup; before the first deployment nothing is lost, and a new engine on another Task Queue is enough. |
+| no engine, though a version is registered | Check the address first. If it is right, the server was emptied or replaced: stop, make no new engine with `create-population`, and restore Temporal from its backup. Product 2 does not go on with a new engine, since the instances, their waits and the registered versions exist only in the lost one. |
+| no engine, and no version is registered | The installation has no engine yet: check the address, then run `create-population` of the engine Worker, as the [walkthrough](BPM-PLATFORM-BROWSER-WALKTHROUGH.md) shows. |
+| the engine has ended | Nothing begins it again. Check the address first. If it is right, restore Temporal from its backup; before the first registered version nothing is lost, and a new engine on another Task Queue is enough. |
 | an older state | Temporal was probably restored from a backup that is older than what Product 2 saw. The history of an instance that went on after that backup can be wrong. Find out which backup it was before anything is deployed or started. If Temporal was put back on purpose, go on: the notice ends once the engine has passed the point that Product 2 saw. |
 | no answer | Temporal cannot be reached, or the connection lacks a right; the server's log has the cause. |
 

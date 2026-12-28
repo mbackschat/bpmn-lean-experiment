@@ -64,6 +64,17 @@ test("before the first registered version an address without an engine forgets t
   }
 });
 
+test("each look tells whether a version is registered, also where no engine is known or no answer comes", async () => {
+  const { at, service } = platform();
+  for (const bound of [false, true]) {
+    at.bound = bound;
+    for (const sighting of [{ kind: "absent" } as const, new Error("unavailable"), running("run-1")]) {
+      at.sighting = sighting;
+      assert.equal((await service().look()).bound, bound);
+    }
+  }
+});
+
 test("the first registered version ties the store to the engine that took it, and one that does not say which it is to the next one met", async () => {
   const { at, look, service, store } = platform();
   at.bound = false;
@@ -79,7 +90,7 @@ test("the first registered version ties the store to the engine that took it, an
   await other.look(running("wrong"));
   const error = new Error("no right to read");
   other.at.sighting = error;
-  assert.deepEqual(await other.service().follow(), { look: "unanswered", known: null, failure: { error } });
+  assert.deepEqual(await other.service().follow(), { look: "unanswered", bound: false, known: null, failure: { error } });
   other.at.bound = true;
   assert.equal((await other.look(running("right")))[1]?.firstRunId, "right");
   assert.equal((await store.read()).known?.firstRunId, "right");

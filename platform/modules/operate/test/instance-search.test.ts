@@ -34,7 +34,7 @@ function platform({ pageSize = 500 } = {}) {
   const service = new InstanceSearchService({
     repository,
     population: { known: async () => at.run === null ? null : { ...knownEngine, firstRunId: at.run },
-      look: async () => ({ look: at.look, known: at.run === null ? null : { ...knownEngine, firstRunId: at.run }, failure: at.look === "unanswered" ? { error } : null }) },
+      look: async () => ({ look: at.look, bound: true, known: at.run === null ? null : { ...knownEngine, firstRunId: at.run }, failure: at.look === "unanswered" ? { error } : null }) },
     engine: {
       instancesSince: async (since, page) => {
         at.listed.push(since);

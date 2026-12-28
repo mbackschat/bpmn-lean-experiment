@@ -29,6 +29,8 @@ export interface EnginePopulationRepository {
 
 export type EnginePopulationFinding = Readonly<{
   look: EnginePopulationLook;
+  /** Whether the engine has answered for any version that the store holds. */
+  bound: boolean;
   known: KnownEnginePopulation | null;
   /** The error that left the question unanswered, `null` for every other look. */
   failure: Readonly<{ error: unknown }> | null;
@@ -110,7 +112,7 @@ export class EnginePopulationService {
       } catch (error: unknown) {
         // The time 0 leaves a look due at once.
         if (forgetsUnanswered && !bound && !await repository.replace(revision, null, 0) && looks < looksAtMost) continue;
-        return { look: EnginePopulationLook.Unanswered, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
+        return { look: EnginePopulationLook.Unanswered, bound, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
       }
       const found = judged(known, sighting, bound, nowEpochMs);
       const written = await repository.replace(revision, found.known, nowEpochMs);
@@ -118,7 +120,7 @@ export class EnginePopulationService {
       // After the last look the others wrote what they saw, and this answer is as true as theirs.
       if (written || looks === looksAtMost) {
         this.#tellOther(found, sighting);
-        return { ...found, failure: null };
+        return { ...found, bound, failure: null };
       }
     }
   }
