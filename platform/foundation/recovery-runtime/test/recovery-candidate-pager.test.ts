@@ -80,6 +80,21 @@ test("each family keeps its own place, and a singleton has none", async () => {
   assert.deepEqual(await pager.singleton(session, key, "SELECT id FROM items WHERE state = 'lost'"), []);
 });
 
+test("the members never read are listed from their beginning in the order of their statement, and move no place", async () => {
+  const { database, session } = open();
+  for (const id of ["a", "b", "c", "d"]) insertItem(database, id);
+  const pager = new RecoveryCandidatePager();
+  const unread = { text: `${items.text} ORDER BY id DESC LIMIT $1`, key: items.key };
+
+  assert.deepEqual(texts(await pager.page(session, items, 2)), ["a", "b"]);
+  assert.deepEqual(texts(await pager.neverRead(session, unread, 3)), ["d", "c", "b"]);
+  assert.deepEqual(texts(await pager.neverRead(session, unread, 1)), ["d"]);
+  assert.deepEqual(texts(await pager.page(session, items, 2)), ["c", "d"]);
+  const [stand] = await pager.neverRead(session, { ...unread, itemKey: () => { throw new TypeError("the key does not decode"); } }, 1);
+  assert(stand !== undefined && isUnrecoverableKey(stand));
+  await assert.rejects(pager.neverRead(session, unread, 0));
+});
+
 test("a member whose key cannot name a lease takes its turn under a key of its own and holds up no other", async () => {
   const { database, session } = open();
   for (const id of ["a", "b", "c"]) insertItem(database, id);

@@ -42,6 +42,12 @@ type SettledField = "completed" | "retried" | "permanentlyFailed";
 
 type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
 
+/** While both are due, one of this many claims takes an item that was never read. */
+const claimsPerNeverRead = 4;
+
+/** What one batch chooses from: the items never read, by their keys as text, stand first among the keys. */
+type Candidates = Readonly<{ keys: readonly Uint8Array[]; neverRead: ReadonlySet<string> }>;
+
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
 
@@ -56,6 +62,8 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
   readonly #options: RecoveryLoopOptions;
+  /** How many claims in a row took an item that was read before. It goes on from batch to batch, or a batch of one would always be for a new item. */
+  #claimsOfOthers = claimsPerNeverRead - 1;
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
     const validatedClaim = snapshotClaimCandidates({
@@ -86,7 +94,7 @@ export class RecoveryLoop {
       run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
       settlementFailure: null,
     };
-    const next = this.#claims(await this.#options.listCandidateKeys(), batch);
+    const next = this.#claims(await this.#candidates(), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
     });
@@ -96,13 +104,23 @@ export class RecoveryLoop {
     return batch;
   }
 
+  async #candidates(): Promise<Candidates> {
+    const first = await this.#options.listNeverRead?.() ?? [];
+    const neverRead = new Set(first.map(keyText));
+    const page = await this.#options.listCandidateKeys();
+    return { keys: [...first, ...page.filter((key) => !neverRead.has(keyText(key)))], neverRead };
+  }
+
   /**
-   * Leases the next due item of `candidateKeys` at each call, `null` once none is due or the batch is full. The claims
+   * Leases the next due item of `candidates` at each call, `null` once none is due or the batch is full. The claims
    * follow one another, so that a family with nothing to do costs one claim, however many attempts it may make at once.
    * An item is taken once in a batch, though its retry may be due before the batch ends.
+   *
+   * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
+   * before would otherwise grow older without a limit.
    */
-  #claims(candidateKeys: readonly Uint8Array[], batch: Batch): () => Promise<Leased | null> {
-    let waiting = candidateKeys;
+  #claims({ keys, neverRead }: Candidates, batch: Batch): () => Promise<Leased | null> {
+    let waiting = keys;
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
@@ -113,6 +131,9 @@ export class RecoveryLoop {
       const [lease] = await this.#store.claimCandidates({
         family: this.#options.family,
         candidateKeys: waiting,
+        ...(neverRead.size === 0 ? {} : {
+          neverRead: { keys: waiting.filter((key) => neverRead.has(keyText(key))), turn: this.#claimsOfOthers >= claimsPerNeverRead - 1 },
+        }),
         batchSize: 1,
         leaseDurationMs: this.#options.leaseDurationMs,
         workerId: this.#options.workerId,
@@ -121,6 +142,7 @@ export class RecoveryLoop {
       if (lease === undefined) return null;
       over = false;
       batch.run.claimed += 1;
+      this.#claimsOfOthers = neverRead.has(keyText(lease.itemKey)) ? 0 : this.#claimsOfOthers + 1;
       const taken = Buffer.from(lease.itemKey);
       waiting = waiting.filter((key) => !taken.equals(key));
       return { lease, endsEpochMs };
@@ -299,6 +321,10 @@ export class RecoveryLoop {
  */
 function isLostWait(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error.code === "55P03" || error.code === "40P01");
+}
+
+function keyText(key: Uint8Array): string {
+  return Buffer.from(key).toString("hex");
 }
 
 function validateLoopOptions(options: RecoveryLoopOptions): void {

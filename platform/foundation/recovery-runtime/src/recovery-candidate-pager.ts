@@ -60,18 +60,23 @@ export class RecoveryCandidatePager {
       values: [limit, ...(place ?? [])],
     });
     const last = result.rows.filter((row) => row.wrapped).at(-1) ?? result.rows.at(-1);
-    const keys = result.rows.map((row) => {
-      try {
-        const made = detachedKey(itemKey(row));
-        // A stored key may be any bytes, and one taken as it is could be the key made for another row.
-        if (made.byteLength <= recoveryBounds.itemKeyBytes && !isUnrecoverableKey(made)) return made;
-      } catch {
-        // The row itself is at fault: its family's other members have keys.
-      }
-      return unrecoverableKey(key.of(row));
-    });
     if (last !== undefined) this.#places.set(family, key.of(last));
-    return asPage(keys);
+    return asPage(result.rows.map((row) => leaseKey(row, key, itemKey)));
+  }
+
+  /**
+   * The members that `text` selects, in its order and always from its beginning, for `RecoveryLoopOptions.listNeverRead`:
+   * the loop gives them a share of its claims only, so they keep no other member from its turn. `text` has the limit `$1`.
+   */
+  async neverRead(
+    session: Pick<PostgresqlSession, "query">,
+    members: Omit<RecoveryCandidatePopulation, "family">,
+    limit: number,
+  ): Promise<RecoveryCandidatePage> {
+    validateBoundedInteger(limit, "candidateLimit", recoveryBounds.candidateCount);
+    const { text, key, itemKey = onlyColumn(key) } = members;
+    const result = await session.query({ text, values: [limit] });
+    return asPage(result.rows.map((row) => leaseKey(row, key, itemKey)));
   }
 
   /** The page of a family with one fixed item, a candidate while `pendingText` selects any row. */
@@ -112,6 +117,17 @@ function pageStatement({ text, key: { columns, place } }: RecoveryCandidatePopul
     )
     SELECT ${columns}, wrapped FROM page ORDER BY ${columns}
   `;
+}
+
+function leaseKey(row: PostgresqlRow, key: RecoveryCandidateKey, itemKey: (row: PostgresqlRow) => unknown): Uint8Array {
+  try {
+    const made = detachedKey(itemKey(row));
+    // A stored key may be any bytes, and one taken as it is could be the key made for another row.
+    if (made.byteLength <= recoveryBounds.itemKeyBytes && !isUnrecoverableKey(made)) return made;
+  } catch {
+    // The row itself is at fault: its family's other members have keys.
+  }
+  return unrecoverableKey(key.of(row));
 }
 
 function onlyColumn(key: RecoveryCandidateKey): (row: PostgresqlRow) => unknown {

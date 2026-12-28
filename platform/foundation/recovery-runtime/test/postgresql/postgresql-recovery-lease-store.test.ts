@@ -341,6 +341,23 @@ if (baseUrl === undefined) {
     assert.deepEqual(claimed, [1, 2, 3, 1, 2, 3]);
   });
 
+  test("a claim takes an item never read before all others on its turn, after them without it, and passes over one that is not due", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const [others, unread] = [[1, 2, 3].map((id) => Uint8Array.of(id)), [8, 9].map((id) => Uint8Array.of(id))];
+    // The others have waited longer, as those of a round do.
+    for (const lease of await store.claimCandidates(claim("turns", others, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
+    const next = async (turn: boolean, retryDelayMs?: number) => {
+      const [lease] = await store.claimCandidates({ ...claim("turns", [...unread, ...others], "worker", 1), leaseDurationMs: 30_000, neverRead: { keys: unread, turn } });
+      if (lease !== undefined && retryDelayMs !== undefined) await store.retry(lease, { retryDelayMs });
+      return lease?.itemKey[0];
+    };
+    assert.deepEqual([await next(false), await next(true, 60_000), await next(true), await next(true), await next(false), await next(false)], [1, 8, 9, 2, 3, undefined]);
+    await reset(firstRuntime);
+    assert.deepEqual([await next(false), await next(false), await next(false), await next(false), await next(false)], [1, 2, 3, 8, 9], "without others due they need no turn");
+    await assert.rejects(store.claimCandidates({ ...claim("turns", others, "worker", 1), neverRead: { keys: unread, turn: true } }), /must be candidates/u);
+  });
+
   test("a claim deletes the rows nobody asked for in a day, and no other", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);

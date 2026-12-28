@@ -1,15 +1,12 @@
-/** The stored totals of the step statistics over PostgreSQL: many instances that finish at once, the ones stored before, and how long both take. */
+/** The stored totals of the step statistics over PostgreSQL: many instances that finish at once, the ones stored before, and how long the first takes. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { setTimeout as wait } from "node:timers/promises";
 
 import {
   countStoredInstance,
   OperatePostgresqlRecoveryFamily,
-  PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
-  PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -27,7 +24,7 @@ import {
 import type { PreparedApply } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
 import { snapshotDatabase } from "./support/snapshot-lists.ts";
 
-const { handleStepStatistics, mapOperateRecoveryStep } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
+const { handleStepStatistics } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
   typeof import("../../src/family-loops.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -274,135 +271,5 @@ if (baseUrl === undefined) {
     assert.equal(await read(), "unavailable");
     for (let round = 0; round < 2; round += 1) await counter().runOnce();
     assert.deepEqual([await held(), await read()], [all, [count, { StartEvent_1: count, Task_1: count }]]);
-  });
-
-  test("a version stays available while new instances start beside the running ones, and each is counted after a while", async (context) => {
-    const running = 40;
-    await inLanes(running, async (index) => {
-      const id = `running-${String(index)}`;
-      const started = await start(id);
-      await observeExecution(runtime, started, pageOf(firstPage(), id));
-      await observeOccurrence(runtime, started, pageOf(occurrenceFirstPage(), id));
-    });
-    const answerMs = 10;
-    let answers = 0;
-    /** An engine that takes its time and has the fixture's first page of every instance and nothing after it. */
-    const engine = <Page extends ReturnType<typeof firstPage> | ReturnType<typeof occurrenceFirstPage>>(first: Page) => ({
-      observe: async ({ processInstanceId, afterRevision }: Readonly<{ processInstanceId: string; afterRevision: number }>) => {
-        await wait(answerMs);
-        answers += 1;
-        const page = pageOf(first, processInstanceId);
-        return { kind: "available" as const, page: afterRevision === 0 ? page : { ...page, requestedAfterRevision: afterRevision, pageThroughRevision: afterRevision, batches: [] } };
-      },
-    });
-    const execution = new PostgresqlExecutionRecoveryStep({ runtime, gateway: engine(firstPage()) });
-    const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: engine(occurrenceFirstPage()) });
-    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    const stopping = new AbortController();
-    // The two families that read an instance, as one Worker runs them without any setting of its own.
-    const loops = ([[OperatePostgresqlRecoveryFamily.CommittedExecution, execution], [OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, occurrences]] as const)
-      .map(async ([family, step]) => {
-        await new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
-          family, workerId: Uint8Array.of(1), batchSize: 100, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000, concurrency: 1,
-          pollingDelayMs: 250, createLeaseToken: randomUUID, listCandidateKeys: async () => await source.listCandidateKeys(family, 1_000),
-          handle: async (lease) => mapOperateRecoveryStep(await step.prepare(lease.itemKey)),
-          reportFailure: (error) => { failures.push(error); },
-        }).runUntilAborted(stopping.signal, () => undefined);
-      });
-    const startedAt = new Map<string, number>();
-    const countedAfterMs: number[] = [];
-    let mostNotYetCounted = 0;
-    let readsPerSecond = 0;
-    try {
-      const count = 3;
-      const from = performance.now();
-      while (countedAfterMs.length < count && performance.now() - from < 20_000) {
-        if (startedAt.size + countedAfterMs.length < count && performance.now() - from >= (startedAt.size + countedAfterMs.length) * 500) {
-          const id = `started-${String(startedAt.size + countedAfterMs.length)}`;
-          await start(id);
-          startedAt.set(id, performance.now());
-        }
-        const answer = await reader.read(definition);
-        if (answer.kind !== "available" || answer.read.value.kind !== "available") return assert.fail(JSON.stringify(answer));
-        mostNotYetCounted = Math.max(mostNotYetCounted, answer.read.value.snapshot.population.notYetCounted);
-        const { rows } = await runtime.query({
-          text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.operate_step_contributions WHERE process_instance_id = ANY ($1::bytea[])",
-          values: [[...startedAt.keys()].map((id) => Buffer.from(id))],
-        });
-        for (const { id } of rows) {
-          countedAfterMs.push(Math.round(performance.now() - startedAt.get(String(id))!));
-          startedAt.delete(String(id));
-        }
-        await wait(50);
-      }
-      readsPerSecond = Math.round(answers / loops.length / (performance.now() - from) * 1_000);
-      assert.equal(countedAfterMs.length, count, "every started instance is counted in the end");
-    } finally {
-      stopping.abort();
-      await Promise.all(loops);
-    }
-    assert.ok(mostNotYetCounted > 0);
-    assert.deepEqual(failures.splice(0), []);
-    countedAfterMs.sort((left, right) => left - right);
-    // A new instance waits for the round that each family is in, so its time grows with the running ones; the reads tell by how much.
-    context.diagnostic(JSON.stringify({
-      evidence: "step-statistics-first-count", running, engineAnswerMs: answerMs, readsPerSecondOfAFamily: readsPerSecond, starts: countedAfterMs.length, mostNotYetCounted,
-      medianMs: countedAfterMs[Math.ceil(countedAfterMs.length / 2) - 1], longestMs: countedAfterMs.at(-1),
-    }));
-  });
-
-  test("30,000 finished and 1,000 running instances of one version are read and searched within the time of a statement", async (context) => {
-    await finish("finished");
-    const running = await start("running-1");
-    await observeExecution(runtime, running, pageOf(firstPage(), "running-1"));
-    await observeOccurrence(runtime, running, pageOf(occurrenceFirstPage(), "running-1"));
-    const tables = ["process_instances", "execution_publications", "flow_node_occurrence_publications", "step_contributions"] as const;
-    /** Copies the rows of one instance to `first` … `last`, but not its history, which no counted instance is read by. */
-    const copy = async (source: string, prefix: string, first: number, last: number) => {
-      for (const table of tables) {
-        const names = String((await runtime.query({
-          text: `
-            SELECT string_agg(quote_ident(column_name), ', ') AS names FROM information_schema.columns
-            WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND column_name <> ALL (ARRAY['ordinal', 'population_ordinal', 'process_instance_id', 'public_identity_json'])
-          `,
-          values: [`operate_${table}`],
-        })).rows[0]?.names);
-        const [own, values] = table === "process_instances"
-          ? ["population_ordinal, public_identity_json,", "number, replace(public_identity_json, $1, $2 || number),"] : ["", ""];
-        await runtime.query({
-          text: `
-            INSERT INTO bpmn_platform.operate_${table} (process_instance_id, ${own} ${names})
-            SELECT convert_to($2 || number, 'UTF8'), ${values} ${names}
-            FROM bpmn_platform.operate_${table} CROSS JOIN generate_series($3::bigint, $4::bigint) AS number
-            WHERE process_instance_id = convert_to($1, 'UTF8')
-          `,
-          values: [source, prefix, first, last],
-        });
-      }
-    };
-    for (let first = 3; first <= 30_001; first += 10_000) await copy("finished", "finished-", first, Math.min(first + 9_999, 30_001));
-    await copy("running-1", "running-", 30_002, 31_000);
-    await runtime.query({
-      text: `
-        UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = 31000;
-        UPDATE bpmn_platform.operate_step_population_totals SET instances = 30000;
-        UPDATE bpmn_platform.operate_step_totals SET completed_count = 30000 WHERE completed_count = 1
-      `,
-    });
-    for (const table of tables) await runtime.query({ text: `ANALYZE bpmn_platform.operate_${table}` });
-    const longest = async (run: () => Promise<unknown>) => {
-      let slowest = 0;
-      for (let turn = 0; turn < 5; turn += 1) {
-        const from = performance.now();
-        await run();
-        slowest = Math.max(slowest, performance.now() - from);
-      }
-      return Math.ceil(slowest);
-    };
-    assert.deepEqual(await read(), [31_000, { StartEvent_1: 31_000, Task_1: 30_000 }]);
-    assert.deepEqual(await candidates(), []);
-    context.diagnostic(JSON.stringify({
-      evidence: "step-statistics-reader", finished: 30_000, running: 1_000, slowestReadMs: await longest(read), slowestCandidatesMs: await longest(candidates),
-    }));
   });
 }

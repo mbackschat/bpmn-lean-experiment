@@ -535,6 +535,10 @@ function operateBinding(
         ? config.projectionRefreshAfterMs
         : undefined,
     ),
+    // The step metrics leave an instance out until both of these have read it.
+    ...(sourceFamily === OperatePostgresqlRecoveryFamily.CommittedExecution || sourceFamily === OperatePostgresqlRecoveryFamily.FlowNodeOccurrence
+      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily) }
+      : {}),
     handle: async (lease, context) => mapOperateRecoveryStep(await prepare(lease.itemKey, context)),
   };
 }
