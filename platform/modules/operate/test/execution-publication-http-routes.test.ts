@@ -36,7 +36,7 @@ test("serves the exact projected page and canonical export bytes", async () => {
   ));
   assert.equal(pageResponse?.status, 200);
   assert.equal(pageResponse?.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms"), null);
-  assert.deepEqual(await pageResponse?.json(), firstPage());
+  assert.deepEqual(await pageResponse?.json(), { ...firstPage(), gaps: [] });
 
   const exportResponse = await routes.handle(request(
     "/api/v1/process-instances/Instance_1/execution/export",
@@ -77,7 +77,7 @@ test("shared projected reads add freshness only to successful page and export re
         projectedCalls += 1;
         return {
           kind: PostgresqlProjectionReadKind.Available,
-          read: { value: firstPage(), freshness },
+          read: { value: { ...firstPage(), gaps: [] }, freshness },
         };
       },
       export: async () => {
@@ -322,7 +322,7 @@ function createRoutes(options: Readonly<{
       page: async () => {
         options.calls.pages += 1;
         if (options.pageFailure !== undefined) throw options.pageFailure;
-        return firstPage();
+        return { ...firstPage(), gaps: [] };
       },
       export: async () => {
         options.calls.exports += 1;
@@ -342,6 +342,7 @@ function publicationExport(): ExecutionPublicationExport {
     processInstanceId: page.processInstanceId,
     headRevision: page.headRevision,
     batches: [batch],
+    gaps: [],
     current: page.current!,
   };
 }

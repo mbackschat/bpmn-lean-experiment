@@ -22,6 +22,7 @@ import type {
   ExecutionPublicationDecodeContext,
   ExecutionPublicationExport,
   ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   ExecutionPublicationResult,
   ExecutionState,
@@ -64,8 +65,17 @@ export function decodeExecutionPublicationPage(
   context: ExecutionPublicationDecodeContext,
 ): ExecutionPublicationPage {
   requireContext(context);
-  requirePage(value, context, true, true);
+  requirePage(value, context, true, false);
   return value as ExecutionPublicationPage;
+}
+
+export function decodePublicExecutionPublicationPage(
+  value: unknown,
+  context: ExecutionPublicationDecodeContext,
+): PublicExecutionPublicationPage {
+  requireContext(context);
+  requirePage(value, context, true, true);
+  return value as PublicExecutionPublicationPage;
 }
 
 export function decodeExecutionPublicationResult(
@@ -100,16 +110,11 @@ export function decodeExecutionPublicationExport(
 ): ExecutionPublicationExport {
   requirePublicationIdentity(identity, "expected execution publication");
   requireObject(value, "execution publication export");
-  const withGaps = Object.hasOwn(value, "gaps");
   exact(value, "execution publication export", [
-    "format", "definition", "processInstanceId", "headRevision", "batches", "current", ...(withGaps ? ["gaps"] : []),
+    "format", "definition", "processInstanceId", "headRevision", "batches", "gaps", "current",
   ]);
   if (readOwn(value, "format") !== executionPublicationExportFormat) {
     throw new TypeError("execution publication export has an unknown format");
-  }
-  const batches = readOwn(value, "batches");
-  if (!isDenseArray(batches) || (batches.length === 0 && !withGaps)) {
-    throw new TypeError("execution publication export batches must be nonempty");
   }
   requirePage({
     definition: readOwn(value, "definition"),
@@ -117,9 +122,9 @@ export function decodeExecutionPublicationExport(
     requestedAfterRevision: 0,
     pageThroughRevision: readOwn(value, "headRevision"),
     headRevision: readOwn(value, "headRevision"),
-    batches,
+    batches: readOwn(value, "batches"),
+    gaps: readOwn(value, "gaps"),
     current: readOwn(value, "current"),
-    ...(withGaps ? { gaps: readOwn(value, "gaps") } : {}),
   }, { ...identity, afterRevision: 0 }, false, true);
   if (readOwn(value, "current") === null) {
     throw new TypeError("execution publication export must carry the state committed at its head");
@@ -131,13 +136,12 @@ function requirePage(
   value: unknown,
   context: ExecutionPublicationDecodeContext,
   enforceLimit: boolean,
-  mayHaveGaps: boolean,
+  isPublic: boolean,
 ): void {
   requireObject(value, "execution publication page");
-  const withGaps = mayHaveGaps && Object.hasOwn(value, "gaps");
   exact(value, "execution publication page", [
     "definition", "processInstanceId", "requestedAfterRevision", "pageThroughRevision", "headRevision",
-    "batches", "current", ...(withGaps ? ["gaps"] : []),
+    "batches", "current", ...(isPublic ? ["gaps"] : []),
   ]);
   const definition = requirePublicationDefinitionIdentity(
     readOwn(value, "definition"),
@@ -177,7 +181,7 @@ function requirePage(
   if (enforceLimit && batches.length > limit) {
     throw new TypeError("execution publication page exceeds the requested batch limit");
   }
-  const gaps = withGaps ? requireGaps(readOwn(value, "gaps"), "execution publication page.gaps") : [];
+  const gaps = isPublic ? requireGaps(readOwn(value, "gaps"), "execution publication page.gaps") : [];
   if ((batches.length + gaps.length === 0) !== (requested === through)) {
     throw new TypeError("execution publication page batch count contradicts its range");
   }
@@ -203,7 +207,7 @@ function requirePage(
 }
 
 function requireGaps(value: unknown, label: string): readonly ExecutionHistoryGap[] {
-  if (!isDenseArray(value) || value.length === 0) throw new TypeError(`${label} must be a nonempty dense array or left out`);
+  if (!isDenseArray(value)) throw new TypeError(`${label} must be a dense array`);
   return value.map((gap, index) => requireGap(gap, `${label}[${String(index)}]`));
 }
 

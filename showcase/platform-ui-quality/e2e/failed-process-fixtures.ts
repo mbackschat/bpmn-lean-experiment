@@ -94,6 +94,7 @@ function publication(message: string | null, status: FailedProcessFixtureStatus)
     ...identity,
     headRevision: 2,
     batches,
+    gaps: [],
     current: {
       revision: 2,
       state: {

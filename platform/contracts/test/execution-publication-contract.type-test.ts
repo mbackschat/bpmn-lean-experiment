@@ -7,10 +7,12 @@ import type {
   ExecutionPublicationResult,
   ExecutionRole,
   ExecutionState,
+  PublicExecutionPublicationPage,
   PublicJsonObject,
 } from "@bpmn-lean/platform-contracts";
 
 declare const page: ExecutionPublicationPage;
+declare const publicPage: PublicExecutionPublicationPage;
 declare const publication: ExecutionPublicationExport;
 declare const result: ExecutionPublicationResult;
 declare const state: ExecutionState;
@@ -39,6 +41,9 @@ const nullFailure: ExecutionState = { ...state, failure: null };
 
 // @ts-expect-error a batch carries at least one micro-step
 const emptyBatch: CommittedTransitionBatch = { commandId: "c", fromRevision: 0, throughRevision: 1, transitions: [] };
+publicPage.gaps satisfies readonly unknown[];
+// @ts-expect-error a page of the engine names no gaps
+page.gaps;
 // Every step of the instance may lie in a gap.
 const emptyExport: ExecutionPublicationExport = { ...publication, batches: [], gaps: [{ afterRevision: 0, throughRevision: 3, noticedAtEpochMs: 1 }] };
 

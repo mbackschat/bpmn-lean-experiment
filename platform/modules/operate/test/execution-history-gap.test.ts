@@ -39,7 +39,7 @@ const occurrenceBatches = [...occurrenceFirstPage().batches, ...occurrenceSecond
 
 /** An engine whose instance ran from revision 0 to 7 in several Runs, of which it reaches those after `goneThrough` alone. */
 function engine() {
-  const state = { goneThrough: 0, head: 6, early: false, completed: false, silent: false, asked: [] as number[] };
+  const state = { goneThrough: 0, head: 6, early: false, completed: false, terminated: false, silent: false, asked: [] as number[] };
   const answer = (batches: readonly Readonly<{ fromRevision: number; throughRevision: number }>[], after: number, head: object) => {
     if (state.silent) return { kind: "unavailable" };
     if (after < state.goneThrough) return { kind: "gap", retainedAfterRevision: state.goneThrough, early: state.early };
@@ -53,7 +53,8 @@ function engine() {
   return {
     state,
     execution: (after: number) => answer(executionBatches, after, {
-      current: state.completed ? { ...completedPage().current, revision: state.head } : current(state.head),
+      current: state.completed ? { ...completedPage().current, revision: state.head }
+        : { ...current(state.head), ...(state.terminated ? { stopped: "endedOutsideEngine" } : {}) },
     }),
     occurrences: (after: number) => answer(occurrenceBatches, after, {}),
   };
@@ -143,7 +144,7 @@ test("a Run that was removed is one gap in the page and the export, with the ste
     assert.deepEqual([whole?.gaps, whole?.batches.map(({ throughRevision }) => throughRevision)], [[missing], [2, 5, 6]]);
     const page = async (afterRevision: number, limit: number) => {
       const answer = await executions.page("Instance_1", { afterRevision, limit });
-      return [answer?.batches.length, answer?.gaps ?? [], answer?.pageThroughRevision];
+      return [answer?.batches.length, answer?.gaps, answer?.pageThroughRevision];
     };
     assert.deepEqual(await page(0, 1), [1, [missing], 4]);
     assert.deepEqual(await page(2, 1), [1, [missing], 5]);
@@ -214,6 +215,37 @@ test("steps that are behind a gap the execution had already passed stop there, a
     assert.deepEqual(await metrics(), [1, 0, 1, []]);
     assert.equal((await occurrenceReader.reconcile(registration, 6)).kind, FlowNodeOccurrenceReconciliationKind.Lost);
     state.silent = true;
+    assert.deepEqual(await metrics(), [1, 0, 1, []]);
+  });
+});
+
+test("a gap that reaches to the end of a finished or a terminated instance closes it, with the state at its end", async () => {
+  for (const end of ["completed", "terminated"] as const) {
+    await withLocalStore(async ({ executions, read, metrics, gaps }, { state }) => {
+      state.head = 2;
+      await read();
+      Object.assign(state, { head: 6, goneThrough: 6, [end]: true });
+      const result = await read();
+      if (result.kind !== ExecutionPublicationReconciliationKind.Available) return assert.fail(result.kind);
+      const { current: last } = result.projection;
+      assert.deepEqual([await gaps(), last?.revision, last?.state.status, last?.stopped], end === "completed"
+        ? [[[2, 6, false]], 6, "completed", undefined] : [[[2, 6, false]], 6, "running", "endedOutsideEngine"]);
+      assert.deepEqual((await executions.export("Instance_1"))?.batches.length, 1);
+      state.silent = true;
+      state.asked.length = 0;
+      assert.deepEqual([(await read()).kind, await metrics(), state.asked], [ExecutionPublicationReconciliationKind.Available, [1, 0, 1, []], []], "nobody asks for it again");
+    });
+  }
+});
+
+test("steps that were not read when the execution entered a gap stay where they are, before the gap too", async () => {
+  await withLocalStore(async ({ occurrences, read, metrics }, { state }) => {
+    state.head = 2;
+    await read();
+    Object.assign(state, { head: 6, goneThrough: 4 });
+    await read();
+    const stored = await occurrences.get("Instance_1");
+    assert.deepEqual([stored?.status, stored?.headRevision, stored?.occurrences], ["lost", 0, []]);
     assert.deepEqual(await metrics(), [1, 0, 1, []]);
   });
 });

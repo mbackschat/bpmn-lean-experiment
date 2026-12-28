@@ -11,7 +11,7 @@ import {
 import type {
   ExecutionPublicationRouteRequest,
   ExecutionPublicationExport,
-  ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   InternalFailureReporter,
   ProjectionRead,
   PublicApiErrorCatalogCode,
@@ -60,7 +60,7 @@ type ExecutionPublicationHttpRoutesOptions = ExecutionPublicationHttpRoutesCommo
         page(
           processInstanceId: string,
           request: Readonly<{ afterRevision: number; limit?: number }>,
-        ): Promise<PostgresqlProjectionRead<ExecutionPublicationPage>>;
+        ): Promise<PostgresqlProjectionRead<PublicExecutionPublicationPage>>;
         export(
           processInstanceId: string,
         ): Promise<PostgresqlProjectionRead<ExecutionPublicationExport>>;
@@ -216,7 +216,7 @@ export class ExecutionPublicationHttpRoutes {
 }
 
 function projectedPageResponse(
-  result: PostgresqlProjectionRead<ExecutionPublicationPage>,
+  result: PostgresqlProjectionRead<PublicExecutionPublicationPage>,
 ): Response {
   switch (result.kind) {
     case PostgresqlProjectionReadKind.Available:
@@ -242,7 +242,7 @@ function projectedExportResponse(
   }
 }
 
-function projectionJsonResponse(read: ProjectionRead<ExecutionPublicationPage>): Response {
+function projectionJsonResponse(read: ProjectionRead<PublicExecutionPublicationPage>): Response {
   const response = jsonResponse(200, read.value);
   addFreshness(response, read);
   return response;

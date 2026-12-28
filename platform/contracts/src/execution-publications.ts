@@ -198,17 +198,19 @@ export type ExecutionHistoryGap = Readonly<{
 }>;
 
 /**
- * `current` is present exactly on the page that reaches the head, as the state committed there. `batches` and `gaps` follow
- * on one another without a break, and `gaps` is present only where there is one, never on a page of the engine.
+ * A page as the engine answers it: `batches` follow on one another without a break, and `current` is present exactly on the
+ * page that reaches the head, as the state committed there.
  */
 export type ExecutionPublicationPage = PublicationIdentity & Readonly<{
   requestedAfterRevision: number;
   pageThroughRevision: number;
   headRevision: number;
   batches: readonly CommittedTransitionBatch[];
-  gaps?: readonly ExecutionHistoryGap[];
   current: CurrentCommittedExecution | null;
 }>;
+
+/** A page as the platform answers it: `batches` and `gaps`, which is always there, follow on one another without a break. */
+export type PublicExecutionPublicationPage = ExecutionPublicationPage & Readonly<{ gaps: readonly ExecutionHistoryGap[] }>;
 
 export const ExecutionPublicationResultKind = {
   Available: "available",
@@ -219,11 +221,12 @@ export const ExecutionPublicationResultKind = {
 } as const;
 
 /**
- * `notFound`: the engine holds no committed start for the instance; `gap`: the engine no longer reaches the requested
+ * `notFound`: the engine does not know the instance; `gap`: the engine no longer reaches the requested
  * revisions, but those after `retainedAfterRevision` (`early` as in `ExecutionHistoryGap`); `integrityFailure`: the
  * instance's chain runs another definition or instance than expected; `unavailable` with `stopped`: the instance was ended
  * outside the engine and can be read no more, so what is retained of it is all there is, unless a later reading succeeds;
- * with `paused`: the engine could not read an earlier part of the history back and tries again only after a minute or more.
+ * with `paused`: the engine could not read an earlier part of the history back and tries again only after a minute or more,
+ * or the instance has not committed a step yet.
  */
 export type ExecutionPublicationResult =
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Available; page: ExecutionPublicationPage }>
@@ -237,6 +240,6 @@ export type ExecutionPublicationExport = PublicationIdentity & Readonly<{
   headRevision: number;
   /** Empty only where a gap reaches to the head. */
   batches: readonly CommittedTransitionBatch[];
-  gaps?: readonly ExecutionHistoryGap[];
+  gaps: readonly ExecutionHistoryGap[];
   current: CurrentCommittedExecution;
 }>;

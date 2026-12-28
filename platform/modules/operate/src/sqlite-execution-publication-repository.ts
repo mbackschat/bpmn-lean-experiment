@@ -3,7 +3,7 @@ import type { SQLOutputValue } from "node:sqlite";
 
 import {
   decodeExecutionPublicationExport,
-  decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodePublicProcessInstanceIdentity,
   executionPublicationExportFormat,
   serializeCanonicalExecutionPublicationValue,
@@ -14,6 +14,7 @@ import type {
   ExecutionHistoryGap,
   ExecutionPublicationExport,
   ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -159,7 +160,7 @@ export class SqliteExecutionPublicationRepository
   async page(
     processInstanceId: string,
     request: ExecutionPublicationRequest,
-  ): Promise<ExecutionPublicationPage | null> {
+  ): Promise<PublicExecutionPublicationPage | null> {
     const image = await this.get(processInstanceId);
     if (!isReadable(image)) return null;
     requireCursor(request.afterRevision, image);
@@ -169,13 +170,13 @@ export class SqliteExecutionPublicationRepository
       .filter(({ fromRevision }) => fromRevision >= request.afterRevision)
       .slice(0, limit);
     const { throughRevision: pageThroughRevision, passed: gaps } = readOnWithGaps(request.afterRevision, batches, image.gaps);
-    return decodeExecutionPublicationPage({
+    return decodePublicExecutionPublicationPage({
       ...image.identity,
       requestedAfterRevision: request.afterRevision,
       pageThroughRevision,
       headRevision: image.headRevision,
       batches,
-      ...(gaps.length === 0 ? {} : { gaps }),
+      gaps,
       current: pageThroughRevision === image.headRevision ? image.current : null,
     }, {
       ...image.identity,
@@ -194,7 +195,7 @@ export class SqliteExecutionPublicationRepository
       ...image.identity,
       headRevision: image.headRevision,
       batches: image.batches,
-      ...(image.gaps.length === 0 ? {} : { gaps: image.gaps }),
+      gaps: image.gaps,
       current: image.current,
     }, image.identity);
   }
@@ -364,7 +365,7 @@ export class SqliteExecutionPublicationRepository
     );
   }
 
-  /** Stores the gap, and ends the occurrences there for good: every step they lack lies in the gap or after it. */
+  /** Stores the gap, and ends the occurrences for good at what is stored of them, which can be less than the execution before it. */
   #insertGap(identity: PublicationIdentity, { afterRevision, throughRevision, noticedAtEpochMs, early }: ExecutionHistoryGap): void {
     this.#database.prepare(`
       INSERT INTO execution_history_gaps (process_instance_id, after_revision, through_revision, noticed_at_epoch_ms, early)

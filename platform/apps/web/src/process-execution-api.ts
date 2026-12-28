@@ -1,7 +1,7 @@
 import {
   decodeCanonicalExecutionPublicationExport,
   decodeExecutionPublicationExport,
-  decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodePublicApiErrorResponse,
   executionPublicationExportFormat,
   executionPublicationExportPath,
@@ -114,7 +114,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
       this.#requireCurrent(this.#publicationRequests, generation);
       let page;
       try {
-        page = decodeExecutionPublicationPage(value, {
+        page = decodePublicExecutionPublicationPage(value, {
           ...identity,
           afterRevision,
           limit: publicationPageLimit,
@@ -135,14 +135,14 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         continue;
       }
       batches.push(...page.batches);
-      gaps.push(...page.gaps ?? []);
+      gaps.push(...page.gaps);
       if (page.current !== null) {
         const candidate = {
           format: executionPublicationExportFormat,
           ...identity,
           headRevision: page.headRevision,
           batches,
-          ...(gaps.length === 0 ? {} : { gaps }),
+          gaps,
           current: page.current,
         };
         try {

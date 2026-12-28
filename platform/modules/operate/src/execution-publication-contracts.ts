@@ -4,6 +4,7 @@ import type {
   ExecutionHistoryGap,
   ExecutionPublicationExport,
   ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   PublicationDefinitionIdentity,
   PublicationIdentity,
@@ -60,7 +61,7 @@ export interface ExecutionPublicationRepository {
   page(
     processInstanceId: string,
     request: ExecutionPublicationRequest,
-  ): Promise<ExecutionPublicationPage | null>;
+  ): Promise<PublicExecutionPublicationPage | null>;
   export(processInstanceId: string): Promise<ExecutionPublicationExport | null>;
 }
 

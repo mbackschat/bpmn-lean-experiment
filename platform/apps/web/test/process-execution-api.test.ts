@@ -10,7 +10,7 @@ import {
 import type {
   CommittedTransitionBatch,
   CurrentCommittedExecution,
-  ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
@@ -95,19 +95,20 @@ function currentAt(revision: number): CurrentCommittedExecution {
   };
 }
 
-function page(): ExecutionPublicationPage {
+function page(): PublicExecutionPublicationPage {
   return {
     ...identity,
     requestedAfterRevision: 0,
     pageThroughRevision: 2,
     headRevision: 2,
     batches: [startBatch],
+    gaps: [],
     current,
   };
 }
 
 /** The head page as read while a new input committed between the publication read and the state read. */
-function movedHeadPage(): ExecutionPublicationPage {
+function movedHeadPage(): PublicExecutionPublicationPage {
   return { ...page(), current: null };
 }
 
@@ -236,6 +237,7 @@ test("validates canonical export metadata while returning untouched exact bytes"
     ...identity,
     headRevision: 2,
     batches: [startBatch],
+    gaps: [],
     current,
   } as const;
   const bytes = serializeExecutionPublicationExport(publication, identity);
@@ -278,6 +280,7 @@ function exportResponse(): Response {
     ...identity,
     headRevision: 2,
     batches: [startBatch],
+    gaps: [],
     current,
   }, identity);
   const body = new ArrayBuffer(bytes.byteLength);

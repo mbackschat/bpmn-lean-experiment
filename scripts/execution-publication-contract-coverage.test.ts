@@ -49,7 +49,7 @@ function publicationPage() {
 
 function exportFixture() {
   const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...page } = publicationPage();
-  return { format: "bpmn-lean.execution-publication", ...page };
+  return { format: "bpmn-lean.execution-publication", ...page, gaps: [] };
 }
 
 test("validates the closed page, result, and full-export structures", async () => {
@@ -66,6 +66,7 @@ test("validates the closed page, result, and full-export structures", async () =
     { kind: "gap" },
     { kind: "integrityFailure" },
     exportFixture(),
+    { ...exportFixture(), batches: [], gaps: [{ afterRevision: 0, throughRevision: 3, noticedAtEpochMs: 1, early: true }] },
   ]) {
     assert.equal(validate(document), true, JSON.stringify(validate.errors));
   }
@@ -84,6 +85,9 @@ test("validates the closed page, result, and full-export structures", async () =
     { kind: "notReady" },
     { kind: "partial", page },
     { ...exportFixture(), format: "bpmn-lean.execution-publication.v1" },
+    { ...exportFixture(), gaps: undefined },
+    { ...exportFixture(), gaps: [{ afterRevision: 0, throughRevision: 3, noticedAtEpochMs: 1, early: false }] },
+    { ...page, gaps: [] },
   ]) {
     assert.equal(validate(malformed), false, JSON.stringify(malformed));
   }

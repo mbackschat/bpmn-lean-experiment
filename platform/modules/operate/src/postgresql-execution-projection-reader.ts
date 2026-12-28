@@ -5,6 +5,7 @@ import {
   FailureDiagnosis,
   decodeExecutionPublicationExport,
   decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodeExecutionPublicationRequest,
   decodePublicProcessInstanceIdentity,
   executionPublicationExportFormat,
@@ -15,7 +16,7 @@ import type {
   CommittedTransitionBatch,
   ExecutionHistoryGap,
   ExecutionPublicationExport,
-  ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -78,11 +79,11 @@ export class PostgresqlExecutionProjectionReader {
   async page(
     processInstanceId: string,
     requestValue: ExecutionPublicationRequest,
-  ): Promise<PostgresqlProjectionRead<ExecutionPublicationPage>> {
+  ): Promise<PostgresqlProjectionRead<PublicExecutionPublicationPage>> {
     const request = decodeExecutionPublicationRequest(structuredClone(requestValue));
     const processId = exactText(processInstanceId, "processInstanceId");
     return await this.#read(processId, request, false) as
-      PostgresqlProjectionRead<ExecutionPublicationPage>;
+      PostgresqlProjectionRead<PublicExecutionPublicationPage>;
   }
 
   async export(
@@ -98,7 +99,7 @@ export class PostgresqlExecutionProjectionReader {
     request: ExecutionPublicationRequest,
     exported: boolean,
   ): Promise<
-    PostgresqlProjectionRead<ExecutionPublicationPage | ExecutionPublicationExport>
+    PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionPublicationExport>
   > {
     const result = await this.#runtime.query<ExecutionReadRow>({
       text: executionReadSql,
@@ -223,7 +224,7 @@ function decodeRead(
   request: ExecutionPublicationRequest,
   exported: boolean,
   maxAgeMs: number,
-): PostgresqlProjectionRead<ExecutionPublicationPage | ExecutionPublicationExport> {
+): PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionPublicationExport> {
   const first = rows[0];
   if (first === undefined) throw new TypeError("projection read returned no context");
   const nowEpochMs = nonnegative(first.now_epoch_ms, "statement clock");
@@ -287,7 +288,6 @@ function decodeRead(
     throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
   }
   if (refusesCursor) throw new ExecutionPublicationCursorError();
-  const missing = gaps.length === 0 ? {} : { gaps };
   const value = exported
     ? decodeExecutionPublicationExport({
         format: executionPublicationExportFormat,
@@ -295,16 +295,16 @@ function decodeRead(
         headRevision,
         batches,
         current,
-        ...missing,
+        gaps,
       }, identity)
-    : decodeExecutionPublicationPage({
+    : decodePublicExecutionPublicationPage({
         ...identity,
         requestedAfterRevision: request.afterRevision,
         pageThroughRevision: throughRevision,
         headRevision,
         batches,
         current: throughRevision === headRevision ? current : null,
-        ...missing,
+        gaps,
       }, { ...identity, ...request });
   return {
     kind: PostgresqlProjectionReadKind.Available,
