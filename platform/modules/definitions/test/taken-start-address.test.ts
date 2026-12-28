@@ -218,9 +218,9 @@ test("a repeat of a start that was taken up is answered as not compared where th
       return prepared.status === "admitted" ? { ...prepared, intent: { ...prepared.intent, intentSha256: "0".repeat(64) } } : prepared;
     },
     readyDefinitionVersionStart: async () => ({ status: "rejected", failure }) as Awaited<ReturnType<DefinitionVersionStarter["readyDefinitionVersionStart"]>>,
-  }, {
-    prepareDefinitionVersion: async (request) => ({ ...await prepare(request), status: "rejected", failure }) as Awaited<ReturnType<DefinitionVersionStarter["prepareDefinitionVersion"]>>,
-  }];
+  }, ...["rejected", "integrityFailure"].map((status) => ({
+    prepareDefinitionVersion: async (request: Parameters<DefinitionVersionStarter["prepareDefinitionVersion"]>[0]) => ({ ...await prepare(request), status, failure }) as Awaited<ReturnType<DefinitionVersionStarter["prepareDefinitionVersion"]>>,
+  }))];
   for (const changed of changes) {
     const restored = platform(one, undefined, changed);
     await restored.takeUp({ instance, locator }, intent);
