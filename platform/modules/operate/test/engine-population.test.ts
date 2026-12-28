@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { EnginePopulationService, SqliteEnginePopulationRepository } from "@bpmn-lean/platform-operate";
+import { EnginePopulationService, SqliteEnginePopulationRepository, recordedEngineLine } from "@bpmn-lean/platform-operate";
 import type { EnginePopulationRepository, EngineSightingReading, KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 
 import { exerciseEnginePopulationRepository } from "./support/engine-population-repository-contract.ts";
@@ -51,6 +51,43 @@ test("without a registered version the store follows the engine, so that a corre
     firstRunId: "run-2", recordedAtEpochMs: 2_000, sameSinceEpochMs: 2_000, seenRunStartedAtEpochMs: 50, seenHistoryLength: 3, seenAtEpochMs: 2_000, olderSinceEpochMs: null,
   }]);
   assert.deepEqual(at.recorded, ["run-1", "run-2"]);
+});
+
+test("before the first registered version an address without an engine forgets the one met before", async () => {
+  for (const kind of ["absent", "ended"] as const) {
+    const { at, look } = platform();
+    at.bound = false;
+    await look(running("run-1"));
+    assert.deepEqual(await look({ kind }), [kind, null]);
+    at.bound = true;
+    assert.equal((await look(running("run-2")))[0], "same");
+  }
+});
+
+test("the first registered version ties the store to the engine that took it, and one that does not say which it is to the next one met", async () => {
+  const { at, look, service, store } = platform();
+  at.bound = false;
+  await look(running("wrong"));
+  at.sighting = running("right");
+  assert.equal((await service().follow())?.known?.firstRunId, "right");
+  at.bound = true;
+  assert.equal((await look(running("right")))[0], "same");
+  assert.equal(await service().follow(), null, "a later version decides nothing");
+
+  const other = platform();
+  other.at.bound = false;
+  await other.look(running("wrong"));
+  const error = new Error("no right to read");
+  other.at.sighting = error;
+  assert.deepEqual(await other.service().follow(), { look: "unanswered", known: null, failure: { error } });
+  other.at.bound = true;
+  assert.equal((await other.look(running("right")))[1]?.firstRunId, "right");
+  assert.equal((await store.read()).known?.firstRunId, "right");
+});
+
+test("the line that names a recorded engine tells where it was found", () => {
+  assert.equal(recordedEngineLine({ firstRunId: "run-1", seenRunStartedAtEpochMs: 500 }, { temporalNamespace: "default", temporalTaskQueue: "bpmn" }),
+    '{"event":"engineRecorded","temporalNamespace":"default","temporalTaskQueue":"bpmn","firstRunId":"run-1","runStartedAt":"1970-01-01T00:00:00.500Z"}\n');
 });
 
 test("an engine that is absent or has ended breaks the time it was the same, and an answer that did not come breaks nothing", async () => {

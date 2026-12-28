@@ -8,6 +8,7 @@ import {
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import {
+  announcingRegistrations,
   ConfirmedProcessInstancePublicationService,
   DefinitionStartService,
   DefinitionsRecoveryFamily,
@@ -39,6 +40,7 @@ import {
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
   EnginePopulationService,
+  recordedEngineLine,
   PostgresqlEnginePopulationRepository,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
@@ -104,7 +106,6 @@ import { createRecoveryFailureReporter } from "./recovery-failure-reporter.js";
 import type { RecoveryFailureFamily } from "./recovery-failure-reporter.js";
 import {
   RecoveryWorkerRuntime,
-  reportRecordedEngine,
 } from "./runtime.js";
 import type {
   RecoveryRunReporter,
@@ -286,10 +287,17 @@ function createDomainRecoveryBindings(
     incidentOutbox,
   );
 
+  const enginePopulation = new EnginePopulationService({
+    repository: new PostgresqlEnginePopulationRepository(database),
+    engine: engine.processOperations,
+    hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
+    recorded: (known) => { process.stdout.write(recordedEngineLine(known, config)); },
+  });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,
     artifacts,
-    registrar: engine.gateway,
+    // A look without an answer is told by the family that looks for the engine, which is due at once then.
+    registrar: announcingRegistrations(engine.gateway, async () => { await enginePopulation.follow(); }),
   });
   const confirmed = new PostgresqlConfirmedRegistrationRecoveryStep({
     runtime: database,
@@ -326,12 +334,6 @@ function createDomainRecoveryBindings(
   const incidentAuditStep = new PostgresqlIncidentAuditRecoveryStep({
     source: incidentActions,
     sink: incidentAudit,
-  });
-  const enginePopulation = new EnginePopulationService({
-    repository: new PostgresqlEnginePopulationRepository(database),
-    engine: engine.processOperations,
-    hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
-    recorded: (known) => { reportRecordedEngine(known, config); },
   });
   const execution = new PostgresqlExecutionRecoveryStep({
     runtime: database,

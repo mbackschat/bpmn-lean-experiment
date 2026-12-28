@@ -37,6 +37,7 @@ export type {
   StartedDefinitionVersionStart,
 } from "./contracts.js";
 export { DefinitionDeploymentService } from "./definition-deployment-service.js";
+export { announcingRegistrations } from "./definition-engine-registration.js";
 export { DefinitionStartService } from "./definition-start-service.js";
 export type { DefinitionStartReference, StartedProcessInstanceId } from "./definition-start-service.js";
 export {

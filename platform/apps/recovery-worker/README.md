@@ -22,7 +22,7 @@ The family `operate.step-statistics` counts the finished instances from before m
 
 The family `operate.engine-population` looks every ten minutes whether Temporal still shows [the engine the store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
 
-Standard output has one JSON line for each batch, with counts only, and one line `engineRecorded` with `temporalNamespace`, `temporalTaskQueue`, `firstRunId` and `runStartedAt` when the store comes to belong to an engine: check it before the first deployment. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
+Standard output has one JSON line for each batch, with counts only, and one line `engineRecorded` with `temporalNamespace`, `temporalTaskQueue`, `firstRunId` and `runStartedAt` when this worker is the first to meet the engine the store then belongs to: check it before the first deployment. A server that is first writes the same line to its standard error. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 
 | `event` | When | Fields |
 |---|---|---|

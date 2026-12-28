@@ -120,10 +120,10 @@ test("Definitions intermediate continuation requires both generic and module own
   assert.equal(continued, 1);
 });
 
-test("a look at the engine that got no answer is made again with its cause, and any other one rests until it is due", async () => {
+test("a look at the engine that got no answer waits longer each time and tells its cause, and any other one rests until it is due", async () => {
   const error = new Error("unavailable");
   assert.deepEqual(await handleEnginePopulation({ look: async () => ({ look: "unanswered", known: null, failure: { error } }) }),
-    { kind: RecoveryHandlerOutcomeKind.Retry, cause: { error } });
+    { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error } });
   for (const look of ["same", "other", "absent", "ended"] as const) {
     assert.equal((await handleEnginePopulation({ look: async () => ({ look, known: null, failure: null }) })).kind, RecoveryHandlerOutcomeKind.Complete);
   }

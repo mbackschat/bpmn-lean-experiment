@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   RecoveryWorkerInfrastructureError,
   RecoveryWorkerRuntime,
-  reportRecordedEngine,
   reportRecoveryWorkerFailure,
 } from "../dist/runtime.js";
 import { readRecoveryWorkerConfig } from "../dist/config.js";
@@ -82,12 +81,6 @@ test("a wrong setting of the connection to the engine is told in its own sentenc
     reportRecoveryWorkerFailure(error, (line) => lines.push(line));
   }
   assert.deepEqual(lines, ["PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server\n"]);
-});
-
-test("the engine that the store comes to belong to is told in one line with where it was found", () => {
-  const lines: string[] = [];
-  reportRecordedEngine({ firstRunId: "run-1", seenRunStartedAtEpochMs: 500 }, { temporalNamespace: "default", temporalTaskQueue: "bpmn" }, (line) => { lines.push(line); });
-  assert.deepEqual(lines, ['{"event":"engineRecorded","temporalNamespace":"default","temporalTaskQueue":"bpmn","firstRunId":"run-1","runStartedAt":"1970-01-01T00:00:00.500Z"}\n']);
 });
 
 test("permanent domain failures are reported without aborting siblings", async () => {

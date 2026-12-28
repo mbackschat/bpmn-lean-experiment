@@ -24,7 +24,7 @@ const render = (view: View): string => renderToStaticMarkup(createElement(Engine
 
 test("the engine that is found is named with its address, its first Run and since when it is known, without an alarm", () => {
   const html = render(same);
-  for (const text of ["Namespace <code>orders</code> at the Task Queue <code>bpmn</code>", "It found the engine that it has known since", 'dateTime="2026-12-01T00:00:00.000Z"',
+  for (const text of ["Namespace <code>orders</code> at the Task Queue <code>bpmn</code>", "for good with the engine that takes the first deployed version", "It found the engine that it has known since", 'dateTime="2026-12-01T00:00:00.000Z"',
     "first Run <code>run-1</code>.", 'dateTime="2026-12-03T00:00:00.000Z"']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /role="alert"|older state|Product 2/u);
 });
@@ -32,7 +32,8 @@ test("the engine that is found is named with its address, its first Run and sinc
 test("another engine, none and an ended one each say to check the address first, and only a known engine that is gone names the backup", () => {
   assert.match(render({ ...same, look: "other", known: away }), /role="alert"[\s\S]*but another one\. Check the address, the Namespace and the Task Queue\.[\s\S]*The engine that it has known since/u);
   assert.match(render({ ...same, look: "absent", known: away }), /role="alert"[\s\S]*first\. If they are right, the server was emptied or replaced: stop here, make no new engine, and restore Temporal from its backup\./u);
-  assert.match(render({ ...same, look: "ended", known: away }), /role="alert"[\s\S]*has ended in Temporal[\s\S]*check that first/u);
+  assert.match(render({ ...same, look: "ended", known: away }), /role="alert"[\s\S]*has ended in Temporal[\s\S]*check that\s+first\. If it is right, restore Temporal from its backup\./u);
+  assert.match(render({ ...same, look: "ended", known: null }), /If nothing was deployed yet, nothing is lost: choose another Task Queue/u);
   const none = render({ ...same, look: "absent", known: null });
   assert.match(none, /Temporal has no engine at this address yet\.[\s\S]*create-population/u);
   assert.doesNotMatch(none, /role="alert"|backup/u);
@@ -40,7 +41,8 @@ test("another engine, none and an ended one each say to check the address first,
 
 test("an older Temporal is told with what was seen last, and what gives no answer is neither right nor wrong", () => {
   const older = render({ ...same, known: { ...known, olderSince: "2026-12-05T00:00:00.000Z" } });
-  assert.match(older, /role="alert"[\s\S]*older state of the engine[\s\S]*2026-12-04T00:00:00\.000Z[\s\S]*2026-12-05T00:00:00\.000Z[\s\S]*restored from a backup/u);
+  assert.match(older, /role="alert"[\s\S]*older state of the engine[\s\S]*2026-12-04T00:00:00\.000Z[\s\S]*2026-12-05T00:00:00\.000Z[\s\S]*restored from a backup[\s\S]*put back on purpose, go on: this notice ends/u);
+  assert.match(render({ ...same, look: "unanswered", known: null }), /Which engine it has is not known/u);
   for (const html of [render({ ...same, look: "unanswered" }), render("unknown")]) {
     assert.match(html, /role="status"[\s\S]*Reload the page to ask again/u);
     assert.doesNotMatch(html, /role="alert"/u);

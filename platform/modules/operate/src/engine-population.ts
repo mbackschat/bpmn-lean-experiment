@@ -43,6 +43,16 @@ type EnginePopulationServiceOptions = Readonly<{
   recorded?: (known: KnownEnginePopulation) => void;
 }>;
 
+/** One line that names the engine the store came to belong to and where it was found, so that a wrong address shows in the log. */
+export function recordedEngineLine(
+  { firstRunId, seenRunStartedAtEpochMs }: Pick<KnownEnginePopulation, "firstRunId" | "seenRunStartedAtEpochMs">,
+  { temporalNamespace, temporalTaskQueue }: Readonly<{ temporalNamespace: string; temporalTaskQueue: string }>,
+): string {
+  return `${JSON.stringify({
+    event: "engineRecorded", temporalNamespace, temporalTaskQueue, firstRunId, runStartedAt: new Date(seenRunStartedAtEpochMs).toISOString(),
+  })}\n`;
+}
+
 /** How often one question looks again because another one wrote meanwhile. */
 const looksAtMost = 3;
 
@@ -55,7 +65,20 @@ const looksAtMost = 3;
 export class EnginePopulationService {
   constructor(private readonly options: EnginePopulationServiceOptions) {}
 
-  async look(): Promise<EnginePopulationFinding> {
+  look(): Promise<EnginePopulationFinding> {
+    return this.#look(false);
+  }
+
+  /**
+   * To be called between the engine's registration of a version and its record in the store: the first record ties the store
+   * to the engine it holds, which must be the one that took the version and not one met before the address was corrected. If
+   * that engine cannot be asked, none is held and the next look takes the one it meets. `null` where the store is tied already.
+   */
+  async follow(): Promise<EnginePopulationFinding | null> {
+    return await this.options.hasRegisteredVersion() ? null : await this.#look(true);
+  }
+
+  async #look(forgetsUnanswered: boolean): Promise<EnginePopulationFinding> {
     const { repository, engine, hasRegisteredVersion, recorded } = this.options;
     for (let looks = 1; ; looks += 1) {
       // The store is read before Temporal is asked and written only if it did not change since: of two looks at the same
@@ -66,7 +89,9 @@ export class EnginePopulationService {
       try {
         sighting = await engine.sighting();
       } catch (error: unknown) {
-        return { look: EnginePopulationLook.Unanswered, known, failure: { error } };
+        // The time 0 leaves a look due at once.
+        if (forgetsUnanswered && !bound && !await repository.replace(revision, null, 0) && looks < looksAtMost) continue;
+        return { look: EnginePopulationLook.Unanswered, known: forgetsUnanswered && !bound ? null : known, failure: { error } };
       }
       const found = judged(known, sighting, bound, nowEpochMs);
       if (await repository.replace(revision, found.known, nowEpochMs)) {
@@ -82,7 +107,8 @@ export class EnginePopulationService {
 function judged(
   known: KnownEnginePopulation | null, sighting: EngineSightingReading, bound: boolean, nowEpochMs: number,
 ): Readonly<{ look: EnginePopulationLook; known: KnownEnginePopulation | null }> {
-  const lost = known === null ? null : { ...known, sameSinceEpochMs: null };
+  // Where nothing depends on the engine met before, an address without one is a new beginning and no loss.
+  const lost = known === null || !bound ? null : { ...known, sameSinceEpochMs: null };
   switch (sighting.kind) {
     case "absent": return { look: EnginePopulationLook.Absent, known: lost };
     case "ended": return { look: EnginePopulationLook.Ended, known: lost };

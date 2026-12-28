@@ -1,6 +1,5 @@
 import { TemporalSettingsError } from "@bpmn-lean/platform-engine-gateway";
 import { writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
-import type { KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 import type {
   RecoveryCause,
   RecoveryLoopRun,
@@ -135,17 +134,6 @@ export function reportRecoveryRun(report: RecoveryRunReport): void {
     return;
   }
   process.stdout.write(`${JSON.stringify({ family: report.family, ...report.run })}\n`);
-}
-
-/** Tells once which engine the store came to belong to, so that a wrong address shows in the log of the first start. */
-export function reportRecordedEngine(
-  { firstRunId, seenRunStartedAtEpochMs }: Pick<KnownEnginePopulation, "firstRunId" | "seenRunStartedAtEpochMs">,
-  { temporalNamespace, temporalTaskQueue }: Readonly<{ temporalNamespace: string; temporalTaskQueue: string }>,
-  writeLine: (line: string) => void = (line) => { process.stdout.write(line); },
-): void {
-  writeLine(`${JSON.stringify({
-    event: "engineRecorded", temporalNamespace, temporalTaskQueue, firstRunId, runStartedAt: new Date(seenRunStartedAtEpochMs).toISOString(),
-  })}\n`);
 }
 
 function snapshotLoops(

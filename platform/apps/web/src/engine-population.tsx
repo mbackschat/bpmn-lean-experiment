@@ -67,15 +67,19 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
           </p>
         );
     case "ended":
-      return <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. If the address, the Namespace or the Task Queue was changed, check that first.</p>;
+      return known === null
+        ? <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. Check the address, the Namespace and the Task Queue. If nothing was deployed yet, nothing is lost: choose another Task Queue for the platform and its engine Worker, and make a new engine there with create-population.</p>
+        : <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. If the address, the Namespace or the Task Queue was changed, check that
+        first. If it is right, restore Temporal from its backup.</p>;
     case "unanswered":
-      return <p role="status">Temporal does not answer, or the connection lacks a right. Whether it still shows this engine is not known at the moment. Reload the page to ask again.</p>;
+      return <p role="status">Temporal does not answer, or the connection lacks a right. {known === null ? "Which engine it has" : "Whether it still shows this engine"} is not known at the moment. Reload the page to ask again.</p>;
     case "same":
       return known === null || known.olderSince === null ? null : (
         <p role="alert">
           Temporal shows an older state of the engine than the platform saw at <Moment at={known.seenAt} />, noticed at <Moment at={known.olderSince} />.
           It was probably restored from a backup. The history of an instance that went on after that backup can be wrong. Do not deploy or
-          start anything before it is clear which backup it was.
+          start anything before it is clear which backup it was. If Temporal was put back on purpose, go on: this notice ends once the engine
+          has passed that point.
         </p>
       );
   }
@@ -84,7 +88,10 @@ function Finding({ view: { look, known } }: Readonly<{ view: PublicEnginePopulat
 function Address({ view: { look, namespace, taskQueue, known } }: Readonly<{ view: PublicEnginePopulation }>) {
   return (
     <>
-      <p>The platform looks for its engine in the Namespace <code>{namespace}</code> at the Task Queue <code>{taskQueue}</code>.</p>
+      <p>
+        The platform looks for its engine in the Namespace <code>{namespace}</code> at the Task Queue <code>{taskQueue}</code>. It stays for
+        good with the engine that takes the first deployed version.
+      </p>
       {known === null ? null : (
         <p>
           {look === "same" ? "It found the engine that it has known since" : "The engine that it has known since"} <Moment at={known.recordedAt} />, whose

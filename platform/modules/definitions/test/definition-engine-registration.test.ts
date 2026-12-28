@@ -32,6 +32,7 @@ import {
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlEngineRegistrationRecoveryStep,
   SqliteDefinitionRepository,
+  announcingRegistrations,
 } from "@bpmn-lean/platform-definitions";
 import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
 
@@ -548,4 +549,29 @@ test("recovery ends with the versions pending when the engine stays full, and th
     await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1"]);
   });
+});
+
+test("a version the engine took is announced before it is recorded, on a deployment and on its recovery, and a refused one is not", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-announced-registration-"));
+  const repository = new SqliteDefinitionRepository(join(directory, "definitions.sqlite"));
+  try {
+    const engine = new ScriptedEngine();
+    const recordedBefore: boolean[] = [];
+    const service = new DefinitionDeploymentService(
+      announcingRegistrations(engine, async () => { recordedBefore.push(await repository.hasRegisteredVersion()); }), new MemoryArtifacts(), repository);
+    const deploy = (sourceId: string) => service.deploy({ bytes: encoder.encode(sourceId), sourceId, semanticProfile: "profile", expectedSha256: undefined });
+    engine.answer("A/1", "refuse");
+    await assert.rejects(deploy("A:1"), DefinitionEngineRegistrationError);
+    assert.deepEqual(recordedBefore, []);
+    engine.answer("A/2", "unavailable");
+    await assert.rejects(deploy("A:2"));
+    assert.deepEqual(recordedBefore, []);
+    await service.reconcileAll(unreported);
+    assert.deepEqual(recordedBefore, [false]);
+    await deploy("A:3");
+    assert.deepEqual(recordedBefore, [false, true]);
+  } finally {
+    repository.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

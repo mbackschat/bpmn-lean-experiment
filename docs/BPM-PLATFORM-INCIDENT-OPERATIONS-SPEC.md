@@ -333,7 +333,7 @@ The engine can stand without failing at a step, as where it waits for a part tha
 
 ### The engine of this environment
 
-Product 2 cannot tell a deleted instance from a wrong Temporal address by asking for the instance: both answers are "not found". So its store keeps which engine it belongs to: the first Run of the Workflow `runPopulationIngress`, which [stays the same](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#which-population-a-server-holds) for as long as the engine exists and which no other server, Namespace or emptied server can show. `GET /api/v1/engine-population` looks now and tells the operations group what it found; the section on the Incidents page shows it.
+Product 2 cannot tell a deleted instance from a wrong Temporal address by asking for the instance: both answers are "not found". So its store keeps which engine it belongs to: the first Run of the Workflow `runPopulationIngress`, which [stays the same](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#which-population-a-server-holds) for as long as the engine exists and which no other engine, Namespace or emptied server can show; only a [copy](#what-the-look-does-not-tell) of Temporal's database can. `GET /api/v1/engine-population` looks now and tells the operations group what it found; the section on the Incidents page shows it.
 
 ```ts
 type PublicEnginePopulation = DeepReadonly<{
@@ -357,7 +357,9 @@ type PublicEnginePopulation = DeepReadonly<{
 }>;
 ```
 
-The store takes the first engine it meets. While the engine has registered no version of a definition, the store follows whatever engine it meets, so an address corrected right after the installation needs nothing else. From the first registered version on it keeps the one it has, and another engine is `other`. A recovery Worker writes one line `engineRecorded` with the Namespace, the Task Queue and the first Run to its log when it records an engine. **Read that line, or the section on the page, before the first deployment**: a wrong address that has an engine of its own looks right, and only a person knows better.
+The store takes the first engine it meets. While the engine has registered no version of a definition, the store follows whatever engine it meets and forgets one that is gone, so an address corrected right after the installation needs nothing else. **The first registered version decides for good:** between the engine's answer and its record, Product 2 looks once more, so the store belongs to the engine that took the version. If that look gets no answer, the deployment goes on, the store forgets the engine it held, and the next answered look decides. From then on another engine is `other`.
+
+Whoever records an engine writes one line `engineRecorded` with the Namespace, the Task Queue and the first Run: a recovery Worker to its standard output, a server to its standard error. **Read that line, or the section on the page, before the first deployment**: a wrong address that has an engine of its own looks right, and only a person knows better.
 
 In shared mode the recovery Workers look every ten minutes; in local mode the server looks at its start. In both modes each request of the page looks by itself, so a corrected address shows at once. A look that got no answer changes nothing that is stored.
 
@@ -366,11 +368,27 @@ In shared mode the recovery Workers look every ten minutes; in local mode the se
 | another engine | Check the address, the Namespace and the Task Queue, and deploy or start nothing before they are right. |
 | no engine, one was known | Check the address first. If it is right, the server was emptied or replaced: stop, make no new engine with `create-population`, and restore Temporal from its backup. Product 2 does not go on with a new engine, since the instances, their waits and the registered versions exist only in the lost one. |
 | no engine, none was known | The installation has no engine yet: check the address, then run `create-population` of the engine Worker, as the [walkthrough](BPM-PLATFORM-BROWSER-WALKTHROUGH.md) shows. |
-| the engine has ended | Nothing begins it again. Check the address if it was changed; otherwise restore Temporal from its backup. |
-| an older state | Temporal was probably restored from a backup that is older than what Product 2 saw. The history of an instance that went on after that backup can be wrong. Find out which backup it was before anything is deployed or started. |
+| the engine has ended | Nothing begins it again. Check the address first. If it is right, restore Temporal from its backup; before the first deployment nothing is lost, and a new engine on another Task Queue is enough. |
+| an older state | Temporal was probably restored from a backup that is older than what Product 2 saw. The history of an instance that went on after that backup can be wrong. Find out which backup it was before anything is deployed or started. If Temporal was put back on purpose, go on: the notice ends once the engine has passed the point that Product 2 saw. |
 | no answer | Temporal cannot be reached, or the connection lacks a right; the server's log has the cause. |
 
-What this does not tell: a copy of the Temporal database at another address has the same first Run and passes for the engine. An older state is noticed only while Temporal shows less than Product 2 saw at its last look, so a restored engine that passed that point before the next look is not noticed.
+#### What the look does not tell
+
+- A copy of the Temporal database at another address has the same first Run and passes for the engine.
+- An older state is noticed only while Temporal shows less than Product 2 saw at its last look, so a restored engine that passed that point before the next look is not noticed.
+- A Reset of the ingress in Temporal puts it back to an older state, and is not noticed, since the reset Run begins later than the one before.
+- While servers and Workers of one installation run with different addresses, the one that looks last before the first registered version is recorded decides. Restart all of them after a corrected address.
+
+#### An engine recorded by mistake
+
+A first version that was deployed at a wrong address ties the store to the wrong engine, and so does an update of a store with versions whose address was changed at the same time. Only for this case, and **never when Temporal was lost, emptied or replaced**, an operator can have the engine recorded anew:
+
+1. Stop every server and every recovery Worker.
+2. Correct the address, the Namespace and the Task Queue.
+3. Delete the one row: `DELETE FROM bpmn_platform.operate_engine_population;`, in local mode `DELETE FROM engine_population;` in the Operate database.
+4. Start again, and compare the first Run in the line `engineRecorded` with the one Temporal shows for the Workflow `runPopulationIngress`.
+
+A version that the wrong engine registered is not known to the right one: deploy it again. Instances that were started at the wrong address stay there.
 
 ### Incomplete histories
 

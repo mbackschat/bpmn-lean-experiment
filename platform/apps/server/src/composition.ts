@@ -25,6 +25,7 @@ import {
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
+  announcingRegistrations,
   ConfirmedProcessInstanceOperateBootstrap,
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
@@ -55,12 +56,14 @@ import {
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { BpmnEngineGatewayRuntimeOptions } from "@bpmn-lean/platform-engine-gateway";
+import { writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
   IncidentAggregationService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
+  recordedEngineLine,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
@@ -155,6 +158,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
   reportServiceFailure?: ServiceFailureReporter;
+  /** Takes the line that names an engine the store came to belong to; stderr when absent. */
+  writeEngineLine?: (line: string) => void;
   /** How long a request may wait for its answer (`defaultAnswerLimitMs`). */
   answerLimitMs?: number;
   /** By which local mode measures how long one request has read on in a history; the system's clock when absent. */
@@ -169,12 +174,13 @@ export async function createPlatformServer(
   const snapshot = snapshotPlatformServerConfig(config);
   const reportInternalFailure = overrides.reportInternalFailure ?? createStderrInternalFailureReporter();
   const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
+  const writeEngineLine = overrides.writeEngineLine ?? writeToStderr;
   const answerLimitMs = overrides.answerLimitMs ?? defaultAnswerLimitMs;
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine)))(snapshot);
     case PlatformStorageMode.Shared:
-      return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs })))(snapshot);
+      return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs, writeEngineLine })))(snapshot);
   }
 }
 
@@ -186,6 +192,7 @@ async function createLocalPlatformServer(
   reportServiceFailure: ServiceFailureReporter,
   answerLimitMs: number,
   now: () => number,
+  writeEngineLine: (line: string) => void,
 ): Promise<PlatformServerRuntime> {
   const staticAssets = snapshot.webAssetDirectory === null
     ? []
@@ -265,6 +272,7 @@ async function createLocalPlatformServer(
       repository: enginePopulationRepository,
       engine: engineRuntime.processOperations,
       hasRegisteredVersion: async () => await repository.hasRegisteredVersion(),
+      recorded: (known) => { writeEngineLine(recordedEngineLine(known, snapshot)); },
     });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
@@ -368,7 +376,10 @@ async function createLocalPlatformServer(
       work,
     });
     const service = new DefinitionDeploymentService(
-      engineRuntime.gateway,
+      announcingRegistrations(engineRuntime.gateway, async () => {
+        const found = await enginePopulation.follow();
+        if (found !== null && found.failure !== null) reportServiceFailure(ServiceFailureFamily.Engine, found.failure.error);
+      }),
       artifacts,
       repository,
       { project: projectHumanTaskCatalog },

@@ -1,6 +1,6 @@
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
-import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionCompiler, DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
@@ -71,6 +71,23 @@ export async function registerRetainedDefinitionVersion(
     case DefinitionRegistrationStatus.NotTaken:
       throw new DefinitionRegistrationNotTakenError(definition, result.code);
   }
+}
+
+/**
+ * `engine`, whose every registered answer waits for `registered` before the caller can record it. The caller tells there which
+ * engine took the version, since the first recorded one ties the store to it.
+ */
+export function announcingRegistrations(
+  engine: DefinitionCompiler & DefinitionVersionRegistrar, registered: () => Promise<void>,
+): DefinitionCompiler & DefinitionVersionRegistrar {
+  return {
+    compileDefinition: (request) => engine.compileDefinition(request),
+    registerDefinitionVersion: async (request) => {
+      const answer = await engine.registerDefinitionVersion(request);
+      if (answer.status === DefinitionRegistrationStatus.Registered) await registered();
+      return answer;
+    },
+  };
 }
 
 function undecidedDiagnosis(code: string): FailureDiagnosis {

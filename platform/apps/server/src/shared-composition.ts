@@ -15,6 +15,7 @@ import {
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
+  announcingRegistrations,
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
   DefinitionCorrelatedMessageHttpRoutes,
@@ -45,6 +46,7 @@ import {
 import type {
   BpmnEngineGatewayRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
+import { writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
   FakeActorResolver,
   OperationsAuthorizationPolicy,
@@ -56,6 +58,7 @@ import {
   IncidentActionAuditOutboxService,
   EnginePopulationHttpRoutes,
   EnginePopulationService,
+  recordedEngineLine,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
   IncidentHttpRoutes,
@@ -152,6 +155,8 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
   reportServiceFailure?: ServiceFailureReporter;
+  /** Takes the line that names an engine the store came to belong to; stderr when absent. */
+  writeEngineLine?: (line: string) => void;
   /** How long a request may wait for its answer (`defaultAnswerLimitMs`). */
   answerLimitMs?: number;
 }>;
@@ -186,6 +191,7 @@ export async function createSharedPlatformServer(
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
       reportServiceFailure,
       overrides.answerLimitMs ?? defaultAnswerLimitMs,
+      overrides.writeEngineLine ?? writeToStderr,
     );
   } catch (error: unknown) {
     return await closeAfterFailure(error, () => closeResources(engine === null ? [database] : [database, engine]));
@@ -201,6 +207,7 @@ function composeSharedPlatformServer(
   reportInternalFailure: InternalFailureReporter,
   reportServiceFailure: ServiceFailureReporter,
   answerLimitMs: number,
+  writeEngineLine: (line: string) => void,
 ): PlatformServerRuntime {
   const artifacts = new PostgresqlExactArtifactStore(database);
   const definitions = new PostgresqlDefinitionRepository(database);
@@ -229,8 +236,17 @@ function composeSharedPlatformServer(
     work: workRepository,
   });
 
+  const enginePopulation = new EnginePopulationService({
+    repository: new PostgresqlEnginePopulationRepository(database),
+    engine: engine.processOperations,
+    hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
+    recorded: (known) => { writeEngineLine(recordedEngineLine(known, config)); },
+  });
   const definitionService = new DefinitionDeploymentService(
-    engine.gateway,
+    announcingRegistrations(engine.gateway, async () => {
+      const found = await enginePopulation.follow();
+      if (found !== null && found.failure !== null) reportServiceFailure(ServiceFailureFamily.Engine, found.failure.error);
+    }),
     artifacts,
     definitions,
     { project: projectHumanTaskCatalog },
@@ -365,6 +381,7 @@ function composeSharedPlatformServer(
     workAuditRepository,
     incidentAuditRepository,
     definitionService,
+    enginePopulation,
     startService,
     presentationService,
     scheduleService,
@@ -403,6 +420,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   workAuditRepository: PostgresqlAuditRepository;
   incidentAuditRepository: PostgresqlIncidentAuditRepository;
   definitionService: DefinitionDeploymentService;
+  enginePopulation: EnginePopulationService;
   startService: DefinitionStartService;
   presentationService: DefinitionPresentationService;
   scheduleService: DefinitionScheduleService;
@@ -485,11 +503,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const enginePopulationRoutes = new EnginePopulationHttpRoutes({
     actors,
     authorization: operationsAuthorization,
-    population: new EnginePopulationService({
-      repository: new PostgresqlEnginePopulationRepository(database),
-      engine: dependencies.processOperations,
-      hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
-    }),
+    population: dependencies.enginePopulation,
     address: { namespace: config.temporalNamespace, taskQueue: config.temporalTaskQueue },
     reportInternalFailure,
   });

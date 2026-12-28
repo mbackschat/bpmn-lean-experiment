@@ -234,10 +234,11 @@ export async function handleStepStatistics(itemKey: Uint8Array, context: Recover
   return completeWithoutChange();
 }
 
-/** Looks whether Temporal shows the engine the store belongs to. A look that got no answer is made again, and any other rests. */
+/** Looks whether Temporal shows the engine the store belongs to. Any answer rests until the next look is due. Without one the
+ * item waits longer each time, since a connection that lacks the right to read may never get one. */
 export async function handleEnginePopulation(population: Pick<EnginePopulationService, "look">): Promise<RecoveryHandlerOutcome> {
   const { failure: unanswered } = await population.look();
-  return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Retry, cause: unanswered };
+  return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };
 }
 
 export function mapOperateRecoveryStep(

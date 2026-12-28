@@ -155,6 +155,7 @@ export { FailingInstancesHttpRoutes, type FailingInstancesReading } from "./fail
 export { EnginePopulationHttpRoutes } from "./engine-population-http-routes.js";
 export {
   EnginePopulationService,
+  recordedEngineLine,
   type EnginePopulationFinding,
   type EnginePopulationRepository,
   type EngineSightingReading,
