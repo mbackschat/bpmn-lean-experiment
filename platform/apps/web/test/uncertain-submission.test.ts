@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 
-import { DefinitionStartAttempt, repeatStartHere } from "../src/definition-start-attempt.ts";
+import { DefinitionStartAttempts, rememberedStarts, repeatStartHere } from "../src/definition-start-attempt.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/submission-refusal.ts";
 
@@ -37,15 +37,15 @@ function page(...answers: ReadonlyArray<ProcessInstanceStartResult | Error>) {
   const left = [...answers];
   const sent: string[] = [];
   let made = 0;
-  const attempt = new DefinitionStartAttempt(() => `start-${made += 1}`);
-  const start = (value: string) => attempt.start({
+  const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`);
+  const start = (value: string, version = 1) => attempts.start({
     start: async (_definition, startId) => {
       sent.push(startId);
       const answer = left.shift();
       if (answer instanceof Error || answer === undefined) throw answer;
       return answer;
     },
-  }, definition, valued(value)).then(({ status }) => status, messageOf);
+  }, { ...definition, version }, valued(value)).then(({ status }) => status, messageOf);
   return { sent, start };
 }
 const unanswered = new DefinitionApiError(500, "internalFailure", "No answer in time.");
@@ -64,6 +64,48 @@ test("a changed form is another start", async () => {
   await start("a");
   assert.equal(await start("b"), "started");
   assert.deepEqual(sent, ["start-1", "start-2"]);
+});
+
+test("a start without an instance keeps its identity while other values and another version are started", async () => {
+  const { sent, start } = page(unanswered, started, unanswered, started, started);
+  await start("a");
+  assert.equal(await start("b"), "started");
+  await start("a", 2);
+  assert.equal(await start("a"), "started");
+  assert.equal(await start("a", 2), "started");
+  assert.deepEqual(sent, ["start-1", "start-2", "start-3", "start-1", "start-3"]);
+});
+
+test("the page remembers as many starts without an instance as it says, the oldest yielding first", async () => {
+  assert.match(repeatStartHere, new RegExp(`the last ${rememberedStarts} starts`, "u"));
+  const { sent, start } = page();
+  const values = Array.from({ length: rememberedStarts }, (_, index) => `v${index}`);
+  for (const value of [...values, "v0", "one more", "v0", "v1"]) await start(value);
+  // Sending "v0" again made it the youngest, so "v1" gave way.
+  assert.deepEqual(sent.slice(rememberedStarts), ["start-1", `start-${rememberedStarts + 1}`, "start-1", `start-${rememberedStarts + 2}`]);
+});
+
+test("a late answer to a start ends no later one of the same values", async () => {
+  const sent: string[] = [];
+  const waiting: ((answer: ProcessInstanceStartResult) => void)[] = [];
+  let made = 0;
+  const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`);
+  const start = () => attempts.start({
+    start: (_definition, startId) => {
+      sent.push(startId);
+      return new Promise((resolve) => { waiting.push(resolve); });
+    },
+  }, definition, valued("a"));
+  const [first, repeated] = [start(), start()];
+  waiting[0]!(started);
+  await first;
+  const next = start();
+  waiting[1]!(started);
+  await repeated;
+  const nextRepeated = start();
+  for (const answer of waiting) answer(started);
+  await Promise.all([next, nextRepeated]);
+  assert.deepEqual(sent, ["start-1", "start-1", "start-2", "start-2"]);
 });
 
 test("a rejection does not end a start whose first sending may still be on its way", async () => {

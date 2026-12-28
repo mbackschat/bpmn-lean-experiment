@@ -13,18 +13,21 @@ import styles from "./definition-start-panel.module.css";
 import { resolveMuePreviewAlphaStart } from "./mue-preview-alpha-start";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
-import { DefinitionStartAttempt } from "./definition-start-attempt.ts";
+import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
   api: DefinitionApiClient;
+  /** The page's starts, which outlive this panel: another version gets another panel. */
+  attempts: DefinitionStartAttempts;
   definition: DeployedDefinitionVersion;
   onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
 }>;
 
 export function DefinitionStartPanel({
   api,
+  attempts,
   definition,
   onOpenInstance,
 }: DefinitionStartPanelProps) {
@@ -35,7 +38,6 @@ export function DefinitionStartPanel({
   const nextInputId = useRef(0);
   const addInputButton = useRef<HTMLButtonElement>(null);
   const startPending = useRef(false);
-  const attempt = useRef(new DefinitionStartAttempt());
   const automaticNavigation = useRef(new LatestRequest());
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
   const alphaStart = resolveMuePreviewAlphaStart(definition);
@@ -50,7 +52,7 @@ export function DefinitionStartPanel({
     setError(null);
     setResult(null);
     try {
-      const started = await attempt.current.start(api, definition, prepareDefinitionStartCommand(inputs, preset));
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset));
       setResult(started);
       if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {

@@ -8,6 +8,8 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
+import { DefinitionStartAttempts } from "../src/definition-start-attempt.ts";
+
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"] as const;
 const built = await build({
   configFile: false, logLevel: "silent",
@@ -26,7 +28,7 @@ for (const dependency of dependencies) {
   runnable = runnable.replaceAll(`"${dependency}"`, JSON.stringify(import.meta.resolve(dependency)));
 }
 const module = await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{
-  DefinitionStartPanel: ComponentType<Readonly<{ api: unknown; definition: DeployedDefinitionVersion }>>;
+  DefinitionStartPanel: ComponentType<Readonly<{ api: unknown; attempts: DefinitionStartAttempts; definition: DeployedDefinitionVersion }>>;
 }>;
 const definition = {
   processId: "GenericProcess", version: 1,
@@ -36,7 +38,7 @@ const definition = {
 } as const satisfies DeployedDefinitionVersion;
 
 test("offers explicit string input without creating a default row or model-specific fields", () => {
-  const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, definition }));
+  const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition }));
   assert.match(html, /Add input/u);
   assert.match(html, /String/u);
   assert.match(html, /Start version 1/u);
@@ -52,7 +54,7 @@ test("retains the exact Alpha input and does not offer generic edits for that pr
     source: { ...definition.source, sha256: "982f77f7fcca2d01bd2357c11057c5fdb6aaf3b383ac351a93aa32ab1bbca3ff" },
     sourceOverlay: null,
   };
-  const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, definition: alpha }));
+  const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition: alpha }));
   assert.match(html, /contract, invoice, receipt/u);
   assert.doesNotMatch(html, /Add input/u);
 });

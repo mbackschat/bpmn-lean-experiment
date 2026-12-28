@@ -20,6 +20,7 @@ import type {
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstancePublicationService,
+  ConfirmedProcessInstanceState,
   DefinitionArtifactIntegrityError,
   DefinitionStartIntegrityError,
   DefinitionStartService,
@@ -34,6 +35,7 @@ import type {
   ExactArtifactStore,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import { serializeDefinitionVersionStartCommand } from "@bpmn-lean/platform-contracts";
 import { testDeployment } from "./support/direct-start-host.ts";
 
 const encoder = new TextEncoder();
@@ -297,6 +299,35 @@ test("a start the publication lifecycle failed keeps that failure and the host's
   );
 });
 
+for (const state of [ConfirmedProcessInstanceState.Reserved, ConfirmedProcessInstanceState.Indeterminate]) {
+  test(`a repeat of a start stored as ${state} asks for the stored intent, though the engine would prepare another one now`, async () => {
+    const bytes = encoder.encode("changed-engine-source");
+    const stored = definition(1, "changed-engine-source", "a".repeat(64), bytes);
+    const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]), { preparedIntentSha256: "b".repeat(64) });
+    const { record } = await fixture.starts.reserveDirect({
+      instance: { processInstanceId: "instance-1", definition: stored },
+      locator: "private-direct-locator",
+      intent: { protocol: "bpmn-direct-start-v1", intentSha256: "a".repeat(64) },
+      startCommandBytes: serializeDefinitionVersionStartCommand(emptyStartCommand),
+    });
+    if (state === ConfirmedProcessInstanceState.Indeterminate) {
+      const starting = await fixture.starts.compareAndSetState(record, ConfirmedProcessInstanceState.Starting);
+      assert.ok(await fixture.starts.compareAndSetState(starting!, state));
+    }
+
+    const result = await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand);
+
+    // Only the reserved one was still to be sent.
+    assert.deepEqual(result, {
+      status: DefinitionVersionStartStatus.Started,
+      created: state === ConfirmedProcessInstanceState.Reserved,
+      instance: { processInstanceId: "instance-1", definition: stored },
+    });
+    assert.deepEqual(fixture.startCalls, []);
+    assert.deepEqual(fixture.intentsAsked, ["a".repeat(64)]);
+  });
+}
+
 test("requires a nonempty well-formed instance identity", async () => {
   const bytes = encoder.encode("identity-source");
   const stored = definition(1, "identity-source", "8".repeat(64), bytes);
@@ -383,6 +414,8 @@ type StartFixtureOptions = Readonly<{
   startOnlyDrift?: boolean;
   /** Thrown by the prepared start, as a lost engine answer is; the description then answers `missing`. */
   startThrows?: Error;
+  /** The intent the engine prepares for every start, by default `a` 64 times. */
+  preparedIntentSha256?: string;
   startedDrift?: Readonly<{
     processInstanceId?: string;
     sourceId?: string;
@@ -404,7 +437,12 @@ function createFixture(
   service: DefinitionStartService;
   startCalls: DefinitionVersionStartRequest[];
   startEntered: Promise<void>;
+  starts: InMemoryConfirmedProcessInstanceRepository;
+  /** The intents the engine was asked to make ready or to describe. */
+  intentsAsked: string[];
 }> {
+  const starts = new InMemoryConfirmedProcessInstanceRepository();
+  const intentsAsked: string[] = [];
   const repositoryReferences: DefinitionReference[] = [];
   const repository: DefinitionRepository = {
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
@@ -483,7 +521,7 @@ function createFixture(
             locator: "private-direct-locator",
             intent: {
               protocol: "bpmn-direct-start-v1",
-              intentSha256: "a".repeat(64),
+              intentSha256: options.preparedIntentSha256 ?? "a".repeat(64),
             },
             deployment: testDeployment,
           };
@@ -501,37 +539,41 @@ function createFixture(
           };
       }
     },
-    readyDefinitionVersionStart: async (request) => ({
-      status: DefinitionStartReadinessStatus.Ready,
-      send: async () => {
-        markStartEntered();
-        await options.startGate;
-        if (options.startThrows !== undefined) throw options.startThrows;
-        return {
-          status: EngineDefinitionStartStatus.Started,
-          source: {
-            kind: "bpmnSource",
-            id: options.startedDrift?.sourceId ?? request.sourceId,
-            sha256: options.startedDrift?.sourceSha256 ?? request.expectedSha256,
-            byteLength:
-              options.startedDrift?.sourceByteLength ?? request.bytes.byteLength,
-            declaredEncoding: null,
-            decodedAs: "UTF-8",
-          },
-          definition: {
-          sourceOverlay: null,
-            processId: options.startedDrift?.processId ?? request.expectedProcessId,
-            semanticProfile:
-              options.startedDrift?.semanticProfile ?? request.semanticProfile,
-          },
-          processInstanceId:
-            options.startedDrift?.processInstanceId ?? request.processInstanceId,
-        };
-      },
-    }),
-    describeDefinitionVersionStart: async () => ({
-      status: (options.startThrows === undefined ? "matching" : "missing") as DefinitionStartDescriptionResult["status"],
-    }),
+    readyDefinitionVersionStart: async (request) => {
+      intentsAsked.push(request.expectedIntent.intentSha256);
+      return {
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          markStartEntered();
+          await options.startGate;
+          if (options.startThrows !== undefined) throw options.startThrows;
+          return {
+            status: EngineDefinitionStartStatus.Started,
+            source: {
+              kind: "bpmnSource",
+              id: options.startedDrift?.sourceId ?? request.sourceId,
+              sha256: options.startedDrift?.sourceSha256 ?? request.expectedSha256,
+              byteLength:
+                options.startedDrift?.sourceByteLength ?? request.bytes.byteLength,
+              declaredEncoding: null,
+              decodedAs: "UTF-8",
+            },
+            definition: {
+              sourceOverlay: null,
+              processId: options.startedDrift?.processId ?? request.expectedProcessId,
+              semanticProfile:
+                options.startedDrift?.semanticProfile ?? request.semanticProfile,
+            },
+            processInstanceId:
+              options.startedDrift?.processInstanceId ?? request.processInstanceId,
+          };
+        },
+      };
+    },
+    describeDefinitionVersionStart: async ({ expectedIntent }) => {
+      intentsAsked.push(expectedIntent.intentSha256);
+      return { status: (options.startThrows === undefined ? "matching" : "missing") as DefinitionStartDescriptionResult["status"] };
+    },
     startDefinitionVersion: async () => {
       throw new Error("legacy direct start is outside this fixture");
     },
@@ -547,7 +589,7 @@ function createFixture(
     },
     new ConfirmedProcessInstancePublicationService({
       reportFailure: () => undefined,
-      repository: new InMemoryConfirmedProcessInstanceRepository(),
+      repository: starts,
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
     }),
@@ -559,5 +601,7 @@ function createFixture(
     service,
     startCalls,
     startEntered,
+    starts,
+    intentsAsked,
   };
 }

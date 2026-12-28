@@ -26,7 +26,11 @@ export function definitionVersionPresentationPath(
   return `${definitionVersionPath(processId, version)}/presentation`;
 }
 
-/** Public endpoint of one start of one exact definition version, under the identity `startId` that its caller chose. */
+/**
+ * Public endpoint of one start of one exact definition version, under the identity `startId` that its caller chose. It must
+ * be unique among all starts that the engine's population ever got for this process and version number, and not only among
+ * those in the platform's database, also after data was lost or restored. `.` and `..` name no start, since a URL drops them.
+ */
 export function definitionVersionStartPath(
   processId: string,
   version: number,

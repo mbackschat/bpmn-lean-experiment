@@ -9,7 +9,6 @@ import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { repositoryFile, withSilenceableServer } from "./support/silenceable-server.ts";
 import type { Answer, SilenceableServer } from "./support/silenceable-server.ts";
 
-const answerLimitMs = 300;
 const starting = (value: string) => JSON.stringify({ initialVariables: [{ name: "note", value: { kind: "string", value } }] });
 const instanceOf = ({ status, body }: Answer): string => {
   assert.ok(status === 200 || status === 201, JSON.stringify(body));
@@ -24,7 +23,7 @@ type Started = Readonly<{
   instances: () => Promise<readonly string[]>;
 }>;
 
-const withDefinition = (use: (started: Started) => Promise<void>) => withSilenceableServer(answerLimitMs, async (server) => {
+const withDefinition = (use: (started: Started) => Promise<void>) => withSilenceableServer(async (server) => {
   const definition = await server.deploy("review.bpmn", "cibseven-2.2.0", await readFile(repositoryFile("scenarios/user-task-assignment-form-metadata/process.bpmn")));
   await use({
     server, definition,
@@ -40,6 +39,7 @@ for (const [when, asked] of [
 ] as const) {
   test(`a repeat after an uncertain answer finds the same instance, when the engine fell silent ${when}`, { timeout: 30_000 }, async () => {
     await withDefinition(async ({ server, start, instances }) => {
+      await server.restart(300);
       server.engine.fallSilent(asked);
       assert.equal((await start("once")).status, 500);
       assert.equal((await start("once")).status, 500);
@@ -47,6 +47,7 @@ for (const [when, asked] of [
       const deadline = Date.now() + 5_000;
       let repeated = await start("once");
       while (repeated.status === 500 && Date.now() < deadline) repeated = await start("once");
+      await server.restart();
       assert.deepEqual(await instances(), [instanceOf(repeated)]);
       assert.equal((await start("once")).status, 200);
     });
