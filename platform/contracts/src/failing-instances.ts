@@ -7,12 +7,12 @@ import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** How the attempts of the engine at a step end. */
+/** How the first failed attempt of the engine at a step ended; what became of the later ones is not told. */
 export const FailingInstanceReason = {
   Failed: "failed",
   /** The engine's Worker took the step and gave no result in time. */
   NotFinished: "notFinished",
-  /** The release of the engine that runs now cannot continue what an earlier one began. */
+  /** The release of the engine that took the step cannot continue what an earlier one began. */
   OtherRelease: "otherRelease",
 } as const;
 

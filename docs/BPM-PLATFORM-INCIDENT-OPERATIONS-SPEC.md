@@ -306,7 +306,7 @@ type PublicFailingInstances = DeepReadonly<{
 }>;
 ```
 
-The reason is one of three fixed words, and no message, value or stack of the engine is told; the log of the engine Worker has the cause. The step cannot be named, since only the instance could tell it. A failure to ask is 500 `internalFailure`, never an empty list, and the page then says that it is not known.
+The reason is one of three fixed words for the end of the first failed attempt, the only one Temporal keeps, and no message, value or stack of the engine is told; the log of the engine Worker has the cause. The step cannot be named, since only the instance could tell it, and the page says so. An instance whose memo is not one the platform's engine writes is left out: it is no Process instance of this platform. A failure to ask is 500 `internalFailure`, never an empty list, and the page then says that it is not known.
 
 No operation of the platform reaches such an instance, Cancel Process included. It goes on by itself once the engine is repaired, at the latest after ten minutes. Until then it can only be ended in Temporal, after which the platform shows it as [ended outside the engine](#an-instance-that-stopped-without-an-end). That is no advice for a start that is not confirmed: such a start stays open on the platform.
 

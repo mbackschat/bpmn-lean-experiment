@@ -8,10 +8,11 @@ import styles from "./failing-instances.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { LatestRequest } from "./latest-request.ts";
 
+// Temporal keeps the end of the first attempt alone; a later one may end otherwise.
 const reasonText: Readonly<Record<FailingInstanceReason, string>> = {
   failed: "The engine failed at this step at least five times in a row.",
-  notFinished: "An engine Worker took this step at least five times in a row and did not finish it in time.",
-  otherRelease: "The engine release that runs now cannot continue what an earlier one began.",
+  notFinished: "The engine failed at this step at least five times in a row. The first time, an engine Worker took it and did not finish it in time.",
+  otherRelease: "The engine failed at this step at least five times in a row. The first time, its release could not continue what an earlier one began.",
 };
 
 const heading = "Steps the engine fails to carry out";
@@ -59,7 +60,11 @@ export function FailingInstancesSection({ view, openInstance }: Readonly<{ view:
       <p>
         These Process instances stand still, and Cancel Process does not reach them. The engine tries each step again by itself,
         at the latest after ten minutes, so an instance goes on once the engine is repaired. The log of the engine Worker tells the cause.
-        Until then, an instance can only be ended in Temporal. One whose start is not confirmed goes on too, so a new start would give a second one.
+        Which step it is cannot be told, since only the instance knows it. Until then, an instance can only be ended in Temporal.
+      </p>
+      <p>
+        An instance whose start is not confirmed goes on too, so a new start would give a second one. Ending it in Temporal is no way out:
+        its start can then stay open for good.
       </p>
       {instances.length === 0 ? null : (
         <DataTable
