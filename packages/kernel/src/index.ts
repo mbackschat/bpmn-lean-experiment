@@ -64,7 +64,7 @@ export {
   insertScope, scopeList, insertItem, itemList, openItemAttachedTo, OpenKindTag, ResumeTag, RunEndTag, variablesList, orderedInsert, jobPhaseView,
 } from "./state.js";
 export type { Compensable, CompensationRun, Compensations, FeatureSlots, Issue, MultiInstanceRun, Occurrence, Variables } from "./state.js";
-export { ActivationRole, calledInstanceId, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
+export { ActivationRole, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId } from "./state/key.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
 export { decodeState, encodeState, type WireState } from "./state/codec.js";
@@ -104,6 +104,7 @@ export {
   emptyCompactRegistry, registerSummary, type CompactRegistry, type CurrentEntry, type DeploymentSummary,
 } from "./population/deploy.js";
 export { timerInstanceId, timerOccurrences, timerStartCheck } from "./population/timers.js";
+export { populationIdentityForms } from "./population.js";
 export {
   definitionRefFromJson, deploymentSourceFromJson, fanOutEntryJson, populationCommandFromJson, resolutionJson, stimuliOfPopulation, type Declared,
 } from "./run/population.js";

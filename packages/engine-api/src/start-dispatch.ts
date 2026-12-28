@@ -3,7 +3,7 @@
  * an intent digest; dispatch recomputes it, starts the chain at most once under its Workflow ID, and a retry after a
  * lost response is recognized by the intent the chain retains in its memo.
  */
-import { calledInstanceId, startedInstanceId, stimulusFromJson, timerInstanceId } from "@bpmn-lean/kernel";
+import { populationIdentityForms, stimulusFromJson } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
   canonicalBytes,
@@ -65,16 +65,6 @@ export function startCapacityRefusal(program: JsonValue, stimulus: JsonValue): E
 export const engineInstanceIdentityReservedCode = "process-instance-identity-reserved";
 
 /**
- * How the identities begin that the engine gives by itself: to an occurrence of a Timer start, to an instance a Message,
- * a Signal or a condition starts, and to a called instance. A caller's instance under one of them would stand at the
- * address where the engine starts or looks for its own. They are read off the kernel's functions, so they cannot differ
- * from what those write.
- */
-const engineIdentityForms: readonly string[] =
-  [timerInstanceId(1, "S", 0), startedInstanceId("c", 1, "S"), calledInstanceId("I", "C", 1)]
-    .map((identity) => identity.slice(0, identity.indexOf(":") + 1));
-
-/**
  * The prepared start, or why it cannot be dispatched: its identity has a form the engine keeps for its own instances,
  * the deployment does not serve what the program needs, the program or the start exceeds its byte bound, or the stimulus
  * is not one the kernel's codec reads. Only a caller's start comes here; the engine starts its own through the population.
@@ -87,7 +77,7 @@ export function prepareStart(
   processInstanceId: string,
   stimulus: JsonValue,
 ): PreparedStart | EngineFailure {
-  const reserved = engineIdentityForms.find((form) => processInstanceId.startsWith(form));
+  const reserved = populationIdentityForms.find((form) => processInstanceId.startsWith(form));
   if (reserved !== undefined) {
     return {
       code: engineInstanceIdentityReservedCode,

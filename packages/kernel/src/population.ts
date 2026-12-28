@@ -21,6 +21,7 @@
 import { assertNever, compareStrings, distinctCount, mergeSort, type Program } from "./il/types.js";
 import type { Hooks } from "./hooks.js";
 import { FailureTag, recorded, type RecordedFailure } from "./state.js";
+import { calledInstanceId } from "./state/key.js";
 import { step } from "./step.js";
 import {
   CommandTag,
@@ -46,10 +47,19 @@ import {
   deploy,
 } from "./population/deploy.js";
 import { evaluateConditions } from "./population/conditions.js";
-import { jobPriorityOverrideCode } from "./population/contract.js";
+import { jobPriorityOverrideCode, startedInstanceId } from "./population/contract.js";
 import { broadcast, cascadeBound, cascadeCommitted, cascadeOf, fanningEntries } from "./population/signals.js";
 import { publish } from "./population/messages.js";
-import { timerStart } from "./population/timers.js";
+import { timerInstanceId, timerStart } from "./population/timers.js";
+
+/**
+ * How the identities begin that the population gives by itself: to an occurrence of a Timer start, to an instance a Message, a Signal
+ * or a condition starts, and to a called instance. A caller's instance under one of them would stand where the population starts or
+ * looks for its own, so a host refuses it. They are read off the functions that write them, so they cannot differ from those.
+ */
+export const populationIdentityForms: readonly string[] =
+  [timerInstanceId(1, "S", 0), startedInstanceId("c", 1, "S"), calledInstanceId("I", "C", 1)]
+    .map((identity) => identity.slice(0, identity.indexOf(":") + 1));
 
 // `Kernel/Run/Population.lean` reads the contract through `Kernel/Population.lean`, which imports `Deploy` publicly.
 export {
