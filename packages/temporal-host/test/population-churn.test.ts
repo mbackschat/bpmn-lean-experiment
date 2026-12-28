@@ -429,7 +429,7 @@ test("a Message one chain matches commits to it while it moves, never ambiguous 
 test("a Message reaches a chain the memory host holds under the empty Workflow ID", async () => {
   const program = await boundarySequence("message", true, ...tasks("M"));
   const host = createMemoryProcessHost({ taskQueue: "q" });
-  const deployed = await host.population("P", config).registerDeployment({ deploymentRequestId: "d", digest: "d", program } as never);
+  const deployed = await host.createPopulation("P", config).registerDeployment({ deploymentRequestId: "d", digest: "d", program } as never);
   assert.ok("deploymentId" in deployed);
   const started = await host.start({ workflowId: "", program, config, population: { population: "P", deploymentId: deployed.deploymentId },
     start: { kind: "start", commandId: "s", instanceId: "I", at: 1, variables: [] } });

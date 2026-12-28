@@ -13,11 +13,12 @@ import { after, before, test } from "node:test";
 
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 
-import { PopulationClient, ProcessClient, Scheduling, type HostConfig } from "@bpmn-lean/temporal-host/client";
+import { ProcessClient, Scheduling, type HostConfig } from "@bpmn-lean/temporal-host/client";
 import { chainHistories, createCachedLocalEnvironment, type RunHistory, type RunHistoryEvent } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { Order, orderInstances, orderProgram } from "./fixtures/order-burst.ts";
+import { createdPopulation } from "./fixtures/created-population.ts";
 
 const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
@@ -80,7 +81,7 @@ const size = 150;
 
 test(`${String(size)} instances that start at once in one process all register, the ingress waits for no place, and no registration fails for want of one at the ingress`, async (t) => {
   const population = `crowd-${randomUUID()}`;
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config);
   const program = await orderProgram(Order.Recalled);
   const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", digest: "orders", program });
   assert.ok("deploymentId" in deployed, JSON.stringify(deployed));

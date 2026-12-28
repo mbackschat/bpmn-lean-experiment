@@ -112,9 +112,10 @@ for (const name of Object.keys(requests) as (keyof PopulationActivities)[]) {
     }
   });
 
-  test(`${name} fails for good on INVALID_ARGUMENT, and leaves any other service failure to its transport retry`, async () => {
+  test(`${name} tells an INVALID_ARGUMENT apart for the options of its Workflow, and leaves any other service failure to its transport retry`, async () => {
     const permanent = await outcome(name, recordingClient(refusal(invalidArgument)).client);
-    assert.ok(permanent instanceof ApplicationFailure && permanent.nonRetryable, `${name} answered ${String(permanent)}`);
+    assert.ok(permanent instanceof ApplicationFailure, `${name} answered ${String(permanent)}`);
+    assert.deepEqual([permanent.type, permanent.nonRetryable], ["TemporalInvalidArgument", false]);
     const transient = await outcome(name, recordingClient(refusal(unavailable)).client);
     assert.ok(transient instanceof ServiceError, `${name} answered ${String(transient)}`);
   });

@@ -15,6 +15,7 @@ import type { CommandResult } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import type { PopulationHost, ProcessHost } from "../src/process-port.ts";
 import { TemporalStandIn } from "./temporal-stand-in.ts";
+import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -65,6 +66,7 @@ function overTemporal(): Hosts & { readonly temporal: TemporalStandIn } {
   const temporal = new TemporalStandIn({ workflows, activities: createHostActivities({
     effects: async () => ({ kind: EffectResultKind.TechnicalFailure }), scriptTimeoutMs: 1_000,
   }) as unknown as ConstructorParameters<typeof TemporalStandIn>[0]["activities"] });
+  createdIngress(temporal, config);
   let calls = 0;
   const ask = async <T>(call: () => Promise<T>): Promise<T> => {
     calls += 1;
@@ -74,13 +76,13 @@ function overTemporal(): Hosts & { readonly temporal: TemporalStandIn } {
     if (!await temporal.settle(() => done, { limit: 3_000 })) throw new Error("nothing is left to happen and the call has no answer");
     return answered;
   };
-  return { temporal, ask, processes: new ProcessClient(temporal.client(), "q"), population: new PopulationClient(temporal.client(), "q", "P", config),
+  return { temporal, ask, processes: new ProcessClient(temporal.client(), "q"), population: new PopulationClient(temporal.client(), "P", config),
     running: async (workflowId) => temporal.run(workflowId)?.status === "RUNNING" };
 }
 
 function inMemory(): Hosts {
   const processes = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
-  return { processes, population: processes.population("P", config), ask: (call) => call(),
+  return { processes, population: processes.createPopulation("P", config), ask: (call) => call(),
     running: async (workflowId) => (await processes.describe(workflowId))?.chain === ChainState.Running };
 }
 

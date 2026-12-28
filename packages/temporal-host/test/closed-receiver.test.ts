@@ -43,7 +43,7 @@ test("a receiver cancelled after it committed a delivery, before its addresses w
 
 test("a receiver whose Run fails because its registration fails for good answers what it committed", async () => {
   const { temporal, publish, answer, registers } = await hosted();
-  registers(() => Promise.reject(ApplicationFailure.nonRetryable("the service refuses the registration")));
+  registers(() => Promise.reject(ApplicationFailure.create({ message: "the service refuses the registration", type: "TemporalInvalidArgument" })));
   assert.deepEqual(reached(await answer(publish("first", "N"))), ["committed", "R", [["delivered", "L"]]]);
   assert.equal(temporal.run(chainOf("R"))?.status, "FAILED");
   assert.deepEqual(reached(await answer(publish("second", "Z"))), ["committed", "L", undefined]);

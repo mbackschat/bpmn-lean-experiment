@@ -26,7 +26,7 @@ export interface HostClientOptions {
 export interface HostClientRuntime {
   readonly processes: ProcessHost;
   readonly schedules: ScheduleHost;
-  /** The ingress of the population `name`, whose chains run under `config`. */
+  /** The population `name`, which must have been created (`population-creation.ts`) and whose chains run under `config`. */
   population(name: string, config: HostConfig): PopulationHost;
   ensureConnected(): Promise<void>;
   close(): Promise<void>;
@@ -41,7 +41,7 @@ export function createHostClientRuntime(options: HostClientOptions): HostClientR
   return {
     processes: new ProcessClient(client, options.taskQueue),
     schedules: new ScheduleClient(client, options.taskQueue),
-    population: (name, config) => new PopulationClient(client, options.taskQueue, name, config),
+    population: (name, config) => new PopulationClient(client, name, config),
     ensureConnected: () => connection.ensureConnected(),
     close: () => (closing ??= connection.close()),
   };

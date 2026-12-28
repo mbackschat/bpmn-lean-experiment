@@ -28,6 +28,11 @@ export interface HostConfig {
   readonly historyEventBudget: number | null;
 }
 
+/** The configuration of every process an engine deployment starts: the host owns timers, effects and time. */
+export function engineConfig(effectStartToCloseMs: number): HostConfig {
+  return { scheduling: Scheduling.Durable, effectStartToCloseMs, historyEventBudget: null };
+}
+
 export enum RunKind {
   Start = "start",
   /** A start the population ingress makes for a receiver: its outcome is the `populationStart` Update's answer. */

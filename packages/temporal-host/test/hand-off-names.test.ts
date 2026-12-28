@@ -10,6 +10,7 @@ import type { HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import { boundarySequence, signalThrowerTwice } from "./fixtures/boundary-sequence.ts";
 import { TemporalStandIn } from "./temporal-stand-in.ts";
+import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -22,7 +23,8 @@ test("two inputs of one instance under one command identifier hand on the Signal
   const temporal = new TemporalStandIn({ workflows,
     activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) } });
   const processes = new ProcessClient(temporal.client(), "q");
-  const population = new PopulationClient(temporal.client(), "q", "P", config);
+  const population = new PopulationClient(temporal.client(), "P", config);
+  createdIngress(temporal, config);
   /** What `call` answers, once everything it set going is over. */
   const answered = async <T>(call: () => Promise<T>): Promise<T> => {
     let answer: { readonly value: T } | undefined;
