@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 
 import { ApplicationFailure, activityInfo, heartbeat } from "@temporalio/activity";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { Worker } from "@temporalio/worker";
+import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
 
 import { ProcessClient, ResultKind, Scheduling, type HostConfig, type JsonValue } from "@bpmn-lean/temporal-host/client";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns } from "@bpmn-lean/temporal-host/testing";
@@ -215,4 +215,42 @@ test("handler errors: the server refuses one that is reported after its attempt'
     }
   }, 2);
   assert.deepEqual([...Map.groupBy(keys, (key) => key).values()].map(({ length }) => length), [6, 1], "the late one and five that count");
+});
+
+test("forty parallel steps, thirty-two of which nobody serves: the eight others get slots that come back, and each of the thirty-two runs once its Worker starts", bounded, async () => {
+  const queue = `served-${randomUUID()}`;
+  const named = (prefix: string, count: number): string[] => Array.from({ length: count }, (_, index) => `${prefix}${String(index + 1)}`);
+  const [away, here] = [named("Away", 32), named("Here", 8)];
+  const external = (topic: string) => (id: string): string => `<bpmn:serviceTask id="${id}" camunda:type="external" camunda:topic="${topic}"/>`;
+  const beside = (gateway: string, ids: readonly string[]): [string, string][] => ids.flatMap((id): [string, string][] => [[gateway, id], [id, "Join"]]);
+  const program = await model('<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Then"/><bpmn:parallelGateway id="Join"/>', user("U"),
+    ...away.map(external("away")), ...here.map(external("here")),
+    flows(["Start", "Split"], ["Split", "U"], ["U", "Then"], ...beside("Split", away), ...beside("Then", here), ["Join", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const id = `served-${randomUUID()}`;
+  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/quick-loans.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+  const connection = environment.nativeConnection;
+  const called: string[] = [];
+  const serving = (topic: string) => Worker.create({ connection, taskQueue: handlerQueue(queue, { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: topic }),
+    activities: { executeEffect: async ({ occurrence }: { readonly occurrence: { readonly elementId: string } }) => {
+      called.push(occurrence.elementId);
+      return { kind: EffectResultKind.Success, outputs: [] };
+    } } });
+  const openSteps = async (): Promise<number> => (await processes.hostView(id)).view?.openWaits.length ?? 0;
+  const engine = await Worker.create({ connection, taskQueue: queue, workflowBundle });
+  await engine.runUntil(async () => {
+    await (await serving("here")).runUntil(async () => {
+      assert.equal((await processes.start({ workflowId: id, program, config: configured(10_000), start: firstStart })).outcome, "committed");
+      assert.equal((await processes.command(id, completeTask("complete-U", "U", 1))).outcome, "committed");
+      await until("the served steps", openSteps, (open) => open === 32);
+    });
+    assert.deepEqual([...called].sort(), here);
+    const { slots } = await processes.hostView(id);
+    assert.ok(slots.givenBack.length >= 8 && slots.givenBack.length <= 32, "those of the short loans alone");
+    await (await serving("away")).runUntil(async () => {
+      assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+    });
+    assert.deepEqual([...called].sort(), [...away, ...here].sort(), "each once");
+  });
+  for (const history of await chainHistories(environment.client, id)) await Worker.runReplayHistory({ workflowBundle }, history, id);
 });

@@ -28,10 +28,19 @@ const heldIn = (view: HostView, from: Holds = held.noHolds): Holds => view.openW
 test("the next Run is handed each hold by the place of its work, and reads the same holds from the same state", () => {
   const holds = heldIn(effectUnderDeadline, { issued: 7, open: [] });
   assert.deepEqual(held.heldSteps(holds).map(({ number, atMs, occurrence }) => [number, atMs, occurrence.elementId]), [[8, 5, "Task_Probe"], [9, 5, "Deadline"]]);
-  const carried = held.carriedHolds(holds, effectUnderDeadline);
+  const carried = held.carriedHolds(holds, new Map(), effectUnderDeadline);
   assert.deepEqual([carried.issued, carried.open], [9, [[0, 8, 5, "answerUnreadable", "answer"], [1, 9, 5, "answerUnreadable", "answer"]]]);
   assert.deepEqual(held.openedHolds(JSON.parse(JSON.stringify(carried)) as CarriedHolds, effectUnderDeadline), holds);
   assert.throws(() => held.openedHolds(carried, effectFailedRunDue), /handed over with another state/u);
+});
+
+test("the next Run is handed each effect that gave a slot back, by the place of its work, and none that only stands in the line", () => {
+  const { key } = hostWork(effectUnderDeadline.openWaits[0]!)!;
+  const line = new Map([[key, { atMs: 9, sinceMs: 4 }]]);
+  const carried = held.carriedHolds(held.noHolds, line, effectUnderDeadline);
+  assert.deepEqual([carried.open, carried.givenBack], [[], [[0, 4, 9]]]);
+  assert.deepEqual(held.openedLine(JSON.parse(JSON.stringify(carried)) as CarriedHolds, effectUnderDeadline), line);
+  assert.deepEqual(held.carriedHolds(held.noHolds, new Map([[key, { atMs: 9, sinceMs: null }]]), effectUnderDeadline).givenBack, []);
 });
 
 test("a hold ends when no wait asks for its attempt any more, and only a caller's input that leaves its step open with another is refused", () => {
@@ -44,13 +53,15 @@ test("a hold ends when no wait asks for its attempt any more, and only a caller'
   }
 });
 
-test("the widest hold takes 68 bytes and the frame around all of them 64 of the next Run's argument", () => {
+test("the widest hold takes 72 bytes, an effect that gave a slot back takes less, and the frame around all of them 79 of the next Run's argument", () => {
   const works = chainCapacity.pendingActivities + chainCapacity.pendingTimers;
-  const row = [works - 1, Number.MAX_SAFE_INTEGER, 8_640_000_000_000_000, HoldReason.AnswerUnreadable, HoldReceived.Unknown] as const;
-  const member = (open: CarriedHolds["open"]) => canonicalBytes({ holds: { issued: Number.MAX_SAFE_INTEGER, keys: "ffffffff", open } }) - 1;
-  assert.deepEqual([works, member([]), member([row, row]) - member([row])], [96, 64, 68]);
+  const row = [chainCapacity.stateBytes, Number.MAX_SAFE_INTEGER, 8_640_000_000_000_000, HoldReason.AnswerUnreadable, HoldReceived.Unknown] as const;
+  const member = (open: CarriedHolds["open"], givenBack: CarriedHolds["givenBack"] = []) => canonicalBytes({ holds: { issued: Number.MAX_SAFE_INTEGER, keys: "ffffffff", open, givenBack } }) - 1;
+  assert.deepEqual([works, member([]), member([row, row]) - member([row])], [96, 79, 72]);
+  const back = [row[0], row[2], row[2]] as const;
+  assert.ok(member([], [back, back]) - member([], [back]) < 72);
   const name = canonicalBytes("holds") + 2;
-  assert.deepEqual([name + held.holdReserveBytes(0), held.holdReserveBytes(1) - held.holdReserveBytes(0)], [64, 68]);
+  assert.deepEqual([name + held.holdReserveBytes(0), held.holdReserveBytes(1) - held.holdReserveBytes(0)], [79, 72]);
   for (const reason of Object.values(HoldReason)) {
     for (const received of Object.values(HoldReceived)) {
       assert.ok(name + held.holdReserveBytes(works) >= member(Array.from({ length: works }, () => [...row.slice(0, 3), reason, received] as unknown as typeof row)));
@@ -58,7 +69,7 @@ test("the widest hold takes 68 bytes and the frame around all of them 64 of the 
   }
 });
 
-test("an admission keeps 68 bytes for each step the host itself ends, none for another wait, and none where the caller does the work", () => {
+test("an admission keeps 72 bytes for each step the host itself ends, none for another wait, and none where the caller does the work", () => {
   type Frame = Parameters<typeof judgeCommitted<null, null, null>>[0];
   /** The largest program beside which a state whose view is `view` is admitted. */
   const room = (view: HostView, scheduling: string): number => {
@@ -78,7 +89,7 @@ test("an admission keeps 68 bytes for each step the host itself ends, none for a
   const caller = incidentOpen.openWaits[0]!;
   const views: readonly HostView[] = [[], [caller], [effect!], [effect!, timer!, caller]].map((openWaits) => ({ ...quiet, openWaits }));
   const kept = (scheduling: string) => views.map((view) => room(views[0]!, scheduling) - room(view, scheduling));
-  assert.deepEqual(kept("durable"), [0, 0, 68, 136]);
+  assert.deepEqual(kept("durable"), [0, 0, 72, 144]);
   assert.deepEqual(kept("external"), [0, 0, 0, 0]);
 });
 

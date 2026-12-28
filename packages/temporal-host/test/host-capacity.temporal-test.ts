@@ -168,7 +168,7 @@ test("continuation: a Run continues as new carrying exactly 448 KiB less the roo
   const chain = await until("the Run after the exact fit", () => chainHistories(environment.client, fits), (runs) => runs.length >= inputs.length + 2);
   assert.equal(chain.length, inputs.length + 2);
   // The inputs were sent without the name the engine API gives them, so the ledger is empty.
-  const holdFrame = holdReserveBytes(0) - canonicalBytes({ issued: 0, keys: "00000000", open: [] });
+  const holdFrame = holdReserveBytes(0) - canonicalBytes({ issued: 0, keys: "00000000", open: [], givenBack: [] });
   assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes - holdFrame);
   await replayClosedRuns(fits, chain.slice(1));
   assert.ok((await client.hostView(fits)).view?.openWaits.some((wait) => wait.id.elementId === "Send"));

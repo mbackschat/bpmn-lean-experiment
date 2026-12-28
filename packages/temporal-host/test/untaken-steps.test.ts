@@ -24,8 +24,8 @@ const pending = (id: string, over: Partial<PendingStep> = {}): PendingStep =>
 const open = (elementId: string, key = ship, dueMs: number | null = null, activation = 1, called: string | null = null) => ({
   id: { processInstanceId: called ?? "I", elementId, activation }, ...(called === null ? {} : { definition: { key: called, version: activation } }),
   ends: { by: "host", input: "effectResult", effect: { ...key, arguments: [], failures: 0, retries: null, dueMs } } });
-const snapshot = (openWaits: readonly object[], holds: readonly HeldStep[] = []): HostSnapshot =>
-  ({ firstRunId: "r", revision: 1, view: { openWaits }, halt: null, holds, owed: null, startAnswered: true }) as unknown as HostSnapshot;
+const snapshot = (openWaits: readonly object[], holds: readonly HeldStep[] = [], givenBack: HostSnapshot["slots"]["givenBack"] = []): HostSnapshot =>
+  ({ firstRunId: "r", revision: 1, view: { openWaits }, halt: null, holds, slots: { waiting: 0, givenBack }, owed: null, startAnswered: true }) as unknown as HostSnapshot;
 const never = (): Promise<never> => Promise.reject(new Error("nothing to ask again"));
 /** What a chain that runs no more answers. */
 const ended = Symbol("ended");
@@ -128,4 +128,20 @@ test("a Service Task bound to the protocol of Scripts waits for its handler, and
 test("a step that is held or whose run is due later has no Activity, so it is not taken for the one that waits", async () => {
   const held = { occurrence: { processInstanceId: "I", elementId: "Held", activation: 1 } } as HeldStep;
   assert.deepEqual(await read([pending("1")], [open("Ship"), open("Held"), open("Due", ship, now + 1)], [pending("1")], [held]), { known: true, untaken: [line] });
+});
+
+test("a step that gave its slot back is told at once and since its first turn, whether it waits for a slot or has one again", async () => {
+  const waits = [open("Ship"), open("Pack")];
+  const back = waits.map(({ id }, index) => ({ occurrence: id, sinceMs: old - 100 + index }));
+  const told = (first: readonly PendingStep[], again = first) => readUntakenSteps(first, snapshot(waits, [], back), "engine", now, async () => again);
+  const fresh = pending("1", { scheduledAtMs: now });
+  const both = { ...line, steps: 2, sinceMs: old - 100, elements: own("Pack", "Ship") };
+  assert.deepEqual(await told([]), { known: true, untaken: [both] });
+  assert.deepEqual(await told([fresh]), { known: true, untaken: [both] }, "one of them stands in the queue again");
+  assert.deepEqual(await told([pending("1"), pending("2")]), { known: true, untaken: [both] }, "none is counted twice");
+  const one = { ...both, steps: 1, sinceMs: old - 99, among: true };
+  assert.deepEqual(await told([{ ...fresh, stand: PendingStand.Taken }]), { known: true, untaken: [one] }, "a Worker has one of them, perhaps the older");
+  assert.deepEqual(await told([fresh], [{ ...fresh, stand: PendingStand.Taken }]), { known: true, untaken: [one] });
+  assert.deepEqual(await told([fresh], []), { known: true, untaken: [one] }, "one ended meanwhile, so a Worker had it");
+  assert.deepEqual((await told([pending("1", { attempt: 2 })])).untaken, [{ ...one, reason: UntakenReason.NextAttemptNotTaken, sinceMs: old }, one].sort((left, right) => left.sinceMs - right.sinceMs));
 });

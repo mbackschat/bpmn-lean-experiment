@@ -204,14 +204,12 @@ test("committed state: an instance that a loop of compensable work filled, so th
   assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
 });
 
-test("pending Activities: the thirty-second concurrent effect is planned, a thirty-third is refused", async () => {
+test("pending Activities: a thirty-third concurrent effect commits as the ones before it do", async () => {
   const host = await armed("effect", chainCapacity.pendingActivities);
   assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => effectOf(wait) !== undefined).length,
     chainCapacity.pendingActivities);
-  const unchanged = await observed(host);
-  assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingActivities + 1)),
-    { outcome: "rejected", code: "host.capacity.pendingActivities", revision: null });
-  assert.equal(firstDisagreement(await observed(host), unchanged), null);
+  assert.equal((await host.command(workflowId, arm(chainCapacity.pendingActivities + 1))).outcome, "committed");
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => effectOf(wait) !== undefined).length, chainCapacity.pendingActivities + 1);
 });
 
 test("pending Timers: the sixty-fourth durable Timer is armed, a sixty-fifth is refused", async () => {

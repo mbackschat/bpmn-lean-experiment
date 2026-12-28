@@ -503,7 +503,7 @@ test("a halt's texts share the room there is: what one leaves the other takes, a
     config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } } as unknown as Parameters<typeof successorCarry>[0];
   const cursor = { revision: 1, sourceTypes: [] };
   const carry = { registeredAddresses: [], deliveries: [], emits: [], startOutcome: null };
-  const holds = { issued: 0, keys: "00000000", open: [] };
+  const holds = { issued: 0, keys: "00000000", open: [], givenBack: [] };
   /** The halt a successor carries beside the largest state an admission takes. */
   const carried = (commandId: string, code: string) => {
     const others = continuationBytes(frame, 0, cursor, { ...carry, inputs: [] }, canonicalBytes(holds));
@@ -571,7 +571,7 @@ test("the largest carry an admission allows, with the longest halt, failed deliv
   const measured = await filled();
   const before = await rolled(measured, 200, "refused");
   // Admission counts the addresses the instance would register, which the halted one withdrew.
-  const judged = canonicalBytes({ ...before, halt: null, holds: { issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [] },
+  const judged = canonicalBytes({ ...before, halt: null, holds: { issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [], givenBack: [] },
     carry: { ...before.carry, registeredAddresses: distinctAddresses(measured.snapshot().view?.addresses ?? []), inputs: [] } });
   const fits = 200 + chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes - judged;
 

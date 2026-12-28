@@ -114,11 +114,15 @@ export interface HeldStep {
   readonly occurrence: OccurrenceId;
 }
 
-/** The holds a chain hands its next Run: `open` names the work of each by its place in the state's work, whose keys `keys` digests. */
+/**
+ * The holds a chain hands its next Run, and the effects that gave a slot back (`effect-slots.ts`): `open` and `givenBack` name
+ * the work of each by its place in the state's work, whose keys `keys` digests. No work is in both.
+ */
 export interface CarriedHolds {
   readonly issued: number;
   readonly keys: string;
   readonly open: readonly (readonly [place: number, number: number, atMs: number, reason: HoldReason, received: HoldReceived])[];
+  readonly givenBack: readonly (readonly [place: number, sinceMs: number, atMs: number])[];
 }
 
 /** The permission for one more attempt of a held step, its life, number and occurrence as one `HostSnapshot` showed them. */
@@ -186,6 +190,11 @@ export interface HostSnapshot {
   readonly halt: Halt | null;
   /** The open instance's held steps, in the order they were held. */
   readonly holds: readonly HeldStep[];
+  /**
+   * How many of the open instance's service steps wait for a slot, and those that gave one back because no Worker took them,
+   * each since when, whether they have another now or wait (`effect-slots.ts`).
+   */
+  readonly slots: { readonly waiting: number; readonly givenBack: readonly { readonly occurrence: OccurrenceId; readonly sinceMs: number }[] };
   /**
    * What keeps the Workflow of an instance that ended or halted, `null` when nothing does or the instance is still open:
    * how many Signals it threw that the population ingress has not settled, and the earliest revision that threw one.
