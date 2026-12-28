@@ -49,27 +49,32 @@ function heartbeatDetails(details: unknown): Pick<AttemptRecord, "details"> {
   return { details: JSON.parse(text) as unknown };
 }
 
+/** Two of the reasons (`coresdk.activity_task.ActivityCancelReason`) a Worker cancels an attempt with. */
+const workerShutdown = "WORKER_SHUTDOWN";
 /**
- * The reasons (`coresdk.activity_task.ActivityCancelReason`) after which the attempt's answer still counts: its Worker stops, or
- * somebody paused its Activity, which only keeps the next attempt from being offered.
+ * Somebody paused the Activity, which only keeps the next attempt from being offered: the server lets the one under way finish
+ * (Server 1.31.2, `service/history/workflow/activity.go`, `PauseActivity`), so its handler is not told either.
  */
-const answerStillCounts: ReadonlySet<string> = new Set(["WORKER_SHUTDOWN", "PAUSED"]);
+const paused = "PAUSED";
+
+/** Fails as `context.cancelled` does, but never for one of the reasons `but`. */
+async function cancelledBut(context: Context, ...but: readonly string[]): Promise<never> {
+  try {
+    return await context.cancelled;
+  } catch (error) {
+    if (error instanceof CancelledFailure && but.includes(error.message)) return new Promise<never>(() => undefined);
+    throw error;
+  }
+}
 
 /**
  * Fails once nobody waits for the attempt any more. The Worker holds the attempt's slot until its Activity settles
  * (`@temporalio/core-bridge` 1.27.0, `sdk-core/crates/sdk-core/src/worker/activities.rs`, `complete`), so without this a few
- * handlers that never return would take every slot. Where the answer still counts, an attempt abandoned would only repeat its
- * effect. The Worker tells an attempt of one cancellation only (`issued_cancel_to_lang`, same file), so none that comes after such
- * a one is heard here, and the handler's own time ends the attempt.
+ * handlers that never return would take every slot. After a pause and while the Worker stops the answer still counts, and an
+ * attempt abandoned then would only repeat its effect. The Worker tells an attempt of one cancellation only
+ * (`issued_cancel_to_lang`, same file), so none that comes after such a one is heard here, and the handler's own time ends the attempt.
  */
-async function abandoned(context: Context): Promise<never> {
-  try {
-    return await context.cancelled;
-  } catch (error) {
-    if (error instanceof CancelledFailure && answerStillCounts.has(error.message)) return new Promise<never>(() => undefined);
-    throw error;
-  }
-}
+const abandoned = (context: Context): Promise<never> => cancelledBut(context, workerShutdown, paused);
 
 /**
  * What `handle` answers for this attempt within `timeoutMs`, or the technical failure its last permitted error is. An attempt whose
@@ -77,7 +82,8 @@ async function abandoned(context: Context): Promise<never> {
  * context as without the count and with an end that is also its time's, and the SDK's own functions find the same one in it: a library that heartbeats and resumes through
  * Temporal would else read the count's record as its own details. An earlier error fails the
  * attempt as it is. One the handler marked as not retryable does so for good, whatever the count, and one thrown once the
- * attempt is cancelled is not counted, since the cancellation may be its cause.
+ * attempt is cancelled is not counted, since the cancellation may be its cause. After a pause, of which the handler
+ * hears nothing, its errors count as ever.
  *
  * `CompleteAsyncError` is no failure but the SDK's way to say that something else will complete the Activity. The attempt would
  * then end unseen by this count, and its answer would reach Event History before anything looked at it. So it is refused for
@@ -93,10 +99,18 @@ export async function attempted(handle: (context: Context) => Promise<EffectResu
   const timedOut = new Promise<never>((_, reject) => {
     over.signal.addEventListener("abort", () => { reject(over.signal.reason as Error); }, { once: true });
   });
-  // The SDK's own word for it, by which its functions end in the handler.
-  const cancelled = Promise.race([context.cancelled, timedOut.catch(() => { throw new CancelledFailure("TIMED_OUT"); })]);
+  // The context's own end, but for a pause.
+  const withdrawn = new AbortController();
+  const tell = (): void => {
+    const { reason } = context.cancellationSignal as { readonly reason: unknown };
+    if (!(reason instanceof CancelledFailure && reason.message === paused)) withdrawn.abort(reason);
+  };
+  if (context.cancellationSignal.aborted) tell();
+  else context.cancellationSignal.addEventListener("abort", tell, { once: true });
+  // `TIMED_OUT` is the SDK's own word for it, by which its functions end in the handler.
+  const cancelled = Promise.race([cancelledBut(context, paused), timedOut.catch(() => { throw new CancelledFailure("TIMED_OUT"); })]);
   cancelled.catch(() => undefined);
-  const cancellationSignal = AbortSignal.any([context.cancellationSignal, over.signal]);
+  const cancellationSignal = AbortSignal.any([withdrawn.signal, over.signal]);
   // The SDK's `sleep` waits for the end of the very context it was made with (1.27.0), so this one has a context with both ends.
   const { sleep } = new Context(context.info, cancelled, cancellationSignal, () => undefined, undefined, context.log, context.metricMeter, {});
   // The handler heartbeats and reads its details as without the count, which its own heartbeat would else replace.
@@ -125,13 +139,14 @@ export async function attempted(handle: (context: Context) => Promise<EffectResu
     if (error instanceof CompleteAsyncError) {
       throw ApplicationFailure.nonRetryable("a handler must return its answer: its Activity is not to be completed from outside", error.name);
     }
-    if (context.cancellationSignal.aborted || (error instanceof ApplicationFailure && error.nonRetryable === true)) throw error;
+    if (withdrawn.signal.aborted || (error instanceof ApplicationFailure && error.nonRetryable === true)) throw error;
     // Kept as well, for a heartbeat the handler still sends after it threw.
     state = { ...state, handlerErrors: state.handlerErrors + 1 };
     const { handlerErrors } = state;
     if (handlerErrors < handlerErrorBudget) {
       context.heartbeat(state);
-      throw error;
+      // After a pause the SDK reports an `AbortError` as a cancellation, which the server refuses, since nobody requested one.
+      throw context.cancellationSignal.aborted ? ApplicationFailure.fromError(error) : error;
     }
     // Temporal takes a returned failure for a success, so nothing else logs this error.
     context.log.warn("a handler's errors ended one run of its effect", { handlerErrors, error });

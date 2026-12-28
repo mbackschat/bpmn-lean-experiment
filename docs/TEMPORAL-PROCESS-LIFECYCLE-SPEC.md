@@ -284,10 +284,10 @@ The fifth error a handler throws in one run of its effect ends that run as a tec
 | What happens to an attempt | Counted |
 |---|---|
 | The handler throws while the attempt has its time, or later if it held its thread until then, since its Worker cannot end the time meanwhile | yes |
+| The handler throws after somebody paused its Activity in Temporal. The call under way goes on within its time, its answer counts, and it is not told of the pause. The price: it is told of no later end either, such as a withdrawal or the stop of its Worker, so it keeps its place until it ends or its time is over | yes |
 | The Worker crashes, the attempt runs out of time, or no Worker takes it | no |
 | The handler throws after the attempt was cancelled, as when its Worker stops or its step was withdrawn | no |
-| Somebody resets its Activity in Temporal, which ends the call under way | no |
-| Somebody pauses its Activity in Temporal. The call under way goes on within its time, and its answer counts, but its `cancellationSignal` aborts all the same, and an error it throws after that does not count. The price: its Worker tells it of no later end, such as a withdrawal, so it keeps its place until it ends or its time is over | no |
+| Somebody resets its Activity in Temporal, which ends the call under way. The Worker reports the reset at once, so an error the handler throws because of it, such as an `AbortError`, is not heard | no |
 | The handler throws an error marked as not retryable (`ApplicationFailure.nonRetryable`) | no: the step is held at once |
 | The host cannot use the answer | no: the step is held at once |
 | The handler leaves its answer to something outside (`CompleteAsyncError`) | no: the step is held at once |

@@ -122,22 +122,48 @@ test("the signal a handler is given aborts when its attempt is over", async () =
   assert.deepEqual(seen, [false, true]);
 });
 
-test("a call under way when its Activity is paused goes on within its time and its answer counts, while a reset ends it", async () => {
-  const answered: boolean[] = [];
+test("a call under way when its Activity is paused goes on within its time and hears nothing of it, while a reset ends it", async () => {
+  const heard: unknown[] = [];
   const answering = activity(async (_request, { cancellationSignal }) => {
+    Context.current().cancelled.catch((error: unknown) => { heard.push((error as Error).message); });
     await new Promise((resolve) => setImmediate(resolve));
-    answered.push(cancellationSignal.aborted);
+    heard.push(cancellationSignal.aborted, Context.current().cancellationSignal.aborted);
+    await sleep(1);
     return success;
   });
   assert.deepEqual(await attempts(answering, 1, (environment) => { environment.cancel("PAUSED"); }), ["success"]);
+  assert.deepEqual(heard.splice(0), [false, false]);
   const [reset] = await attempts(answering, 1, (environment) => { environment.cancel("RESET"); });
   assert.ok(reset instanceof CancelledFailure, String(reset));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(answered, [true, true], "a handler that listens is told of either");
+  assert.deepEqual(heard, ["RESET", true, true]);
 
-  const hanging = activity(() => new Promise<never>(() => undefined), undefined, undefined, 5);
+  const ends: unknown[] = [];
+  const hanging = activity((_request, { cancellationSignal }) => {
+    cancellationSignal.addEventListener("abort", () => { ends.push("aborted"); });
+    Context.current().cancelled.catch((error: unknown) => { ends.push((error as Error).message); });
+    return new Promise<never>(() => undefined);
+  }, undefined, undefined, 5);
   const [late] = await attempts(hanging, 1, (environment) => { environment.cancel("PAUSED"); });
   assert.match(String(late), /did not answer within 5 ms/u);
+  assert.deepEqual(ends, ["aborted", "TIMED_OUT"], "its own time still ends it");
+});
+
+// The SDK would report either as a cancellation, which the server refuses where nobody requested one.
+test("an error thrown after a pause is the handler's own and counts, also one that looks like a cancellation", async () => {
+  for (const thrown of [Object.assign(new Error("the request was broken off"), { name: "AbortError" }), new CancelledFailure("its own")]) {
+    const run = activity(async () => { await new Promise((resolve) => setImmediate(resolve)); throw thrown; });
+    const outcomes = await attempts(run, 5, (environment) => { environment.cancel("PAUSED"); });
+    for (const outcome of outcomes.slice(0, 4)) {
+      assert.ok(outcome instanceof ApplicationFailure && outcome.nonRetryable === false && outcome.message === thrown.message, String(outcome));
+    }
+    assert.equal(outcomes[4], "technicalFailure");
+  }
+  const run = activity((_request, { cancellationSignal }) => new Promise<never>((_, reject) => {
+    cancellationSignal.addEventListener("abort", () => { reject(Object.assign(new Error("broken off"), { name: "AbortError" })); });
+  }));
+  const [reset] = await attempts(run, 1, (environment) => { environment.cancel("RESET"); });
+  assert.ok(reset instanceof CancelledFailure && reset.message === "RESET", "after a reset the reset itself is reported");
 });
 
 test("the handler's context is the Activity's own but for its details, its heartbeat, its time and its end", async () => {
@@ -306,7 +332,7 @@ test("only the handler's own errors count: none of an attempt that is over or wh
   });
   await attempts(run, 4);
   const own = failing.throws;
-  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "PAUSED", "CANCELLED"] as const) {
+  for (const reason of ["TIMED_OUT", "WORKER_SHUTDOWN", "RESET", "CANCELLED"] as const) {
     assert.ok(await run.attempt((environment) => { environment.cancel(reason); }) instanceof Error, reason);
   }
   const final = ApplicationFailure.nonRetryable("the account is closed");

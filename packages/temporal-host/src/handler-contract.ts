@@ -38,8 +38,8 @@ export interface EffectContext {
    */
   readonly idempotencyKey: string;
   /**
-   * Aborted once nobody waits for this attempt any more, and at once when its Worker is told to stop or soon after its Activity was
-   * paused in Temporal, though an answer still counts then. Who hands it to a request that writes breaks that request off, and does not know whether the write happened.
+   * Aborted once nobody waits for this attempt any more, and at once when its Worker is told to stop, though an answer still counts
+   * then. Who hands it to a request that writes breaks that request off, and does not know whether the write happened.
    */
   readonly cancellationSignal: AbortSignal;
   /**
