@@ -619,7 +619,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
         (state) => deliverEffectResult(hooks, resumed, data, state), choice));
     }
     case InputTag.CancelInstance:
-      return cancelInstance(input.payload);
+      return onRunning(hooks, ctx, input.tag, true, [], input.payload.atMs, before, (state) => cancelInstance(hooks, ctx, input.payload, state), choice);
   }
   return assertNever(input);
 }

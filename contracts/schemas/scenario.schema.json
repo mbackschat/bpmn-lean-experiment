@@ -1764,7 +1764,7 @@
       }
     },
     "cancelInstance": {
-      "description": "General cancellation of the process instance it names (HD4); the kernel refuses it as unsupported `cancel-instance` until its stage fills it.",
+      "description": "General cancellation of the root process instance it names (CIB-EXT-0077); a called instance is refused as unsupported `cancel-instance-called`, an unknown identity rejected.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1795,7 +1795,7 @@
           "type": "boolean"
         },
         "externallyTerminated": {
-          "description": "CIB's externallyTerminated of the deletion, which ends its executions as externally terminated and runs their end listeners even where inactive (`PvmExecutionImpl.java:364`); refused as unsupported `cancel-instance-externally-terminated` (R-18).",
+          "description": "CIB's externallyTerminated of the deletion, which ends its executions as externally terminated and runs their end listeners even where inactive (`PvmExecutionImpl.java:364`). CIB's REST interface always sets it; false or an absent field is refused as unsupported `cancel-instance-internally-terminated` (CIB-EXT-0077).",
           "type": "boolean"
         },
         "at": {

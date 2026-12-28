@@ -738,7 +738,8 @@ structure Hooks where
   effectResult : Ctx → OpenItem → EffectOutcome → State → Outcome := fun _ _ _ => refuse "effectResult"
   /-- Work: retry the open incident item `OpenItem`, whose detail is given; `Step.command` checked the generation. -/
   retryIncident : Ctx → OpenItem → IncidentDetail → State → Outcome := fun _ _ _ => refuse "retryIncident"
-  /-- Work: cancel the process of an open incident; `Step.command` checked its generation and that it is cancellable. -/
+  /-- Work: end the instance as cancelled, for an open incident whose generation and cancellability `Step.command` checked,
+  or for the general cancellation `Step.cancelInstance` admitted. -/
   cancelIncidentProcess : Ctx → State → Outcome := fun _ => refuse "cancelIncidentProcess"
   /-- Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`Step.jobFailure`) and a
   retry of its incident raises (`Step.command`), and the due time a retry cycle moves it to (`failedRun`). -/

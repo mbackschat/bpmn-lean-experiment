@@ -37,6 +37,6 @@ The expectations were written on 2026-12-28 from CIB's pinned source, before any
 
 A listener that raises during the deletion is not covered: the profile admits no execution listener.
 
-## Standing until the kernel admits the command
+## Standing until CIB has answered
 
-Both kernels refuse the stimulus as `unsupported` (`cancel-instance-externally-terminated`) and end the run there. A schedule without retained evidence is compared between the kernels only, so it claims no agreement with CIB. With evidence, the kernel oracle fails on it as an unlisted disagreement until the kernel agrees or a relation owns the difference. `signal-scheduled-before` differs earlier: the profile refuses its sender at deployment (`throw.signal.asynchronous`, CIB-EXT-0073).
+Both kernels run the command ([CIB-EXT-0077](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0077--an-operator-ends-one-running-root-process-instance)). A schedule without retained evidence is compared between the kernels only, so it claims no agreement with CIB. Three differences are expected once the evidence is retained, and a relation owns each: a called instance as the target is refused as `unsupported cancel-instance-called` (CIB-EXT-0077, the five `called-target` schedules), the output mappings of removed Activities write nothing (CIB-LIM-0057, `open-output-mappings`), and the profile refuses the sender of `signal-scheduled-before` at deployment (`throw.signal.asynchronous`, CIB-EXT-0073).

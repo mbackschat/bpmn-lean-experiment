@@ -457,9 +457,8 @@ export interface EffectInput {
 }
 
 /**
- * General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an instance
- * holding no published wait has no occurrence a command could address. `step.ts` refuses it until the cancellation's
- * stage fills it.
+ * General cancellation of the process instance `processInstanceId` names (HD4, CIB-EXT-0077): an input of its own, since
+ * an instance holding no published wait has no occurrence a command could address.
  */
 export interface CancelInstanceInput {
   readonly processInstanceId: string;
@@ -475,8 +474,9 @@ export interface CancelInstanceInput {
    * The same call's mark of an external cancellation, `false` in its overloads without it (`RuntimeServiceImpl.java:176-178`,
    * `:246-248`), which CIB passes into the instance's `deleteCascade` and into the cancellation of a called instance's Call
    * (`AbstractDeleteProcessInstanceCmd.java:87-89`, `:100-103`), where it fires the end listeners of an inactive scope
-   * execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state; `step.ts` refuses it by
-   * its own code until R-18 runs listeners.
+   * execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state. CIB's REST interface
+   * always sets it (`ProcessInstanceResourceImpl.java:69-81`), and only its `true` reads as cancelled in CIB's history, so
+   * `step.ts` admits that value alone and refuses `false`, the default as in CIB's Java overloads, by its own code.
    */
   readonly externallyTerminated: boolean;
   readonly atMs: number | null;

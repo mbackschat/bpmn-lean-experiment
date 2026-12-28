@@ -315,7 +315,7 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
       exact ⟨payload, by simp, by simp, ⟨start, initial, moved, final, clocked, stepped, settled, made, fired, admitted,
         chosen⟩⟩
   · exact .inr ⟨_, _, .inl ⟨_, rfl⟩, ran⟩
-  · refine .inr ⟨_, _, .inr (.inr (.inr fun state after transition => ?_)), ran⟩
+  · refine .inr ⟨_, _, .inr (.inr (.inr (.inr fun state after transition => ?_))), ran⟩
     obtain ⟨⟨item, fired⟩, picked, fire⟩ := bind_ok transition
     exact ⟨item, fired, .inr ⟨_, picked⟩, fire⟩
   · rename_i data
@@ -324,19 +324,19 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
         match timerItem? (inputCtx hooks program before (.timerFire data)) state data.occurrence with
         | none => .error (.rejected "unknown-timer")
         | some item => fireItem hooks (inputCtx hooks program before (.timerFire data)) item (.timer data.logicalTimeMs) state :=
-      .inr (.inr (.inr fun state after transition => by
+      .inr (.inr (.inr (.inr fun state after transition => by
         dsimp only at transition
         split at transition
         · simp at transition
         · rename_i found
           rw [timerItem?_eq] at found
-          exact ⟨_, _, .inl (item?_orElse3_mem found), transition⟩))
+          exact ⟨_, _, .inl (item?_orElse3_mem found), transition⟩)))
     rcases jobRun_ok ran with ran | ⟨_, _, ran⟩
     · exact .inr ⟨_, _, fires, ran⟩
     · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, _, _, rfl⟩)), ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
-  · unfold cancelInstance at ran; (repeat' split at ran) <;> simp at ran
+  · exact .inr ⟨_, _, .inr (.inr (.inr (.inl ⟨_, rfl⟩))), ran⟩
 
 /-- Queued work whose scope occurrence is gone fails its closure micro-step with `queued-work-scope-gone`, after a
 transaction boundary too: the input's outcome is that invariant failure, never `unsupported` (#121, #148), for a unit
@@ -472,6 +472,15 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
       refine onRunning_rejects fun s _ => ⟨"value-outside-domain", ?_⟩
       rw [command_eq]
       simp [action, withTakeOrder_program, issuerContext_program, refused, SeqRight.seqRight, Except.bind]
+
+/-- A committed general cancellation ran the transition an incident's cancellation runs. -/
+theorem cancelInstance_ok {hooks : Hooks} {ctx : Ctx} {data : CancelInstanceInput} {state after : State}
+    (ran : cancelInstance hooks ctx data state = .ok after) : hooks.cancelIncidentProcess ctx state = .ok after := by
+  unfold cancelInstance at ran
+  repeat' split at ran
+  all_goals first
+    | (simp at ran; done)
+    | exact ran
 
 theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state after : State}
     (ran : command hooks ctx data state = .ok after) : Commands hooks ctx state after := by

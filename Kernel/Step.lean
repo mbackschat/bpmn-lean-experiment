@@ -631,6 +631,6 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     let ctx := { withTakeOrder ctx before .declared (effectResumed? ctx · data) with userUnknown := true }
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
-  | .cancelInstance data => cancelInstance data
+  | .cancelInstance data => onRunning hooks ctx input before (cancelInstance hooks ctx data)
 
 end Kernel.Step

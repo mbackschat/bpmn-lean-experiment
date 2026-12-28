@@ -1238,7 +1238,10 @@ export interface Hooks {
   readonly effectResult: (ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State) => Outcome;
   /** Work: retry the open incident `item`, whose detail is given, for the generation the command names. */
   readonly retryIncident: (ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State) => Outcome;
-  /** Work: cancel the process of the open incident whose detail is given, for the generation the command names. */
+  /**
+   * Work: end the instance as cancelled, for an open incident whose generation and cancellability `command` checked, or for
+   * the general cancellation `cancelInstance` admitted.
+   */
   readonly cancelIncidentProcess: (ctx: Ctx, state: State) => Outcome;
   /**
    * Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`step/jobs.ts#jobFailure`)

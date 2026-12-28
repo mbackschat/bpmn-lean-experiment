@@ -342,18 +342,19 @@ structure EffectInput where
   /-- The variables the input sets for its transaction alone (`TransientMark`). -/
   transients : List TransientMark := []
 
-/-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
-instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
-cancellation's stage fills it. `skipSubprocesses` is CIB's `deleteProcessInstance(..., skipSubprocesses = true)`, which detaches each called
-instance to run on as a root (`PvmAtomicOperationDeleteCascade.java:57-59`); `Step` refuses it by its own code until the
-split of a called subtree into its own instance is designed (R-66). `skipCustomListeners` and `skipIoMappings` are the
+/-- General cancellation of the process instance `processInstanceId` names (HD4, CIB-EXT-0077): an input of its own, since
+an instance holding no published wait has no occurrence a command could address. `skipSubprocesses` is CIB's
+`deleteProcessInstance(..., skipSubprocesses = true)`, which detaches each called instance to run on as a root
+(`PvmAtomicOperationDeleteCascade.java:57-59`); `Step` refuses it by its own code until the split of a called subtree
+into its own instance is designed (R-66). `skipCustomListeners` and `skipIoMappings` are the
 same call's options that skip the custom listeners and the input/output mappings of what the cancellation ends
 (`RuntimeService.java:940`); `Step` refuses each by its own code until their stage (R-26). `externallyTerminated` is the
 same call's mark of an external cancellation, `false` in its overloads without it (`RuntimeServiceImpl.java:176-178`,
 `:246-248`), which CIB passes into the instance's `deleteCascade` and into the cancellation of a called instance's Call
 (`AbstractDeleteProcessInstanceCmd.java:87-89`, `:100-103`), where it fires the end listeners of an inactive scope
-execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state; `Step` refuses it by its own
-code until R-18 runs listeners. -/
+execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state. CIB's REST interface always
+sets it (`ProcessInstanceResourceImpl.java:69-81`), and only its `true` reads as cancelled in CIB's history, so `Step`
+admits that value alone and refuses `false`, the default here as in CIB's Java overloads, by its own code. -/
 structure CancelInstanceInput where
   processInstanceId : String
   skipSubprocesses : Bool := false

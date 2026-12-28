@@ -2,8 +2,8 @@
  * Outcomes the caller's input decides and no admission can see (`dynamic-only`), under the standards profile of
  * `base()`: API correlation criteria delivered to a Message catch that models no key, which `MessageCorrelation.ModeledKey`
  * does not claim, and a technical failure of a Service Task's effect, which `TechnicalFailure.HostFailure` leaves to the
- * host; and a general cancellation of the instance, which no stage fills yet (HD4). Each runs through lean-paired.ts, so
- * the Lean kernel answers it too.
+ * host; and the forms of an instance's cancellation that CIB's REST interface never sends by itself (CIB-EXT-0077). Each
+ * runs through lean-paired.ts, so the Lean kernel answers it too.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -39,12 +39,6 @@ test("a Service Task's technical failure is unsupported when the profile leaves 
     [["committed", null], ["unsupported", "effect-technical-failure"]]);
 });
 
-test("a general cancellation of the instance is unsupported until its stage fills it (HD4)", () => {
-  const cancel: Json = { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I" };
-  assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), cancel),
-    [["committed", null], ["unsupported", "cancel-instance"]]);
-});
-
 test("a cancellation that would detach the called instances is refused by its own code (R-66)", () => {
   const cancel: Json = { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I", skipSubprocesses: true };
   assert.deepEqual(outcomes(task(activity("T", serviceWork()))(base()), cancel),
@@ -62,16 +56,16 @@ test("a cancellation that would skip custom listeners or input/output mappings i
     [["committed", null], ["unsupported", "cancel-instance-skip-custom-listeners"]]);
   assert.deepEqual(cancel({ skipSubprocesses: true, skipCustomListeners: true }),
     [["committed", null], ["unsupported", "cancel-instance-skip-subprocesses"]]);
-  assert.deepEqual(cancel({ skipCustomListeners: false, skipIoMappings: false }), [["committed", null], ["unsupported", "cancel-instance"]]);
+  assert.deepEqual(cancel({ skipSubprocesses: false, skipCustomListeners: false, skipIoMappings: false, externallyTerminated: true }),
+    [["committed", null], ["committed", null]]);
 });
 
-test("an external cancellation is refused by its own code, after the skip options (R-18)", () => {
+test("a cancellation not marked external is refused by its own code, after the skip options (CIB-EXT-0077)", () => {
   // CIB's `deleteProcessInstance(..., skipCustomListeners, externallyTerminated, ...)` (`RuntimeService.java:792`); its
-  // overloads without the flag pass `false` (`RuntimeServiceImpl.java:176-178`, `:246-248`).
+  // overloads without the flag pass `false` (`RuntimeServiceImpl.java:176-178`, `:246-248`), its REST interface `true`.
   const cancel = (flags: Json): unknown[] => outcomes(task(activity("T", serviceWork()))(base()),
     { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I", ...flags });
-  assert.deepEqual(cancel({ externallyTerminated: true }), [["committed", null], ["unsupported", "cancel-instance-externally-terminated"]]);
-  assert.deepEqual(cancel({ skipIoMappings: true, externallyTerminated: true }),
-    [["committed", null], ["unsupported", "cancel-instance-skip-io-mappings"]]);
-  assert.deepEqual(cancel({ externallyTerminated: false }), [["committed", null], ["unsupported", "cancel-instance"]]);
+  assert.deepEqual(cancel({ externallyTerminated: false }), [["committed", null], ["unsupported", "cancel-instance-internally-terminated"]]);
+  assert.deepEqual(cancel({}), [["committed", null], ["unsupported", "cancel-instance-internally-terminated"]]);
+  assert.deepEqual(cancel({ skipIoMappings: true }), [["committed", null], ["unsupported", "cancel-instance-skip-io-mappings"]]);
 });

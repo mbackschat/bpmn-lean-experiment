@@ -1,7 +1,8 @@
 /**
  * What an input states besides its payload, transcribed from `Kernel/Step/Inputs.lean`: the clock it advances, its issuer
  * and ranking of competing Conditional items, the variables a start's root instance begins with, a start's form beside its
- * start Event, and the transitions of a command and an effect result on a running instance. `step.ts` runs them. Lean's
+ * start Event, and the transitions of a command, an effect result and a general cancellation on a running instance.
+ * `step.ts` runs them. Lean's
  * `inputHead` has no counterpart: an input's payload carries its time, ranking and issuer.
  */
 import {
@@ -11,7 +12,7 @@ import {
 } from "../il/types.js";
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
-  continuationBody, instanceOf, instanceText, localScope, occurrenceOf, ownScope,
+  continuationBody, instanceOf, instanceText, localScope, occurrenceOf, ownScope, scopeList,
   semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
@@ -294,19 +295,28 @@ export function advanceClock(atMs: number | null, state: State): Outcome {
 }
 
 /**
- * Lean's `cancelInstance`: a general cancellation of an instance, refused until its stage fills it (HD4); one that would
- * detach the called instances first by its own code (R-66), then one that would skip custom listeners or input/output
- * mappings (R-26), then an external one, whose end listeners CIB runs on inactive scopes too (R-18).
+ * Lean's `cancelInstance`: a general cancellation ends the process instance the input names as cancelled, whatever it
+ * waits for and whether or not it waits at all, by the one transition an incident's cancellation runs
+ * (`hooks.cancelIncidentProcess`); only the gate differs, so it asks for no incident, no generation and no profile option
+ * (CIB-EXT-0077). It is refused in every form but the one CIB's REST interface calls when a request sets no option
+ * (`ProcessInstanceResourceImpl.java:69-81`): one that would detach the called instances first by its own code (R-66),
+ * then one that would skip custom listeners or input/output mappings (R-26), then one not marked external, CIB's Java
+ * default. A called instance is refused as the target, since CIB then ends its Call alone and lets the caller go on, and
+ * is never exchanged for its root; an identity no standing instance has is rejected.
  */
-export function cancelInstance(input: CancelInstanceInput): Outcome {
+export function cancelInstance(hooks: Hooks, ctx: Ctx, input: CancelInstanceInput, state: State): Outcome {
   // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
   if (input.skipSubprocesses) return failed(FailureTag.Unsupported, "cancel-instance-skip-subprocesses");
   // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
   if (input.skipCustomListeners) return failed(FailureTag.Unsupported, "cancel-instance-skip-custom-listeners");
   // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
   if (input.skipIoMappings) return failed(FailureTag.Unsupported, "cancel-instance-skip-io-mappings");
-  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
-  if (input.externallyTerminated) return failed(FailureTag.Unsupported, "cancel-instance-externally-terminated");
-  // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
-  return failed(FailureTag.Unsupported, "cancel-instance");
+  // dynamic-only(extension CIB-EXT-0077): an input, which no admission sees; an operator's cancellation is external
+  if (!input.externallyTerminated) return failed(FailureTag.Unsupported, "cancel-instance-internally-terminated");
+  if (input.processInstanceId === state.instanceId) return hooks.cancelIncidentProcess(ctx, state);
+  if (scopeList(state.scopes).some(({ calledInstance: name }) => name !== null && instanceText(name) === input.processInstanceId)) {
+    // dynamic-only(extension CIB-EXT-0077): an input, which no admission sees; CIB ends only that instance's Call
+    return failed(FailureTag.Unsupported, "cancel-instance-called");
+  }
+  return failed(FailureTag.Rejected, "unknown-process-instance");
 }

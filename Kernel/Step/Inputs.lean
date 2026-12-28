@@ -7,9 +7,9 @@ public import Kernel.Step.Begin
 
 What every input states besides its payload (`inputHead`), the clock it advances (`advanceClock`), the issuer and
 ranking of competing Conditional items it may carry (`admitHead`), the variables a start's root instance begins with
-(`startVariables`), a start's form beside its start Event (`startForm`), and the transitions of a command (`command`) and an effect
-result (`deliverEffectResult`) on a running instance. `Kernel.Step` runs them; the match on `Input` here is
-`Kernel.Step`'s own, in its submodule.
+(`startVariables`), a start's form beside its start Event (`startForm`), and the transitions of a command (`command`),
+an effect result (`deliverEffectResult`) and a general cancellation (`cancelInstance`) on a running instance.
+`Kernel.Step` runs them; the match on `Input` here is `Kernel.Step`'s own, in its submodule.
 -/
 
 public section
@@ -275,19 +275,27 @@ def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state
     else if (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome) then hooks.effectResult ctx item input.outcome state
     else hooks.effectResult ctx item input.outcome state >>= offerBegun hooks ctx
 
-/-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called
-instances first by its own code (R-66), then one that would skip custom listeners or input/output mappings (R-26), then
-an external one, whose end listeners CIB runs on inactive scopes too (R-18). -/
-def cancelInstance (input : CancelInstanceInput) : Outcome :=
+/-- A general cancellation ends the process instance the input names as cancelled, whatever it waits for and whether or
+not it waits at all, by the one transition an incident's cancellation runs (`Hooks.cancelIncidentProcess`); only the gate
+differs, so it asks for no incident, no generation and no profile option (CIB-EXT-0077). It is refused in every form but
+the one CIB's REST interface calls when a request sets no option (`ProcessInstanceResourceImpl.java:69-81`): one that
+would detach the called instances first by its own code (R-66), then one that would skip custom listeners or input/output
+mappings (R-26), then one not marked external, CIB's Java default. A called instance is refused as the target, since CIB
+then ends its Call alone and lets the caller go on, and is never exchanged for its root; an identity no standing instance
+has is rejected. -/
+def cancelInstance (hooks : Hooks) (ctx : Ctx) (input : CancelInstanceInput) (state : State) : Outcome :=
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
   if input.skipSubprocesses then .error (.unsupported "cancel-instance-skip-subprocesses")
   -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
   else if input.skipCustomListeners then .error (.unsupported "cancel-instance-skip-custom-listeners")
   -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
   else if input.skipIoMappings then .error (.unsupported "cancel-instance-skip-io-mappings")
-  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
-  else if input.externallyTerminated then .error (.unsupported "cancel-instance-externally-terminated")
-  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
-  else .error (.unsupported "cancel-instance")
+  -- dynamic-only(extension CIB-EXT-0077): an input, which no admission sees; an operator's cancellation is external
+  else if !input.externallyTerminated then .error (.unsupported "cancel-instance-internally-terminated")
+  else if input.processInstanceId == state.instanceId then hooks.cancelIncidentProcess ctx state
+  else if state.scopes.any fun scope => scope.calledInstance.any fun name => name.text == input.processInstanceId then
+    -- dynamic-only(extension CIB-EXT-0077): an input, which no admission sees; CIB ends only that instance's Call
+    .error (.unsupported "cancel-instance-called")
+  else .error (.rejected "unknown-process-instance")
 
 end Kernel.Step
