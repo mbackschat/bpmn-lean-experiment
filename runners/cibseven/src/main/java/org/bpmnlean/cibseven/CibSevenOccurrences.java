@@ -580,6 +580,21 @@ final class CibSevenOccurrences {
     return rank(elementId, job, createdJobs(instance, activities, definitions));
   }
 
+  /** The catch a Signal delivery job fires, from its job log, since the job has no definition that names its activity. */
+  String deliveringElement(Job job) {
+    return engine.getHistoryService().createHistoricJobLogQuery().jobId(job.getId()).creationLog().singleResult()
+        .getActivityId();
+  }
+
+  /** A Signal delivery job's place among every job CIB created at its catch, which share the element's job counter. */
+  long deliveryActivation(Instance instance, String elementId, Job job) {
+    return rank(elementId, job,
+        engine.getHistoryService().createHistoricJobLogQuery().processInstanceId(instance.engineId())
+            .activityIdIn(elementId).creationLog().list().stream()
+            .map(HistoricJobLog::getJobId)
+            .toList());
+  }
+
   /**
    * The ids of every job of `definitions` CIB created in the instance, from the job log of the runner's history level
    * ({@link CibSevenHistoryLevel}): the ones since run or removed too, one a single command created and removed

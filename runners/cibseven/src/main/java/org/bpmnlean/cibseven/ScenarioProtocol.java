@@ -270,9 +270,10 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = Command.class, name = "command"),
     @JsonSubTypes.Type(value = Deliver.class, name = "deliver"),
     @JsonSubTypes.Type(value = TimerFire.class, name = "timerFire"),
-    @JsonSubTypes.Type(value = EffectResult.class, name = "effectResult")
+    @JsonSubTypes.Type(value = EffectResult.class, name = "effectResult"),
+    @JsonSubTypes.Type(value = CancelInstance.class, name = "cancelInstance")
   })
-  public sealed interface Stimulus permits Start, Command, Deliver, TimerFire, EffectResult {
+  public sealed interface Stimulus permits Start, Command, Deliver, TimerFire, EffectResult, CancelInstance {
     String commandId();
 
     /**
@@ -570,6 +571,35 @@ public final class ScenarioProtocol {
       Objects.requireNonNull(outcome, "outcome");
       requireLogicalTime(at);
       requireNoIssuer(issuer, "effect result");
+    }
+  }
+
+  /**
+   * An operator's deletion of the process instance it names, the root or a called one, in the one form CIB's REST
+   * interface calls it (`ProcessInstanceResourceImpl.java:69-81`) when the request sets no option: externally terminated,
+   * skipping nothing. A scenario states `externallyTerminated: true`, since CIB's Java overloads without the flag mean
+   * `false`; every other form is refused, so none runs as this one.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record CancelInstance(
+      String commandId,
+      String processInstanceId,
+      Boolean skipSubprocesses,
+      Boolean skipCustomListeners,
+      Boolean skipIoMappings,
+      Boolean externallyTerminated,
+      Long at,
+      Issuer issuer) implements Stimulus {
+    public CancelInstance {
+      Objects.requireNonNull(commandId, "commandId");
+      Objects.requireNonNull(processInstanceId, "processInstanceId");
+      if (!Boolean.TRUE.equals(externallyTerminated)
+          || Boolean.TRUE.equals(skipSubprocesses)
+          || Boolean.TRUE.equals(skipCustomListeners)
+          || Boolean.TRUE.equals(skipIoMappings)) {
+        throw new IllegalArgumentException("cancelInstance runs only externally terminated and without a skip option");
+      }
+      requireLogicalTime(at);
     }
   }
 
@@ -1020,7 +1050,7 @@ public final class ScenarioProtocol {
 
   private static void requireJob(JobPhase phase, String flow, long dueMs) {
     if (phase == null || (phase == JobPhase.AFTER) == (flow == null) || flow != null && flow.isEmpty()) {
-      throw new IllegalArgumentException("a before, finish or instance job has no flow and an after job a non-empty one");
+      throw new IllegalArgumentException("only an after job has a flow, a non-empty one");
     }
     if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
       throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
@@ -1081,7 +1111,8 @@ public final class ScenarioProtocol {
     AFTER("after"),
     FINISH("finish"),
     INSTANCE("instance"),
-    INSTANCE_AFTER("instanceAfter");
+    INSTANCE_AFTER("instanceAfter"),
+    DELIVERY("delivery");
 
     private final String wireValue;
 
@@ -1104,7 +1135,8 @@ public final class ScenarioProtocol {
   /**
    * An asynchronous continuation's job, run by a `timerFire`: its side, an `asyncAfter` job's flow and its due time. A
    * `before`, `instance` or `instanceAfter` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`;
-   * the inner activity of a Multi-Instance body leaves by no transition of its own).
+   * the inner activity of a Multi-Instance body leaves by no transition of its own), nor has a `delivery` job, which
+   * hands an asynchronously thrown Signal to its catch (CIB-EXT-0073).
    */
   public record JobDetail(JobPhase phase, String flow, long dueMs) implements WaitDetail {
     public JobDetail {

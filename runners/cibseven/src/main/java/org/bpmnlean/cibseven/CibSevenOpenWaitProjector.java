@@ -47,6 +47,7 @@ import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse;
 import org.cibseven.bpm.engine.impl.jobexecutor.AsyncContinuationJobHandler;
 import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
+import org.cibseven.bpm.engine.impl.jobexecutor.ProcessEventJobHandler;
 import org.cibseven.bpm.engine.impl.persistence.entity.JobEntity;
 import org.cibseven.bpm.engine.impl.persistence.entity.TimerEntity;
 import org.cibseven.bpm.engine.runtime.EventSubscription;
@@ -419,6 +420,15 @@ final class CibSevenOpenWaitProjector {
   private void projectJobs(Instance instance, CibSevenOccurrences occurrences, Projection projection) {
     var management = engine.getManagementService();
     for (var job : management.createJobQuery().processInstanceId(instance.engineId()).list()) {
+      if (deliversSignal(job)) {
+        var catching = occurrences.deliveringElement(job);
+        projectJob(
+            instance, projection, job, catching, occurrences.deliveryActivation(instance, catching, job),
+            ActivationRole.JOB, JobPhase.DELIVERY, null,
+            management.createJobQuery().jobId(job.getId()).executable().count() == 1,
+            new JobHandle(job.getId(), instance.engineId(), catching));
+        continue;
+      }
       var definition =
           management.createJobDefinitionQuery().jobDefinitionId(job.getJobDefinitionId()).singleResult();
       if (definition == null) {
@@ -460,6 +470,15 @@ final class CibSevenOpenWaitProjector {
   }
 
   /**
+   * Whether CIB scheduled the job to hand an asynchronously thrown Signal to its catch (CIB-EXT-0073). It belongs to the
+   * receiving instance (`EventSubscriptionJobDeclaration.java`, `newJobInstance`) and has no job definition, since its
+   * declaration stands only at its activity (`BpmnParse.java:1329-1342`).
+   */
+  private static boolean deliversSignal(Job job) {
+    return ProcessEventJobHandler.TYPE.equals(((JobEntity) job).getJobHandlerType());
+  }
+
+  /**
    * The jobs of marks the kernel crosses inside the input (`Continuation.CROSSED`, CIB-LIM-0139), in the order CIB
    * created them: read as `projectJobs` reads a job, so a job is released exactly where its projection would refuse it.
    * A job whose run failed is none of them: it records the failure's message, which CIB clears only by a successful run,
@@ -472,6 +491,9 @@ final class CibSevenOpenWaitProjector {
     var crossed = new ArrayList<String>();
     for (var instance : instances) {
       for (var job : management.createJobQuery().processInstanceId(instance.engineId()).list()) {
+        if (deliversSignal(job)) {
+          continue;
+        }
         var definition =
             management.createJobDefinitionQuery().jobDefinitionId(job.getJobDefinitionId()).singleResult();
         if (definition == null) {

@@ -16,6 +16,7 @@ import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.TaskHandle;
 import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.EffectExecutionSnapshot;
 import org.bpmnlean.cibseven.ScenarioProtocol.BusinessFailure;
 import org.bpmnlean.cibseven.ScenarioProtocol.CancelIncidentProcess;
+import org.bpmnlean.cibseven.ScenarioProtocol.CancelInstance;
 import org.bpmnlean.cibseven.ScenarioProtocol.Command;
 import org.bpmnlean.cibseven.ScenarioProtocol.CommandOutcome;
 import org.bpmnlean.cibseven.ScenarioProtocol.CompleteUserTask;
@@ -56,6 +57,7 @@ import org.cibseven.bpm.engine.runtime.MessageCorrelationResult;
 final class CibSevenCommandExecutor {
 
   private static final String DELETE_REASON = "bpmn-lean-incident-root-cancellation";
+  private static final String INSTANCE_DELETE_REASON = "bpmn-lean-instance-cancellation";
   private static final int MAX_RELEASES = 1000;
   private static final String WORKER_ID = "bpmn-lean-runner";
   /** Any positive lock: the report follows at once, and CIB checks a report's worker, not the lock's expiry. */
@@ -181,6 +183,23 @@ final class CibSevenCommandExecutor {
         yield Execution.of(COMMITTED);
       }
     };
+  }
+
+  /**
+   * Deletes exactly the instance the stimulus names, with CIB's own effect on the instances above and below it: a called
+   * instance is never exchanged for its root. An identity no running instance has is `rejected`, as an unknown
+   * occurrence is; CIB would answer that it finds no such instance.
+   */
+  Execution cancelInstance(String engineRootId, String stableRootId, CancelInstance cancel) {
+    var target = projector.occurrences().running(engineRootId, stableRootId).stream()
+        .filter(instance -> instance.stableId().equals(cancel.processInstanceId()))
+        .findFirst()
+        .orElse(null);
+    if (target == null) {
+      return Execution.of(REJECTED);
+    }
+    engine.getRuntimeService().deleteProcessInstance(target.engineId(), INSTANCE_DELETE_REASON, false, true);
+    return Execution.of(COMMITTED);
   }
 
   private String executionOf(ProjectedWait wait) {

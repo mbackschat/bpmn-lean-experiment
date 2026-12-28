@@ -48,6 +48,26 @@ public class ScenarioJsonTest {
         """.formatted(value);
   }
 
+  private static String scenarioCancelling(String members) {
+    return scenarioWithInitialValue("{\"kind\":\"boolean\",\"value\":true}").replace(
+        "}],\n  \"provenance\"",
+        "}, {\"kind\":\"cancelInstance\",\"commandId\":\"cancel\",\"processInstanceId\":\"Instance_1\"" + members
+            + "}],\n  \"provenance\"");
+  }
+
+  @Test
+  public void readsACancellationOnlyInTheFormTheRestInterfaceCalls() throws Exception {
+    var cancel = (ScenarioProtocol.CancelInstance)
+        ScenarioJson.read(scenarioCancelling(",\"externallyTerminated\":true")).stimuli().getLast();
+    assertEquals("Instance_1", cancel.processInstanceId());
+    for (var members : List.of("", ",\"externallyTerminated\":false",
+        ",\"externallyTerminated\":true,\"skipSubprocesses\":true",
+        ",\"externallyTerminated\":true,\"skipCustomListeners\":true",
+        ",\"externallyTerminated\":true,\"skipIoMappings\":true")) {
+      assertThrows(members, JsonProcessingException.class, () -> ScenarioJson.read(scenarioCancelling(members)));
+    }
+  }
+
   private static ScenarioProtocol.StateObservation state(List<OpenWait> waits) {
     return new ScenarioProtocol.StateObservation(
         "Instance_1", ScenarioProtocol.ProcessStatus.RUNNING, 0, List.of(), null, waits);
