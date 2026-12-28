@@ -196,7 +196,6 @@ export class SqliteFlowNodeOccurrenceRepository
           );
         }
       }
-      settleSqliteStepContribution(this.#database, registration.instance, execution, prior === null ? null : { ...prior, status });
       return true;
     });
   }

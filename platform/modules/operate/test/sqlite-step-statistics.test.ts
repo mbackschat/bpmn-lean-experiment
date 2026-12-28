@@ -18,7 +18,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
 
-import { completedPage, current, firstPage, headOnlyPage, pageOf as of, registration } from "./execution-publication-fixture.ts";
+import { completedPage, current, firstPage, headOnlyPage, pageOf as of, registration, secondPage } from "./execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "./flow-node-occurrence-fixture.ts";
 
 const { definition } = registration.instance;
@@ -67,6 +67,11 @@ async function open(databaseFile: string) {
       const { totals: { instances: held, steps }, open: beside } = await statistics.cut(definition);
       return [held, Object.fromEntries(steps.map(([elementId, ...counts]) => [elementId, counts])), beside.map(({ instance }) => instance.processInstanceId)];
     },
+    /** How many instances the writers of the projections have counted, before any answer counts what they left. */
+    held: () => {
+      const database = new DatabaseSync(databaseFile, { readOnly: true });
+      try { return Number(database.prepare("SELECT coalesce(sum(instances), 0) AS held FROM step_population_totals").get()?.held); } finally { database.close(); }
+    },
     metrics: async () => {
       asked = 0;
       const answer = await metrics.get({ processId: definition.processId, version: definition.version });
@@ -81,7 +86,7 @@ async function open(databaseFile: string) {
 }
 
 test("an instance enters the totals with the page that completes it, and no answer asks the engine for it again", async () => {
-  await withStore(async ({ start, executions, occurrences, cut, metrics }) => {
+  await withStore(async ({ start, executions, occurrences, cut, held, metrics }) => {
     const one = await start("one\u0000");
     assert.deepEqual(await cut(), [0, {}, ["one\u0000"]]);
     await executions.applyPage(one, of(firstPage(), "one\u0000"));
@@ -90,6 +95,7 @@ test("an instance enters the totals with the page that completes it, and no answ
     assert.deepEqual(await cut(), [0, {}, ["one\u0000"]], "its last step is not known yet");
     for (let reading = 0; reading < 2; reading += 1) {
       await occurrences.applyPage(one, of(occurrenceSecondPage(), "one\u0000"));
+      assert.equal(held(), 1);
       assert.deepEqual(await cut(), [1, { StartEvent_1: [0, 1, 0], Task_1: [0, 1, 0] }, []]);
     }
     assert.deepEqual(await metrics(), [1, 0]);
@@ -99,12 +105,35 @@ test("an instance enters the totals with the page that completes it, and no answ
   });
 });
 
+test("an instance that a rebuilt history brings to its end is counted with it, whichever of the two was rebuilt", async () => {
+  await withStore(async ({ start, executions, occurrences, held }) => {
+    const one = await start("one");
+    await executions.applyPage(one, of(firstPage(), "one"));
+    await occurrences.applyPage(one, of(occurrenceFirstPage(), "one"));
+    await executions.applyPage(one, of(secondPage(), "one"));
+    await occurrences.applyPage(one, of(occurrenceSecondPage(), "one"));
+    await executions.mark(one, ExecutionPublicationProjectionStatus.Gap);
+    await executions.replaceFromPages(one, [of(firstPage(3), "one"), of(completedPage(), "one")]);
+    assert.equal(held(), 1);
+
+    const two = await start("two");
+    await executions.applyPage(two, of(firstPage(), "two"));
+    await occurrences.applyPage(two, of(occurrenceFirstPage(), "two"));
+    await executions.applyPage(two, of(completedPage(), "two"));
+    await occurrences.mark(two, FlowNodeOccurrenceProjectionStatus.Gap);
+    assert.equal(held(), 1);
+    await occurrences.replaceFromPages(two, [of(occurrenceFirstPage(3), "two"), of(occurrenceSecondPage(), "two")]);
+    assert.equal(held(), 2);
+  });
+});
+
 test("the reason of a stop that arrives after the last step brings the instance into the totals", async () => {
-  await withStore(async ({ start, executions, occurrences, cut }) => {
+  await withStore(async ({ start, executions, occurrences, cut, held }) => {
     const one = await start("Instance_1");
     await executions.applyPage(one, firstPage());
     await occurrences.applyPage(one, occurrenceFirstPage());
     await executions.applyPage(one, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "stoppedByEngine" } });
+    assert.equal(held(), 1);
     assert.deepEqual(await cut(), [1, { StartEvent_1: [0, 1, 0], Task_1: [1, 0, 0] }, []]);
   });
 });
