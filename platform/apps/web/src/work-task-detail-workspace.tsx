@@ -3,7 +3,7 @@ import {
   Button,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
@@ -22,6 +22,7 @@ import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
+import { LaterPart, partFile } from "./later-part.ts";
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
 import {
@@ -38,11 +39,11 @@ import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
 const StructuredWorkForm = lazy(async () => {
-  const module = await import("./structured-work-form");
+  const module = await partFile(import("./structured-work-form"));
   return { default: module.StructuredWorkForm };
 });
 const DefinitionDiagram = lazy(async () => {
-  const module = await import("./definition-diagram");
+  const module = await partFile(import("./definition-diagram"));
   return { default: module.DefinitionDiagram };
 });
 
@@ -144,7 +145,7 @@ function WorkTaskDiagram({
     );
   }
   return (
-    <Suspense fallback={<p role="status">Loading task diagram…</p>}>
+    <LaterPart loading={<p role="status">Loading task diagram…</p>}>
       <DefinitionDiagram
         api={definitionApi}
         definition={task.hostingInstance.definition}
@@ -153,7 +154,7 @@ function WorkTaskDiagram({
           markerKind: BpmnDiagramMarkerKind.Selected,
         }}
       />
-    </Suspense>
+    </LaterPart>
   );
 }
 
@@ -200,7 +201,7 @@ export function WorkTaskForm({
     return (
       <>
         {outdatedNotice}
-        <Suspense fallback={<p role="status">Loading structured form…</p>}>
+        <LaterPart loading={<p role="status">Loading structured form…</p>}>
           <StructuredWorkForm
             key={structuredFormStateKey(detail.form)}
             form={detail.form}
@@ -210,7 +211,7 @@ export function WorkTaskForm({
               : noIssues}
             onSubmit={onComplete}
           />
-        </Suspense>
+        </LaterPart>
       </>
     );
   }
