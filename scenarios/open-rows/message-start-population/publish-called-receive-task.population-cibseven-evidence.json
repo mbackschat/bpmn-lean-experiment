@@ -1,0 +1,117 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "message-start-population-publish-called-receive-task",
+    "sha256": "95b4660cf1522c420501ad94c6f47a9c9e415c1664d8e996381831969023fe21"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "called-payment",
+        "versions": [
+          {
+            "key": "Process_PaymentCollection",
+            "version": 1
+          },
+          {
+            "key": "Process_PaymentDesk",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s02-publish-payment-by-caller-variable",
+        "ordinal": 1,
+        "at": 10,
+        "outcome": "rolledBack",
+        "resolution": {
+          "kind": "noMatch"
+        }
+      },
+      {
+        "commandId": "s03-publish-payment-by-called-variable",
+        "ordinal": 2,
+        "at": 20,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "call:7:Order_1:14:CollectPayment:1",
+            "elementId": "AwaitPayment",
+            "activation": 1
+          }
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 20,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "WrapUp",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Wrap up",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
