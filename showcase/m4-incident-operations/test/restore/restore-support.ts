@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { engineProcessWorkflowId } from "@bpmn-lean/engine-api";
+import { enginePopulationPath, instanceSearchPath } from "@bpmn-lean/platform-contracts";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { showcaseEngineDeploymentEnvironment } from "../../../engine-deployment.ts";
@@ -159,10 +160,31 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
     await until("/api/v1/definitions", "a server that answers", () => true);
     return await use({ ask, until });
   } catch (error: unknown) {
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${parts.map(({ output }) => output()).join("\n")}`, { cause: error });
+    const state = await foundState(connectionString, ask);
+    throw new Error([error instanceof Error ? error.message : String(error), state, ...parts.map(({ output }) => output())].join("\n"), { cause: error });
   } finally {
     await Promise.all(parts.map(async ({ stop }) => { await stop(); }));
   }
+}
+
+/** How far the search for instances came, for whoever reads a red run: its rows, and what the platform tells of it and of the engine. */
+async function foundState(connectionString: string, ask: Platform["ask"]): Promise<string> {
+  const readings: Readonly<Record<string, () => Promise<unknown>>> = {
+    "the search": async () => await withDatabase(connectionString, async (sql) => await sql(
+      "SELECT to_jsonb(search) AS row, floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now FROM bpmn_platform.operate_instance_search AS search")),
+    "the instances without a record": async () => await withDatabase(connectionString, async (sql) => await sql(
+      "SELECT encode(process_instance_id, 'escape') AS id, start_state, deployment_id::text, asks_at_epoch_ms::text FROM bpmn_platform.operate_unrecorded_instances")),
+    "what is told of them": async () => await ask("GET", instanceSearchPath()),
+    "the engine": async () => await ask("GET", enginePopulationPath()),
+  };
+  const lines = await Promise.all(Object.entries(readings).map(async ([name, read]) => {
+    try {
+      return `${name}: ${JSON.stringify(await read())}`;
+    } catch (error: unknown) {
+      return `${name}: ${String(error)}`;
+    }
+  }));
+  return lines.join("\n");
 }
 
 type Part = Readonly<{ process: ChildProcess; ended: Promise<void>; output: () => string; stop: () => Promise<void> }>;

@@ -1,10 +1,11 @@
 /**
  * What the backup and restore guide promises, over a real Temporal and a real PostgreSQL: the platform's database put back from an older
  * backup, Temporal put back to an older state, and Temporal emptied. All begin at one installation that went on after its backups
- * were made. Beside them an instance that somebody deleted in Temporal, since a release rests on the same answer of the server.
+ * were made. Beside them both put back together, and an instance that somebody deleted in Temporal, since a release rests on the
+ * same answer of the server.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,7 +13,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import {
   decodeDefinitionDeployResult, decodeInstanceReleaseRefusal, decodeInstanceReleaseResult, decodeLostDefinitionVersionsResponse, decodeProcessInstanceSearchPage, decodeProcessInstanceStartResult,
-  decodePublicEnginePopulation, decodePublicUnknownInstances, decodeWorkTaskSnapshot, definitionVersionStartPath, enginePopulationPath, instanceReleasePath, lostDefinitionVersionsPath, processInstancesPath, unknownInstancesPath, workTasksPath,
+  decodePublicEnginePopulation, decodePublicUnknownInstances, decodeWorkClaimResult, decodeWorkCompletionResult, decodeWorkTaskSnapshot, definitionVersionStartPath, enginePopulationPath, instanceReleasePath, lostDefinitionVersionsPath, processInstancesPath, unknownInstancesPath, workTaskClaimPath, workTaskCompletionPath,
+  workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
 import { backUpTemporal, migrate, startTemporal, withDatabase, withPlatform } from "./restore-support.ts";
@@ -24,15 +26,15 @@ const source = await readFile(new URL("../../../../scenarios/user-task-assignmen
 const changed = `${source}\n<!-- another version -->\n`;
 const processId = "Process_UserTaskMetadata";
 
-const databases = ["live", "backup"].map((name) => `bpmn_restore_${name}_${String(process.pid)}`);
-const [live, backup] = databases.map((name) => {
+const databases = ["live", "backup", "both"].map((name) => `bpmn_restore_${name}_${String(process.pid)}`);
+const [live, backup, both] = databases.map((name) => {
   const url = new URL(base);
   url.pathname = `/${name}`;
   return url.toString();
-}) as [string, string];
+}) as [string, string, string];
 
 const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-restore-"));
-const [temporalFile, temporalBackup] = [join(directory, "temporal.db"), join(directory, "temporal-backup.db")];
+const [temporalFile, temporalBackup, temporalBesides] = [join(directory, "temporal.db"), join(directory, "temporal-backup.db"), join(directory, "temporal-besides.db")];
 let temporal: Temporal | null = null;
 /** The instances that began before the backups, and since then in the first and in the second version. */
 let known: string;
@@ -49,8 +51,9 @@ before(async () => {
     await untilTasksOf(platform, [instance]);
     return instance;
   });
-  await copyDatabase();
+  for (const copy of databases.slice(1)) await copyLiveDatabase(copy);
   backUpTemporal(temporalFile, temporalBackup);
+  await copyFile(temporalBackup, temporalBesides);
   since = await withPlatform(live, temporal, async (platform) => {
     const first = await start(platform, 1, "since");
     assert.deepEqual(await deploy(platform, changed), [2]);
@@ -76,7 +79,7 @@ test("a platform put back from an older backup gets its lost version back under 
     const { body } = await platform.ask("GET", lostDefinitionVersionsPath());
     assert.deepEqual(decodeLostDefinitionVersionsResponse(body).versions.map(({ version, current }) => [version, current]), [[2, true]]);
     assert.deepEqual(await deploy(platform, changed), [2, "platform.versionRestored"]);
-    await untilTasksOf(platform, [known, ...since], letTheSearchGoOn);
+    await untilTasksOf(platform, [known, ...since], async () => { await letTenMinutesPass(backup); });
     const { instances, takenUp } = decodeProcessInstanceSearchPage((await platform.ask("GET", processInstancesPath({}))).body);
     assert.deepEqual(instances.map(({ processInstanceId }) => processInstanceId).sort(), [known, ...since].sort());
     assert.deepEqual([...takenUp].sort(), [...since].sort(), "only what the backup lacked is marked");
@@ -98,6 +101,36 @@ test("an instance deleted in Temporal is missed alone and released, and is asked
     const { unknown, runningAgain } = decodePublicUnknownInstances((await platform.ask("GET", unknownInstancesPath())).body);
     assert.deepEqual([unknown, runningAgain], [0, { count: 0, first: [] }]);
     await untilTasksOf(platform, since);
+  });
+});
+
+test("both put back from their backups go on together from there: no older state is told, and the instance's task can be completed", async () => {
+  await temporal!.stop();
+  temporal = null;
+  temporal = await startTemporal(temporalBesides);
+  await temporal.serve();
+  await withPlatform(both, temporal, async (platform) => {
+    await untilTasksOf(platform, [known]);
+    const { look, known: seen } = await engine(platform);
+    assert.deepEqual([look, seen?.olderSince], ["same", null]);
+    const [open] = decodeWorkTaskSnapshot((await platform.ask("GET", workTasksPath())).body).tasks;
+    const json = (value: object) => ({ type: "application/json", content: JSON.stringify(value) });
+    const claimed = await platform.ask("PUT", workTaskClaimPath(open!.task.id), json({ actionId: "claim", expectedGeneration: open!.claimGeneration }));
+    assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
+    const completion = json({
+      taskId: open!.task.id, expectedClaimGeneration: decodeWorkClaimResult(claimed.body).claim.generation,
+      submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
+    });
+    let completed = await platform.ask("PUT", workTaskCompletionPath("complete"), completion);
+    // An answer that is not final yet is asked for again under the same identity.
+    for (let left = 40; completed.status === 202 && left > 0; left -= 1) {
+      await delay(250);
+      completed = await platform.ask("PUT", workTaskCompletionPath("complete"), completion);
+    }
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    assert.equal(decodeWorkCompletionResult(completed.body).state, "committed");
+    await untilTasksOf(platform, []);
+    assert.deepEqual(decodePublicUnknownInstances((await platform.ask("GET", unknownInstancesPath())).body).instances, []);
   });
 });
 
@@ -182,7 +215,7 @@ async function untilAskedAgain(platform: Platform): Promise<void> {
     await sql(`UPDATE ${watch} SET asks_at_epoch_ms = 0`);
     let asked = false;
     await platform.until(enginePopulationPath(), "the question for the released instance", () => asked, async () => {
-      await letTheSearchGoOn();
+      await letTenMinutesPass(backup);
       asked = (await sql(`SELECT 1 FROM ${watch} WHERE asks_at_epoch_ms = 0`)).length === 0;
     });
   });
@@ -202,11 +235,11 @@ async function untilTasksOf(platform: Platform, instances: readonly string[], be
 }
 
 /** Copies the live database, which nobody may be connected to; a connection can end a moment later than its process. */
-async function copyDatabase(): Promise<void> {
+async function copyLiveDatabase(copy: string): Promise<void> {
   await withDatabase(base!, async (sql) => {
     for (let left = 20; ; left -= 1) {
       try {
-        await sql(`CREATE DATABASE ${databases[1]!} TEMPLATE ${databases[0]!}`);
+        await sql(`CREATE DATABASE ${copy} TEMPLATE ${databases[0]!}`);
         return;
       } catch (error: unknown) {
         if (left === 0) throw error;
@@ -216,12 +249,20 @@ async function copyDatabase(): Promise<void> {
   });
 }
 
-/** Ends the ten minutes between two rounds of the search, and those for which it leaves a young instance to its caller. */
-async function letTheSearchGoOn(): Promise<void> {
-  await withDatabase(backup, async (sql) => {
-    await sql(`UPDATE bpmn_platform.operate_instance_search SET rests_until_epoch_ms = 0, revision = revision + 1 WHERE rests_until_epoch_ms > floor(extract(epoch FROM clock_timestamp()) * 1000)`);
-    await sql(`UPDATE bpmn_platform.operate_unrecorded_instances SET asks_at_epoch_ms = 0 WHERE asks_at_epoch_ms > floor(extract(epoch FROM clock_timestamp()) * 1000)`);
-  });
+/**
+ * Lets ten minutes pass for the search as soon as it rests: every time that it keeps moves back, how far it searched with the others,
+ * since no round begins before that is ten minutes old. An instance that a caller began just before is taken up only in the second one.
+ */
+async function letTenMinutesPass(database: string): Promise<void> {
+  await withDatabase(database, async (sql) => await sql(`
+    WITH passed AS (
+      UPDATE bpmn_platform.operate_instance_search
+      SET rests_until_epoch_ms = rests_until_epoch_ms - 600000, searched_to_epoch_ms = searched_to_epoch_ms - 600000, revision = revision + 1
+      WHERE rests_until_epoch_ms > floor(extract(epoch FROM clock_timestamp()) * 1000)
+      RETURNING 1
+    )
+    UPDATE bpmn_platform.operate_unrecorded_instances SET asks_at_epoch_ms = greatest(0, asks_at_epoch_ms - 600000) WHERE EXISTS (SELECT 1 FROM passed)
+  `));
 }
 
 /** Puts back by two hours since when the engine was found and the instances were missed; a release asks for one hour of each. */
