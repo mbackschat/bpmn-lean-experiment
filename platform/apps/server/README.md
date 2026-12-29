@@ -40,7 +40,7 @@ Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the s
 
 ## Limits of long use
 
-One installation takes 4,096 deployments in all, unchanged files included. From 3,277 on each deployment warns its sender and the log, and after the last one it is answered 409 `engineDeploymentsFull`. The [operations specification](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-many-deployments-an-engine-takes) says what counts and what to do in time.
+One installation takes 4,096 deployments in all, unchanged files included. From 3,277 on each deployment warns its sender, and the log has one `serviceFailure` line for them in five minutes at most. After the last one each further deployment is answered 409 `engineDeploymentsFull` and has an `internalFailure` line of its own. The [operations specification](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-many-deployments-an-engine-takes) says what counts and what to do in time.
 
 The database keeps every ended instance with its history and only grows, by about 1.7 GB a year at 200 instances a day. The [backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#how-much-the-database-grows) has the numbers, and says why no row may be deleted by hand.
 
