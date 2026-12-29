@@ -18,7 +18,7 @@ The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which i
 
 The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; [the summary line](#what-the-worker-writes) then counts what they completed. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
-The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
+The family `operate.step-statistics` counts the instances whose steps nobody has counted, which are those from before migration 0032 and those of which a later migration deleted the count, into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with an uncounted instance are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
 The family `operate.engine-population` looks every ten minutes whether Temporal still shows [the engine the store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
 
@@ -71,7 +71,7 @@ An item that cannot come right by trying again is given up: no Worker takes it a
 | `producerGap` | the stored history of the instance is marked as contradicting the engine's |
 | `impossibleAuthority` | the engine holds another instance, or another definition, under the id of a registered one |
 | `decoderDivergence` | what the engine published does not fit the definition of the instance |
-| `changedOverlap` | the engine published something else than before for the same place in the history |
+| `changedOverlap` | the engine published something else than before for the same place in the history, or a step that does not fit what is stored, such as one that starts again |
 | `work-completion-integrity` | the stored rows of a task completion contradict each other or cannot be read |
 | `unrecoverableKey` | the row's own identity cannot be read |
 | `unlisted` | a reason this list lacks |
