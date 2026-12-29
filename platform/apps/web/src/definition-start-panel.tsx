@@ -84,7 +84,7 @@ export function DefinitionStartPanel({
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
-      {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the next one and whether the timer is held.</p> : null}
+      {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       {preset === null ? (
         <div className={styles.inputs}>
           <h3>Start inputs</h3>

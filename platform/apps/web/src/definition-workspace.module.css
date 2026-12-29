@@ -64,16 +64,31 @@
   margin: 0;
 }
 
-.explanation {
+/* Two short fields beside each other, below each other where they would be too narrow. */
+.pair {
   display: grid;
-  gap: var(--ui-space-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  align-items: end;
+  gap: var(--ui-space-4);
 }
 
+/* What the form can show besides its fields makes it taller than a window, so its buttons stay at the lower edge of the dialog. */
 .deployActions {
+  position: sticky;
+  bottom: 0;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ui-space-3);
+  margin: var(--ui-space-1) 0 calc(-1 * var(--ui-space-5));
+  padding: var(--ui-space-3) 0 var(--ui-space-5);
+  background: var(--ui-color-surface);
+}
+
+/* A field that takes the focus is not left behind the buttons. */
+.deployForm input,
+.deployForm select {
+  scroll-margin-bottom: 6rem;
 }
 
 .addDefinition {

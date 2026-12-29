@@ -50,7 +50,7 @@ test("offers explicit string input without creating a default row or model-speci
 test("warns before a start by hand where a timer starts the process as well", () => {
   const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: null }] } };
   const render = (shown: DeployedDefinitionVersion) => renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition: shown }));
-  const id = /<p[^>]* id="([^"]+)">A timer can start this process as well\. Your start takes no start of the timer&#x27;s place: both can run, and the next scheduled start remains\./u.exec(render(timed))?.[1];
+  const id = /<p[^>]* id="([^"]+)">A timer can start this process as well\. Your start is an extra one\. It neither replaces nor moves a start of the timer\./u.exec(render(timed))?.[1];
   assert.ok(id !== undefined);
   assert.match(render(timed), new RegExp(`<button[^>]*aria-describedby="${id}"[^>]*>Start version 1</button>`, "u"));
   assert.doesNotMatch(render(definition), /timer/iu);

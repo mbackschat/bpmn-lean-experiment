@@ -4,11 +4,24 @@ import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartSchedule } fr
 
 export const pausedText = "Automatic starts are paused. Starts by hand are available.";
 
-/** Beside the choice at the deployment form: nobody reads the model before it is deployed, so it is said of every model. */
-export const passedDateText = "If the timer is active and its date has already passed, one instance starts at once.";
+/** Beside the choice at the deployment form, `null` for none. Nobody reads the model before it is deployed, so it is said of every model. */
+export function choiceText(choice: TimerStartWish | null): string {
+  switch (choice) {
+    case null:
+      return "A held timer stays held, and a new process follows the setting of this installation. An active timer whose date has passed starts one instance at once.";
+    case TimerStartWish.Active:
+      return "If the timer's date has already passed, one instance starts at once.";
+    case TimerStartWish.Held:
+      return "The timer starts no instance until somebody releases it under Operations, Timers.";
+  }
+}
 
 export const startBesideTimerText =
-  "A timer can start this process as well. Your start takes no start of the timer's place: both can run, and the next scheduled start remains.";
+  "A timer can start this process as well. Your start is an extra one. It neither replaces nor moves a start of the timer.";
+
+/** After an explicit choice of `active` that was not followed. */
+export const notStartedAsChosenText =
+  "Not started as you chose, because this platform had lost a version of the process. The engine's own state was kept. Release the timer in Operations if it should run.";
 
 const dateForm = { day: "numeric", month: "long", year: "numeric" } as const;
 const timeForm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
@@ -52,7 +65,7 @@ export function stateText({ state, pending, engineLacks }: Pick<PublicTimerStart
         : "Active. It starts instances by itself.";
     case TimerStartState.Held:
       return pending
-        ? "Held, but the engine has not confirmed it yet, so an instance can still start by itself."
+        ? "Held. The engine has not confirmed it yet; if this version already runs, an instance can still start by itself."
         : pausedText;
     case TimerStartState.Finished:
       return "Finished. It has no further date.";
@@ -84,7 +97,7 @@ export function sourceText({ setBy: { by, actorId, fromVersion } }: Pick<PublicT
     case TimerStartSetter.Operator:
       return `Set by ${actorId ?? "an operator"}`;
     case TimerStartSetter.Engine:
-      return "Taken over from the engine, which had another state than this platform";
+      return fromVersion === null ? "Taken over from the engine, where the timer was in this state" : "Held because the version before it was held in the engine";
     case TimerStartSetter.Update:
       return "Held by an update of this platform, since the version never started anything by itself before";
     case TimerStartSetter.Recovered:
@@ -98,9 +111,9 @@ export function scheduleText(schedule: TimerStartSchedule | null, timeZone?: str
     case "date":
       return `Once, on ${zonedDate(schedule.at, timeZone)}`;
     case "duration":
-      return schedule.ms === 0 ? "Once, at its beginning" : `Once, ${duration(schedule.ms)} after its beginning`;
+      return schedule.ms === 0 ? "Once, as soon as the version was deployed" : `Once, ${duration(schedule.ms)} after the version was deployed`;
     case "cycle":
-      return `Every ${duration(schedule.periodMs)}${schedule.repetitions === null ? "" : `, ${counted(schedule.repetitions, "time")} in all`}`;
+      return `Every ${duration(schedule.periodMs).replace(/^1 (?=[a-z]+$)/u, "")}${schedule.repetitions === null ? "" : `, ${counted(schedule.repetitions, "time")} in all`}`;
     case "cron":
       return `By the rule ${schedule.expression}`;
   }
@@ -108,19 +121,33 @@ export function scheduleText(schedule: TimerStartSchedule | null, timeZone?: str
 
 export const untilDeployedText = "None until the process is deployed again";
 
-/** The next date, of a held timer the one it would keep. */
-export function nextText({ state, nextDueAt, pending, engineLacks }: Pick<PublicTimerStart, "state" | "nextDueAt" | "pending" | "engineLacks">, timeZone?: string): string {
+/** A timer that runs is read again within this time after each of its dates. */
+const lateDateMs = 60_000;
+
+/** The next date, of a held timer the one it would keep. `nowMs` is when the timer was read. */
+export function nextText(
+  { state, nextDueAt, pending, engineLacks }: Pick<PublicTimerStart, "state" | "nextDueAt" | "pending" | "engineLacks">, nowMs: number, timeZone?: string,
+): string {
   if (engineLacks !== null) return untilDeployedText;
   switch (state) {
     case TimerStartState.Active:
-      return nextDueAt === null ? pending ? "None before the engine has confirmed the timer" : "Not known yet" : zonedDate(nextDueAt, timeZone);
+      if (nextDueAt === null) return pending ? "None before the engine has confirmed the timer" : "Not known yet";
+      return nowMs - Date.parse(nextDueAt) <= lateDateMs ? zonedDate(nextDueAt, timeZone)
+        : `Was due on ${zonedDate(nextDueAt, timeZone)}; the engine has not told what became of it`;
     case TimerStartState.Held:
-      return nextDueAt === null ? "None while it is held" : `None while it is held. Released now, it would start next on ${zonedDate(nextDueAt, timeZone)}`;
+      return nextDueAt === null ? "None while it is held. No further date is known." : `None while it is held. Released now, it would start next on ${zonedDate(nextDueAt, timeZone)}`;
     case TimerStartState.Finished:
     case TimerStartState.Replaced:
     case TimerStartState.Stopped:
       return "None";
   }
+}
+
+/** Since when what is wanted of a timer stands, `null` where the timer does not follow it any more. */
+export function sinceText({ state, pending, engineLacks, setBy }: Pick<PublicTimerStart, "state" | "pending" | "engineLacks" | "setBy">, timeZone?: string): string | null {
+  if (engineLacks !== null || state !== TimerStartState.Active && state !== TimerStartState.Held) return null;
+  const wish = state === TimerStartState.Active ? "Active" : "Held";
+  return pending ? `${wish} as asked for on ${zonedDate(setBy.at, timeZone)}, but not confirmed by the engine yet` : `${wish} since ${zonedDate(setBy.at, timeZone)}`;
 }
 
 export function requestedText(startingDueAt: string, timeZone?: string): string {
@@ -140,7 +167,7 @@ export function byHandText({ state, actorId, at }: NonNullable<PublicTimerStart[
 /** Why there is no instance for these dates, and what somebody can do. */
 export function notMadeText(entry: PublicTimerStartNotMade, timeZone?: string): string {
   const { reason, refusal, count, atLeast, firstDueAt, lastDueAt } = entry;
-  const dates = `${atLeast ? "at least " : ""}${counted(count, "date")}`;
+  const dates = `${counted(count, "date")}${atLeast ? " or more" : ""}`;
   const when = count === 1 ? `on ${zonedDate(lastDueAt, timeZone)}` : `from ${zonedDate(firstDueAt, timeZone)} to ${zonedDate(lastDueAt, timeZone)}`;
   switch (reason) {
     case TimerStartNotMadeReason.Refused:
@@ -150,6 +177,16 @@ export function notMadeText(entry: PublicTimerStartNotMade, timeZone?: string): 
     case TimerStartNotMadeReason.AnswerLost:
       return `Whether an instance started at ${dates}, ${when}, is not known, because the answer was lost. Look for it under Process instances before you start one by hand.`;
   }
+}
+
+/** What the button at an entry marks as done, since a timer can have an entry for each reason. */
+export function doneActionName(timer: PublicTimerStart, { reason, refusal }: PublicTimerStartNotMade): string {
+  const dates = {
+    [TimerStartNotMadeReason.Refused]: `dates refused with ${String(refusal)}`,
+    [TimerStartNotMadeReason.Skipped]: "skipped dates",
+    [TimerStartNotMadeReason.AnswerLost]: "dates with a lost answer",
+  }[reason];
+  return `Mark as done: ${dates} of ${timerName(timer)}`;
 }
 
 /** Who is done with how many of these dates, `null` while nobody is. */
@@ -170,7 +207,9 @@ export function changeQuestion(timer: PublicTimerStart, wish: TimerStartWish, ti
     return {
       title: `Release the timer of ${name}?`, confirm: "Release timer", cancel: "Keep it held",
       consequences: [
-        "The process starts instances by itself again, from the first date after the release.",
+        timer.nextDueAt === null
+          ? "The page knows no further date of this timer. If its only date has passed, nothing will start."
+          : "The process starts instances by itself again, from the first date after the release.",
         "Dates that passed while the timer was held are not made up.",
       ],
     };
@@ -185,10 +224,22 @@ export function changeQuestion(timer: PublicTimerStart, wish: TimerStartWish, ti
   };
 }
 
+/** What a change came to, as the engine stands to it now. */
 export function changedText(timer: PublicTimerStart, alsoHeld: readonly number[]): string {
   const later = alsoHeld.length === 0 ? "" : ` ${alsoHeld.length === 1 ? "Version" : "Versions"} ${new Intl.ListFormat("en").format(alsoHeld.map(String))}, which ${
     alsoHeld.length === 1 ? "waits" : "wait"} for the engine, ${alsoHeld.length === 1 ? "is" : "are"} held as well.`;
-  return `The timer of ${timerName(timer)}: ${stateText(timer)}${later}`;
+  return `${standingText(timer)}${later}`;
+}
+
+function standingText(timer: PublicTimerStart): string {
+  if (timer.pending && timer.engineLacks === null) {
+    const name = timerName(timer);
+    if (timer.state === TimerStartState.Held) {
+      return `Not held yet. The engine has not confirmed the hold of ${name}; if this version already runs, an instance can still start by itself.`;
+    }
+    if (timer.state === TimerStartState.Active) return `Not active yet. The engine has not confirmed the timer of ${name}, so a start may not come.`;
+  }
+  return `The timer of ${timerName(timer)}: ${stateText(timer)}`;
 }
 
 const units = [["day", 86_400_000], ["hour", 3_600_000], ["minute", 60_000], ["second", 1_000], ["millisecond", 1]] as const;

@@ -7,6 +7,7 @@ import type {
   DefinitionDeployResult,
   DeployedDefinitionVersion,
   PublicProcessInstanceIdentity,
+  TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiClient } from "./definitions-api.ts";
@@ -49,6 +50,7 @@ export function DeferredDefinitionWorkspace({
   const [versions, setVersions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
   const [selected, setSelected] = useState<DeployedDefinitionVersion | null>(null);
   const [deployment, setDeployment] = useState<DefinitionDeployResult | null>(null);
+  const [timerChoice, setTimerChoice] = useState<TimerStartWish | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [localCatalog, setLocalCatalog] = useState(false);
@@ -166,6 +168,7 @@ export function DeferredDefinitionWorkspace({
       const result = await adviseUnlessRefused(lookBeforeDeployingAgain, false, api.deploy(input));
       if (!requests.current.isCurrent(generation)) return false;
       setDeployment(result);
+      setTimerChoice(input.timerStart ?? null);
       switch (result.status) {
         case DefinitionDeployStatus.Deployed:
           return await refresh(result.definition);
@@ -205,6 +208,7 @@ export function DeferredDefinitionWorkspace({
       correlatedMessageApi={correlatedMessageApi}
       definitions={definitions}
       deployment={deployment}
+      timerChoice={timerChoice}
       error={error}
       loading={loading}
       messageStartPublicationApi={messageStartPublicationApi}

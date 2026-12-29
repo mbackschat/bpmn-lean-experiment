@@ -40,6 +40,7 @@ test("only the dates that nobody is done with stand apart, each with its Done", 
   const html = render([timer]);
   assert.match(html, /some-code/u);
   assert.equal(html.match(/>\s*Mark as done\s*<\/button>/gu)?.length, 1);
+  assert.match(html, /aria-label="Mark as done: dates refused with some-code of Nightly, version 4"/u);
   assert.doesNotMatch(render([{ ...timer, notMade: [timer.notMade[0]!] }]), /Dates without an instance/u);
 });
 
@@ -62,7 +63,16 @@ test("a timer whose version the engine lost can be held but not released, and on
 
 test("a state that is older than readings are is told with its date", () => {
   assert.doesNotMatch(render([timer]), /As it was on/u);
-  assert.match(render([{ ...timer, readAt: at }], false), /<strong>As it was on 29 December 2026, 02:00 UTC/u);
+  const old = { timerStarts: [{ ...timer, readAt: at }], more: false };
+  assert.match(markup(old, { nowMs: Date.parse(at) + 600_000 }), /<strong>As it was on 29 December 2026, 02:00 UTC/u);
+  assert.doesNotMatch(markup(old, { nowMs: Date.parse(at) + 60_000 }), /As it was on/u, "the age is that of the reading, not of the drawing");
+});
+
+test("what somebody did is told where the focus can go, and a reading that failed is told beside the list", () => {
+  const html = markup({ timerStarts: [timer], more: false }, { notice: { tone: "status", message: "Not held yet." }, unread: "No answer." });
+  assert.match(html, /<p[^>]*role="status"[^>]*tabindex="-1"[^>]*>Not held yet\.<\/p>/u);
+  assert.match(html, /could not read the timers again: No answer\. It shows them as they were before/u);
+  assert.match(html, /Hold timer of Nightly/u);
 });
 
 test("the page says when there is no timer, when there are more, and nothing of either before it has read them", () => {
@@ -99,10 +109,10 @@ function render(timerStarts: TimerStartListResponse["timerStarts"], more = false
   return markup({ timerStarts, more });
 }
 
-function markup(list: TimerStartListResponse | null): string {
+function markup(list: TimerStartListResponse | null, over: Partial<Pick<Parameters<PanelModule["TimerStarts"]>[0], "notice" | "unread" | "nowMs">> = {}): string {
   const none = (): void => undefined;
   return renderToStaticMarkup(createElement(TimerStarts as ComponentType<Parameters<PanelModule["TimerStarts"]>[0]>, {
-    list, notice: null, busy: false, openInstance: none, onChange: none, onDone: none, onReload: none,
+    list, nowMs: Date.parse(at), notice: null, unread: null, busy: false, openInstance: none, onChange: none, onDone: none, onReload: none, ...over,
   }));
 }
 
