@@ -1,8 +1,7 @@
-import { createServer } from "node:http";
+import { Server } from "node:http";
 import type {
   IncomingHttpHeaders,
   IncomingMessage,
-  Server,
   ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
@@ -70,7 +69,8 @@ export function createPlatformHttpServerFromValidatedOrigin(
   const routes = snapshotRoutes(options.routes);
   const reportInternalFailure = options.reportInternalFailure;
   const { answerLimitMs } = options;
-  return createServer((incoming, outgoing) => {
+  const server = new PlatformHttpServer();
+  server.on("request", (incoming, outgoing) => {
     void serveIncomingRequest(
       publicOrigin,
       routes,
@@ -78,8 +78,40 @@ export function createPlatformHttpServerFromValidatedOrigin(
       answerLimitMs,
       incoming,
       outgoing,
+      isRead(incoming.method) ? server.signalOfRead(outgoing) : null,
     );
   });
+  return server;
+}
+
+/** Tells each read when nobody waits for its answer any more, and when the server stops, which waits for the requests under way. */
+class PlatformHttpServer extends Server {
+  readonly #reads = new Set<AbortController>();
+  #stopping = false;
+
+  override close(closed?: (error?: Error) => void): this {
+    this.#stopping = true;
+    for (const read of this.#reads) read.abort();
+    return super.close(closed);
+  }
+
+  signalOfRead(outgoing: ServerResponse): AbortSignal {
+    const read = new AbortController();
+    if (this.#stopping) {
+      read.abort();
+      return read.signal;
+    }
+    this.#reads.add(read);
+    outgoing.once("close", () => {
+      this.#reads.delete(read);
+      read.abort();
+    });
+    return read.signal;
+  }
+}
+
+function isRead(method = "GET"): boolean {
+  return method === "GET" || method === "HEAD";
 }
 
 async function serveIncomingRequest(
@@ -89,6 +121,7 @@ async function serveIncomingRequest(
   answerLimitMs: number,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
+  signal: AbortSignal | null,
 ): Promise<void> {
   // Read from the raw message: the Fetch request may be the thing that failed to exist.
   const report = (error: unknown): void => {
@@ -100,7 +133,7 @@ async function serveIncomingRequest(
     });
   };
   try {
-    const request = createFetchRequest(publicOrigin, incoming);
+    const request = createFetchRequest(publicOrigin, incoming, signal);
     const response = await answerWithin(answerLimitMs, incoming, dispatch(routes, request), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     await writeFetchResponse(request.method, response, outgoing);
@@ -175,15 +208,17 @@ function requestTargetPath(target: string | undefined): string {
   return end === -1 ? raw : raw.slice(0, end);
 }
 
+/** `signal` is absent for a change, whose work goes on whether its client waits or not. */
 function createFetchRequest(
   publicOrigin: string,
   incoming: IncomingMessage,
+  signal: AbortSignal | null,
 ): Request {
   const method = incoming.method ?? "GET";
   const url = requestUrl(publicOrigin, incoming.url ?? "/");
   const headers = requestHeaders(incoming.rawHeaders, incoming.headers);
-  if (method === "GET" || method === "HEAD") {
-    return new Request(url, { method, headers });
+  if (isRead(method)) {
+    return new Request(url, { method, headers, signal });
   }
   const init: StreamingRequestInit = {
     method,

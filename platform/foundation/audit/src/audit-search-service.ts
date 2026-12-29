@@ -12,7 +12,7 @@ const maximumLimit = 100;
 export class AuditSearchService {
   constructor(private readonly repository: AuditRepository) {}
 
-  async search(request: AuthorizedAuditSearchRequest): Promise<WorkAuditPage> {
+  async search(request: AuthorizedAuditSearchRequest, signal?: AbortSignal): Promise<WorkAuditPage> {
     requireRequest(request);
     const afterOrdinal = request.cursor === undefined
       ? undefined
@@ -29,7 +29,7 @@ export class AuditSearchService {
       ...(request.order === undefined ? {} : { order: request.order }),
       ...(afterOrdinal === undefined ? {} : { afterOrdinal }),
       limit: request.limit + 1,
-    });
+    }, signal);
     const hasNext = rows.length > request.limit;
     const page = hasNext ? rows.slice(0, request.limit) : rows;
     const last = page.at(-1);

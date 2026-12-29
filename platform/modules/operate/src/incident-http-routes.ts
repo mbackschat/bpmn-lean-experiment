@@ -58,7 +58,7 @@ type IncidentMutationOperations = Pick<
 >;
 
 type IncidentAuditOperations = Readonly<{
-  search(request: NormalizedIncidentAuditRequest): Promise<IncidentAuditPage>;
+  search(request: NormalizedIncidentAuditRequest, signal?: AbortSignal): Promise<IncidentAuditPage>;
 }>;
 
 type IncidentHttpRoutesOptions = Readonly<{
@@ -127,7 +127,7 @@ export class IncidentHttpRoutes {
         ? await readActionRequest(request)
         : await requireEmptyGet(request);
       await this.options.outbox.reconcileAll();
-      return await this.#dispatch(route, actorId, actionRequest);
+      return await this.#dispatch(route, actorId, actionRequest, request.signal);
     } catch (error: unknown) {
       if (error instanceof IncidentHttpRequestError) {
         return errorResponse(error.status, error.code, error.message);
@@ -159,6 +159,7 @@ export class IncidentHttpRoutes {
     route: MatchedRoute,
     actorId: string,
     actionRequest: IncidentActionRequest | null,
+    signal: AbortSignal,
   ): Promise<Response> {
     switch (route.kind) {
       case RouteKind.List:
@@ -171,7 +172,7 @@ export class IncidentHttpRoutes {
       case RouteKind.Audit:
         return jsonResponse(
           200,
-          decodeIncidentAuditPage(await this.options.audit.search(route.request)),
+          decodeIncidentAuditPage(await this.options.audit.search(route.request, signal)),
         );
     }
   }
