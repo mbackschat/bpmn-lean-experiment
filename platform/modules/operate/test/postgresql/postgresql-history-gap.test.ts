@@ -69,10 +69,10 @@ if (baseUrl === undefined) {
   const losses = async () => await readPostgresqlHistoryLosses(runtime, 3_600_000);
   const lossesWith = (over: object, withGap: object = nobody) =>
     ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, givenUp: nobody, ...over } });
-  const giveUp = async () => {
+  const giveUp = async (family = OperatePostgresqlRecoveryFamily.CommittedExecution) => {
     await runtime.query({
       text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
-      values: [OperatePostgresqlRecoveryFamily.CommittedExecution, Buffer.from(id)],
+      values: [family, Buffer.from(id)],
     });
   };
   const databaseNow = async () => Number((await runtime.query({ text: "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now" })).rows[0]!.now);
@@ -206,6 +206,28 @@ if (baseUrl === undefined) {
     assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET unknown_to_engine_since_epoch_ms = 1" });
     assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
+  });
+
+  test("damage in an old part leaves the execution to go on and gives the steps up, and the instance is told as given up, once, also after a gap", async () => {
+    const exact = await start();
+    await observeExecution(runtime, exact, firstPage());
+    await observeOccurrence(runtime, exact, occurrenceFirstPage());
+    await observeExecution(runtime, exact, secondPage());
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 1" });
+    await runtime.transaction(await complete(available(headOnlyPage(3, true))));
+    const steps = await new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: { observe: async () => assert.fail("the engine was asked") } }).prepare(candidateKey(exact));
+    assert.deepEqual([steps.kind, "code" in steps && steps.code], ["fail", "storedCorruption"]);
+    assert.deepEqual(await losses(), lossesWith({}));
+    await giveUp(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence);
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed, atRisk: { instances: 1, oldestReadAtEpochMs: 1 } }), "its execution is still read, and can still lose steps");
+    await giveUp();
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }), "both families gave it up");
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = $1", values: [OperatePostgresqlRecoveryFamily.CommittedExecution] });
+    await runtime.transaction(await complete(gap(6), available(afterGap)));
+    assert.equal((await runtime.query({ text: "SELECT status FROM bpmn_platform.operate_flow_node_occurrence_publications" })).rows[0]?.status, "lost");
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }, listed), "the gap leaves the damage where it is");
   });
 
   test("the losses count no further than ten thousand and name the fifty latest", async () => {

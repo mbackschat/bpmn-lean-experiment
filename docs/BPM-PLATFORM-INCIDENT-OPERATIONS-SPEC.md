@@ -538,7 +538,7 @@ type PublicHistoryLosses = DeepReadonly<{
       instances: number;
       oldestReadAt: string | null;
     };
-    /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
+    /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
@@ -550,7 +550,7 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
-`givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of such an instance and the step metrics of its definition version are not available. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
+`givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good): the execution of an instance, its steps, or both, and the instance counts once. Where only the steps were given up, the execution is still read, so the instance can stand in `atRisk` too, and in `withGap`. The history of an instance in `givenUp` may not be available, nor the step metrics of its definition version. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
 
 What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
@@ -617,7 +617,7 @@ An instance whose history was [given up](#incomplete-histories) is asked for as 
 
 Two cases have no remedy, and in both the step metrics of the version stay unavailable:
 
-- An ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones. The log names it.
+- An ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones. The instance stays in `givenUp`, and the log names the reason.
 - An instance whose history was given up and in whose place Temporal has another instance. Temporal does not answer that the instance is missing, so it never counts as unknown and cannot be released. It stays in `givenUp` and open in the lists.
 
 ### Cancelling an instance

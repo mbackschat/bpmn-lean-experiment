@@ -42,7 +42,7 @@ What fails stays where it fails, and the line above tells the cause. A failed wr
 
 ### Items given up for good
 
-An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice that names the reason. The Incidents page [counts and names](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) the instances whose history was given up, the family `operate.committed-execution`; no page shows another item, and no readiness check any.
+An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice that names the reason. The Incidents page [counts and names](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) the instances whose execution or steps were given up, the families `operate.committed-execution` and `operate.flow-node-occurrence`; no page shows another item, and no readiness check any.
 
 | `reason` | Meaning |
 |---|---|
