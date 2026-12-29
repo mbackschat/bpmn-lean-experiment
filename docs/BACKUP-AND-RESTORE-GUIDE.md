@@ -12,6 +12,20 @@ Two stores belong together. **Temporal** has the engine: every running instance 
 4. **Keep the files of every deployed version outside Product 2 as well:** the BPMN file, its source overlay and its DMN files, byte for byte, with the semantic profile it was deployed under. The engine tells their checksums, not the files.
 5. **Give each Product 2 database a Task Queue of its own.** Of two databases at one Task Queue, each takes the instances of the other for its own.
 
+## How much the database grows
+
+Product 2's database only grows. Temporal deletes an instance some time after its end, Product 2 never does: the instance, its whole history and the records of who did what stay for good, also those of a [released](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) one. Nothing removes old instances yet, neither a setting nor a command.
+
+| What runs | Space it takes, derived from the size of the rows (2026-12-29) |
+|---|---|
+| one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.3 KB; more with more steps or large variables |
+| 200 instances a day with 10 such inputs each | about 4.6 MB a day, 1.7 GB a year |
+| one instance with a Timer every minute | about 1.2 GB a year |
+
+- **Watch the size and plan the disk for years.** `SELECT pg_size_pretty(pg_database_size(current_database()));` tells it. Measure your own growth over a few weeks, since the numbers above are only a guide. Each backup and each restore takes longer with it.
+- **Never delete rows by hand,** not even those of instances that ended long ago. Rows of several tables belong together, and sums of them are stored beside them. A missing one makes the pages of the instance or the numbers of its version unavailable or wrong, and can let a repeated start begin a second instance.
+- **A Timer or loop that runs often in one instance** costs the most. A longer interval saves the space.
+
 ## What may be put back
 
 | What was lost | What to put back |
