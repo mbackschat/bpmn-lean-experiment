@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import type { EnginePopulationLook } from "@bpmn-lean/platform-contracts";
 import {
   EnginePopulationService, ExecutionPublicationReconciliationService, FlowNodeMetricsAggregationService, FlowNodeOccurrenceReconciliationService, InstanceReleaseService, SqliteStepStatisticsRepository,
@@ -63,6 +64,24 @@ const changed = (...entries: readonly (readonly [string, string])[]) =>
 test("local mode tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(sqliteInstanceReleaseStore().store); });
 test("local mode releases every named instance or none", async () => { await exerciseRefusedReleases(sqliteInstanceReleaseStore().store); });
 test("local mode ends a released instance for good and looks for it again", async () => { await exerciseRelease(sqliteInstanceReleaseStore().store); });
+
+test("an instance whose stored identity is damaged is counted in every list and reported once", async () => {
+  const { service, store, at, options } = await platform();
+  const listed = async (lists = service) => {
+    const { reading, failures } = await lists.list();
+    return [reading.unreadable.length, failures.map((error) => error instanceof DiagnosedFailure && error.processInstanceId)];
+  };
+  await store.damage("a");
+  assert.deepEqual([await listed(), await listed()], [[1, ["a"]], [1, []]]);
+  await store.damage("b");
+  assert.deepEqual([await listed(), await listed()], [[2, ["b"]], [2, []]]);
+  assert.deepEqual(await listed(new InstanceReleaseService(options)), [2, ["a", "b"]], "a server that starts tells them again");
+  // One that is no longer among them and comes back is news.
+  await store.unknown("a", null, null);
+  assert.deepEqual(await listed(), [1, []]);
+  await store.unknown("a", at.now - 2 * hour, null);
+  assert.deepEqual(await listed(), [2, ["a"]]);
+});
 
 test("a release asks the engine for each instance between two looks, and the same request again is answered without asking", async () => {
   const { engine, release, store, at } = await platform();

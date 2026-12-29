@@ -71,6 +71,20 @@ test("a version that the engine refused does not keep the highest lost one from 
   assert.deepEqual([await send(platform, file("three")), await deployments(platform)], [[5], [1, 2, 3, 4, 6]]);
 });
 
+test("a lost version that the engine had refused gets the old refusal once more under its number, and sent again the next number", async () => {
+  const before = decisionPlatform();
+  await send(before, file("one"));
+  await send(before, byMessage);
+  const named = text(new TextDecoder().decode(byMessage).replace(`<process id="ByMessage"`, `<process id="P"`));
+  await assert.rejects(send(before, named), DefinitionEngineRegistrationError);
+  // The other process gives the name back, so nothing speaks against the file any more.
+  await send(before, ruleProcess("ByMessage"));
+  const platform = decisionPlatform(before.host);
+  await send(platform, file("one"));
+  await assert.rejects(send(platform, named), DefinitionEngineRegistrationError);
+  assert.deepEqual([await send(platform, named), await numbers(platform)], [[3], [1, 2, 3]]);
+});
+
 test("a return to an older file while a newer version is lost becomes the current one, and says what it replaced", async () => {
   const platform = await restored();
   await send(platform, file("two"), 2);

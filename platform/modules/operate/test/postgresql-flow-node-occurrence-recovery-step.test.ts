@@ -121,11 +121,13 @@ test("the steps of an ended instance that Temporal deleted are lost once the eng
     return [result.kind, "cause" in result && result.cause?.error instanceof DiagnosedFailure ? result.cause.error.diagnosis : null, asked, written.length];
   };
   const unknown = ["undecided", FailureDiagnosis.ExecutionHistoryUnknown, ["steps", "engine"]];
-  assert.deepEqual(await attempt({}), [...unknown, 1]);
+  // Where the engine is found, the log does not promise to ask without end.
+  const stepsGone = ["undecided", FailureDiagnosis.StepHistoryUnknown, ["steps", "engine"]];
+  assert.deepEqual(await attempt({}), [...stepsGone, 1]);
   for (const look of ["other", "absent", "ended", "unanswered"]) assert.deepEqual(await attempt({ look }), [...unknown, 0], look);
   for (const row of [
     { same_since_epoch_ms: String(now - 3_599_999) }, { same_since_epoch_ms: null }, { older_since_epoch_ms: "1" }, { first_run_id: "run-2" },
-  ]) assert.deepEqual(await attempt({ row }), [...unknown, 0], JSON.stringify(row));
+  ]) assert.deepEqual(await attempt({ row }), [...stepsGone, 0], JSON.stringify(row));
   assert.deepEqual(await attempt({ execution: whole }), ["undecided", null, ["steps"], 0], "of one that is not over the release decides");
 });
 

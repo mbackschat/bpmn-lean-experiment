@@ -195,11 +195,12 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
    */
   async #gone({ registration, occurrence }: PostgresqlOccurrenceSnapshot): Promise<PostgresqlOperateRecoveryStepResult> {
     const { processInstanceId } = registration.instance;
-    const cause = { error: new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryUnknown, { processInstanceId }) };
+    const cause = (diagnosis: FailureDiagnosis) => ({ error: new DiagnosedFailure(diagnosis, { processInstanceId }) });
     const found = await this.#options.population?.look();
-    if (found?.look !== EnginePopulationLook.Same || found.known === null) return undecided(cause);
+    if (found?.look !== EnginePopulationLook.Same || found.known === null) return undecided(cause(FailureDiagnosis.ExecutionHistoryUnknown));
     const { firstRunId } = found.known;
-    return undecided(cause, async (session) => {
+    // The cause is told before the store decides whether the steps are marked, so it fits both.
+    return undecided(cause(FailureDiagnosis.StepHistoryUnknown), async (session) => {
       const { known, nowEpochMs } = await lockEnginePopulation(session);
       if (!tellsWhatIsGone(known, firstRunId, nowEpochMs)) return;
       await markFlowNodeOccurrences(session, registration, occurrence, FlowNodeOccurrenceProjectionStatus.Lost);
