@@ -1125,7 +1125,7 @@ theorem triggerActivity_message {hooks : Feature.Work.WorkHooks}
         let accepted ← match ctx.program.options.messageCorrelation with
           | .modeledKey =>
             if delivery.correlation.isEmpty then .ok true else .error (.unsupported "profile-message-correlation-api-criteria")
-          | .apiCriteria => hooks.criteriaHold state (state.ownScope item.id.occurrence item.scope) delivery.correlation
+          | .apiCriteria => hooks.criteriaHold state item delivery.correlation
         if !accepted then .error (.rejected "message-correlation-mismatch")
         else do
           let mapped ← match item.kind.view.payload, delivery.payload with

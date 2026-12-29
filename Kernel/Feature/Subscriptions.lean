@@ -30,7 +30,7 @@ namespace Kernel.Feature.Subscriptions
 `Kernel.Feature.Correlation.correlationAccepts`, and the job a marked boundary's firing stands (R-37), which it fills with
 `Kernel.Feature.Flow.standBefore`, since features never import each other. -/
 structure SubscriptionsHooks where
-  correlationAccepts : Ctx → State → ScopeOccurrenceId → Trigger → List CorrelationMatch → Except Failure Bool :=
+  correlationAccepts : Ctx → State → OpenItem → Trigger → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "subscriptions-correlation") -- a registry without the hook
   standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "subscriptions-standBefore") -- a registry without the hook
@@ -317,7 +317,7 @@ def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscri
     | some channel =>
       if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
       else do
-        let correlated ← hooks.correlationAccepts ctx state item.scope subscription.trigger delivery.correlation
+        let correlated ← hooks.correlationAccepts ctx state item subscription.trigger delivery.correlation
         if !correlated then .error (.rejected "message-correlation-mismatch")
         else
           let mapped ← match view.payload, delivery.payload with

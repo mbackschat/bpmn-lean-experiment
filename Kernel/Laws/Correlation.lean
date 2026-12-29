@@ -2,7 +2,7 @@ module
 
 public import Kernel.Hooks
 public import Kernel.State.Criteria
-public import Kernel.Laws.State.Invariant
+public import Kernel.Laws.State.Chain
 import all Kernel.Feature.Correlation
 
 /-! # Laws of API correlation criteria
@@ -24,42 +24,48 @@ everything, values that violate it.
 namespace Kernel.Laws.Correlation
 
 open Kernel
-open Kernel.Laws.State (Within)
+open Kernel.Laws.State (InstanceRoot Within)
 
 /-! ## What a criterion means -/
 
-/-- A process instance's root: the process root, which has no parent, or a called instance's root. -/
-def IsInstanceRoot (s : State) (scope : ScopeOccurrenceId) : Prop :=
-  ∃ root ∈ s.scopes, root.id = scope ∧ (root.parent = none ∨ root.calledInstance.isSome = true)
+/-- Two values a variable criterion compares as equal: of one kind and with one value, so `41` is not `"41"`. An
+Integer's class and a null's declared type take no part (CIB-LIM-0040), and no other kind is ever equal to anything. -/
+def Alike (held expected : Value) : Prop :=
+  (∃ one other, held = .null one ∧ expected = .null other) ∨ (∃ value, held = .bool value ∧ expected = .bool value) ∨
+    (∃ value one other, held = .int value one ∧ expected = .int value other) ∨
+    ∃ value, held = .string value ∧ expected = .string value
 
-/-- `root` is the root of the process instance `scope` belongs to: the nearest instance root at or above it, so a
-called instance's own root, never its caller's. -/
-def RootOf (s : State) (scope root : ScopeOccurrenceId) : Prop :=
-  Within s scope root ∧ IsInstanceRoot s root ∧
-    ∀ nearer, Within s scope nearer → Within s nearer root → IsInstanceRoot s nearer → nearer = root
+/-- `owner`'s own variables bind `name` to a value alike `expected`: a variable of an enclosing scope never counts, and
+an absent name matches nothing. -/
+def Binds (s : State) (owner : ScopeOccurrenceId) (name : String) (expected : Value) : Prop :=
+  ∃ entries, s.variables[owner]? = some entries ∧ ∃ held, entries[name]? = some held ∧ Alike held expected
 
-/-- `owner`'s own variables bind `name` to `value`: a variable of an enclosing scope never counts, and an absent name
-matches nothing. -/
-def Binds (s : State) (owner : ScopeOccurrenceId) (name : String) (value : Value) : Prop :=
-  ∃ entries, s.variables[owner]? = some entries ∧ entries[name]? = some value
+/-- `owner` is the waiting `item`'s own scope occurrence: the one an Event Sub-Process start waits in, and for every
+other wait one its holder owns and no called instance roots, the holder being the occurrence the item hangs on, a
+boundary's host or an arm's gateway, else the one it waits for. A holder that owns none has no local variables. -/
+def HoldsWait (s : State) (item : OpenItem) (owner : ScopeOccurrenceId) : Prop :=
+  (item.passive = true ∧ owner = item.scope) ∨
+    (item.passive = false ∧ ∃ entry ∈ s.scopes, entry.id = owner ∧
+      entry.occurrence = some (item.attachedTo.getD item.id.occurrence) ∧ entry.calledInstance = none)
 
-/-- What one criterion means for an item waiting in `scope` of the instance rooted at `root`, whose public identifier is
-`publicId`: a Process variable the root holds, a local variable `scope` holds itself, the instance's own business key,
-or its public identifier, each with an equal value of the same kind, so `41` is not `"41"` and a null matches only a
-present null. The values compared are primitive, since a command whose variable criterion is not is refused first. -/
-def CriterionHolds (s : State) (scope root : ScopeOccurrenceId) (publicId : String) (criterion : CorrelationMatch) :
-    Prop :=
+/-- What one criterion means for the waiting `item` of the instance rooted at `root`, whose public identifier is
+`publicId`: a Process variable some scope occurrence of the instance holds, never one of a called or calling instance;
+a local variable the item's own scope occurrence holds (`HoldsWait`); the instance's own business key; or its public
+identifier. A null matches only a present null. The values compared are primitive, since a command whose variable
+criterion is not is refused first. -/
+def CriterionHolds (s : State) (item : OpenItem) (root : ScopeOccurrenceId) (publicId : String)
+    (criterion : CorrelationMatch) : Prop :=
   match criterion.target with
-  | .processVariable name => Binds s root name criterion.expected
-  | .localVariable name => Binds s scope name criterion.expected
+  | .processVariable name => ∃ owner, InstanceRoot s owner root ∧ Binds s owner name criterion.expected
+  | .localVariable name => ∃ owner, HoldsWait s item owner ∧ Binds s owner name criterion.expected
   | .businessKey => ∃ data key, s.slots.instances[root]? = some data ∧ data.businessKey = some key ∧
       criterion.expected = .string key
   | .processInstance => criterion.expected = .string publicId
 
-/-- The criteria form a conjunction, the empty list matching every item. -/
-def Accepts (s : State) (scope root : ScopeOccurrenceId) (publicId : String) (criteria : List CorrelationMatch)
+/-- The criteria form a conjunction, each met on its own, the empty list matching every item. -/
+def Accepts (s : State) (item : OpenItem) (root : ScopeOccurrenceId) (publicId : String) (criteria : List CorrelationMatch)
     (accepted : Bool) : Prop :=
-  accepted = true ↔ ∀ criterion ∈ criteria, CriterionHolds s scope root publicId criterion
+  accepted = true ↔ ∀ criterion ∈ criteria, CriterionHolds s item root publicId criterion
 
 /-! ## The command's refusal -/
 
@@ -144,14 +150,16 @@ def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Pro
 
 /-! ## Non-vacuity
 
-A root scope occurrence whose instance has business key `k` and variable `order = 7`, and a waiting item's scope
-occurrence of `Sub` below it holding `step = "a"`. -/
+A root scope occurrence whose instance has business key `k` and variables `order = 7` and `note = "r"`, and below it
+the scope occurrence of `Sub` holding `step = "a"` and `note = "s"`, with three waits: an Event Sub-Process start inside
+`Sub`, a boundary of `Sub` and a catch inside `Sub`, which owns no scope occurrence. -/
 
 def root : ScopeOccurrenceId := .ofSegments []
 def inner : ScopeOccurrenceId := .ofSegments [{ element := ⟨"Sub"⟩, ordinal := 0 }]
 
 def rootScope : ScopeOccurrence := { id := root, element := none, position := 0 }
-def innerScope : ScopeOccurrence := { id := inner, element := some ⟨"Sub"⟩, position := 0 }
+def subKey : OccurrenceId := { scope := root, element := ⟨"Sub"⟩, ordinal := 0 }
+def innerScope : ScopeOccurrence := { id := inner, element := some ⟨"Sub"⟩, position := 0, occurrence := some subKey }
 def rootData : InstanceData := { businessKey := some "k" }
 
 /-- The witness's scope map, named so that a simp set unfolding its entries leaves it whole. -/
@@ -165,59 +173,123 @@ def waitingScopes : ScopeMap := Laws.State.ofScopes [rootScope, innerScope]
 /- The witnesses read their scopes through the scope map's list view. -/
 attribute [local simp] Laws.State.scopes_eq
 
+def rootVariables : Variables := (∅ : Variables).insert "order" (.int 7 .unknown) |>.insert "note" (.string "r")
+def innerVariables : Variables := (∅ : Variables).insert "step" (.string "a") |>.insert "note" (.string "s")
+
 def waiting : State :=
   { instanceId := "p", scopeMap := waitingScopes
-    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "order" (.int 7 .unknown))
-      |>.insert inner ((∅ : Variables).insert "step" (.string "a"))
+    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root rootVariables
+      |>.insert inner innerVariables
     slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root rootData } }
 
 def orderIs (value : Value) : CorrelationMatch := { target := .processVariable "order", expected := value }
 def stepIs (value : Value) : CorrelationMatch := { target := .localVariable "step", expected := value }
+def noteIs (value : Value) : CorrelationMatch := { target := .processVariable "note", expected := value }
 def keyIs (key : String) : CorrelationMatch := { target := .businessKey, expected := .string key }
 
-theorem waiting_inner : waiting.variables[inner]? = some ((∅ : Variables).insert "step" (.string "a")) :=
+/-- The start of an Event Sub-Process of `Sub`, a boundary of `Sub`, and a catch inside `Sub`. -/
+def startWait (kind : OpenKind) : OpenItem :=
+  { id := ⟨{ scope := inner, element := ⟨"Lost"⟩, ordinal := 0 }, .subscription, 0⟩, position := 1, kind
+    element := ⟨"Lost"⟩, scope := inner, site := .start }
+def boundaryWait (kind : OpenKind) : OpenItem :=
+  { id := ⟨{ scope := root, element := ⟨"Stopped"⟩, ordinal := 0 }, .subscription, 0⟩, position := 1, kind
+    element := ⟨"Stopped"⟩, scope := root, site := .boundary subKey }
+def catchWait (kind : OpenKind) : OpenItem :=
+  { id := ⟨{ scope := inner, element := ⟨"Await"⟩, ordinal := 0 }, .wait, 0⟩, position := 1, kind
+    element := ⟨"Await"⟩, scope := inner }
+
+theorem waiting_inner : waiting.variables[inner]? = some innerVariables :=
   Std.ExtTreeMap.getElem?_insert_self
 
-theorem waiting_root : waiting.variables[root]? = some ((∅ : Variables).insert "order" (.int 7 .unknown)) := by
+theorem waiting_root : waiting.variables[root]? = some rootVariables := by
   have apart : compare inner root ≠ .eq := by
     rw [Ne, Std.LawfulEqCmp.compare_eq_iff_eq]; simp [inner, root, Laws.State.ScopeOccurrenceId.ofSegments_inj]
   simp only [waiting]
   rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right apart, Std.ExtTreeMap.getElem?_insert_self]
 
-theorem root_of_inner : RootOf waiting inner root := by
-  refine ⟨.parent innerScope root root (by simp [waiting]) (by simp [innerScope, inner, root]) (.refl _),
-    ⟨rootScope, by simp [waiting], rfl, .inl (by simp [rootScope, root])⟩, ?_⟩
-  intro nearer _ _ ⟨scope, member, same, kind⟩
+theorem uncalled (scope : ScopeOccurrenceId) : ¬ Laws.State.CalledRoot waiting scope := by
+  rintro ⟨entry, member, _, called⟩
   simp only [waiting, Laws.State.scopes_eq, mem_waitingScopes] at member
-  rcases member with rfl | rfl
-  · exact same.symm
-  · simp [innerScope, inner] at kind
+  rcases member with rfl | rfl <;> simp [rootScope, innerScope] at called
 
-theorem conjunction_accepts : Accepts waiting inner root "p" [orderIs (.int 7 .unknown), stepIs (.string "a"), keyIs "k"] true := by
-  simp only [Accepts, true_iff, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  refine ⟨⟨_, waiting_root, by simp [orderIs]⟩, ⟨_, waiting_inner, by simp [stepIs]⟩, ⟨rootData, "k", Std.ExtTreeMap.getElem?_insert_self, rfl, rfl⟩⟩
+theorem root_of_root : InstanceRoot waiting root root :=
+  ⟨.refl _, .inr Laws.State.root_eq.symm, fun nearer _ _ called => absurd called (uncalled nearer)⟩
 
-theorem empty_accepts : Accepts waiting inner root "p" [] true := by
-  simp [Accepts]
+theorem root_of_inner : InstanceRoot waiting inner root :=
+  ⟨.parent innerScope root root (by simp [waiting]) (by simp [innerScope, inner, root]) (.refl _),
+    .inr Laws.State.root_eq.symm, fun nearer _ _ called => absurd called (uncalled nearer)⟩
+
+theorem start_holds (kind : OpenKind) : HoldsWait waiting (startWait kind) inner :=
+  .inl ⟨by simp [startWait], rfl⟩
+
+theorem boundary_holds (kind : OpenKind) : HoldsWait waiting (boundaryWait kind) inner :=
+  .inr ⟨by simp [boundaryWait], innerScope, by simp [waiting], rfl, by simp [boundaryWait, innerScope], rfl⟩
+
+/-- A catch that owns no scope occurrence has no local variables: the enclosing scope is not its own. -/
+theorem catch_holds_none (kind : OpenKind) (owner : ScopeOccurrenceId) : ¬ HoldsWait waiting (catchWait kind) owner := by
+  rintro (⟨passive, _⟩ | ⟨_, entry, member, named⟩)
+  · simp [catchWait] at passive
+  · have owned := named.2.1
+    simp only [waiting, Laws.State.scopes_eq, mem_waitingScopes] at member
+    rcases member with rfl | rfl <;> simp [catchWait, rootScope, innerScope, subKey] at owned
 
 /-- `41` is not `"41"`: a value of another kind matches nothing. -/
-theorem other_kind_rejected : ¬ CriterionHolds waiting inner root "p" (orderIs (.string "7")) := by
-  rintro ⟨entries, found, entry⟩
-  obtain rfl := Option.some.inj (waiting_root.symm.trans found)
-  simp [orderIs] at entry
+theorem other_kind_rejected (number : Int) (held : IntClass) (text : String) : ¬ Alike (.int number held) (.string text) := by
+  simp [Alike]
 
-/-- A local criterion reads the waiting item's own scope, never an enclosing one. -/
-theorem enclosing_local_rejected : ¬ CriterionHolds waiting inner root "p" { target := .localVariable "order", expected := .int 7 .unknown } := by
-  rintro ⟨entries, found, entry⟩
-  obtain rfl := Option.some.inj (waiting_inner.symm.trans found)
-  simp at entry
+/-- An Integer stored under one class matches a criterion of another. -/
+theorem other_class_accepted (held expected : IntClass) : Alike (.int 7 held) (.int 7 expected) :=
+  .inr (.inr (.inl ⟨7, held, expected, rfl, rfl⟩))
 
-theorem one_failing_rejects : ¬ Accepts waiting inner root "p" [orderIs (.int 7 .unknown), stepIs (.string "b")] true := by
-  intro accepts
-  have := (accepts.mp rfl) (stepIs (.string "b")) (by simp)
-  obtain ⟨entries, found, entry⟩ := this
-  obtain rfl := Option.some.inj (waiting_inner.symm.trans found)
-  simp [stepIs] at entry
+theorem same_text (text : String) : Alike (.string text) (.string text) :=
+  .inr (.inr (.inr ⟨text, rfl, rfl⟩))
+
+theorem order_held : Binds waiting root "order" (.int 7 .unknown) :=
+  ⟨_, waiting_root, _, by simp [rootVariables, Std.ExtTreeMap.getElem?_insert], other_class_accepted .unknown .unknown⟩
+
+theorem step_held : Binds waiting inner "step" (.string "a") :=
+  ⟨_, waiting_inner, _, by simp [innerVariables, Std.ExtTreeMap.getElem?_insert], same_text "a"⟩
+
+theorem conjunction_accepts (kind : OpenKind) :
+    Accepts waiting (startWait kind) root "p" [orderIs (.int 7 .unknown), stepIs (.string "a"), keyIs "k"] true := by
+  simp only [Accepts, true_iff, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨⟨root, root_of_root, order_held⟩, ⟨inner, start_holds kind, step_held⟩,
+    ⟨rootData, "k", Std.ExtTreeMap.getElem?_insert_self, rfl, rfl⟩⟩
+
+theorem empty_accepts (kind : OpenKind) : Accepts waiting (catchWait kind) root "p" [] true := by
+  simp [Accepts]
+
+/-- One name held in two scope occurrences of the instance matches with either value. -/
+theorem either_scope_accepted (kind : OpenKind) : CriterionHolds waiting (catchWait kind) root "p" (noteIs (.string "r")) ∧
+    CriterionHolds waiting (catchWait kind) root "p" (noteIs (.string "s")) :=
+  ⟨⟨root, root_of_root, _, waiting_root, _, by simp [rootVariables], same_text "r"⟩,
+    ⟨inner, root_of_inner, _, waiting_inner, _, by simp [innerVariables], same_text "s"⟩⟩
+
+/-- A boundary's local criterion reads its host's own scope occurrence. -/
+theorem host_local_accepted (kind : OpenKind) :
+    CriterionHolds waiting (boundaryWait kind) root "p" (stepIs (.string "a")) :=
+  ⟨inner, boundary_holds kind, step_held⟩
+
+/-- A catch without a scope occurrence of its own meets no local criterion, though the scope around it holds the value. -/
+theorem enclosing_local_rejected (kind : OpenKind) :
+    ¬ CriterionHolds waiting (catchWait kind) root "p" (stepIs (.string "a")) := by
+  rintro ⟨owner, holds, _⟩
+  exact catch_holds_none kind owner holds
+
+/-- A local criterion of an Event Sub-Process start reads the scope it waits in, not the Process around it. -/
+theorem outer_local_rejected (kind : OpenKind) : ¬ CriterionHolds waiting (startWait kind) root "p"
+    { target := .localVariable "order", expected := .int 7 .unknown } := by
+  rintro ⟨owner, holds, binds⟩
+  obtain ⟨entries, found, bound⟩ := binds
+  obtain ⟨held, bound, _⟩ := bound
+  rcases holds with ⟨_, rfl⟩ | ⟨passive, _⟩
+  · obtain rfl := Option.some.inj (waiting_inner.symm.trans found)
+    simp [innerVariables, Std.ExtTreeMap.getElem?_insert] at bound
+  · simp [startWait] at passive
+
+theorem one_failing_rejects (kind : OpenKind) :
+    ¬ Accepts waiting (catchWait kind) root "p" [orderIs (.int 7 .unknown), stepIs (.string "a")] true := fun accepts =>
+  enclosing_local_rejected kind (accepts.mp rfl (stepIs (.string "a")) (by simp))
 
 theorem duplicate_first :
     CommandVerdict [.apiCriteria] true [orderIs (.int 1 .unknown), orderIs (.int 2 .unknown)] (some (.rejected "criteria-duplicate")) :=

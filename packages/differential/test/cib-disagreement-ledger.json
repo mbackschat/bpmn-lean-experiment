@@ -2943,6 +2943,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/message-correlation-criteria/process-criterion-completed-sub-process.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0217"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/message-correlation-criteria/stored-integer-criterion-class.cibseven-evidence.json",
     "firstDifference": "trace[3].outcome",
     "owners": [

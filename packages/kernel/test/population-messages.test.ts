@@ -13,7 +13,7 @@ import { runPopulation } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, callWork, catchEvent, criterion, definitionRef, duration, end, eventBased, eventSubProcess, flow, gateway, itemDecl,
-  loop, mapping, message, receiveWork, replace, scope, start, text, userWork, variable, wired, withEventSubProcessStart, withFlows, withOptions,
+  literalValue, loop, mapping, message, receiveWork, replace, scope, start, text, userWork, variable, wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 
 type Json = Record<string, unknown>;
@@ -415,7 +415,41 @@ test("a publication that reaches a Receive Task carries a payload exactly when t
   assert.deepEqual(resolutions(answers(receiving, [string("paid"), null])), [failed("message-payload-not-accepted"), reached("W1")]);
 });
 
-test("a local criterion reads a looping Receive Task's own frame, or its instance's scope where it has none (CIB-LIM-0039)", () => {
+test("a variable criterion reads every scope of the instance, a local one only the wait's own (CIB-EXT-0025)", () => {
+  // Every wait stands in the Sub-Process `P`, whose input `area` hides nothing; `own` is an input of the boundary's host.
+  const own = { inputs: [mapping("own", literalValue(string("o")))] };
+  const inside = (elements: Json[], flows: Json[], ...ids: string[]): Json => withEventSubProcessStart({
+    ...base(), variables: ["note"],
+    elements: [start("S"), scope("P", "embedded", {}, { inputs: [mapping("area", literalValue(string("n")))] }), end("E"), start("PS", null, [], "P"), ...elements],
+    flows: [flow("f1", "S", "P"), flow("f2", "P", "E"), ...flows],
+  }, ...ids);
+  const worked = [activity("T", userWork(), {}, "P"), end("PE", "none", "P")];
+  const through = [flow("p1", "PS", "T"), flow("p2", "T", "PE")];
+  const waits: ReadonlyArray<readonly [element: string, model: Json, locals: readonly string[]]> = [
+    ["C", inside([catchEvent("C", orderMessage(), [], "P"), end("PE", "none", "P")], [flow("p1", "PS", "C"), flow("p2", "C", "PE")]), []],
+    ["A", inside([gateway("G", eventBased(), {}, "P"), catchEvent("A", orderMessage(), [], "P"), catchEvent("D", duration("PT1H"), [], "P"), end("PE", "none", "P"), end("PF", "none", "P")],
+      [flow("p1", "PS", "G"), flow("g1", "G", "A"), flow("g2", "G", "D"), flow("h1", "A", "PE"), flow("h2", "D", "PF")]), []],
+    ["B", inside([activity("T", userWork(), { ...own, boundaries: [boundary("B", orderMessage(), { outgoing: ["b1"] })] }, "P"), end("PE", "none", "P"), end("PF", "none", "P")],
+      [...through, flow("b1", "B", "PF")]), ["own"]],
+    ["R", inside([activity("R", awaited, {}, "P"), end("PE", "none", "P")], [flow("p1", "PS", "R"), flow("p2", "R", "PE")]), []],
+    ["XS", inside([...worked, scope("X", eventSubProcess(orderMessage(), true), {}, {}, "P")], through, "X"), ["area"]],
+  ];
+  const values: Record<string, string> = { note: "a", area: "n", own: "o" };
+  for (const [element, model, locals] of waits) {
+    const deployed = rooted(wired(withOptions(model, { ...cibOptions, interruptedScopeEnd: "completed" })), `Scoped${element}`);
+    const answer = (kind: string, name: string): unknown => resolutions(populate([definition("d1", deployed)], [deployed], [
+      begun("W1", "d1", [{ name: "note", value: string("a") }]),
+      publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching(kind, values[name]!, name) }),
+    ])).map((resolution) => (resolution as Json).kind);
+    const holds = element === "B" ? ["note", "area", "own"] : ["note", "area"];
+    for (const name of holds) {
+      assert.deepEqual(answer("processVariable", name), ["committed"], `${element} reads ${name}`);
+      assert.deepEqual(answer("localVariable", name), [locals.includes(name) ? "committed" : "noMatch"], `${element} reads its own ${name}`);
+    }
+  }
+});
+
+test("a looping Receive Task's instances see each other's element by a Process variable, and none its own by a local one (CIB-LIM-0039)", () => {
   const each = activity("T", awaited, { multiInstance: loop({ inputDataItem: null, outputDataItem: null, elementVariable: "item" }) });
   const items = { name: "items", value: { kind: "stringList", value: ["apple", "pear"] } };
   const bound = { ...cibOptions, multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" };
@@ -425,17 +459,20 @@ test("a local criterion reads a looping Receive Task's own frame, or its instanc
       begun("W1", "d1", [items]),
       publish("p1", { name: "Order" }, "executionsOnly"),
       publish("p2", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "pear", "item") }),
+      publish("p3", { name: "Order" }, "executionsOnly", { criteria: matching("processVariable", "pear", "item") }),
+      publish("p4", { name: "Order" }, "executionsOnly", { criteria: matching("processVariable", "plum", "item") }),
     ]));
   };
-  assert.deepEqual(answers(bound), [{ kind: "ambiguous" }, noMatch]);
+  const each4 = [{ kind: "ambiguous" }, noMatch, { kind: "ambiguous" }, noMatch];
+  assert.deepEqual(answers(bound), each4);
   const single = populate([definition("d1", receiving)], [receiving], [
     begun("W1", "d1", [{ name: "note", value: string("a") }]),
     publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "a", "note") }),
   ]);
   assert.deepEqual(resolutions(single), [noMatch], "the root's variable is no local one of the task");
-  // Without a frame of its own the task waits in its instance's scope, which holds the element.
+  // A task without a frame of its own holds no variable, so a local criterion falls back to no scope around it.
   const { localValues: _, ...unframed } = bound;
-  assert.deepEqual(answers(unframed), [{ kind: "ambiguous" }, reached("W1", "T", 2)]);
+  assert.deepEqual(answers(unframed), each4);
 });
 
 test("a publication reaches a Receive Task in a called process under the called instance's own identity", () => {
@@ -453,6 +490,23 @@ test("a publication reaches a Receive Task in a called process under the called 
     publish("p2", { name: "Order" }, "executionsOnly", { criteria: matching("processInstance", inner) }),
   ]);
   assert.deepEqual(resolutions(result), [noMatch, reached(inner, "CT")]);
+});
+
+test("a Process variable criterion never crosses a Call: the caller's wait reads the caller, the called one its own", () => {
+  const called = withFlows(
+    append(replace(base(), "T", activity("T", callWork({ inputs: [mapping("inner", literalValue(string("i")))] }), { boundaries: [boundary("B", orderMessage(), { outgoing: ["b1"] })] })),
+      end("F"), start("CS"), activity("CT", awaited, { incoming: [], outgoing: [] }), end("CE")),
+    flow("b1", "B", "F"), flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
+  const caller = rooted(wired(withOptions({
+    ...called, variables: ["note"],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: ["inner"], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, cibOptions)), "Caller");
+  const answer = (value: string, name: string): unknown[] => resolutions(populate([definition("d1", caller)], [caller], [
+    begun("W1", "d1", [{ name: "note", value: string("a") }]),
+    publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("processVariable", value, name) }),
+  ]));
+  assert.deepEqual(answer("a", "note"), [reached("W1", "B")]);
+  assert.deepEqual(answer("i", "inner"), [reached("call:2:W1:1:T:1", "CT")]);
 });
 
 test("a publication reaches a Receive Task that compensates, under its instance's criteria and once", () => {
