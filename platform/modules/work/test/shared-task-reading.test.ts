@@ -121,16 +121,18 @@ test("reads again where another generation is served or a claim is damaged", asy
   const { state, seenBy } = store("reviewers", "reviewers");
   const ada = seenBy("ada", "reviewers");
   await ada();
-  state.generation = "8";
-  await ada();
-  await ada();
-  assert.equal(state.readings, 2);
+  for (const [generation, readings] of [["8", 2], ["9", 3], ["10", 4]] as const) {
+    state.generation = generation;
+    await ada();
+    await ada();
+    assert.equal(state.readings, readings);
+  }
   state.claims.set("task-1", { generation: 1, actor: "ada" });
   state.damagedClaims.add("task-1");
   const others = [["task-2", null, 0]];
   assert.deepEqual(await ada(), others, "the damage takes its own instance only");
   assert.deepEqual(await ada(), others);
-  assert.equal(state.readings, 3, "and is shared as well");
+  assert.equal(state.readings, 5, "and is shared as well");
 });
 
 test("a failed reading reaches only those who waited for it", async () => {

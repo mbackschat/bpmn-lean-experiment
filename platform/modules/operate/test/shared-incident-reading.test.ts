@@ -70,9 +70,12 @@ test("an instance that ended since is gone from the next look, and another gener
   state.ended.delete("silent");
   assert.deepEqual(await look(), [[], ["silent"]]);
   assert.equal(state.readings, 1);
-  state.generation = "8";
-  assert.deepEqual(await look(), [[], ["silent"]]);
-  assert.equal(state.readings, 2);
+  for (const [generation, readings] of [["8", 2], ["9", 3], ["10", 4]] as const) {
+    state.generation = generation;
+    assert.deepEqual(await look(), [[], ["silent"]]);
+    assert.deepEqual(await look(), [[], ["silent"]]);
+    assert.equal(state.readings, readings);
+  }
 });
 
 test("a failed reading reaches only those who waited for it", async () => {
