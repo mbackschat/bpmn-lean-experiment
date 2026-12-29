@@ -62,9 +62,14 @@ concurrency:
 
 jobs:
   postgresql-quality:
-    name: PostgreSQL quality
+    name: PostgreSQL quality (${{ matrix.part }}, ${{ matrix.events }} events)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        events: [10000, 100000, 1000000]
+        part: [reads, round, checks]
     env:
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     services:
@@ -113,13 +118,15 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Product 2 PostgreSQL
-        run: ./scripts/pnpm.sh run test:pre-push:platform-postgresql
-
-      # Uses what the step before built, beside a Temporal server of its own.
-      - name: Verify the restore of either database
-        if: ${{ !cancelled() }}
-        run: ./scripts/pnpm.sh run test:restore:hosted:built
+      # This branch only measures: the suites' limit of a minute each does not fit it, so it runs beside them and not within.
+      - name: Measure what a look at the action history costs
+        env:
+          BPMN_MEASURED_EVENTS: ${{ matrix.events }}
+          BPMN_MEASURED_PART: ${{ matrix.part }}
+          BPMN_MEASURE_EMPTIES_FILE_CACHE: "yes"
+        run: |
+          ./scripts/pnpm.sh run build:platform-postgresql
+          node --test --test-concurrency=1 --test-reporter=spec platform/apps/server/test/postgresql/postgresql-action-history.test.ts
 
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit
