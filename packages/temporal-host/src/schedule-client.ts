@@ -4,13 +4,12 @@
  */
 import {
   ScheduleAlreadyRunning,
-  ScheduleNotFoundError,
   ScheduleOverlapPolicy,
   type Client,
   type ScheduleDescription,
 } from "@temporalio/client";
 
-import { isAbsent } from "./not-found.js";
+import { isAbsent, isScheduleAbsent } from "./not-found.js";
 import { timerFiringWorkflowId } from "./population-address.js";
 import { timerFiringWorkflowType, type CommandAnswer, type TimerFiringArgs } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
@@ -72,7 +71,7 @@ export class ScheduleClient implements ScheduleHost {
     try {
       return storedSchedule(await this.client.schedule.getHandle(scheduleId).describe());
     } catch (error) {
-      if (error instanceof ScheduleNotFoundError) return null;
+      if (await isScheduleAbsent(this.client, scheduleId, error)) return null;
       throw error;
     }
   }
@@ -104,7 +103,7 @@ export class ScheduleClient implements ScheduleHost {
     try {
       await this.client.schedule.getHandle(scheduleId).delete();
     } catch (error) {
-      if (error instanceof ScheduleNotFoundError) return;
+      if (await isScheduleAbsent(this.client, scheduleId, error)) return;
       throw error;
     }
   }

@@ -12,12 +12,13 @@ export const bareNotFound = (): Error => notFound([]);
 
 /**
  * The parts of a client by which a chain is described: `statusOf` tells the status of its last Run (`WorkflowExecutionStatus`), `null` for
- * a chain the server does not hold, or throws.
+ * a chain the server does not hold, or throws. No Run knows an Update it is asked for there.
  */
 export function describes(statusOf: (workflowId: string) => number | null) {
   return {
     options: { namespace: "default" },
     workflowService: {
+      pollWorkflowExecutionUpdate: () => Promise.reject(notHeld()),
       describeWorkflowExecution: async ({ execution: { workflowId } }: { readonly execution: { readonly workflowId: string } }) => {
         const status = statusOf(workflowId);
         if (status === null) throw notHeld();

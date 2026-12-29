@@ -5,6 +5,7 @@
  * fields are read here. Whatever is not exactly this form is no such word: a reader that guessed would take a lost answer
  * for a refusal, or a server it could not ask for one that holds nothing.
  */
+import { isGrpcServiceError } from "@temporalio/client";
 
 const failureTypes = "type.googleapis.com/temporal.api.errordetails.v1.";
 const resourceExhausted = 8;
@@ -83,11 +84,17 @@ export function saysExhausted(details: readonly (string | Uint8Array)[]): boolea
 }
 
 /**
- * Whether `details` say that the server holds no such Run. A Namespace it does not hold has the same status with another
- * detail, and a proxy that found nothing has none (measured on Server 1.31.2, 2026-12-28).
+ * Whether `details` say that the server holds no such Run, Update or Schedule. A Namespace it does not hold has the same
+ * status with another detail, and a proxy that found nothing has none (measured on Server 1.31.2, 2026-12-28 and, over the
+ * client's connection and the Worker's, 2026-12-29: `temporal-premises.temporal-test.ts`).
  */
 export function saysNotFound(details: readonly (string | Uint8Array)[]): boolean {
   return failureOf(details, notFound, "NotFoundFailure") !== null;
+}
+
+/** Whether `error`, as the service's own call throws it, is the server's word that it holds nothing there. */
+export function isServersNotFound(error: unknown): boolean {
+  return isGrpcServiceError(error) && saysNotFound(error.metadata.get("grpc-status-details-bin"));
 }
 
 /** Whether `details` say that the server holds no such Namespace. */

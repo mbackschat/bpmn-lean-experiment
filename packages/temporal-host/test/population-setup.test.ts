@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NamespaceNotFoundError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { NamespaceNotFoundError, ScheduleNotFoundError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
-import { describes } from "./fixtures/described-chain.ts";
+import { bareNotFound, describes, notHeld } from "./fixtures/described-chain.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { setUpEnginePopulation, setUpFreshEnginePopulation } = await load("population-setup") as typeof import("../src/population-setup.ts");
@@ -20,11 +20,13 @@ interface Server {
   readonly rival?: boolean;
   /** The Task Queue of each Schedule, by its identifier, and the type of the Workflow it starts. */
   readonly schedules?: Readonly<Record<string, readonly [type: string, taskQueue: string]>>;
+  /** What the service answers for a listed Schedule that its description does not find. */
+  readonly unfound?: () => Error;
   /** How many starts find no Namespace. */
   readonly unknown?: number;
 }
 
-function served({ taskQueue: name = 'a "queue"', ingress, workflows = [], schedules = {}, unknown = 0, rival = false }: Server) {
+function served({ taskQueue: name = 'a "queue"', ingress, workflows = [], schedules = {}, unknown = 0, rival = false, unfound }: Server) {
   const asked: string[] = [];
   const pageSizes: (number | null)[] = [];
   let [starts, status] = [0, ingress];
@@ -51,6 +53,7 @@ function served({ taskQueue: name = 'a "queue"', ingress, workflows = [], schedu
     options: { namespace: "default" },
     workflowService: {
       ...describes(() => status === undefined ? null : 1).workflowService,
+      describeSchedule: () => Promise.reject(unfound?.() ?? assert.fail("a Schedule that is found is not asked for twice")),
       listWorkflowExecutions: async ({ query, pageSize, nextPageToken }: { query: string; pageSize: number | null; nextPageToken: Uint8Array | null }) => {
         pageSizes.push(pageSize);
         if (nextPageToken === null) asked.push(query);
@@ -66,6 +69,7 @@ function served({ taskQueue: name = 'a "queue"', ingress, workflows = [], schedu
       },
       getHandle: (scheduleId: string) => ({ describe: async () => {
         asked.push(`describe ${scheduleId}`);
+        if (unfound !== undefined) throw new ScheduleNotFoundError("workflow not found", scheduleId);
         return { action: { taskQueue: schedules[scheduleId]![1] } };
       } }),
     },
@@ -88,6 +92,14 @@ test("a Task Queue with a Workflow or a Schedule of an earlier population is ref
   const scheduled = served({ schedules: { ours: ["runTimerStartFiring", 'a "queue"'] } });
   await assert.rejects(scheduled.setUp(), /Schedule ours starts a Workflow/u);
   assert.deepEqual(scheduled.asked, [free, "describe ours"]);
+});
+
+test("a listed Schedule that is not found leaves the name free only once the server says that it is gone", async () => {
+  const schedules = { ours: ["runTimerStartFiring", 'a "queue"'] } as const;
+  await served({ schedules, unfound: notHeld }).setUp();
+  const unsaid = served({ schedules, unfound: bareNotFound });
+  await assert.rejects(unsaid.setUp(), /workflow not found/u);
+  assert.deepEqual(unsaid.asked, [free, "describe ours"]);
 });
 
 test("one Workflow answers for a name that is asked for exactly, and a full page is read where rows of others may come", async () => {

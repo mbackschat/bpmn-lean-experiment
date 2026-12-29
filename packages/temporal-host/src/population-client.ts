@@ -45,7 +45,6 @@ import {
 import { Refuser } from "./capacity.js";
 import { askDeployment } from "./deployment-read.js";
 import type { HostConfig } from "./host-contract.js";
-import { isServersNotFound } from "./not-found.js";
 import { EarlierUnreadError, NotTakenError, unlessNotTaken } from "./not-taken.js";
 import {
   commandRecordWorkflowId,
@@ -80,6 +79,7 @@ import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
+import { isServersNotFound } from "./status-detail.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
 import {

@@ -11,6 +11,7 @@ import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdate
 
 import type { HoldRelease } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
+import { describes } from "./fixtures/described-chain.ts";
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as
   typeof import("../src/client.ts");
@@ -39,7 +40,7 @@ function clientDescribing(description: Description): Client {
       : description instanceof Error ? Promise.reject(description)
       : Promise.resolve({ workflowId, type: "process", taskQueue: "queue", memo: undefined, searchAttributes: {}, runId: "W-run", raw: {}, ...description }),
   });
-  return { workflow: { getHandle: handle } } as unknown as Client;
+  return { ...describes(() => null), workflow: { getHandle: handle } } as unknown as Client;
 }
 
 const stimulus = { kind: "command", commandId: "c" };
@@ -151,7 +152,7 @@ function chainRead({ remembered = () => Promise.reject(new Error("no Worker answ
     return Promise.resolve({ runId: `run-${String(index)}`, status: { name: status, code: statusCodes[status] }, raw: { workflowExecutionInfo: { firstRunId: first } } });
   };
   const missing = () => Promise.reject(notFound());
-  const client = { workflow: { getHandle: (_workflowId: string, runId?: string) => {
+  const client = { ...describes(() => null), workflow: { getHandle: (_workflowId: string, runId?: string) => {
     const index = runId === undefined ? current : Number(runId.slice("run-".length));
     const run = runs[index]!;
     return {

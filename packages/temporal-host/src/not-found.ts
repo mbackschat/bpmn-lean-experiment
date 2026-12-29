@@ -3,22 +3,17 @@
  * handle makes one error of every not-found and keeps no detail, so the service's own call is asked then: only the server's typed
  * detail tells an absence, and a proxy that found nothing has none. The server also answers an Update to a chain that closed with a
  * not-found. A chain that it shows open was not looked for where it stands, or went on in another Run since, so the call is
- * repeated.
+ * repeated. Schedules are asked for alike.
  */
-import { WorkflowNotFoundError, isGrpcServiceError, type Client } from "@temporalio/client";
+import { ScheduleNotFoundError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
 import { closedForGood } from "./closed-chain.js";
-import { saysNotFound } from "./status-detail.js";
+import { isServersNotFound } from "./status-detail.js";
 
 /** The last Run of a chain, as the server describes it: the chain's first Run, and whether it closed for good. */
 export interface LastRun {
   readonly firstRunId: string;
   readonly closed: boolean;
-}
-
-/** Whether `error`, as the service's own call throws it, is the server's word that it holds nothing there. */
-export function isServersNotFound(error: unknown): boolean {
-  return isGrpcServiceError(error) && saysNotFound(error.metadata.get("grpc-status-details-bin"));
 }
 
 /** The last Run of the chain `workflowId`, `null` once the server itself says that it holds none. Every other failure is thrown. */
@@ -44,4 +39,16 @@ export async function takesNothing(client: Client, workflowId: string, error: un
   if (!(error instanceof WorkflowNotFoundError)) return false;
   const last = await lastRunOf(client, workflowId);
   return last === null || last.closed;
+}
+
+/** Whether `error` of a call to the Schedule `scheduleId` is a not-found, and the server holds no such Schedule. */
+export async function isScheduleAbsent(client: Client, scheduleId: string, error: unknown): Promise<boolean> {
+  if (!(error instanceof ScheduleNotFoundError)) return false;
+  try {
+    await client.workflowService.describeSchedule({ namespace: client.options.namespace, scheduleId });
+  } catch (still) {
+    if (isServersNotFound(still)) return true;
+    throw still;
+  }
+  return false;
 }

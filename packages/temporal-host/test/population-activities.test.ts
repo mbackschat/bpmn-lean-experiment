@@ -13,7 +13,7 @@ import {
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
-import { describes } from "./fixtures/described-chain.ts";
+import { bareNotFound, describes } from "./fixtures/described-chain.ts";
 import { openShards, requests } from "./fixtures/population-requests.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
@@ -364,6 +364,11 @@ test("a chain that answers no Query is read from what the server recorded of its
       if (last !== null && !carried) {
         const lost = new ServiceError("the outcome could not be read");
         await assert.rejects(run(chain("TERMINATED", events, () => Promise.reject(lost))), lost, "the reader's own failure");
+        if (last === never) {
+          const client = chain("TERMINATED", events, took);
+          Object.assign(client.workflowService, { pollWorkflowExecutionUpdate: () => Promise.reject(bareNotFound()) });
+          await assert.rejects(run(client), Error, `${label}: only a proxy says that the Run does not know the Update`);
+        }
       }
       await assert.rejects(run(chain("TERMINATED", [{ workflowExecutionStartedEventAttributes: {} }], took)), TypeError, "a Run without an argument");
     }

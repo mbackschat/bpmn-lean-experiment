@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { ScheduleNotFoundError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
@@ -118,4 +118,23 @@ test("a Timer driver and a firing count as missing only with the server's word",
   await assert.rejects(timers("unsaid").read(name));
   assert.equal(await new ScheduleClient(findingNothing(() => "absent"), "q").firing("firing"), null);
   await assert.rejects(new ScheduleClient(findingNothing(() => "unsaid"), "q").firing("firing"));
+});
+
+test("a Schedule counts as missing or deleted only with the server's word, since its row is given up and it would go on firing", async () => {
+  const schedules = (stands: Stands) => {
+    const none = () => Promise.reject(new ScheduleNotFoundError("workflow not found", "schedule"));
+    return new ScheduleClient({
+      options: { namespace: "default" },
+      schedule: { getHandle: () => ({ describe: none, delete: none }) },
+      workflowService: { describeSchedule: async () => {
+        if (stands === "open") return {};
+        throw stands === "absent" ? notHeld() : bareNotFound();
+      } },
+    } as unknown as Client, "q");
+  };
+  assert.deepEqual([await schedules("absent").describe("schedule"), await schedules("absent").delete("schedule")], [null, undefined]);
+  for (const stands of ["open", "unsaid"] as const) {
+    await assert.rejects(schedules(stands).describe("schedule"), Error, stands);
+    await assert.rejects(schedules(stands).delete("schedule"), Error, stands);
+  }
 });

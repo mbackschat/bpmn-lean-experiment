@@ -2,8 +2,9 @@
  * The creation of an engine deployment's population by whoever sets the deployment up (`evaluation-worker.ts`): what
  * `createEnginePopulation` leaves open, whether the name is free and whether the Namespace answers yet.
  */
-import { NamespaceNotFoundError, ScheduleNotFoundError, WorkflowNotFoundError, isGrpcServiceError, type Client } from "@temporalio/client";
+import { NamespaceNotFoundError, WorkflowNotFoundError, isGrpcServiceError, type Client } from "@temporalio/client";
 
+import { isScheduleAbsent } from "./not-found.js";
 import { timerFiringWorkflowType } from "./population-contract.js";
 import { createEnginePopulation, requireIngress } from "./population-creation.js";
 import { PopulationGoneError, populationAbsentCode } from "./population-gone.js";
@@ -68,8 +69,8 @@ async function requireFreeName(client: Client, taskQueue: string): Promise<void>
   for await (const { scheduleId, action } of client.schedule.list()) {
     if (action?.workflowType !== timerFiringWorkflowType) continue;
     // Only the description names the queue; a Schedule deleted since it was listed starts nothing.
-    const described = await client.schedule.getHandle(scheduleId).describe().catch((error: unknown) => {
-      if (error instanceof ScheduleNotFoundError) return null;
+    const described = await client.schedule.getHandle(scheduleId).describe().catch(async (error: unknown) => {
+      if (await isScheduleAbsent(client, scheduleId, error)) return null;
       throw error;
     });
     if (described?.action.taskQueue === taskQueue) throw inUse(taskQueue, `Schedule ${scheduleId} starts a Workflow on it`);
