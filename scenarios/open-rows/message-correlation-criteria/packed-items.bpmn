@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_PackedItems" targetNamespace="urn:bpmn-lean:scenarios:message-correlation-criteria:packed-items">
+  <message id="Message_ItemQuestioned" name="item-questioned" />
+  <message id="Message_OrderConfirmed" name="order-confirmed" />
+  <process id="Process_PackedItems" name="Pack an order item by item, then confirm it" isExecutable="true">
+    <startEvent id="OrderPlaced" name="Order placed" />
+    <userTask id="PackItem" name="Pack the item">
+      <multiInstanceLoopCharacteristics isSequential="true" camunda:collection="items" camunda:elementVariable="item" />
+    </userTask>
+    <boundaryEvent id="ItemQuestioned" name="Item questioned" attachedToRef="PackItem" cancelActivity="false">
+      <messageEventDefinition id="ItemQuestioned_Message" messageRef="Message_ItemQuestioned" />
+    </boundaryEvent>
+    <boundaryEvent id="PackingUndone" name="Packing undone" attachedToRef="PackItem">
+      <compensateEventDefinition id="PackingUndone_Compensation" />
+    </boundaryEvent>
+    <userTask id="UnpackItem" name="Unpack the item" isForCompensation="true" />
+    <endEvent id="QuestionNoted" name="Question noted" />
+    <intermediateCatchEvent id="AwaitConfirmation" name="Await confirmation">
+      <messageEventDefinition id="AwaitConfirmation_Message" messageRef="Message_OrderConfirmed" />
+    </intermediateCatchEvent>
+    <userTask id="ShipOrder" name="Ship the order" />
+    <endEvent id="OrderShipped" name="Order shipped" />
+    <sequenceFlow id="Flow_Placed" sourceRef="OrderPlaced" targetRef="PackItem" />
+    <sequenceFlow id="Flow_Questioned" sourceRef="ItemQuestioned" targetRef="QuestionNoted" />
+    <sequenceFlow id="Flow_Packed" sourceRef="PackItem" targetRef="AwaitConfirmation" />
+    <sequenceFlow id="Flow_Confirmed" sourceRef="AwaitConfirmation" targetRef="ShipOrder" />
+    <sequenceFlow id="Flow_Shipped" sourceRef="ShipOrder" targetRef="OrderShipped" />
+    <association id="Association_Unpack" associationDirection="One" sourceRef="PackingUndone" targetRef="UnpackItem" />
+  </process>
+</definitions>
