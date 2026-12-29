@@ -238,6 +238,25 @@ if (baseUrl === undefined) {
     });
   }
 
+  test("instances whose IDs name no lease are told as unreadable and do not hold up the round", async () => {
+    await reset();
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["first", "good", "second"]) await repository.recordConfirmedProcessInstance(publicationOf(id));
+    await runtime.query({ text: `
+      UPDATE bpmn_platform.work_processes SET process_instance_id = CASE process_instance_id
+        WHEN convert_to('first', 'UTF8') THEN decode('ff', 'hex') ELSE convert_to(repeat('a', 5000), 'UTF8') END
+      WHERE process_instance_id <> convert_to('good', 'UTF8')
+    ` });
+    const loop = worker(() => readNothing, 60_000);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    await letTimePass(runtime, unansweredTasksGraceMs + 1);
+    await loop.runOnce();
+    const { rows } = await runtime.query({ text: "SELECT completed_generation AS generation FROM bpmn_platform.work_snapshot_control" });
+    assert.notEqual(rows[0]?.generation, null, "the round ends without them");
+    const { value } = await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60_000, reportUnread: () => undefined }).read();
+    assert.deepEqual([value.unread, value.unnamedSinceEpochMs?.length], [[], 2]);
+  });
+
   test("one Worker that ends says nothing of its instance, a second one that it cannot be read, and the engine's silence replaces that", async () => {
     await reset();
     const repository = new PostgresqlWorkRepository(runtime);

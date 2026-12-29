@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 /** No UTF-8 text contains this byte, so no key of a sound row begins with it; a stored key that does names no lease. */
-const mark = 0xff;
+export const unrecoverableKeyMark = 0xff;
 
 /** Why an item with such a key is given up. */
 export const unrecoverableKeyReason = "unrecoverableKey";
@@ -14,9 +14,9 @@ export const unrecoverableKeyReason = "unrecoverableKey";
 export function unrecoverableKey(columns: readonly unknown[]): Uint8Array {
   const digests = columns.map((value) =>
     createHash("sha256").update(value instanceof Uint8Array ? value : String(value)).digest("hex"));
-  return Buffer.concat([Buffer.of(mark), Buffer.from(JSON.stringify({ sha256: digests }), "utf8")]);
+  return Buffer.concat([Buffer.of(unrecoverableKeyMark), Buffer.from(JSON.stringify({ sha256: digests }), "utf8")]);
 }
 
 export function isUnrecoverableKey(key: Uint8Array): boolean {
-  return key[0] === mark;
+  return key[0] === unrecoverableKeyMark;
 }
