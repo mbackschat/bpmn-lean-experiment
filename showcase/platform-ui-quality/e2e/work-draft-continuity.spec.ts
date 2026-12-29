@@ -106,18 +106,22 @@ test("structured input and selected resolution survive tabs, including exact com
   await expect(page.getByRole("textbox", { name: "Reason", exact: true })).toHaveCount(0);
 });
 
-test("an incompatible structured Boolean is unavailable, never an empty editable choice @responsive", async ({ page }) => {
+test("a stored value that does not fit a structured Boolean is told beside the empty choice, which its actions require @responsive", async ({ page }) => {
   const requests = await installWorkFixtures(page, [structuredDetail(1, true)]);
   await page.goto("/");
   await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "Form", exact: true });
-  await expect(panel.getByRole("alert")).toContainText(/unavailable/i);
-  await expect(panel.getByRole("alert")).toContainText("Notify submitter");
-  await expect(panel.getByRole("alert")).toContainText(/incompatible/i);
-  await expect(panel.locator("input, textarea, select, button")).toHaveCount(0);
-  await visitDiagramAndReturn(page);
-  await expect(panel.locator("input, textarea, select, button")).toHaveCount(0);
+  await expect(panel.getByRole("note")).toContainText("Stored here: “false”, which is neither true nor false. Enter a value.");
+  await expect(panel.getByRole("radio", { name: "False", exact: true })).not.toBeChecked();
+  await expect(panel.getByRole("radio", { name: "True", exact: true })).not.toBeChecked();
+  await panel.getByRole("textbox", { name: "Reference", exact: true }).fill("Draft-4711");
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("Enter a value for this required field.");
   expect(requests).toHaveLength(0);
+  await panel.getByRole("radio", { name: "False", exact: true }).press("Space");
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry completion" })).toBeVisible();
+  expect(requests[0]!.body).toMatchObject({ resolutionActionId: "approve", fields: { reference: "Draft-4711", notify: false } });
 });
 
 async function visitDiagramAndReturn(page: Page): Promise<void> {
@@ -156,7 +160,7 @@ function legacyDetail(type: "boolean" | "string", activation: number): PublicTas
       assignment: { candidates: [{ kind: "group", id: "reviewers" }] },
       form: { fields: [{ key: "decision", type }] },
     } } },
-    form: { fields: [{ key: "decision", type, currentValue: { kind: "absent" }, compatibility: "compatible" }] },
+    form: { fields: [{ key: "decision", type, currentValue: { kind: "absent" }, compatibility: "compatible" }], valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"] },
   };
 }
 
@@ -190,6 +194,7 @@ function structuredDetail(activation: number, incompatible = false): PublicTaskD
       { key: "attachments", currentValue: { kind: "absent" }, compatibility: "compatible" },
       { key: "reason", currentValue: { kind: "absent" }, compatibility: "compatible" },
     ],
+    valueVersions: Array<string>(4).fill("RBNvo1WzZ4oRRq0W9-hkng"),
   };
   return { workTask: { ...workTask, catalogPresentation: { worklistPriority: 50 } }, form };
 }

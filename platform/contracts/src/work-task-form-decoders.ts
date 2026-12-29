@@ -4,7 +4,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
-import { decodeHumanTaskCatalogV1, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
+import { decodeHumanTaskCatalogV1, StructuredFormMaximumFields, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
 import { humanTaskCatalogSchemaVersion } from "./human-task-catalog.js";
 import type { StructuredFieldV1 } from "./human-task-catalog.js";
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
@@ -27,6 +27,7 @@ import type {
 } from "./work-tasks.js";
 
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
+const valueVersion = /^[\w-]{22}$/u;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const maximumStringListMembers = 32;
 const maximumStringListMemberBytes = 1_024;
@@ -64,7 +65,7 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
       ? "Work task detail.form must be null without published form metadata"
       : "Legacy Work task detail.form requires published form metadata");
   }
-  requireExactKeys(formValue, "Work task detail.form", ["fields"]);
+  requireExactKeys(formValue, "Work task detail.form", ["fields", "valueVersions"]);
   const fields = readOwn(formValue, "fields");
   if (!Array.isArray(fields) || fields.length !== 1) {
     throw new TypeError("Work task detail.form.fields must contain exactly one field");
@@ -74,7 +75,19 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
   if (field.key !== metadataField.key || field.type !== metadataField.type) {
     throw new TypeError("Work task detail field must match the published metadata field");
   }
-  return { workTask, form: { fields: [field] } };
+  const [version] = decodeValueVersions(readOwn(formValue, "valueVersions"), 1, "Work task detail.form.valueVersions");
+  return { workTask, form: { fields: [field], valueVersions: [version!] } };
+}
+
+/** Decodes the versions of a form's values, `count` of them, or as many as a form can have fields. */
+export function decodeValueVersions(value: unknown, count: number | null, label: string): string[] {
+  if (!Array.isArray(value) || (count === null ? value.length > StructuredFormMaximumFields : value.length !== count)) {
+    throw new TypeError(`${label} must have one version per field`);
+  }
+  return value.map((version: unknown) => {
+    if (typeof version !== "string" || !valueVersion.test(version)) throw new TypeError(`${label} must be versions of values`);
+    return version;
+  });
 }
 
 /** Decodes a detached public form value, including the two M6 generic value arms. */
@@ -135,6 +148,7 @@ function decodeStructuredTaskDetail(
     "fields",
     "schemaVersion",
     "taskDefinition",
+    "valueVersions",
   ]);
   if (readOwn(formValue, "schemaVersion") !== structuredTaskFormSchemaVersion) {
     throw new TypeError("Work task detail.form.schemaVersion is unsupported");
@@ -173,6 +187,7 @@ function decodeStructuredTaskDetail(
       catalogIdentity,
       taskDefinition,
       fields,
+      valueVersions: decodeValueVersions(readOwn(formValue, "valueVersions"), fields.length, "Work task detail.form.valueVersions"),
     },
   };
 }

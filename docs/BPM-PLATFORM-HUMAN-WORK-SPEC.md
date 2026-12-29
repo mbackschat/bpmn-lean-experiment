@@ -195,7 +195,7 @@ type PublicFormField =
 
 type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
-  form: null | { fields: readonly [PublicFormField] } | PublicStructuredTaskFormV1;
+  form: null | { fields: readonly [PublicFormField]; valueVersions: readonly [string] } | PublicStructuredTaskFormV1;
 }>;
 ```
 
@@ -203,11 +203,13 @@ Absence, semantic null, Boolean false, and string `"false"` remain distinct. A s
 
 A variable's value never makes its task unreadable. The engine publishes more than a form carries, so the detail translates each value once, for both kinds of form. An Integer loses its Java class and a null its type, because neither changes what the field shows. The class is also lost on submission: a structured completion writes every visible field back, an untouched one too, and its Integer names no class. A later Java `equals` in an expression that compares it with an equal Integer is then `unsupported` (`juel.integerCarrier`, [expression semantics](kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md)). A Decimal, a Double, a Date, a List, a Map, an opaque value, and a string list of more than 16,384 canonical bytes become `unsupported`: the field is `incompatible`, the detail tells nothing of the content, and the form explains itself as it does for any other mismatch. Nothing is converted, so a List of strings is no string list and a Decimal 5 no Integer. Only a value of an unknown kind, or not of the form its kind names, is a failure: the engine never publishes one, so the detail answers 503 and the platform reports it.
 
+Each form also carries `valueVersions`, one opaque version per field in the order of the fields: a digest of the value the field shows, or of the engine's own value where the form cannot show it, so that a change of such a value is noticed too. A value that a person cannot tell from the one before, such as an Integer of another Java class, keeps its version. The page sends the versions back with the completion as `shownVersions`, and a value that was changed since stops it ([a value changed while the form was open](BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md#a-value-changed-while-the-form-was-open)), for the generated form of one field as for a structured one.
+
 E2 metadata is passive, so the observed value may disagree with the declared field type. The legacy detail preserves the raw value of a kind it carries as `incompatible`, renders it read-only, and disables completion with `formValueIncompatible`; it never stringifies, parses, defaults, or hides the mismatch. Legacy completion requires a compatible detail, exactly the published field key, and exactly one string or Boolean value matching the published field type. This is Product 2 request validation for its generated form, not an engine form-validation claim.
 
 ### Structured Human Work extension
 
-The M6 structured arm joins one immutable Human Task definition by exact `{processId, version, sourceSha256, semanticProfile}` plus the engine-published BPMN element ID. Its public detail includes the complete catalog binding, task description, static Product 2 worklist priority, ordered form definition, and exact current values for Text, Boolean, safe Integer, Date-as-String, Single choice, and ordered String-list Multiple choice fields. A missing or mismatched catalog, an unknown task element, or an incompatible current value of a field that the chosen action shows fails closed without changing the engine task.
+The M6 structured arm joins one immutable Human Task definition by exact `{processId, version, sourceSha256, semanticProfile}` plus the engine-published BPMN element ID. Its public detail includes the complete catalog binding, task description, static Product 2 worklist priority, ordered form definition, and exact current values for Text, Boolean, safe Integer, Date-as-String, Single choice, and ordered String-list Multiple choice fields. A missing or mismatched catalog, an unknown task element, or a value that was changed since the person saw it fails closed without changing the engine task.
 
 Product 2 is the only structured-form authority. Its catalog-selected Zod contract applies literal defaults, action-dependent visibility and requiredness, scalar and collection bounds, calendar-date validity, option membership, and duplicate-selection refusal. It canonicalizes Multiple choice into catalog option order, emits tagged null for a visible optional blank, adds the selected action's fixed resolution String, sorts one atomic patch by the existing binding order, and rejects every configured byte ceiling before reservation or engine dispatch. Product 1 receives only that generic patch and knows no form field, action, validation, priority, or Zod concept. The [structured Human Work specification](BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md#public-contracts) owns the complete contract and exact bounds.
 
@@ -222,7 +224,7 @@ The public surface is:
 - `PUT /api/v1/work-task-completions/{actionId}` for one retry-safe completion action;
 - `GET /api/v1/work-audit` for exact-filtered, opaque-cursor platform audit.
 
-Every path component uses ordinary percent encoding and strict well-formed scalar validation. Query keys are unique and closed. `GET` and `DELETE` accept no body. Legacy mutation bodies have a 4,096-byte decoded JSON ceiling; the closed structured-completion arm has its separately guarded 32,768-byte ceiling. Wrong methods, duplicate keys, malformed encoding, private fields, unsafe activations, and unknown fields fail before a service call.
+Every path component uses ordinary percent encoding and strict well-formed scalar validation. Query keys are unique and closed. `GET` and `DELETE` accept no body. Mutation bodies have a 4,096-byte decoded JSON ceiling, a legacy completion 4,160 bytes and the closed structured-completion arm its separately guarded 33,792 bytes; what a completion has beyond 4,096 and 32,768 bytes is room for `shownVersions`, so that these cost no one a character of their entry. Wrong methods, duplicate keys, malformed encoding, private fields, unsafe activations, and unknown fields fail before a service call.
 
 The completion action contains the exact task occurrence, observed claim generation, and submitted value. The caller-generated nonempty `actionId` is the engine command identity. Reusing an action ID with byte-equivalent public content is idempotent; changing the task, generation, key, type, or value is a conflict, and for a [structured form](BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md) so is leaving a field out or adding one.
 
@@ -256,6 +258,7 @@ type LegacyWorkCompletionRequest = DeepReadonly<{
   taskId: PublicWorkTask["task"]["id"];
   expectedClaimGeneration: number;
   submittedValues: readonly [{ key: string; value: Extract<PublicFormValue, { kind: "string" | "boolean" }> }];
+  shownVersions?: readonly [string];
 }>;
 
 type StructuredWorkCompletionRequestV1 = DeepReadonly<{
@@ -264,6 +267,7 @@ type StructuredWorkCompletionRequestV1 = DeepReadonly<{
   expectedClaimGeneration: number;
   resolutionActionId: string;
   fields: Readonly<Record<string, unknown>>;
+  shownVersions?: readonly string[];
 }>;
 
 type WorkCompletionRequest = LegacyWorkCompletionRequest | StructuredWorkCompletionRequestV1;

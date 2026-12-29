@@ -32,6 +32,7 @@ export type {
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
 export {
+  LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
   structuredWorkCompletionRequestSchemaVersion,
 } from "./work-completion-contracts.js";

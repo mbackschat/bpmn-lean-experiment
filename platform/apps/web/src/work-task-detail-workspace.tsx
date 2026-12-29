@@ -4,13 +4,16 @@ import {
   TextField,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
+import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
 import type {
+  FormValidationIssue,
   PublicFormField,
   PublicFormValue,
   PublicTaskDetail,
+  PublicTaskForm,
   PublicWorkTask,
 } from "@bpmn-lean/platform-contracts";
 
@@ -22,6 +25,7 @@ import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
+import { ChangedValueNote, changedValueMessage, useStoredValues } from "./stored-value.tsx";
 import styles from "./work-inbox.module.css";
 
 const StructuredWorkForm = lazy(async () => {
@@ -191,7 +195,7 @@ export function WorkTaskForm({
             isDisabled={blocked}
             issues={completionView.kind === WorkCompletionViewKind.ValidationFailed
               ? completionView.issues
-              : []}
+              : noIssues}
             onSubmit={onComplete}
           />
         </Suspense>
@@ -203,51 +207,86 @@ export function WorkTaskForm({
   if (field.compatibility === "incompatible") {
     return <p role="alert">The current value does not match the declared field type.</p>;
   }
+  return (
+    <>
+      {outdatedNotice}
+      <GeneratedForm
+        form={detail.form!}
+        field={field}
+        isDisabled={blocked}
+        isPending={completionView.kind === WorkCompletionViewKind.Submitting}
+        issues={completionView.kind === WorkCompletionViewKind.ValidationFailed ? completionView.issues : noIssues}
+        onComplete={onComplete}
+      />
+    </>
+  );
+}
+
+const noIssues: readonly FormValidationIssue[] = [];
+
+/** The generated form of one field, which follows the stored value until the person enters another one. */
+function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete }: Readonly<{
+  form: NonNullable<PublicTaskForm>;
+  field: PublicFormField;
+  isDisabled: boolean;
+  isPending: boolean;
+  issues: readonly FormValidationIssue[];
+  onComplete: WorkTaskFormProps["onComplete"];
+}>) {
+  const [entry, setEntry] = useState<string | boolean>();
+  const [isStopped, setStopped] = useState(false);
+  const stored = useStoredValues(form, issues, isDisabled);
+  const changedFrom = stored.changedFrom(field.key);
   const initial = initialFormValue(field);
-  const exactField = field;
-  const pending = completionView.kind === WorkCompletionViewKind.Submitting;
+  const isRefused = isStopped || issues.some(({ code }) => code === FormValidationIssueCode.CurrentValueChanged);
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
+    const stopped = stored.stopForChanges([field.key]).length > 0;
+    setStopped(stopped);
+    if (stopped) return;
     const data = new FormData(event.currentTarget);
-    switch (exactField.type) {
+    switch (field.type) {
       case "string":
         onComplete({
           kind: "string",
-          value: String(data.get(exactField.key) ?? ""),
+          value: String(data.get(field.key) ?? ""),
         });
         return;
       case "boolean":
         onComplete({
           kind: "boolean",
-          value: selectedBooleanFormValue(data.get(exactField.key)),
+          value: selectedBooleanFormValue(data.get(field.key)),
         });
         return;
     }
   }
   return (
-    <>
-      {outdatedNotice}
-      <form className={styles.form} onSubmit={submit}>
-        {field.type === "string" ? (
-          <TextField
-            label={field.key}
-            name={field.key}
-            defaultValue={initial.kind === "string" ? initial.value : ""}
-            isDisabled={blocked}
-          />
-        ) : (
-          <BooleanChoice
-            label={field.key}
-            name={field.key}
-            {...(initial.kind === "boolean" ? { defaultValue: initial.value } : {})}
-            isDisabled={blocked}
-          />
-        )}
-        {blocked && !pending ? null : (
-          <Button type="submit" isPending={pending}>Complete task</Button>
-        )}
-      </form>
-    </>
+    <form className={styles.form} onSubmit={submit}>
+      {isRefused ? <p role="alert">{changedValueMessage(field.key)}</p> : null}
+      {field.type === "string" ? (
+        <TextField
+          label={field.key}
+          name={field.key}
+          value={typeof entry === "string" ? entry : initial.kind === "string" ? initial.value : ""}
+          onChange={setEntry}
+          isDisabled={isDisabled}
+        />
+      ) : (
+        <BooleanChoice
+          label={field.key}
+          name={field.key}
+          value={typeof entry === "boolean" ? entry : initial.kind === "boolean" ? initial.value : null}
+          onChange={setEntry}
+          isDisabled={isDisabled}
+        />
+      )}
+      {changedFrom === undefined ? null : (
+        <ChangedValueNote from={changedFrom} to={field.currentValue} isEntered={entry !== undefined} />
+      )}
+      {isDisabled && !isPending ? null : (
+        <Button type="submit" isPending={isPending}>Complete task</Button>
+      )}
+    </form>
   );
 }
 

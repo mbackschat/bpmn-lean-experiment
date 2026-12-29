@@ -13,7 +13,7 @@ import { FormValidationIssueCode } from "./work-form-contracts.js";
 import {
   structuredWorkCompletionRequestSchemaVersion,
 } from "./work-completion-contracts.js";
-import { decodePublicFormValue } from "./work-task-form-decoders.js";
+import { decodePublicFormValue, decodeValueVersions } from "./work-task-form-decoders.js";
 import {
   decodePublicWorkTaskId,
   requireMetadataIdentity,
@@ -60,6 +60,7 @@ export function decodeWorkCompletionRequest(value: unknown): WorkCompletionReque
     "expectedClaimGeneration",
     "submittedValues",
     "taskId",
+    ...shownVersionsKey(value),
   ]);
   const submittedValues = readOwn(value, "submittedValues");
   if (!Array.isArray(submittedValues) || submittedValues.length !== 1) {
@@ -88,6 +89,9 @@ export function decodeWorkCompletionRequest(value: unknown): WorkCompletionReque
       ),
       value: decodedValue,
     }],
+    ...(Object.hasOwn(value, "shownVersions")
+      ? { shownVersions: [decodeValueVersions(readOwn(value, "shownVersions"), 1, "Work completion request.shownVersions")[0]!] as const }
+      : {}),
   };
 }
 
@@ -171,7 +175,7 @@ function decodeFormValidationIssueCode(
     case FormValidationIssueCode.HiddenField:
     case FormValidationIssueCode.RequiredFieldMissing:
     case FormValidationIssueCode.RequiredFieldNull:
-    case FormValidationIssueCode.CurrentValueIncompatible:
+    case FormValidationIssueCode.CurrentValueChanged:
     case FormValidationIssueCode.WrongValueKind:
     case FormValidationIssueCode.ValueOutOfRange:
     case FormValidationIssueCode.InvalidCalendarDate:
@@ -193,6 +197,7 @@ function decodeStructuredWorkCompletionRequest(
     "resolutionActionId",
     "schemaVersion",
     "taskId",
+    ...shownVersionsKey(value),
   ]);
   if (readOwn(value, "schemaVersion") !== structuredWorkCompletionRequestSchemaVersion) {
     throw new TypeError("Structured Work completion request.schemaVersion is unsupported");
@@ -228,7 +233,14 @@ function decodeStructuredWorkCompletionRequest(
       false,
     ),
     fields: detachedFields,
+    ...(Object.hasOwn(value, "shownVersions")
+      ? { shownVersions: decodeValueVersions(readOwn(value, "shownVersions"), null, "Structured Work completion request.shownVersions") }
+      : {}),
   };
+}
+
+function shownVersionsKey(value: object): readonly string[] {
+  return Object.hasOwn(value, "shownVersions") ? ["shownVersions"] : [];
 }
 
 function decodeRejectedEngineResult(
@@ -294,7 +306,7 @@ function requireIssueTarget(
     case FormValidationIssueCode.HiddenField:
     case FormValidationIssueCode.RequiredFieldMissing:
     case FormValidationIssueCode.RequiredFieldNull:
-    case FormValidationIssueCode.CurrentValueIncompatible:
+    case FormValidationIssueCode.CurrentValueChanged:
     case FormValidationIssueCode.WrongValueKind:
     case FormValidationIssueCode.ValueOutOfRange:
     case FormValidationIssueCode.InvalidCalendarDate:

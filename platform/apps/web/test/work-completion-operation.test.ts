@@ -25,7 +25,7 @@ const detail = {
     type: "boolean",
     currentValue: { kind: "absent" },
     compatibility: "compatible",
-  }] },
+  }], valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"] },
 } as unknown as PublicTaskDetail;
 
 const answers = {
@@ -102,6 +102,12 @@ test("a second submission while the first is on its way shares its answer", asyn
   const [first, second] = await Promise.all([settle(operation), settle(operation)]);
   assert.deepEqual([first.view.kind, second.view.kind], ["notAccepted", "notAccepted"]);
   assert.equal(sent.length, 1);
+});
+
+test("a completion tells which values its form showed", async () => {
+  const { settle, sent } = answering(completion(200, "committed"));
+  await settle(begin());
+  assert.match(sent[0]!, /"shownVersions":\["RBNvo1WzZ4oRRq0W9-hkng"\]/u);
 });
 
 type Answer = "lost" | Readonly<{ status: number; body: unknown }>;

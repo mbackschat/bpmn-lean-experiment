@@ -27,12 +27,17 @@ export type PublicStructuredTaskFormV1 = DeepReadonly<{
   catalogIdentity: HumanTaskCatalogBindingIdentityV1;
   taskDefinition: HumanTaskDefinitionV1;
   fields: PublicStructuredFormFieldValueV1[];
+  /**
+   * One opaque version per field, in the order of `fields`: another one stands for another stored value, a value the
+   * contract does not carry included. A completion sends them back (`shownVersions`).
+   */
+  valueVersions: string[];
 }>;
 
-/** The legacy arm remains exactly `{fields:[...]}`. */
+/** The legacy arm has one field and its value's version. */
 export type PublicTaskForm =
   | null
-  | DeepReadonly<{ fields: [PublicFormField] }>
+  | DeepReadonly<{ fields: [PublicFormField]; valueVersions: [string] }>
   | PublicStructuredTaskFormV1;
 
 export const FormValidationIssueCode = {
@@ -41,7 +46,7 @@ export const FormValidationIssueCode = {
   HiddenField: "hiddenField",
   RequiredFieldMissing: "requiredFieldMissing",
   RequiredFieldNull: "requiredFieldNull",
-  CurrentValueIncompatible: "currentValueIncompatible",
+  CurrentValueChanged: "currentValueChanged",
   WrongValueKind: "wrongValueKind",
   ValueOutOfRange: "valueOutOfRange",
   InvalidCalendarDate: "invalidCalendarDate",

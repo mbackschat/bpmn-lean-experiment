@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
@@ -26,6 +26,7 @@ import type {
 import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
+import { pageOf } from "./hook-page.ts";
 
 const stylesSource = await readFile(
   new URL("../src/work-inbox.module.css", import.meta.url),
@@ -77,7 +78,7 @@ const inboxModule = await loadBuiltModule("work-inbox-panel.tsx") as Readonly<{
 }>;
 const detailModule = await loadBuiltModule("work-task-detail-workspace.tsx") as Readonly<{
   WorkTaskDetailWorkspace: ComponentType<WorkTaskDetailWorkspaceProps>;
-  WorkTaskForm: ComponentType<WorkTaskFormProps>;
+  WorkTaskForm: (props: WorkTaskFormProps) => ReactElement<{ children: readonly ReactElement[] }>;
   initialFormValue: (field: PublicFormField) => PublicFormValue;
   selectedBooleanFormValue: (value: FormDataEntryValue | null) => boolean;
 }>;
@@ -269,7 +270,7 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   } as const satisfies PublicFormField;
   const booleanDetail: PublicTaskDetail = {
     workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } },
-    form: { fields: [booleanField] },
+    form: { fields: [booleanField], valueVersions: ["1"] },
   };
   const stringField = {
     key: "decision",
@@ -279,7 +280,7 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   } as const satisfies PublicFormField;
   const stringDetail: PublicTaskDetail = {
     ...booleanDetail,
-    form: { fields: [stringField] },
+    form: { fields: [stringField], valueVersions: ["1"] },
   };
 
   const booleanHtml = renderToStaticMarkup(createElement(WorkTaskForm, {
@@ -314,6 +315,34 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   });
 });
 
+test("the generated form follows a value that another step changed, tells both and is submitted by a second press", () => {
+  const detailOf = (value: string): PublicTaskDetail => ({ workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: {
+    fields: [{ key: "decision", type: "string", currentValue: { kind: "string", value }, compatibility: "compatible" }], valueVersions: [value],
+  } });
+  const sent: unknown[] = [];
+  let detail = detailOf("low");
+  const generated = () => {
+    const drawn = WorkTaskForm({ detail, completionView: { kind: WorkCompletionViewKind.Idle }, onComplete: (value) => { sent.push(value); },
+      currentness: TaskDetailCurrentness.Current, onReadAgain: () => undefined });
+    return drawn.props.children[1] as ReactElement<object, (props: object) => ReactElement<{ onSubmit: (event: object) => void }>>;
+  };
+  const page = pageOf(() => { const { props, type } = generated(); return type(props); });
+  const press = () => {
+    page.result.props.onSubmit({ preventDefault: () => undefined, currentTarget: undefined });
+    page.draw();
+  };
+  detail = detailOf("high");
+  page.draw();
+  const shown = () => renderToStaticMarkup(page.result);
+  assert.match(shown(), /value="high"/u);
+  assert.match(shown(), /When you opened it: “low”\. Stored now: “high”\./u);
+  press();
+  assert.equal(sent.length, 0);
+  assert.match(shown(), /role="alert">decision was changed while you had this form open/u);
+  press();
+  assert.deepEqual(sent, [{ kind: "string", value: "" }], "the browser's own form data is empty here");
+});
+
 test("requires a Boolean choice without defaulting absent or null to false", () => {
   for (const currentValue of [{ kind: "absent" }, { kind: "null" }] as const) {
     const detail: PublicTaskDetail = {
@@ -323,7 +352,7 @@ test("requires a Boolean choice without defaulting absent or null to false", () 
         type: "boolean",
         currentValue,
         compatibility: "compatible",
-      }] },
+      }], valueVersions: ["1"] },
     };
     const html = renderToStaticMarkup(createElement(WorkTaskForm, {
       detail,
@@ -362,7 +391,7 @@ test("renders incompatible cross-type form values as non-editable alerts", () =>
     const html = renderToStaticMarkup(createElement(WorkTaskForm, {
       detail: {
         workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } },
-        form: { fields: [field] },
+        form: { fields: [field], valueVersions: ["1"] },
       },
       completionView: { kind: WorkCompletionViewKind.Indeterminate },
       onComplete: async () => undefined,
@@ -619,7 +648,7 @@ const refreshedDetails: Readonly<Record<string, PublicTaskDetail | null>> = {
   "without its form": { ...claimed, form: null },
   "with an incompatible field": { ...claimed, form: { fields: [{
     key: "approved", type: "boolean", currentValue: { kind: "string", value: "yes" }, compatibility: "incompatible",
-  }] } },
+  }], valueVersions: ["2"] } },
   gone: null,
 };
 const completionViews: Readonly<Record<WorkCompletionView["kind"], WorkCompletionView>> = {
@@ -718,7 +747,7 @@ function claimedBooleanDetail(): PublicTaskDetail {
       type: "boolean",
       currentValue: { kind: "absent" },
       compatibility: "compatible",
-    }] },
+    }], valueVersions: ["1"] },
   };
 }
 

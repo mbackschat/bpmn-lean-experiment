@@ -1,3 +1,4 @@
+import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
   PublicFormField,
@@ -26,8 +27,10 @@ import type {
   WorkTaskDetailService,
 } from "./work-task-detail-service.js";
 import {
+  changedSinceShown,
   computeStructuredFormCompletion,
   projectStructuredCurrentFieldValues,
+  rejected,
 } from "./structured-form-computation.js";
 
 export type WorkCompletionServiceResult =
@@ -87,6 +90,8 @@ export class WorkCompletionService {
     if (isStructuredRequest(request)) {
       const form = visible.detail.form;
       if (form === null || !("schemaVersion" in form)) return { kind: "notFound" };
+      const changed = changedSinceShown(form.taskDefinition, form.valueVersions, request);
+      if (changed.length > 0) return rejected(changed);
       const computation = computeStructuredFormCompletion(
         form.taskDefinition,
         form.fields,
@@ -111,6 +116,9 @@ export class WorkCompletionService {
       const field = form.fields[0];
       if (field.compatibility === "incompatible") {
         return { kind: "formValueIncompatible" };
+      }
+      if (request.shownVersions !== undefined && request.shownVersions[0] !== form.valueVersions[0]) {
+        return rejected([{ code: FormValidationIssueCode.CurrentValueChanged, target: { kind: "field", key: field.key } }]);
       }
       const submittedField = projectSubmittedField(field, request.submittedValues[0]);
       if (submittedField === null) return { kind: "formValueIncompatible" };
@@ -178,15 +186,19 @@ export class WorkCompletionService {
       binding.structuredCompletion.catalogIdentity,
     )) return false;
     const fieldKeys = new Set(bound.taskDefinition.form.fields.map(({ key }) => key));
-    const current = projectStructuredCurrentFieldValues(
+    const { submittedKeys, submittedValues } = binding.structuredCompletion;
+    const sent = projectStructuredCurrentFieldValues(
       bound.taskDefinition,
-      binding.structuredCompletion.submittedValues
+      submittedValues
         .filter(({ key, value }) => fieldKeys.has(key) && value.kind !== "kept")
         .map(({ key, value }) => ({ name: key, value })),
     );
-    if (current === null) return false;
+    if (sent === null) return false;
+    // What was kept did not fit its field or was hidden, and what it was is not stored.
+    const kept = new Set(submittedValues.filter(({ value }) => value.kind === "kept").map(({ key }) => key));
+    const current = sent.map((field) => kept.has(field.key)
+      ? { key: field.key, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field);
     const computation = computeStructuredFormCompletion(bound.taskDefinition, current, request);
-    const { submittedKeys, submittedValues } = binding.structuredCompletion;
     // The stored values stand in for the fields the repeat leaves out, so the values alone cannot tell that it does.
     return computation.kind === "accepted" && sameJson(computation.submittedValues, submittedValues) &&
       sameJson(computation.submittedKeys, submittedKeys);

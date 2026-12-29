@@ -472,7 +472,7 @@ test("keeps the M3 completion ceiling while allowing the structured 32768-byte c
         expectedClaimGeneration: 1,
         submittedValues: [{
           key: "approved",
-          value: { kind: "string", value: "x".repeat(4_096) },
+          value: { kind: "string", value: "x".repeat(4_160) },
         }],
       }),
     },
@@ -486,7 +486,7 @@ test("keeps the M3 completion ceiling while allowing the structured 32768-byte c
   assert.equal(structuredCalls, 1);
 
   const oversized = await routes.handle(structuredCompletionRequest(
-    JSON.stringify({ note: "x".repeat(33_000) }),
+    JSON.stringify({ note: "x".repeat(34_000) }),
   ));
   assert.equal(oversized?.status, 413);
   assert.equal(structuredCalls, 1);

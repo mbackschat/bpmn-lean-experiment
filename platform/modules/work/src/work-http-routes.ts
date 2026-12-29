@@ -1,6 +1,7 @@
 import {
   InvalidAuditCursorError,
   PublicApiErrorCode,
+  LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
   WorkMutationBodyByteLimit,
   decodePublicTaskDetail,
@@ -296,8 +297,8 @@ async function readCompletionJson(request: Request): Promise<WorkCompletionReque
   } catch {
     throw invalidTransport();
   }
-  if (!("schemaVersion" in decoded) && bytes.byteLength > WorkMutationBodyByteLimit) {
-    throw payloadTooLarge(WorkMutationBodyByteLimit);
+  if (!("schemaVersion" in decoded) && bytes.byteLength > LegacyWorkCompletionRequestBodyByteLimit) {
+    throw payloadTooLarge(LegacyWorkCompletionRequestBodyByteLimit);
   }
   return decoded;
 }

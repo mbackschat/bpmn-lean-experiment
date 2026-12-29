@@ -111,6 +111,15 @@ test("a snapshot tells tasks it cannot present by step and fixed reason alone, i
   }
 });
 
+const valueVersions = ["RBNvo1WzZ4oRRq0W9-hkng"] as const;
+
+test("requires one version for the value of each field", () => {
+  const field = { key: "approved", type: "boolean", currentValue: { kind: "absent" }, compatibility: "compatible" };
+  for (const invalid of [undefined, [], [...valueVersions, ...valueVersions], ["short"], [7]]) {
+    assert.throws(() => decodePublicTaskDetail({ workTask, form: { fields: [field], ...(invalid === undefined ? {} : { valueVersions: invalid }) } }), TypeError);
+  }
+});
+
 test("rejects a Boolean field whose current string value is called compatible", () => {
   assert.throws(
     () => decodePublicTaskDetail({
@@ -122,6 +131,7 @@ test("rejects a Boolean field whose current string value is called compatible", 
           currentValue: { kind: "string", value: "false" },
           compatibility: "compatible",
         }],
+        valueVersions,
       },
     }),
     /compatibility/u,
@@ -139,6 +149,7 @@ test("preserves absent, null, false, and string false without coercion", () => {
           currentValue: { kind: "absent" },
           compatibility: "compatible",
         }],
+        valueVersions,
       },
     },
     {
@@ -150,6 +161,7 @@ test("preserves absent, null, false, and string false without coercion", () => {
           currentValue: { kind: "null" },
           compatibility: "compatible",
         }],
+        valueVersions,
       },
     },
     {
@@ -161,6 +173,7 @@ test("preserves absent, null, false, and string false without coercion", () => {
           currentValue: { kind: "boolean", value: false },
           compatibility: "compatible",
         }],
+        valueVersions,
       },
     },
     {
@@ -172,6 +185,7 @@ test("preserves absent, null, false, and string false without coercion", () => {
           currentValue: { kind: "string", value: "false" },
           compatibility: "incompatible",
         }],
+        valueVersions,
       },
     },
     {
@@ -183,6 +197,7 @@ test("preserves absent, null, false, and string false without coercion", () => {
           currentValue: { kind: "unsupported" },
           compatibility: "incompatible",
         }],
+        valueVersions,
       },
     },
   ] as const;
@@ -200,6 +215,7 @@ test("preserves absent, null, false, and string false without coercion", () => {
           currentValue: { kind: "null" },
           compatibility: "compatible",
         }],
+        valueVersions,
       },
     }),
     /must match the published metadata field/u,

@@ -106,6 +106,18 @@ test("strict JSON rejects duplicate structured field keys before request decodin
   assert.throws(() => decodeWorkCompletionRequest(parseStrictJson(bytes)), SyntaxError);
 });
 
+test("a completion request carries the versions of at most every field a form can have", () => {
+  const request = {
+    schemaVersion: "bpmn-lean-structured-work-completion/v1", taskId: { processInstanceId: "expense-1", elementId: "ReviewExpense", activation: 1 },
+    expectedClaimGeneration: 1, resolutionActionId: "approve", fields: {},
+  };
+  const versions = (count: number) => Array<string>(count).fill("RBNvo1WzZ4oRRq0W9-hkng");
+  for (const accepted of [request, { ...request, shownVersions: versions(32) }]) assert.deepEqual(decodeWorkCompletionRequest(accepted), accepted);
+  for (const shownVersions of [versions(33), ["another"], null]) {
+    assert.throws(() => decodeWorkCompletionRequest({ ...request, shownVersions }), TypeError);
+  }
+});
+
 test("structured request decoding preserves __proto__ as an inert own field", () => {
   const bytes = new TextEncoder().encode(
     `{"schemaVersion":"bpmn-lean-structured-work-completion/v1","taskId":{"processInstanceId":"expense-1","elementId":"ReviewExpense","activation":1},"expectedClaimGeneration":1,"resolutionActionId":"approve","fields":{"__proto__":"declared value"}}`,
@@ -162,6 +174,7 @@ test("decodes exact source-bound structured detail and refuses identity drift", 
         currentValue: { kind: "stringList", value: ["high", "low"] },
         compatibility: "compatible",
       }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   } as const;
   assert.deepEqual(decodePublicTaskDetail(detail), detail);
@@ -189,6 +202,7 @@ test("an Integer outside its field's range is of the field's type, and only anot
       },
       taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields: [amount] } },
       fields: [{ key: "amount", currentValue, compatibility }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   });
   for (const value of [-3, 101]) {

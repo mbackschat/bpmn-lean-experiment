@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { isPublicStringList } from "@bpmn-lean/platform-contracts";
 import type { PublicFormValue } from "@bpmn-lean/platform-contracts";
 
@@ -48,6 +50,16 @@ export function publicFormValueOf(value: unknown): Exclude<PublicFormValue, { ki
       kind satisfies never;
       throw new TypeError("unknown kind of engine value");
   }
+}
+
+/**
+ * The version of a field's value (`valueVersions`), which another value that a person can tell from it does not share: of
+ * the engine's own `value` where the form cannot show it, and else of what the form shows. An item without a value and
+ * one with null are told apart only where a default fills the first.
+ */
+export function formValueVersion(shown: PublicFormValue, value: unknown, defaultValue: unknown = null): string {
+  const told = shown.kind === "unsupported" ? value : shown.kind === "absent" && defaultValue === null ? { kind: "null" } : shown;
+  return createHash("sha256").update(JSON.stringify(told)).digest("base64url").slice(0, 22);
 }
 
 function isText(value: unknown): value is string {

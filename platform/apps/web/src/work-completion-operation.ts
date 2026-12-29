@@ -130,6 +130,7 @@ function createCompletionRequest(
       expectedClaimGeneration,
       resolutionActionId: submission.resolutionActionId,
       fields: Object.freeze(structuredClone(submission.fields)),
+      shownVersions: form.valueVersions,
     });
   }
   if (form === null || "schemaVersion" in form) {
@@ -144,7 +145,7 @@ function createCompletionRequest(
     key: field.key,
     value: submittedValue,
   })]) as LegacyWorkCompletionRequest["submittedValues"];
-  return Object.freeze({ taskId, expectedClaimGeneration, submittedValues });
+  return Object.freeze({ taskId, expectedClaimGeneration, submittedValues, shownVersions: form.valueVersions });
 }
 
 function isStructuredSubmission(

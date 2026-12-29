@@ -7,10 +7,12 @@ import type {
   PublicFormValue,
   PublicStructuredTaskFormV1,
 } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
+
+import { pageOf } from "./hook-page.ts";
 
 const dependencies = [
   "react/jsx-runtime",
@@ -238,44 +240,137 @@ test("keeps the server's field issues in sight while the form waits for the task
 });
 
 /** The form with `currentValue`, which its field `key` cannot show. */
-function withIncompatible(key: string, currentValue: PublicFormValue): PublicStructuredTaskFormV1 {
+function withMisfit(key: string, currentValue: PublicFormValue): PublicStructuredTaskFormV1 {
   return { ...form, fields: form.fields.map((field) => field.key === key ? { key, currentValue, compatibility: "incompatible" } : field) };
 }
 
-function rendered(of: PublicStructuredTaskFormV1): Readonly<{ html: string; disabled: readonly string[] }> {
-  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: of, issues: [], onSubmit: () => undefined }));
-  const disabled = [...html.matchAll(/<button\b([^>]*)>([^<]*)/gu)].filter(([, attributes]) => attributes!.includes(' disabled=""')).map(([, , label]) => label!);
-  return { html, disabled };
+/** The open form with everything a person can do to it; `read` gives it the task as it was read again. */
+function opened(of: PublicStructuredTaskFormV1) {
+  let [shown, issues, isDisabled] = [of, [] as readonly FormValidationIssue[], false];
+  const sent: { resolutionActionId: string; fields: Readonly<Record<string, unknown>> }[] = [];
+  const Form = module.StructuredWorkForm as (props: ComponentProps<typeof module.StructuredWorkForm>) => ReactNode;
+  const page = pageOf(() => Form({ form: shown, issues, isDisabled, onSubmit: (submission) => { sent.push(submission); } }));
+  const props = (isMeant: (props: ElementProps) => boolean) => elements(page.result).find(isMeant) ?? assert.fail("no such control is shown");
+  return {
+    sent,
+    get html() { return renderToStaticMarkup(createElement("div", null, page.result)); },
+    read: (next: PublicStructuredTaskFormV1, refusal: readonly FormValidationIssue[] = issues) => {
+      [issues, isDisabled] = [refusal, refusal !== issues];
+      page.draw();
+      [shown, isDisabled] = [next, false];
+      page.draw();
+      // What an effect of the first drawing changed.
+      page.draw();
+    },
+    enter: (key: string, value: unknown) => { props(({ field, onChange }) => field?.key === key && onChange !== undefined).onChange!(value); page.draw(); },
+    press: (label: string) => { props(({ children, onPress }) => children === label && onPress !== undefined).onPress!(); page.draw(); },
+  };
 }
 
-for (const currentValue of [{ kind: "string", value: "false" }, { kind: "unsupported" }] as const) {
-  test(`a ${currentValue.kind} value that a field of every action cannot show makes the form unavailable`, () => {
-    const { html } = rendered(withIncompatible("notifySubmitter", currentValue));
-    assert.equal(/<(?:input|textarea|select|button)\b/u.test(html), false, "no control and no action is offered");
-    assert.match(html, /role="alert"[^]*unavailable[^]*Notify submitter/u);
+type ElementProps = Readonly<{ children?: ReactNode; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
+
+/** The props of every element that a form returned, without drawing the components among them. */
+function elements(node: ReactNode): readonly ElementProps[] {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!isValidElement<ElementProps>(node)) return [];
+  return [node.props, ...elements(node.props.children)];
+}
+
+const complete = { requestReference: { kind: "string", value: "EXP-17" }, expenseDate: { kind: "string", value: "2026-08-16" }, costCenter: { kind: "string", value: "sales" } } as const;
+
+/** The form with these stored values and one version for each. */
+function storing(values: Readonly<Record<string, PublicFormValue>>): PublicStructuredTaskFormV1 {
+  const fields = form.fields.map((field) => current(field.key, { ...complete, ...values }[field.key] ?? field.currentValue));
+  return { ...form, fields, valueVersions: fields.map(({ currentValue }) => JSON.stringify(currentValue)) };
+}
+
+const amount = (value: number) => storing({ approvedAmount: { kind: "integer", value } });
+const changedAmount = { code: "currentValueChanged", target: { kind: "field", key: "approvedAmount" } } as const;
+
+test("a value left alone that another step changed is followed, told with what it was, and submitted only by a second press", () => {
+  for (const refusal of [undefined, [changedAmount]]) {
+    const page = opened(amount(500));
+    page.read(amount(5_000), refusal);
+    assert.match(page.html, /When you opened it: 500\. Stored now: 5000\./u);
+    assert.match(page.html, /name="approvedAmount"[^>]*value="5000"|value="5000"[^>]*name="approvedAmount"/u);
+    page.press("Approve");
+    // The server's stop was the first one, and the values were in sight since then.
+    if (refusal === undefined) {
+      assert.equal(page.sent.length, 0);
+      assert.match(page.html, /role="alert"[^]*Approved amount was changed while you had this form open/u);
+      page.press("Approve");
+    }
+    assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [5_000]);
+  }
+});
+
+test("an entered value stays when the stored one changes, and both stored values are told before it replaces them", () => {
+  const page = opened(amount(500));
+  page.enter("approvedAmount", "700");
+  page.read(amount(5_000));
+  assert.match(page.html, /When you opened it: 500\. Stored now: 5000\. Your entry replaces it if you submit\./u);
+  page.press("Approve");
+  assert.equal(page.sent.length, 0);
+  page.press("Approve");
+  assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [700]);
+});
+
+test("each further change stops once more, a change back is none, and one of a field the action hides stops nothing", () => {
+  const page = opened(amount(500));
+  page.read(amount(5_000), [changedAmount]);
+  page.read(amount(6_000));
+  page.press("Approve");
+  assert.equal(page.sent.length, 0);
+  page.press("Request changes");
+  assert.equal(page.sent.length, 0, "the reason is missing");
+  page.enter("resolutionReason", "Too high");
+  page.read(amount(7_000));
+  page.press("Request changes");
+  assert.deepEqual(page.sent, [{ resolutionActionId: "request-changes", fields: {
+    requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "sales", riskFlags: [], notifySubmitter: false, resolutionReason: "Too high",
+  } }]);
+  const back = opened(amount(500));
+  back.read(amount(5_000));
+  back.read(amount(500));
+  assert.doesNotMatch(back.html, /When you opened it/u);
+  back.press("Approve");
+  assert.equal(back.sent.length, 1);
+});
+
+test("each action says which fields it does not change", () => {
+  const { html } = opened(form);
+  assert.match(html, /Approve – Not changed by this choice: Resolution reason</u);
+  assert.match(html, /Abort – Not changed by this choice: Approved amount</u);
+});
+
+test("a stored value that does not fit is told beside its empty field and stays, is replaced or is removed", () => {
+  for (const [value, told] of [
+    [{ kind: "string", value: "500" }, "“500”, which is not a whole number"], [{ kind: "unsupported" }, "a value that a form cannot show"],
+  ] as const) {
+    const filled = storing({});
+    const of = { ...filled, fields: filled.fields.map((field) => field.key === "approvedAmount" ? { ...field, currentValue: value, compatibility: "incompatible" as const } : field) };
+    const page = opened(of);
+    assert.ok(page.html.includes(`Stored here: ${told}. If you enter nothing, it stays.`), page.html);
+    page.press("Approve");
+    page.enter("approvedAmount", "5");
+    page.press("Approve");
+    page.enter("approvedAmount", "");
+    page.press("Approve");
+    assert.match(page.html, />Remove the stored value</u);
+    page.enter("approvedAmount", null);
+    page.press("Approve");
+    assert.deepEqual(page.sent.map(({ fields: submitted }) => Object.hasOwn(submitted, "approvedAmount") ? submitted.approvedAmount : "left out"), ["left out", 5, "left out", null]);
+  }
+});
+
+test("a stored value that does not fit a field the action requires asks for an entry", () => {
+  const misfit = withMisfit("resolutionReason", { kind: "boolean", value: false });
+  const draft = { ...module.initialStructuredFormDraft(misfit), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering" };
+  assert.deepEqual(module.prepareStructuredFormSubmission(misfit, "abort", draft), {
+    kind: "rejected", issues: [{ code: "requiredFieldMissing", target: { kind: "field", key: "resolutionReason" } }],
   });
-}
-
-for (const currentValue of [{ kind: "boolean", value: false }, { kind: "unsupported" }] as const) {
-  test(`a ${currentValue.kind} value that a field cannot show leaves the actions that hide the field`, () => {
-    const reason = withIncompatible("resolutionReason", currentValue);
-    const { html, disabled } = rendered(reason);
-    assert.deepEqual(disabled, ["Request changes", "Abort"]);
-    assert.match(html, /role="note"[^]*Request changes[^]*Resolution reason[^]*Abort[^]*Resolution reason/u);
-    const draft = { ...module.initialStructuredFormDraft(reason), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering" };
-    const approved = module.prepareStructuredFormSubmission(reason, "approve", draft);
-    assert.ok(approved.kind === "accepted" && !Object.hasOwn(approved.submission.fields, "resolutionReason"), JSON.stringify(approved));
-    assert.deepEqual(module.prepareStructuredFormSubmission(reason, "abort", { ...draft, resolutionReason: "Duplicate" }), {
-      kind: "rejected", issues: [{ code: "currentValueIncompatible", target: { kind: "field", key: "resolutionReason" } }],
-    });
-  });
-}
-
-test("the form opens with an action that can be taken, never with a field that cannot be shown", () => {
-  const { html, disabled } = rendered(withIncompatible("approvedAmount", { kind: "unsupported" }));
-  assert.deepEqual(disabled, ["Approve"]);
-  assert.doesNotMatch(html, /name="approvedAmount"/u);
-  assert.match(html, /name="resolutionReason"/u);
+  const replaced = module.prepareStructuredFormSubmission(misfit, "abort", { ...draft, resolutionReason: "Duplicate" });
+  assert.equal(replaced.kind === "accepted" ? replaced.submission.fields.resolutionReason : replaced, "Duplicate");
 });
 
 test("changes the state key when exact task or catalog identity changes", () => {
@@ -347,6 +442,7 @@ function structuredForm(): PublicStructuredTaskFormV1 {
       current("notifySubmitter", { kind: "boolean", value: false }),
       current("resolutionReason", { kind: "absent" }),
     ],
+    valueVersions: ["1", "2", "3", "4", "5", "6", "7"],
   };
 }
 

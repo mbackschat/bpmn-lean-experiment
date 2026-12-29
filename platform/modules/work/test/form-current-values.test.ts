@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
 import type { PublicStructuredTaskFormV1 } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import {
@@ -158,8 +157,8 @@ for (const field of structuredFields) {
         schemaVersion: "bpmn-lean-structured-work-completion/v1", taskId: body.workTask.task.id,
         expectedClaimGeneration: 1, resolutionActionId: "approve", fields: {},
       });
-      const refusals = completion.kind === "accepted" ? [] : completion.issues.map(({ code }) => code);
-      assert.equal(refusals.includes(FormValidationIssueCode.CurrentValueIncompatible), compatibility === "incompatible", label);
+      const left = completion.kind === "accepted" ? completion.submittedValues.find(({ key }) => key === field.key)?.value : completion.issues;
+      if (compatibility === "incompatible") assert.deepEqual(left, { kind: "kept" }, label);
     }
   });
 }
@@ -175,6 +174,21 @@ for (const type of ["string", "boolean"] as const) {
     }
   });
 }
+
+test("each other value that a person can tell apart has another version, also where the form cannot show it", async () => {
+  const versionOf = async (value: unknown) => (await answer("structured", value === undefined ? {} : { text: value })).body.form.valueVersions[0] as string;
+  const versions = new Map<string, unknown>();
+  for (const [value] of published) {
+    const version = await versionOf(value);
+    assert.match(version, /^[\w-]{22}$/u);
+    assert.equal(await versionOf(structuredClone(value)), version, JSON.stringify(value).slice(0, 80));
+    versions.set(version, value);
+  }
+  // An Integer's Java class and a null's type are no other value, and neither is an item without a value.
+  const told = (value: any) => value.kind === "null" ? "null" : value.kind === "integer" ? String(value.value) : JSON.stringify(value);
+  assert.equal(versions.size, new Set(published.map(([value]) => told(value))).size);
+  assert.equal(await versionOf(undefined), await versionOf({ kind: "null" }));
+});
 
 test("a damaged value is a reported failure of the platform and no incompatible field", async () => {
   for (const value of damaged) {

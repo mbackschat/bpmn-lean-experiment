@@ -46,7 +46,7 @@ test("reclaimed task cannot submit cached detail from its previous claim generat
       await pending.promise;
       return route.fulfill({ json: {
         workTask: current,
-        form: { fields: [{ key: "approvalDecision", type: "boolean", currentValue: { kind: "boolean", value: true }, compatibility: "compatible" }] },
+        form: { fields: [{ key: "approvalDecision", type: "boolean", currentValue: { kind: "boolean", value: true }, compatibility: "compatible" }], valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"] },
       } });
     }
     return route.fallback();
@@ -77,6 +77,6 @@ test("reclaimed task cannot submit cached detail from its previous claim generat
   await tasks.getByRole("button", { name: "Complete task", exact: true }).click();
   await expect(tasks).toContainText("No current tasks.");
   expect(completions).toEqual([{ taskId: id, expectedClaimGeneration: 3,
-    submittedValues: [{ key: "approvalDecision", value: { kind: "boolean", value: false } }],
+    submittedValues: [{ key: "approvalDecision", value: { kind: "boolean", value: false } }], shownVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
   }]);
 });

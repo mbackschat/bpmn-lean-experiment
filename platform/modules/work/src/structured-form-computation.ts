@@ -89,19 +89,8 @@ export function computeStructuredFormCompletion(
       submittedValues.push({ key: field.key, value: { kind: "kept" } });
       continue;
     }
-    const current = currentByKey.get(field.key);
-    if (
-      current === undefined ||
-      current.compatibility !== "compatible" ||
-      current.currentValue.kind === "unsupported" ||
-      !isCurrentValueCompatible(field, current.currentValue)
-    ) {
-      issues.push(issue(
-        FormValidationIssueCode.CurrentValueIncompatible,
-        { kind: "field", key: field.key },
-      ));
-      continue;
-    }
+    const current = currentByKey.get(field.key)?.currentValue;
+    if (current === undefined) throw new TypeError("a form field has no current value");
     const supplied = Object.hasOwn(request.fields, field.key);
     if (!supplied && field.requiredForActions.includes(action.id)) {
       issues.push(issue(
@@ -110,9 +99,16 @@ export function computeStructuredFormCompletion(
       ));
       continue;
     }
-    const raw = supplied
-      ? request.fields[field.key]
-      : effectiveExistingValue(field, current.currentValue);
+    let raw: unknown;
+    if (supplied) {
+      raw = request.fields[field.key];
+    } else if (current.kind === "unsupported" || !isCurrentValueCompatible(field, current)) {
+      // The person was told of a value that does not fit the field, and entered nothing: it stays.
+      submittedValues.push({ key: field.key, value: { kind: "kept" } });
+      continue;
+    } else {
+      raw = effectiveExistingValue(field, current);
+    }
     if (raw === null || raw === undefined) {
       if (field.requiredForActions.includes(action.id)) {
         issues.push(issue(
@@ -150,6 +146,22 @@ export function computeStructuredFormCompletion(
     submittedKeys,
     submittedValues,
   };
+}
+
+/**
+ * The fields that the chosen action shows and whose stored value is not the one of the form the request was made from. The person
+ * answered for what was shown, so such a completion is stopped whether or not they touched the field: a value they left
+ * alone would undo the other change, and one they entered would replace a value they never saw.
+ */
+export function changedSinceShown(
+  { form }: HumanTaskDefinitionV1,
+  valueVersions: readonly string[],
+  { resolutionActionId, shownVersions }: StructuredWorkCompletionRequestV1,
+): FormValidationIssue[] {
+  if (shownVersions === undefined) return [];
+  return form.fields
+    .filter((field, index) => isVisible(field, resolutionActionId) && shownVersions[index] !== valueVersions[index])
+    .map(({ key }) => issue(FormValidationIssueCode.CurrentValueChanged, { kind: "field", key }));
 }
 
 /** As {@link readStructuredCurrentFieldValues}, or `null` for bindings that do not fit the form. */
@@ -249,7 +261,7 @@ function schemaFor(field: StructuredFieldV1): z.ZodType {
 
 function effectiveExistingValue(
   field: StructuredFieldV1,
-  currentValue: Exclude<PublicFormValue, { kind: "unsupported" }>,
+  currentValue: Exclude<PublicFormValue, Readonly<{ kind: "unsupported" }>>,
 ): unknown {
   return currentValue.kind === "absent"
     ? field.defaultValue
@@ -359,7 +371,7 @@ function issue(
   return { code, target };
 }
 
-function rejected(
+export function rejected(
   issues: readonly FormValidationIssue[],
 ): Extract<StructuredFormComputationResult, { kind: "formValidationFailed" }> {
   const [first, ...rest] = issues;

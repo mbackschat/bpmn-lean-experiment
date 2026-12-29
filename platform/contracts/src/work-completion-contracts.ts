@@ -8,7 +8,11 @@ import type {
 export const structuredWorkCompletionRequestSchemaVersion =
   "bpmn-lean-structured-work-completion/v1" as const;
 
-export const StructuredWorkCompletionRequestBodyByteLimit = 32_768;
+/** 4,096 bytes for what a person enters, and 64 beside them for the version of the one field. */
+export const LegacyWorkCompletionRequestBodyByteLimit = 4_160;
+
+/** 32,768 bytes for what a person enters, and 1,024 beside them for the versions of 32 fields. */
+export const StructuredWorkCompletionRequestBodyByteLimit = 33_792;
 
 /** The exact untagged M3 completion request arm. */
 export type LegacyWorkCompletionRequest = DeepReadonly<{
@@ -18,6 +22,7 @@ export type LegacyWorkCompletionRequest = DeepReadonly<{
     key: string;
     value: Extract<PublicFormValue, { kind: "string" | "boolean" }>;
   }];
+  shownVersions?: [string];
 }>;
 
 /** Product 2-only raw form submission. Product 1 receives only its computed patch. */
@@ -27,4 +32,10 @@ export type StructuredWorkCompletionRequestV1 = DeepReadonly<{
   expectedClaimGeneration: number;
   resolutionActionId: string;
   fields: Record<string, unknown>;
+  /**
+   * `PublicStructuredTaskFormV1.valueVersions` of the form the person had before them. Where a field that the action
+   * shows has another value by now, nothing is completed (`currentValueChanged`). A caller that read no form leaves
+   * them out, and nothing is compared.
+   */
+  shownVersions?: string[];
 }>;

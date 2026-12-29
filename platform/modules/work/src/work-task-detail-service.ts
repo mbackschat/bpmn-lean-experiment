@@ -7,7 +7,7 @@ import {
   type PublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
 
-import { publicFormValueOf } from "./engine-form-value.js";
+import { formValueVersion, publicFormValueOf } from "./engine-form-value.js";
 import type { EngineInputVariable } from "./engine-form-value.js";
 import {
   readStructuredCurrentFieldValues,
@@ -95,6 +95,8 @@ export class WorkTaskDetailService {
             catalogIdentity: structuredTask.catalogIdentity,
             taskDefinition: structuredTask.taskDefinition,
             fields,
+            valueVersions: fields.map(({ key, currentValue }, index) =>
+              formValueVersion(currentValue, valueNamed(inputVariables, key), structuredTask.taskDefinition.form.fields[index]?.defaultValue)),
           },
         },
       };
@@ -109,12 +111,12 @@ export class WorkTaskDetailService {
         detail: { workTask: current.publicTask, form: null },
       };
     }
-    const field = metadata.form.fields[0];
+    const field = projectField(metadata.form.fields[0], inputVariables);
     return {
       ...current,
       detail: {
         workTask: current.publicTask,
-        form: { fields: [projectField(field, inputVariables)] },
+        form: { fields: [field], valueVersions: [formValueVersion(field.currentValue, valueNamed(inputVariables, field.key))] },
       },
     };
   }
@@ -212,6 +214,11 @@ function projectField(
       }
     }
   }
+}
+
+function valueNamed(variables: readonly unknown[], name: string): unknown {
+  const variable = variables.find((candidate) => isExactRecord(candidate, ["name", "value"]) && candidate.name === name);
+  return isExactRecord(variable, ["name", "value"]) ? variable.value : undefined;
 }
 
 function decodeVariable(value: unknown, expectedName: string): PublicFormValue {
