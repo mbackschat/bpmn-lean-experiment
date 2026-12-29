@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { DefinitionDecisionFilesResponse, DeploymentNotice, LostDefinitionVersionsResponse } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDecisionFilesResponse, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -42,8 +42,9 @@ const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
   LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
 }>;
-const { DefinitionWorkspace } = await bundled("../src/definition-workspace.tsx") as Readonly<{
+const { DefinitionWorkspace, TimerStartChoice } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
+  TimerStartChoice: ComponentType<Readonly<{ disabled: boolean }>>;
 }>;
 
 function deploymentForm(): FormData {
@@ -78,6 +79,21 @@ test("takes the chosen DMN files with their names, and none where none is chosen
   ]);
   form.append("decisionFiles", new File([], "empty.dmn"));
   await assert.rejects(module.readDefinitionDeploymentInput(form), /nonempty DMN files/u);
+});
+
+test("reads the choice for the timer only where one was made, and refuses another word", async () => {
+  const form = deploymentForm();
+  form.set("timerStart", "");
+  assert.equal("timerStart" in await module.readDefinitionDeploymentInput(form), false);
+  form.set("timerStart", "held");
+  assert.equal((await module.readDefinitionDeploymentInput(form)).timerStart, "held");
+  form.set("timerStart", "paused");
+  await assert.rejects(module.readDefinitionDeploymentInput(form), TypeError);
+});
+
+test("the deployment form says beside the choice for the timer what no choice means", () => {
+  const html = renderToStaticMarkup(createElement(TimerStartChoice, { disabled: false }));
+  assert.match(html, /<select name="timerStart" aria-describedby="([^"]+)">.*<option value="" selected="">Same as the version before<\/option>.*<p id="\1"[^>]*>A held timer stays held, [^<]* An active timer whose date has passed starts one instance at once\.<\/p>/su);
 });
 
 test("reads exact overlay bytes and literal identity without parsing or calculating them", async () => {
@@ -128,6 +144,7 @@ function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
     status: "deployed",
     definition: review,
     notices,
+    timerStart: null,
   });
 }
 
@@ -178,6 +195,18 @@ test("what a deployment did to a lost version is said before the notices about t
   assert.match(deployedWorkspace([restored]), /had this file as version 3 of Order, which this platform had lost\. It has come back under that number\. The engine had it as the current version\.<\/p>/u);
   assert.match(deployedWorkspace([restored, { code: "platform.deploymentUnreadable", element: "Order", detail: "7" }]), /come back under that number\.<\/p>/u, "an unreadable one can be the current one");
   assert.match(deployedWorkspace([{ ...restored, code: "platform.lostVersionReplaced" }]), /was the current one and is replaced/u);
+});
+
+test("an explicit start that was not followed after a loss is told so, and only then", () => {
+  const at = "2026-12-29T02:00:00.000Z";
+  const timer: PublicTimerStart = {
+    processId: "Order", version: 3, startEventId: "S", schedule: null, state: "held", revision: 1, pending: false, engineLacks: null, readAt: at,
+    setBy: { by: "recovered", actorId: null, fromVersion: null, at }, nextDueAt: null, startingDueAt: null, lastStart: null, lastStartByHand: null, notMade: [],
+  };
+  const answer = (timerStart: PublicTimerStart, timerChoice: "active" | "held" | null): string =>
+    workspaceAfter({ status: "deployed", definition: review, notices: [], timerStart }, { timerChoice });
+  assert.match(answer(timer, "active"), /Not started as you chose, because this platform had lost a version of the process\./u);
+  for (const html of [answer(timer, null), answer(timer, "held"), answer({ ...timer, state: "active" }, "active")]) assert.doesNotMatch(html, /Not started as you chose/u);
 });
 
 test("the form offers to restore a version only while lost ones are known", () => {

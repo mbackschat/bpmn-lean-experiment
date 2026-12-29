@@ -35,6 +35,7 @@ import {
   deleteDefinitionScheduleExpectingConflict,
   deployDefinition,
   getDefinitionSchedule,
+  getTimerStart,
   listDefinitionSchedules,
   listScheduleOccurrences,
   putDefinitionSchedule,
@@ -531,6 +532,53 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
   }
 });
 
+test("an active timer starts its version by itself over a real Temporal, and a schedule for the same date tells the same instance", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-active-timer-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const environment = await withDeadline(
+    createCachedLocalEnvironment({ identity: `bpmn-m2-active-timer-service-${process.pid}`, downloadDirectory: temporalCacheDirectory }),
+    environmentStartupDeadlineMs,
+    "active timer Temporal environment startup",
+  );
+  let platform: PlatformServerRuntime | undefined;
+  let worker: ShowcaseWorker | undefined;
+  try {
+    worker = await startWorker(environment, "active-timer");
+    platform = await startPlatform(origin, port, dataDirectory, environment.address, environmentNamespace(environment), {
+      fakeActorGroups: ["reviewers", "operators"], timerStartDefault: "active",
+    });
+    const template = await readFile(sourceUrl, "utf8");
+    const { value: version } = await deployDefinition(origin, {
+      bytes: Buffer.from(template.replace(">PT1S<", `>${firedTimerDuration.iso}<`), "utf8"), sourceId: "active-timer.bpmn", semanticProfile: profileId,
+    });
+    const deployed = await getTimerStart(origin, version);
+    assert.deepEqual([deployed.state, deployed.setBy.by, deployed.engineLacks], ["active", "default", null]);
+    const dueAt = onlyOccurrenceDueAt(await listScheduleOccurrences(origin, version), "the active version");
+    const scheduleId = `beside-the-timer-${process.pid}`;
+    await putDefinitionSchedule(origin, version, scheduleId, dueAt);
+    // The platform reads a timer again half a minute after its date passed, in rounds ten seconds apart.
+    const deadlineMs = Date.parse(dueAt) + 90_000;
+    let timer = await getTimerStart(origin, version);
+    while (timer.lastStart === null && Date.now() < deadlineMs) {
+      await delay(500);
+      timer = await getTimerStart(origin, version);
+    }
+    assert.deepEqual([timer.state, timer.pending, timer.lastStart?.dueAt, timer.notMade], ["finished", false, dueAt, []]);
+    const { value: schedule } = await waitForScheduleStatus(origin, version, scheduleId, DefinitionScheduleStatus.Started);
+    assert.equal(schedule.instance.processInstanceId, timer.lastStart?.processInstanceId);
+    assert.equal((await listWorkflowIds(environment.client, [workflowType])).length, 1, "one instance for the date");
+  } finally {
+    const cleanups = [
+      async () => { await worker?.shutdown(); }, async () => { await platform?.close(); },
+      async () => { await environment.teardown(); }, async () => { await rm(dataDirectory, { recursive: true, force: true }); },
+    ];
+    const failures: unknown[] = [];
+    for (const cleanup of cleanups) await cleanup().catch((error: unknown) => { failures.push(error); });
+    if (failures.length > 0) throw new AggregateError(failures, "active timer cleanup failed");
+  }
+});
+
 async function startWorker(
   environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>,
   role: string,
@@ -552,6 +600,8 @@ async function startPlatform(
   dataDirectory: string,
   temporalAddress: string,
   temporalNamespace: string,
+  // The schedule alone starts the occurrence.
+  timers: Readonly<{ fakeActorGroups: readonly string[]; timerStartDefault: "active" | "held" }> = { fakeActorGroups: ["reviewers"], timerStartDefault: "held" },
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
@@ -567,9 +617,9 @@ async function startPlatform(
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
+    ...timers,
   });
   try {
     assert.equal(await runtime.listen(), origin);

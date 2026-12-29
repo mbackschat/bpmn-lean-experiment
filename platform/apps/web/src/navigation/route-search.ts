@@ -13,8 +13,15 @@ export type DefinitionSearch = Readonly<{
   all?: boolean;
 }>;
 
+const operationsTabs = ["process-instances", "incidents", "timers", "audit", "metrics"] as const;
+type OperationsTab = typeof operationsTabs[number];
+
+export function isOperationsTab(value: string): value is OperationsTab {
+  return operationsTabs.some((tab) => tab === value);
+}
+
 export type OperationsSearch = Readonly<{
-  tab?: "process-instances" | "incidents" | "audit" | "metrics";
+  tab?: OperationsTab;
   instance?: string;
   incident?: string;
   view?: "overview" | "diagram" | "history" | "operator-history" | "audit";
@@ -51,7 +58,7 @@ export function validateDefinitionSearch(input: Record<string, unknown>): Defini
 
 export function validateOperationsSearch(input: Record<string, unknown>): OperationsSearch {
   return {
-    ...choiceField(input, "tab", ["process-instances", "incidents", "audit", "metrics"]),
+    ...choiceField(input, "tab", operationsTabs),
     ...choiceField(input, "view", ["overview", "diagram", "history", "operator-history", "audit"]),
     ...textField(input, "instance"), ...textField(input, "incident"),
     ...choiceField(input, "auditType", ["tasks", "incidents"]), ...textField(input, "auditInstance"),

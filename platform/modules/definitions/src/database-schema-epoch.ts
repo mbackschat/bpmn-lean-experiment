@@ -1,5 +1,6 @@
+import { definitionTimerStartsTableSql, holdStoredTimerStartsSql } from "./definition-timer-start-sqlite-table.js";
 import {
-  definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+  definitionEngineRegistrationsTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
 } from "./definition-sqlite-tables.js";
 import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
@@ -9,7 +10,9 @@ const addressTakenFreeDefinitionDatabaseSchemaEpoch = 6;
 const commandBoundIntentDefinitionDatabaseSchemaEpoch = 7;
 /** Before versions had DMN files; its tables are the current ones without `definition_decision_files`, which the repository creates. */
 const decisionFileFreeDefinitionDatabaseSchemaEpoch = 8;
-const currentDefinitionDatabaseSchemaEpoch = 9;
+/** Before timers started instances by themselves; its tables are the current ones without `definition_timer_starts`. */
+const timerFreeDefinitionDatabaseSchemaEpoch = 9;
+const currentDefinitionDatabaseSchemaEpoch = 10;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -78,6 +81,7 @@ export const definitionSqliteStore = Object.freeze({
     addressTakenFreeDefinitionDatabaseSchemaEpoch,
     commandBoundIntentDefinitionDatabaseSchemaEpoch,
     decisionFileFreeDefinitionDatabaseSchemaEpoch,
+    timerFreeDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -103,6 +107,7 @@ export function requireDefinitionDatabaseSchemaEpoch(
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
       if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildStarts(database);
+      holdStoredTimers(database);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );
@@ -225,6 +230,14 @@ function rebuildStarts(database: DatabaseSync): void {
       DROP TABLE ${name}_before;
     `);
   }
+}
+
+/** Every earlier epoch is one from before timers started instances. */
+function holdStoredTimers(database: DatabaseSync): void {
+  if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'definition_versions'").get() === undefined) return;
+  database.exec(definitionEngineRegistrationsTableSql);
+  database.exec(definitionTimerStartsTableSql);
+  database.exec(holdStoredTimerStartsSql);
 }
 
 function normalizeTableSql(sql: string): string {

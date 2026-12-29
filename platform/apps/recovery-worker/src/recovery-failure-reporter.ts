@@ -66,6 +66,7 @@ function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array):
     case RecoveryWorkerFamily.DefinitionsEngineRegistration:
     case RecoveryWorkerFamily.DefinitionsSchedule:
     case RecoveryWorkerFamily.DefinitionsMessageStart:
+    case RecoveryWorkerFamily.DefinitionsTimerStart:
     case RecoveryWorkerFamily.OperateIncidentAction:
     case RecoveryWorkerFamily.OperateIncidentAudit:
     case RecoveryWorkerFamily.OperateReplacedSnapshots:

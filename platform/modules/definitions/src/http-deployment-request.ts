@@ -1,4 +1,5 @@
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { PublicApiErrorCode, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import { deploymentMediaType, HttpRequestFailure, readBoundedBody, requireDeploymentMediaType } from "./http-request.js";
 
@@ -11,7 +12,7 @@ const maxDecisionFileFramingBytes = 1_024;
 const maxEnvelopeExtraBytes = maxOverlayBytes + maxFramingBytes + maxDecisionFiles * maxDecisionFileFramingBytes;
 const overlayDigest = /^[0-9a-f]{64}$/u;
 const multipartMediaType = /^multipart\/form-data(?:[ \t]*;|[ \t]*$)/iu;
-const partNames = new Set(["bpmn", "sourceOverlay", "sourceOverlayId", "sourceOverlaySha256"]);
+const partNames = new Set(["bpmn", "sourceOverlay", "sourceOverlayId", "sourceOverlaySha256", "timerStart"]);
 /** The one part that may come more than once, each with its own file name. */
 const decisionFilePart = "dmn";
 /** Browsers and curl know no media type for `.dmn` and send the general one; for a part that names none the multipart parser gives `text/plain`. */
@@ -22,11 +23,13 @@ export async function readDefinitionDeploymentBody(request: Request, maxSourceBy
   bytes: Uint8Array;
   sourceOverlay: DefinitionSourceOverlaySelection | null;
   decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
+  /** Whether the version's timer starts instances by itself. A deployment that sends the BPMN file alone, without parts, cannot choose. */
+  timerStart: TimerStartWish | null;
 }>> {
   const mediaType = request.headers.get("content-type");
   if (mediaType === null || !multipartMediaType.test(mediaType)) {
     requireDeploymentMediaType(request.headers);
-    return { bytes: await readBoundedBody(request, maxSourceBytes), sourceOverlay: null, decisionFiles: [] };
+    return { bytes: await readBoundedBody(request, maxSourceBytes), sourceOverlay: null, decisionFiles: [], timerStart: null };
   }
   const maxEnvelopeBytes = maxSourceBytes + maxEnvelopeExtraBytes;
   if (!Number.isSafeInteger(maxEnvelopeBytes)) throw new RangeError("multipart byte limit must be a safe integer");
@@ -65,12 +68,13 @@ export async function readDefinitionDeploymentBody(request: Request, maxSourceBy
   }
   const contentBytes = bpmn.size + decisionBytes;
   const decisionFiles = await Promise.all(decisions.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));
+  const timerStart = readTimerStartPart(parts.get("timerStart"));
   const sourceOverlay = parts.get("sourceOverlay");
   const idPart = parts.get("sourceOverlayId");
   const digestPart = parts.get("sourceOverlaySha256");
   if (sourceOverlay === undefined && idPart === undefined && digestPart === undefined) {
     requireFramingSize(envelope, contentBytes, decisions.length);
-    return { bytes: new Uint8Array(await bpmn.arrayBuffer()), sourceOverlay: null, decisionFiles };
+    return { bytes: new Uint8Array(await bpmn.arrayBuffer()), sourceOverlay: null, decisionFiles, timerStart };
   }
   if (!(sourceOverlay instanceof File) || (typeof idPart !== "string" && !(idPart instanceof File)) || typeof digestPart !== "string") {
     throw failure(400, PublicApiErrorCode.InvalidRequest, "The source overlay file, ID and digest are required together.");
@@ -90,7 +94,17 @@ export async function readDefinitionDeploymentBody(request: Request, maxSourceBy
     bytes: new Uint8Array(await bpmn.arrayBuffer()),
     sourceOverlay: { id, sha256, bytes: new Uint8Array(await sourceOverlay.arrayBuffer()) },
     decisionFiles,
+    timerStart,
   };
+}
+
+function readTimerStartPart(part: string | File | undefined): TimerStartWish | null {
+  if (part === undefined) return null;
+  try {
+    return decodeTimerStartWish(part, "timerStart");
+  } catch {
+    throw failure(400, PublicApiErrorCode.InvalidRequest, "The part timerStart must be active or held.");
+  }
 }
 
 async function readLiteralFields(envelope: Uint8Array, mediaType: string, idPart: string | File): Promise<Readonly<{ id: string; sha256: string }>> {

@@ -486,6 +486,7 @@ function createFixture(
       source: { ...storedDefinition.source },
       diagnostics: [],
       notices: [],
+      timerStartSchedule: null,
       resources: [],
       definition: {
       sourceOverlay: null,

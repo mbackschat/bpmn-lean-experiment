@@ -35,7 +35,7 @@ async function fixture() {
     get: async (sha256) => { const retained = content.get(sha256); return retained === undefined ? null : Uint8Array.from(retained); },
   };
   const compiler: DefinitionCompiler & DefinitionVersionRegistrar = { ...registeringEngine(), compileDefinition: async (request) => ({
-    status: DefinitionCompilationStatus.Accepted, source: { ...source, id: request.sourceId, sha256: digest(request.bytes), byteLength: request.bytes.length }, diagnostics: [], notices: [],
+    status: DefinitionCompilationStatus.Accepted, source: { ...source, id: request.sourceId, sha256: digest(request.bytes), byteLength: request.bytes.length }, diagnostics: [], notices: [], timerStartSchedule: null,
     definition: { processId: "Process", semanticProfile: request.semanticProfile, sourceOverlay: request.sourceOverlay === undefined || request.sourceOverlay === null ? null : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256 } }, startCapabilities: capabilities,
     resources: request.resources.map(({ name, sha256 }) => ({ name, sha256, decisions: ["rate"] })),
   }) };

@@ -1,3 +1,4 @@
+import type { PublicTimerStart } from "./timer-starts.js";
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 /** Public deployment outcomes. Engine reason codes remain deliberately opaque to product 2. */
@@ -83,6 +84,8 @@ export type DeployedDefinitionResult = Readonly<{
   status: typeof DefinitionDeployStatus.Deployed;
   definition: DeployedDefinitionVersion;
   notices: readonly DeploymentNotice[];
+  /** The version's timer as it stands now, which is not always as the deployment chose: `setBy` tells why. `null` for a version without a Timer start. */
+  timerStart: PublicTimerStart | null;
 }>;
 
 export type RejectedDefinitionResult = Readonly<{

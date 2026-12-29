@@ -10,7 +10,11 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import type {
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
+  PublicTimerStart,
+  TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
+
+import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 
 export const DefinitionDeploymentStatus = {
   Deployed: "deployed",
@@ -29,6 +33,8 @@ export type DefinitionDeploymentRequest = Readonly<{
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
   /** The DMN files deployed with the source, whose digests `deploy` computes. */
   decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
+  /** Whether the version starts instances by its timer; without a choice as the version before, or as the installation is set. */
+  timerStart?: TimerStartWish | null;
   /** The number of a version that the engine has and this platform lost, to store the file under it again; none makes a new version. */
   asVersion?: number | null;
 }>;
@@ -124,6 +130,8 @@ export type DeployedDefinitionDeployment = Readonly<{
   diagnostics: readonly [];
   notices: ReadonlyArray<DefinitionNotice>;
   definition: DefinitionMetadata;
+  /** The version's timer after the engine was asked; `null` for a version without one. */
+  timerStart: PublicTimerStart | null;
 }>;
 
 export type RejectedDefinitionDeployment = Readonly<{
@@ -216,6 +224,7 @@ export interface DefinitionRepository {
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above?: number,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
@@ -284,6 +293,7 @@ export interface DefinitionNumberRepository {
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata | null>;
 }
 

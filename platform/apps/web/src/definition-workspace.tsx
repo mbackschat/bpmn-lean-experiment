@@ -1,14 +1,15 @@
 import { Link } from "@tanstack/react-router";
 import { Button, ButtonVariant, InlineDisclosure, ModalDialog } from "@bpmn-lean/platform-ui-kit";
-import { DefinitionDeployStatus } from "@bpmn-lean/platform-contracts";
+import { DefinitionDeployStatus, TimerStartSetter, TimerStartState, TimerStartWish, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
   DeployedDefinitionVersion,
   DeploymentNotice,
   PublicProcessInstanceIdentity,
+  PublicTimerStart,
 } from "@bpmn-lean/platform-contracts";
 import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import { DefinitionDecisionFiles } from "./definition-decision-files.tsx";
 import { DefinitionDiagram } from "./definition-diagram";
@@ -25,6 +26,7 @@ import { MessageStartPublicationPanel } from "./message-start-publication-panel"
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
+import { choiceText, notStartedAsChosenText, sourceText, stateText, zonedDate } from "./timer-start-texts.ts";
 import styles from "./definition-workspace.module.css";
 
 export type DefinitionWorkspaceProps = Readonly<{
@@ -33,6 +35,8 @@ export type DefinitionWorkspaceProps = Readonly<{
   correlatedMessageApi: CorrelatedMessageApi;
   definitions: ReadonlyArray<DeployedDefinitionVersion>;
   deployment: DefinitionDeployResult | null;
+  /** What was chosen for the timer at that deployment, `null` for no choice. */
+  timerChoice: TimerStartWish | null;
   error: string | null;
   loading: boolean;
   messageStartPublicationApi: MessageStartPublicationApiClient;
@@ -51,6 +55,7 @@ export function DefinitionWorkspace({
   correlatedMessageApi,
   definitions,
   deployment,
+  timerChoice,
   error,
   loading,
   messageStartPublicationApi,
@@ -122,38 +127,44 @@ export function DefinitionWorkspace({
         <Button variant={ButtonVariant.Secondary} onPress={() => setDeployOpen(true)}>Add BPMN definition</Button>
       </section>
       <ModalDialog isOpen={deployOpen} title="Add BPMN definition" isDismissable={!deploying} onCancel={() => setDeployOpen(false)}>
-        <form className={styles.deployForm} onSubmit={(event) => { void submitDeployment(event); }}>
-          <p>Choose a BPMN file and the semantic profile it uses. If it has business rule tasks, choose all their DMN files in one selection. Deployment adds the definition; it does not start a process.</p>
-          <label>
-            BPMN XML file
-            <input autoFocus disabled={deploying} name="source" type="file" accept=".bpmn,application/bpmn+xml,application/xml,text/xml" required />
-          </label>
-          <label>
-            Semantic profile ID
-            {/* guard-exception(7): PLAN P1: a placeholder naming the standards profile, which P1, whose exit extends guard 7 to the platform, replaces */}
-            <input disabled={deploying} name="semanticProfile" type="text" placeholder="bpmn-2.0.2" required />
-          </label>
-          <label>
-            DMN files (optional)
-            <input disabled={deploying} name="decisionFiles" type="file" accept=".dmn,.xml,application/dmn+xml,application/xml,text/xml" multiple />
-          </label>
-          <label>
-            Source overlay JSON file (optional)
-            <input disabled={deploying} name="sourceOverlay" type="file" accept=".json,application/json" />
-          </label>
-          <p>If the model needs a source overlay, supply its exact file, ID and SHA-256 together.</p>
-          <label>
-            Source overlay ID
-            <input disabled={deploying} name="sourceOverlayId" type="text" />
-          </label>
-          <label>
-            Source overlay SHA-256
-            <input disabled={deploying} name="sourceOverlaySha256" type="text" />
-          </label>
-          <LostVersionsQuestion api={api} disabled={deploying} />
-          {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-          {deployment?.status === DefinitionDeployStatus.Rejected ? <DeploymentResult result={deployment} /> : null}
-          {deploying ? <p role="status">Deploying… Please wait for the result before closing this dialog.</p> : null}
+        <form onSubmit={(event) => { void submitDeployment(event); }}>
+          <div className={styles.deployForm}>
+            <p>Choose a BPMN file and the semantic profile it uses. If it has business rule tasks, choose all their DMN files in one selection. Deploying starts no instance, except by an active timer.</p>
+            <label>
+              BPMN XML file
+              <input autoFocus disabled={deploying} name="source" type="file" accept=".bpmn,application/bpmn+xml,application/xml,text/xml" required />
+            </label>
+            <TimerStartChoice disabled={deploying}>
+              <label>
+                Semantic profile ID
+                {/* guard-exception(7): PLAN P1: a placeholder naming the standards profile, which P1, whose exit extends guard 7 to the platform, replaces */}
+                <input disabled={deploying} name="semanticProfile" type="text" placeholder="bpmn-2.0.2" required />
+              </label>
+            </TimerStartChoice>
+            <label>
+              DMN files (optional)
+              <input disabled={deploying} name="decisionFiles" type="file" accept=".dmn,.xml,application/dmn+xml,application/xml,text/xml" multiple />
+            </label>
+            <label>
+              Source overlay JSON file (optional)
+              <input disabled={deploying} name="sourceOverlay" type="file" accept=".json,application/json" />
+            </label>
+            <p>If the model needs a source overlay, supply its exact file, ID and SHA-256 together.</p>
+            <div className={styles.pair}>
+              <label>
+                Source overlay ID
+                <input disabled={deploying} name="sourceOverlayId" type="text" />
+              </label>
+              <label>
+                Source overlay SHA-256
+                <input disabled={deploying} name="sourceOverlaySha256" type="text" />
+              </label>
+            </div>
+            <LostVersionsQuestion api={api} disabled={deploying} />
+            {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
+            {deployment?.status === DefinitionDeployStatus.Rejected ? <DeploymentResult result={deployment} timerChoice={timerChoice} /> : null}
+            {deploying ? <p role="status">Deploying… Please wait for the result before closing this dialog.</p> : null}
+          </div>
           <div className={styles.deployActions}>
             <Button variant={ButtonVariant.Secondary} isDisabled={deploying} onPress={() => setDeployOpen(false)}>Cancel</Button>
             <Button type="submit" isPending={deploying}>Deploy definition</Button>
@@ -164,7 +175,7 @@ export function DefinitionWorkspace({
       {!loading ? null
         : selected === null ? <p className={styles.loading} role="status">Refreshing definitions…</p>
           : <RefreshNote>Refreshing definitions…</RefreshNote>}
-      {deployOpen ? null : <DeploymentResult result={deployment} />}
+      {deployOpen ? null : <DeploymentResult result={deployment} timerChoice={timerChoice} />}
       {selected === null ? (
         <section className={styles.empty}>
           <p>Select or deploy a definition to inspect it.</p>
@@ -244,6 +255,45 @@ function DefinitionDetails({
   );
 }
 
+/**
+ * Nobody has read the model yet, so the choice is offered for every one and says when it matters. It stands beside the field given as
+ * `children`, since a row of its own would make the form taller than the window.
+ */
+export function TimerStartChoice({ children, disabled }: Readonly<{ children?: ReactNode; disabled: boolean }>) {
+  const explanation = useId();
+  const [choice, setChoice] = useState<TimerStartWish | null>(null);
+  return (
+    <>
+      <div className={styles.pair}>
+        {children}
+        <label>
+          Timer, if the process has one
+          <select name="timerStart" disabled={disabled} value={choice ?? ""} aria-describedby={explanation} onChange={({ currentTarget: { value } }) => {
+            setChoice(value === "" ? null : decodeTimerStartWish(value, "The choice for the timer"));
+          }}>
+            <option value="">Same as the version before</option>
+            <option value={TimerStartWish.Active}>Start instances by itself</option>
+            <option value={TimerStartWish.Held}>Hold the timer</option>
+          </select>
+        </label>
+      </div>
+      <p id={explanation} aria-live="polite">{choiceText(choice)}</p>
+    </>
+  );
+}
+
+/** What the timer of the new version does now, and who decided that. */
+function DeployedTimer({ timer, choice }: Readonly<{ timer: PublicTimerStart; choice: TimerStartWish | null }>) {
+  const isNotAsChosen = choice === TimerStartWish.Active && timer.state === TimerStartState.Held && timer.setBy.by === TimerStartSetter.Recovered;
+  return (
+    <div className={styles.notices}>
+      <p><strong>Timer:</strong> {stateText(timer)} {isNotAsChosen ? notStartedAsChosenText : `${sourceText(timer)}.`}</p>
+      {timer.state === TimerStartState.Active && timer.nextDueAt !== null ? <p>Next start: {zonedDate(timer.nextDueAt)}.</p> : null}
+      <Link className={styles.metricsLink} to="/operations" search={{ tab: "timers" }}>View timers in Operations</Link>
+    </div>
+  );
+}
+
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
 function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
@@ -303,7 +353,7 @@ const shownFindings = 20;
 /** The engine's one diagnostic that judges nothing of the model. */
 const noVerdictCode = "host.admission.noVerdict";
 
-function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult | null }>) {
+function DeploymentResult({ result, timerChoice }: Readonly<{ result: DefinitionDeployResult | null; timerChoice: TimerStartWish | null }>) {
   if (result === null) return null;
   switch (result.status) {
     case DefinitionDeployStatus.Deployed:
@@ -311,6 +361,7 @@ function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult 
         <section className={`${styles.result} ${styles.accepted}`} aria-live="polite">
           <strong>Admitted and deployed</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
+          {result.timerStart === null ? null : <DeployedTimer timer={result.timerStart} choice={timerChoice} />}
           <DeploymentNotices notices={result.notices} />
         </section>
       );

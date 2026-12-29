@@ -121,6 +121,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
       },
       diagnostics: [],
       notices: [ignoredArrow],
+      timerStartSchedule: null,
       resources: [],
       definition: {
       sourceOverlay: null,

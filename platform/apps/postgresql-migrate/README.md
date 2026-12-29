@@ -75,6 +75,13 @@ Migration 0041 lets an operator [release](../../../docs/BPM-PLATFORM-INCIDENT-OP
 - The operator audit export has the new required field `release`.
 - An incident action can end as `outcomeUnknown` because its instance was released.
 
+Migration 0042 stores [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves). It adds one table with one row for each stored version that has a Timer start and that no later registered version replaced, and two empty ones beside it, and changes no other table.
+
+- Every such version is held after the update, so that no update starts work that never ran. Somebody of the operations group releases the ones that are wanted; a release goes on with the first date after it.
+- A process with a Timer start that is deployed for the first time after the update starts instances by itself unless the deployment says `held` or `PLATFORM_TIMER_START_DEFAULT` is `held`. A new version of a process deployed before inherits `held`.
+- The answer of `POST /api/v1/definitions` has the new required field `timerStart`, `null` for a version without a Timer start.
+- The two others keep [who is done with which dates without an instance](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#dates-without-an-instance) and [who started an instance by hand](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#starts-by-hand) of a version with a Timer start. Starts from before the update are not in the second one.
+
 ### Versions that come back
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.

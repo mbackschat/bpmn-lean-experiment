@@ -6,6 +6,7 @@ export const ServiceFailureFamily = Object.freeze({
   DirectStart: "directStart",
   MessageStart: "messageStart",
   DefinitionSchedule: "definitionSchedule",
+  TimerStart: "timerStart",
   IncidentAction: "incidentAction",
   WorkCompletion: "workCompletion",
   Engine: "engine",

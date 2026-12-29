@@ -91,6 +91,14 @@ export function matchDefinitionSchedulePath(
   };
 }
 
+/** Matches only the path of one resource named `resource` below an exact definition version. */
+export function matchDefinitionVersionSubpath(pathname: string, resource: string): DefinitionSchedulesPathMatch | null {
+  const [root, api, v1, definitions, processId, versions, version, last, ...rest] = pathname.split("/");
+  if (root !== "" || api !== "api" || v1 !== "v1" || definitions !== "definitions" || processId === undefined || versions !== "versions" ||
+      version === undefined || last !== resource || rest.length > 0) return null;
+  return { processId: decodeSegment(processId, "processId"), version: decodeVersionSegment(version) };
+}
+
 function definitionVersionPath(processId: string, version: number): string {
   if (!Number.isSafeInteger(version) || version <= 0) {
     throw new RangeError("version must be a positive safe integer");

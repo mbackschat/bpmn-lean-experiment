@@ -47,6 +47,15 @@ test("offers explicit string input without creating a default row or model-speci
   assert.doesNotMatch(html, /invoiceValidator|policyChecker|JSON editor/u);
 });
 
+test("warns before a start by hand where a timer starts the process as well", () => {
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: null }] } };
+  const render = (shown: DeployedDefinitionVersion) => renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition: shown }));
+  const id = /<p[^>]* id="([^"]+)">A timer can start this process as well\. Your start is an extra one\. It neither replaces nor moves a start of the timer\./u.exec(render(timed))?.[1];
+  assert.ok(id !== undefined);
+  assert.match(render(timed), new RegExp(`<button[^>]*aria-describedby="${id}"[^>]*>Start version 1</button>`, "u"));
+  assert.doesNotMatch(render(definition), /timer/iu);
+});
+
 test("asks to check the variables of an instance only where its start data could not be compared", () => {
   for (const contentCompared of [true, false]) {
     const html = renderToStaticMarkup(createElement(module.StartResult, { result: { status: "started", contentCompared, instance: { processInstanceId: "found", definition } } }));

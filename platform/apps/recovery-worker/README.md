@@ -1,6 +1,6 @@
 # PostgreSQL recovery worker
 
-This application is the thin shared-mode composition root for the eighteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
+This application is the thin shared-mode composition root for the nineteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
 
 The ordinary package loop is database-free:
 
@@ -23,6 +23,8 @@ The family `operate.step-statistics` counts the finished instances from before m
 The family `operate.engine-population` looks every ten minutes whether Temporal still shows [the engine the store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
 
 The family `operate.instance-search` searches the engine every ten minutes for [instances that the store has no record of](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record), as after the database was restored. One item is one part of the search: a page of the engine's list, or up to 100 instances that are asked for their start. Every half minute one item is the look for [instances that the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself). After each round the family also asks for up to 100 [released instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), each once a day for 30 days.
+
+The family `definitions.timer-start` brings the engine what is wanted of [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) and reads each of them again after five minutes at the latest. One item is one process with all its timers. An item that the engine cannot answer for is tried again for ever, after pauses that grow to five minutes. A version that the engine lost is reported once and not at each of these tries. The operations group sees its timer as `pending` where an order is open, or where the engine turned out to lack the version; otherwise the timer keeps its state, and `readAt` and the page tell how old that is.
 
 Standard output has one JSON line for each batch, with counts only, and [two lines about the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log): `engineRecorded` when this worker is the first to meet the engine the store then belongs to, which is to be checked before the first deployment, and `engineOther` when it finds another one than that. A server writes the same lines to its standard error. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 

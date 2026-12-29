@@ -8,6 +8,8 @@ import {
   type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
 
+import { TimerStartWish } from "@bpmn-lean/platform-contracts";
+
 import { PlatformConfigurationError } from "./configuration-error.js";
 import {
   validatePublicOrigin,
@@ -61,6 +63,8 @@ export type PlatformServerConfig = Readonly<{
   operationsGroupId: string;
   maxWorkProcesses: number;
   maxWorkTasks: number;
+  /** What the timer of a process deployed for the first time does where the deployment does not say; `active` when absent. */
+  timerStartDefault?: TimerStartWish;
 }>;
 
 export type ValidatedPlatformServerConfig = Readonly<
@@ -71,12 +75,14 @@ export type ValidatedPlatformServerConfig = Readonly<
     | "postgresqlRuntimeUrl"
     | "projectionMaxAgeMs"
     | "webAssetDirectory"
+    | "timerStartDefault"
   > & {
     publicOrigin: ValidatedPublicOrigin;
     storageMode: PlatformStorageMode;
     postgresqlRuntimeUrl: string | null;
     projectionMaxAgeMs: number | null;
     webAssetDirectory: string | null;
+    timerStartDefault: TimerStartWish;
   }
 >;
 
@@ -157,6 +163,7 @@ export function readPlatformServerConfig(
       "PLATFORM_MAX_WORK_TASKS",
       defaultMaxWorkTasks,
     ),
+    timerStartDefault: requireTimerStartDefault(environment.PLATFORM_TIMER_START_DEFAULT ?? TimerStartWish.Active, "PLATFORM_TIMER_START_DEFAULT"),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.
     engineDeployment: toldAsSetting(() => readEngineDeploymentEnvironment(environment)),
   };
@@ -171,6 +178,7 @@ export function snapshotPlatformServerConfig(
     postgresqlRuntimeUrl: config.postgresqlRuntimeUrl ?? null,
     projectionMaxAgeMs: config.projectionMaxAgeMs ?? null,
     webAssetDirectory: config.webAssetDirectory ?? null,
+    timerStartDefault: requireTimerStartDefault(config.timerStartDefault ?? TimerStartWish.Active, "timerStartDefault"),
   };
   validateStorageConfig(normalized);
   if (normalized.webAssetDirectory !== null) {
@@ -196,6 +204,11 @@ export function snapshotPlatformServerConfig(
   requirePositiveSafeInteger(config.maxWorkProcesses, "maxWorkProcesses");
   requirePositiveSafeInteger(config.maxWorkTasks, "maxWorkTasks");
   return { ...normalized, temporalTls: structuredClone(config.temporalTls), publicOrigin, engineDeployment, fakeActorGroups };
+}
+
+function requireTimerStartDefault(value: string, label: string): TimerStartWish {
+  if (value !== TimerStartWish.Active && value !== TimerStartWish.Held) throw new PlatformConfigurationError(`${label} must be active or held`);
+  return value;
 }
 
 /** Only the gateway's own refusals are a setting's sentence: any other error's text may quote what it could not read. */

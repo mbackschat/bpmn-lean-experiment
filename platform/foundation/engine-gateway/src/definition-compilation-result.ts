@@ -5,6 +5,7 @@ import type { ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
 import { mapDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { platformIdentity, platformSource } from "./gateway-context.js";
 import type { DefinitionCompilationResult, DefinitionDiagnostic } from "./index.js";
+import { timerStartSchedule } from "./timer-start-gateway.js";
 
 /**
  * An accepted answer keeps the engine's notices unchanged; one whose start capabilities Product 2 cannot publish
@@ -25,6 +26,7 @@ export function platformCompilationResult(result: EngineDefinitionCompilationRes
         notices: result.notices,
         definition: platformIdentity(result.definition),
         startCapabilities: mapped.capabilities,
+        timerStartSchedule: timerStartSchedule(result.capabilities),
         resources: result.resources,
       };
     }

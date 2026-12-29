@@ -15,6 +15,7 @@ import type {
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
+import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import {
   DefinitionArtifactIntegrityError,
   DefinitionDeploymentStatus,
@@ -82,6 +83,7 @@ export class DefinitionDeploymentService {
   readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
+  readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
 
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
@@ -89,12 +91,14 @@ export class DefinitionDeploymentService {
     repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
+    timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
   ) {
     this.#compiler = compiler;
     this.#artifacts = artifacts;
     this.#repository = repository;
     this.#catalogProjector = catalogProjector;
     this.#wait = wait;
+    this.#timerStarts = timerStarts;
   }
 
   async deploy(
@@ -106,6 +110,7 @@ export class DefinitionDeploymentService {
     const sourceId = request.sourceId;
     const semanticProfile = request.semanticProfile;
     const expectedSha256 = request.expectedSha256;
+    const timerChoice = request.timerStart ?? null;
     const sourceOverlay = request.sourceOverlay === undefined || request.sourceOverlay === null
       ? null
       : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256, bytes: Uint8Array.from(request.sourceOverlay.bytes) };
@@ -175,10 +180,13 @@ export class DefinitionDeploymentService {
           await this.#artifacts.put({ sha256: sourceOverlay.sha256, bytes: sourceOverlay.bytes });
         }
         for (const { sha256, bytes } of resources) await this.#artifacts.put({ sha256, bytes });
+        // Where the platform lost this version, or the one it follows without saying what it wants, the engine tells the timer's state.
+        const afterLoss = plan.restore !== null || (timerChoice === null && plan.current?.lost === true);
+        const timerStart = this.#timerStarts?.ofNewVersion(timerChoice, compilation.timerStartSchedule, afterLoss);
         let definition: DefinitionMetadata | null = null;
         if (plan.restore !== null) {
           const place = { processId, version: plan.restore };
-          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore) ?? await this.#repository.get(place);
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore, timerStart) ?? await this.#repository.get(place);
           // Stored under that number already, by a request whose answer was lost or by another server: it is answered again.
           if (definition === null || !sameContent(contentOf(definition, await this.#repository.decisionFiles(place)), content)) {
             if (asVersion !== null) throw new DefinitionNotRestorableError(place);
@@ -186,20 +194,22 @@ export class DefinitionDeploymentService {
           }
         }
         while (definition === null && unrecorded !== null) {
-          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded);
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded, timerStart);
           // Another server took the number in the meantime.
           if (definition === null) unrecorded = await unrecordedAfter(unrecorded);
         }
-        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above);
+        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart);
         const registration = await this.#registerThrough(definition);
         if (registration.state === "refused") {
           throw new DefinitionEngineRegistrationError(definition, registration.code);
         }
+        const followedTimer = await this.#timerStarts?.followRegistration(definition) ?? null;
         return {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
           notices: [...compilation.notices.map(cloneNotice), ...numberNotices(processId, definition.version, plan, unreadable)],
+          timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
         };
       }

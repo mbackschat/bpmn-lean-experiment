@@ -64,16 +64,19 @@ test("DMN and source overlay fields follow the modal keyboard loop and fit their
   const dialog = page.getByRole("dialog", { name: "Add BPMN definition", exact: true });
   const source = dialog.getByLabel("BPMN XML file", { exact: true });
   const profile = dialog.getByLabel("Semantic profile ID", { exact: true });
+  const timer = dialog.getByRole("combobox", { name: "Timer, if the process has one" });
   const overlay = dialog.getByLabel("Source overlay JSON file (optional)", { exact: true });
   const decisionFiles = dialog.getByLabel("DMN files (optional)", { exact: true });
   const id = dialog.getByLabel("Source overlay ID", { exact: true });
   const sha256 = dialog.getByLabel("Source overlay SHA-256", { exact: true });
   await expect(source).toBeFocused();
+  await expect(timer).toHaveValue("");
+  await expect(timer).toHaveAccessibleDescription(/^A held timer stays held/u);
   await expect(decisionFiles).toHaveValue("");
   await expect(overlay).toHaveValue("");
   await expect(id).toHaveValue("");
   await expect(sha256).toHaveValue("");
-  for (const control of [profile, decisionFiles, overlay, id, sha256,
+  for (const control of [profile, timer, decisionFiles, overlay, id, sha256,
     dialog.getByRole("button", { name: "Cancel", exact: true }),
     dialog.getByRole("button", { name: "Deploy definition", exact: true }), source]) {
     await page.keyboard.press("Tab");
@@ -103,7 +106,7 @@ test("a lost version is named above the button, fits the form and is restored un
   const sent: string[] = [];
   await page.route("**/api/v1/definitions?*", async (route) => {
     sent.push(new URL(route.request().url()).searchParams.get("asVersion") ?? "none");
-    await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } });
+    await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } });
   });
   await openDefinitions(page);
   await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();
@@ -111,6 +114,7 @@ test("a lost version is named above the button, fits the form and is restored un
   const choice = dialog.getByRole("combobox", { name: "Store the file as", exact: true });
   await expect(choice).toHaveValue("");
   await expectContainedControls(page, dialog);
+  await expect(dialog.getByRole("button", { name: "Deploy definition", exact: true })).toBeInViewport({ ratio: 1 });
   await fillDeployment(dialog);
   await dialog.getByLabel("Source overlay SHA-256", { exact: true }).fill(overlaySha256);
   await choice.selectOption({ label: `Restore as version 8 of ${definition.processId}` });
@@ -131,7 +135,7 @@ test("source overlay validation and failed deployment retain the complete draft 
       await pending.promise;
       await route.fulfill({ status: 503, json: { error: { code: "internalFailure", message: "Overlay deployment unavailable. Try again." } } });
     } else {
-      await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } });
+      await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } });
     }
   });
   await openDefinitions(page);

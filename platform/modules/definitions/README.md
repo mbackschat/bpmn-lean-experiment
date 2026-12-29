@@ -1,10 +1,12 @@
 # Definitions module
 
-`@bpmn-lean/platform-definitions` owns Product 2 definition deployment, exact-version source and diagram retrieval, direct start under an identity of the caller's, one-shot Timer Start scheduling, Message Start publication, definition-scoped correlated Message publication, and durable confirmed-start delivery to downstream modules.
+`@bpmn-lean/platform-definitions` owns Product 2 definition deployment, exact-version source and diagram retrieval, direct start under an identity of the caller's, one-shot Timer Start scheduling, the timers that start instances by themselves, Message Start publication, definition-scoped correlated Message publication, and durable confirmed-start delivery to downstream modules.
 
 ## What you can do
 
 Deploy exact BPMN bytes, list and inspect versioned definitions, retrieve source or presentation, start an exact version, manage one-shot schedules, publish an addressed Message Start, publish a target-free correlated Message through exact-byte capability reconstruction, and recover confirmed starts without redispatching uncertain host work. Correlation capability is not persisted or reconstructed by Product 2: the engine gateway recompiles the immutable admitted source for discovery and again for content-bound publication. For a source that carries the structured Human Work rendering, deployment also projects and atomically retains the exact-source-bound Human Task catalog after engine admission.
+
+A version with a Timer start [starts instances by itself](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) unless its timer is held; the deployment chooses in the part `timerStart`, and its answer tells the state and who decided it.
 
 A successful deployment answers the engine's `notices` with the definition and stores none of them, so reading the definition later shows none.
 
@@ -18,7 +20,7 @@ The module reaches Product 1 only through the [engine gateway](../../foundation/
 
 Local mode uses the existing SQLite repositories. Shared mode uses caller-owned PostgreSQL runtime sessions and the Definitions-owned ordinal-0002 migration after the artifact-store migration. Both modes execute the same environment-neutral repository contract. PostgreSQL stores unrestricted exact Unicode identifiers as UTF-8 `bytea`, so the shared adapter does not narrow SQLite's accepted value domain.
 
-Shared recovery discovers bounded, read-only candidate keys for confirmed delivery, direct start, Schedule, and Message Start. The exported canonical key codec and exact-key service methods let the recovery worker lease work outside this module, while Definitions re-reads durable state before any host call and retains ownership of lifecycle meaning.
+Shared recovery discovers bounded, read-only candidate keys for confirmed delivery, direct start, Schedule, Message Start, and the timers that start instances by themselves. The exported canonical key codec and exact-key service methods let the recovery worker lease work outside this module, while Definitions re-reads durable state before any host call and retains ownership of lifecycle meaning.
 
 ## Quick start
 

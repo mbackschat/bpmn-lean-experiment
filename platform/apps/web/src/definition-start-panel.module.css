@@ -15,6 +15,14 @@
   gap: var(--ui-space-4) var(--ui-space-5);
 }
 
+.besideTimer {
+  margin: 0;
+  border-radius: var(--ui-radius-control);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-color-warning-surface);
+  color: var(--ui-color-warning);
+}
+
 .inputs {
   display: grid;
   justify-items: start;

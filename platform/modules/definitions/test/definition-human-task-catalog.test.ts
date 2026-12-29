@@ -204,6 +204,7 @@ function acceptedCompiler(): DefinitionCompiler & DefinitionVersionRegistrar {
         },
         diagnostics: [],
         notices: [],
+        timerStartSchedule: null,
         resources: [],
         definition: {
         sourceOverlay: null,

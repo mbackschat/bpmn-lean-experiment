@@ -31,7 +31,10 @@ import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
+import type { NewTimerStart } from "./definition-timer-start-contracts.js";
+import { definitionTimerStartsTableSql } from "./definition-timer-start-sqlite-table.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { insertSqliteTimerStart } from "./sqlite-definition-timer-start-repository.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -98,8 +101,9 @@ export class SqliteDefinitionRepository implements
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above = 0,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata> {
-    return this.#insert(metadata, humanTaskCatalog, decisionFiles, () => requirePositiveSafeIntegerField(this.#database.prepare(
+    return this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, () => requirePositiveSafeIntegerField(this.#database.prepare(
       "SELECT MAX(COALESCE(MAX(version), 0), ?) + 1 AS next_version FROM definition_versions WHERE process_id = ?",
     ).get(above, metadata.processId), "next_version"))!;
   }
@@ -109,8 +113,9 @@ export class SqliteDefinitionRepository implements
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata | null> {
-    return this.#insert(metadata, humanTaskCatalog, decisionFiles, () => this.#database.prepare(
+    return this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, () => this.#database.prepare(
       "SELECT 1 FROM definition_versions WHERE process_id = ? AND version = ?",
     ).get(metadata.processId, version) === undefined ? version : null);
   }
@@ -128,6 +133,7 @@ export class SqliteDefinitionRepository implements
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    timerStart: NewTimerStart | undefined,
     place: () => number | null,
   ): DefinitionMetadata | null {
     const files = decisionFiles.map(decisionFileSqlValues);
@@ -173,6 +179,7 @@ export class SqliteDefinitionRepository implements
         this.#database.prepare(`INSERT INTO definition_decision_files (process_id, version, ${decisionFileSqlColumns}) VALUES (?, ?, ?, ?, ?, ?)`)
           .run(metadata.processId, version, ...file);
       }
+      insertSqliteTimerStart(this.#database, metadata, version, timerStart);
       this.#database.exec("COMMIT");
       return {
         ...metadata,
@@ -382,6 +389,7 @@ function initializeSchema(database: DatabaseSync): void {
     database.exec(definitionEngineRegistrationsTableSql);
     database.exec(definitionEngineDeploymentsTableSql);
     database.exec(definitionDecisionFilesTableSql);
+    database.exec(definitionTimerStartsTableSql);
     database.exec("COMMIT");
   } catch (error: unknown) {
     if (database.isTransaction) {

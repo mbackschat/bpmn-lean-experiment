@@ -31,6 +31,7 @@ export const FailureDiagnosis = {
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
   StepHistoryUnknown: "The engine does not know an ended Process instance whose steps the platform has not read whole; once it has found its engine for an hour, and Temporal shows no older state than before, the platform gives these steps up for good and marks them as missing; until then it asks again",
   StepHistoryRefused: "The retained step history of the Process instance cannot be continued from the engine",
+  TimerStartMissed: "The timer of a definition version has a date for which no instance is known, or it stopped and starts nothing more; the page Operations, Timers, names the process and says why; this line comes once for each reason and again after somebody marked it as done",
 } as const;
 
 export type FailureDiagnosis = typeof FailureDiagnosis[keyof typeof FailureDiagnosis];

@@ -171,6 +171,7 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
       sourceOverlay: null,
     },
     notices: [ignoredArrow],
+    timerStart: null,
   });
 });
 
@@ -541,6 +542,7 @@ function createFixture(
         source,
         diagnostics: [],
         notices: [ignoredArrow],
+        timerStartSchedule: null,
         resources: [],
         definition: { sourceOverlay: null, processId, semanticProfile: request.semanticProfile },
         startCapabilities: { messageStarts: [], timerStarts: [] },

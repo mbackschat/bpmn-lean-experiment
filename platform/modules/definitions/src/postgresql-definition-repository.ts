@@ -21,7 +21,9 @@ import type {
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
+import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
 import {
   decodeBoundHumanTaskCatalog,
   decodeDefinitionMetadata,
@@ -63,8 +65,9 @@ export class PostgresqlDefinitionRepository implements
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above = 0,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata> {
-    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, (session, processId) => allocateVersion(session, processId, above)))!;
+    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, (session, processId) => allocateVersion(session, processId, above)))!;
   }
 
   async allocateAt(
@@ -72,8 +75,9 @@ export class PostgresqlDefinitionRepository implements
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata | null> {
-    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, (session, processId) => freeVersion(session, processId, version));
+    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, (session, processId) => freeVersion(session, processId, version));
   }
 
   async storedNumbers(processId: string): Promise<StoredNumbers> {
@@ -93,6 +97,7 @@ export class PostgresqlDefinitionRepository implements
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    timerStart: NewTimerStart | undefined,
     place: (session: PostgresqlSession, processId: string) => Promise<number | null>,
   ): Promise<DefinitionMetadata | null> {
     const files = decisionFiles.map(decisionFileSqlValues);
@@ -127,6 +132,7 @@ export class PostgresqlDefinitionRepository implements
           values: [encodePostgresqlText(exact.processId), version, ...file],
         });
       }
+      await insertPostgresqlTimerStart(session, exact, version, timerStart);
       return decodeDefinitionMetadata(row);
     });
   }

@@ -62,7 +62,7 @@ test("deployment modal keeps errors and input visible and closes only after succ
       requested.resolve();
       await pending.promise;
       await route.fulfill({ status: 503, json: { error: { code: "internalFailure", message: "Deployment unavailable. Try again." } } });
-    } else await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } });
+    } else await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } });
   });
   await openDefinitions(page);
   const add = page.getByRole("button", { name: "Add BPMN definition", exact: true });
@@ -229,7 +229,7 @@ test("deployment keeps its exact returned version when a newer version is listed
   await installPublicApiFixtures(page);
   const newer = { ...definition, version: 8 };
   await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
-  await page.route("**/api/v1/definitions?*", (route) => route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } }));
+  await page.route("**/api/v1/definitions?*", (route) => route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } }));
   await page.goto("/");
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Definitions", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Version", exact: true })).toHaveValue("8");

@@ -20,11 +20,15 @@ import {
 
 import {
   DefinitionDeploymentService,
+  DefinitionsRecoveryFamily,
+  decodeDefinitionsRecoveryCandidateKey,
   DefinitionPresentationIntegrityError,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionPresentationRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRepository,
+  PostgresqlDefinitionTimerStartRepository,
+  PostgresqlDefinitionsRecoveryCandidateSource,
   PostgresqlMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 import type { NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
@@ -42,6 +46,7 @@ import {
   laterOverlayIdentity,
 } from "../support/definitions-repository-contract.ts";
 import { registerDefinitionScheduleRepositoryContract } from "../support/definition-schedule-repository-contract.ts";
+import { registerDefinitionTimerStartRepositoryContract } from "../support/definition-timer-start-repository-contract.ts";
 import { registeringEngine } from "../support/engine-registration.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -95,6 +100,16 @@ if (baseUrl === undefined) {
   };
   registerDefinitionsRepositoryContract("PostgreSQL Definitions repositories", postgresqlRepositories);
   registerDefinitionScheduleRepositoryContract("PostgreSQL Definitions repositories", postgresqlRepositories);
+  registerDefinitionTimerStartRepositoryContract("PostgreSQL timers", async () => {
+    const { definitions, dispose } = await postgresqlRepositories();
+    const candidates = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const due = async (): Promise<readonly string[]> => (await candidates.listCandidateKeys(DefinitionsRecoveryFamily.TimerStart, 100)).map((key) => {
+      const candidate = decodeDefinitionsRecoveryCandidateKey(DefinitionsRecoveryFamily.TimerStart, key);
+      assert.ok(candidate.family === DefinitionsRecoveryFamily.TimerStart);
+      return candidate.processId;
+    });
+    return { definitions, timers: new PostgresqlDefinitionTimerStartRepository(runtime), instances: new PostgresqlConfirmedProcessInstanceRepository(runtime), due, dispose };
+  });
 
   test("PostgreSQL refuses definition metadata before its exact artifact", async () => {
     await resetDatabase(runtime);
@@ -237,6 +252,7 @@ if (baseUrl === undefined) {
         source: { ...metadata(sourceId).source, id: sourceId },
         diagnostics: [],
         notices: [],
+        timerStartSchedule: null,
         resources: [],
         definition: { processId: sourceId, semanticProfile, sourceOverlay: null },
         startCapabilities: { messageStarts: [], timerStarts: [] },
@@ -424,6 +440,9 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.definition_engine_registrations,
         bpmn_platform.definition_engine_deployments,
         bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_timer_start_marks,
+        bpmn_platform.definition_starts_by_hand,
+        bpmn_platform.definition_timer_starts,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
         bpmn_platform.exact_artifacts

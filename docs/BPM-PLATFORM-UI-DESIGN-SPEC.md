@@ -95,6 +95,16 @@ CIB Seven has no such state to show: its engine writes the history in the transa
 
 CIB Seven has no such state to show, since an instance and its engine cannot come apart there. Product 2 lists the instances Temporal does not know in a section of the Incidents page, with what may have happened to each, and offers one button that releases exactly the shown ones; the operator can leave single ones out. The dialog before it says what is lost and that it is final, and asks for a confirmation of its own where Temporal was put back. Where Temporal does not show the engine of this environment, the section only refers to the one about that engine. A release without an answer is offered again under the same ID and no other can begin before. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know) owns the contract and the [rendered section's tests](../platform/apps/web/test/unknown-instances.test.ts) lock its words.
 
+### Timers preflight
+
+CIB Seven's Cockpit shows timers in two places, inspected in pristine CIB Seven `5a45b47`. The [job definitions of a process definition](../../oss/cibseven/cibseven/webapps/frontend/ui/cockpit/plugins/jobDefinition/app/views/processDefinition/job-definition-table.html) stand with their state, activity, type and configuration and one button to suspend or activate, whose dialog asks whether existing jobs are included and whether the change happens now or at a date. The [jobs of one instance](../../oss/cibseven/cibseven/webapps/frontend/ui/cockpit/plugins/base/app/views/processInstance/jobs-tab.html) stand with their due date and remaining retries.
+
+- Adopted: one state and one opposite action for each timer, a confirmation before it, and the model's schedule beside it.
+- Different by contract: the page is one list over all processes under Operations, since somebody who holds timers asks which ones run. It tells who decided the state, separates a requested start from a started one, and counts the dates without an instance until somebody is done with them. A state that the engine has not confirmed is told as such.
+- Excluded: a change at a later date, including existing instances, changing a due date, retries, filters, and a preview of the model's dates before the deployment.
+
+The [scheduling specification](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) owns the contract; [the rendered page's tests](../platform/apps/web/test/timer-starts-panel.test.ts) lock its words.
+
 ## Technology and ownership
 
 React Aria Components owns accessible interaction behavior for controls. TanStack Query owns bounded HTTP state, and TanStack Table may own collection row modeling. `platform/ui-kit/` owns shared interaction components, one root-token and document-reset sheet, and co-located CSS Modules for every styled component. `platform/apps/web/` owns workspace composition and feature CSS Modules. A feature may place a shared component through its public `className`, but it may not restyle the component's internal structure or interaction state.
