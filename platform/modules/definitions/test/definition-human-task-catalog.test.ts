@@ -262,6 +262,7 @@ function acceptedCompiler(): DefinitionCompiler & DefinitionVersionRegistrar {
         diagnostics: [],
         notices: [],
         timerStartSchedule: null,
+        userTasks: [],
         resources: [],
         definition: {
         sourceOverlay: null,

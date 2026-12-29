@@ -196,7 +196,16 @@ type PublicFormField =
 type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
   form: null | { fields: readonly [PublicFormField]; valueVersions: readonly [string] } | PublicStructuredTaskFormV1;
+  emptyCompletion?: PublicEmptyCompletion;
 }>;
+
+/** There only beside `form: null`; without it, completing the task asks for nothing and takes over nothing. */
+type PublicEmptyCompletion =
+  | DeepReadonly<{ kind: "refused" }>
+  | DeepReadonly<{ kind: "takesOver"; values: readonly [PublicTakenOverValue, ...PublicTakenOverValue[]]; version: string }>
+  | DeepReadonly<{ kind: "notKnown" }>;
+
+type PublicTakenOverValue = DeepReadonly<{ from: string; value: PublicFormValue; to: string; replaced: PublicFormValue }>;
 ```
 
 Absence, semantic null, Boolean false, and string `"false"` remain distinct. A string field renders as a text field. A Boolean field renders as an unselected `true` or `false` choice when the current value is absent or null, rather than as an unchecked checkbox that would silently convert absence to false.
@@ -206,6 +215,20 @@ A variable's value never makes its task unreadable. The engine publishes more th
 Each form also carries `valueVersions`, one opaque version per field in the order of the fields: a digest of the value the field shows, or of the engine's own value where the form cannot show it, so that a change of such a value is noticed too. A value that a person cannot tell from the one before, such as an Integer of another Java class, keeps its version. The page sends the versions back with the completion as `shownVersions`, and a value that was changed since stops it ([a value changed while the form was open](BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md#a-value-changed-while-the-form-was-open)), for the generated form of one field as for a structured one.
 
 E2 metadata is passive, so the observed value may disagree with the declared field type. The legacy detail preserves the raw value of a kind it carries as `incompatible` and never stringifies, parses, defaults, or hides the mismatch. The page tells the value beside an empty field, as the structured form does, and the person leaves it, removes it, or replaces it by an entry. Legacy completion requires exactly the published field key and exactly one value: a string or Boolean matching the published field type or, only where the stored value is incompatible, `kept`, which leaves it as it is at the completion, or null, which removes it. Any other value is refused as `formValueIncompatible`. An erased text is submitted as the empty text, like a text field that stayed blank, because this form has no null for a value that fits. A string above the 1,024 UTF-8 bytes that the engine stores is refused as `formValidationFailed` with `valueTooLarge` at that field, and the page says while one types how much still fits. This is Product 2 request validation for its generated form, not an engine form-validation claim.
+
+### Tasks without a form
+
+A task that names a candidate group and has neither kind of form asks for no entries. Its page says so and offers the completion, whose request has an empty list of values; the server takes the empty list only while the task has no form of either kind (`formValueIncompatible` otherwise). A task with a form key stays among the `unsupportedTasks`: its form belongs to another application, which alone knows the entries that later steps read, so a completion without them could lead the instance astray.
+
+A User Task with a Data Output has no form here either, and the engine refuses its completion without a value (`output-unavailable`); it writes no null and keeps the task open. Under `bpmn-2.0.2` nothing stands in for the value. Under `cibseven-2.2.0` a variable of that name which the task sees does, and its value then replaces what the target of the Data Output Association holds ([CIB-LIM-0013](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0013-pinned-cib-ignores-the-data-input-and-output-associations-of-an-activity-or-a-catch-event)). The open task does not tell its Data Outputs, so the detail reads them from the stored definition version, compiled once per server and version, and says in `emptyCompletion` what the page tells before the completion:
+
+- `refused`: a value is missing. The page offers no completion and says whom to tell, a claim from the list is not sent, and the server refuses a completion with `formValueIncompatible`.
+- `takesOver`: each value with the variable it comes from, the one it goes to and what it replaces there. The completion sends the `version` it was shown as `shownVersion`; where the values are others by now, nothing is completed and the page shows the new ones.
+- `notKnown`: the task belongs to a called Process, whose definition nothing here names, or the version cannot be compiled. The page says that it cannot tell, and leaves the decision to the engine, which refuses a missing value with the reason `entriesExpected`. A failed compilation is reported once and not tried again for ten minutes.
+
+While the engine does not answer, or the form catalog of the version cannot be read, the detail is no answer at all (503) instead of a wrong one. The list goes on without the catalog's priority, and the task can still be claimed and released.
+
+A deployment answers with a notice for each User Task that nobody can claim: `platform.taskWithoutGroup` where it names no candidate group, `platform.taskNotClaimable` where another fact keeps it out of Tasks, such as an assignee, candidate users, a form key or several groups, and `platform.taskPerhapsNotClaimable` where only an expression decides that. That is no refusal: another program may complete the task.
 
 ### Structured Human Work extension
 
@@ -261,6 +284,13 @@ type LegacyWorkCompletionRequest = DeepReadonly<{
   shownVersions?: readonly [string];
 }>;
 
+type WorkCompletionRequestWithoutEntries = DeepReadonly<{
+  taskId: PublicWorkTask["task"]["id"];
+  expectedClaimGeneration: number;
+  submittedValues: readonly [];
+  shownVersion?: string;
+}>;
+
 type StructuredWorkCompletionRequestV1 = DeepReadonly<{
   schemaVersion: "bpmn-lean-structured-work-completion/v1";
   taskId: PublicWorkTask["task"]["id"];
@@ -270,11 +300,11 @@ type StructuredWorkCompletionRequestV1 = DeepReadonly<{
   shownVersions?: readonly string[];
 }>;
 
-type WorkCompletionRequest = LegacyWorkCompletionRequest | StructuredWorkCompletionRequestV1;
+type WorkCompletionRequest = LegacyWorkCompletionRequest | WorkCompletionRequestWithoutEntries | StructuredWorkCompletionRequestV1;
 
 type WorkCompletionResult =
   | DeepReadonly<{ state: "committed"; actionId: string; taskId: PublicWorkTask["task"]["id"] }>
-  | DeepReadonly<{ state: "rejected"; actionId: string; taskId: PublicWorkTask["task"]["id"]; engineResult: { kind: "semantic"; outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: "taskNotOpen" | "valueTooLarge" | "resultNotStorable" | "tooMuchData" | "tooManySteps" | "tooManyTimers" } | { kind: "processClosed" } | { kind: "notTaken" } }>
+  | DeepReadonly<{ state: "rejected"; actionId: string; taskId: PublicWorkTask["task"]["id"]; engineResult: { kind: "semantic"; outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: "taskNotOpen" | "valueTooLarge" | "resultNotStorable" | "tooMuchData" | "tooManySteps" | "tooManyTimers" | "entriesExpected" } | { kind: "processClosed" } | { kind: "notTaken" } }>
   | DeepReadonly<{ state: "indeterminate"; actionId: string; taskId: PublicWorkTask["task"]["id"] }>;
 
 type WorkAuditAction =
@@ -363,7 +393,7 @@ The existing engine result maps exactly:
 | `notTaken` at the first submission of the action | `rejected` preserving `notTaken` | retain the current claim, retain the terminal action result, clear its active-action slot, and permit a new action at once |
 | `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or, after an earlier submission whose answer was lost, `notTaken`, `processClosed` or a refusal without its task still open | `indeterminate` | retain the claim and active-action slot; permit only the same action to reconcile, which the recovery Worker no longer does once the instance was [released](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) |
 
-`reason` says why the engine refused, where the person who sent the completion can act on it: the task is no longer open; a value or all of them are more than the engine stores; a later step computes from the instance's data a value that the engine cannot compute or store; the instance would hold or pass on more data at once than the engine takes; it would run more steps at once than the engine takes, as in a loop, or in many Calls that each pass on a long business key, the one text that counts there; or it would wait for more Timers at once than the engine keeps. It is the platform's own closed vocabulary, translated once in the engine gateway from the codes the engine API names, and never the engine's refusal code. A refusal that none of them fits has no `reason`, and the page then tells the person by the outcome that nothing was changed, whether other entries can help and whom to tell. The reason is retained with the action, so a repeat is told the same. Where the page sends the person to somebody else, it names the action, and the platform server or the recovery Worker, whichever sent the completion, writes one line `{"event":"completionRefused",…}` for each refused action to its standard error, with the action, the hosting instance, the task, the outcome, the reason and the engine's code. Neither the submitted values nor a text that follows a code stand in it.
+`reason` says why the engine refused, where the person who sent the completion can act on it: the task is no longer open; a value or all of them are more than the engine stores; a later step computes from the instance's data a value that the engine cannot compute or store; the instance would hold or pass on more data at once than the engine takes; it would run more steps at once than the engine takes, as in a loop, or in many Calls that each pass on a long business key, the one text that counts there; it would wait for more Timers at once than the engine keeps; or the process model expects a value that the completion did not have. It is the platform's own closed vocabulary, translated once in the engine gateway from the codes the engine API names, and never the engine's refusal code. A refusal that none of them fits has no `reason`, and the page then tells the person by the outcome that nothing was changed, whether other entries can help and whom to tell. The reason is retained with the action, so a repeat is told the same. Where the page sends the person to somebody else, it names the action, and the platform server or the recovery Worker, whichever sent the completion, writes one line `{"event":"completionRefused",…}` for each refused action to its standard error, with the action, the hosting instance, the task, the outcome, the reason and the engine's code. Neither the submitted values nor a text that follows a code stand in it.
 
 The `processClosed` receipt is checked against the exact hosting Process before classification and remains engine evidence rather than a new Work HTTP field. Its public engine discriminator is preserved as `processClosed`; success is never inferred from a closed Process.
 

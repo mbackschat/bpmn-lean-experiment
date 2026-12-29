@@ -33,39 +33,35 @@ export function catalogIdentityFor(
 }
 
 /**
- * Missing, corrupt, mismatched, or element-incomplete catalogs fail closed. So does a task of a called process: the
- * hosting instance's catalog describes the caller's tasks alone, and a called process of another file may use the same
- * element id for a task of its own.
+ * The form of a task for a list, which one unreadable catalog must not keep back: `null` stands for that too, so whoever
+ * opens the task reads its form again (`readBoundHumanTaskDefinitionByIdentity`). `null` also for a task of a called
+ * process: the hosting instance's catalog describes the caller's tasks alone, and a called process of another file may use
+ * the same element id for a task of its own.
  */
-export async function readBoundHumanTaskDefinition(
+export async function readListedHumanTaskDefinition(
   reader: HumanTaskCatalogReader,
   instance: PublicProcessInstanceIdentity,
   { processInstanceId, elementId }: PublicWorkTaskId,
 ): Promise<BoundHumanTaskDefinitionV1 | null> {
   if (processInstanceId !== instance.processInstanceId) return null;
-  const catalogIdentity = catalogIdentityFor(instance);
-  return readBoundHumanTaskDefinitionByIdentity(reader, catalogIdentity, elementId);
+  return await readBoundHumanTaskDefinitionByIdentity(reader, catalogIdentityFor(instance), elementId).catch(() => null);
 }
 
+/** `null` only where the version has no catalog or its catalog no such task; throws where the catalog cannot be read or is another version's. */
 export async function readBoundHumanTaskDefinitionByIdentity(
   reader: HumanTaskCatalogReader,
   catalogIdentity: HumanTaskCatalogBindingIdentityV1,
   elementId: string,
 ): Promise<BoundHumanTaskDefinitionV1 | null> {
-  let catalog: HumanTaskCatalogV1;
-  try {
-    const candidate = await reader.readHumanTaskCatalog(catalogIdentity);
-    if (candidate === null) return null;
-    catalog = decodeHumanTaskCatalogV1(structuredClone(candidate));
-  } catch {
-    return null;
-  }
+  const candidate = await reader.readHumanTaskCatalog(catalogIdentity);
+  if (candidate === null) return null;
+  const catalog = decodeHumanTaskCatalogV1(structuredClone(candidate));
   if (
     catalog.processId !== catalogIdentity.processId ||
     catalog.sourceSha256 !== catalogIdentity.sourceSha256 ||
     catalog.semanticProfile !== catalogIdentity.semanticProfile
   ) {
-    return null;
+    throw new Error("the stored form catalog belongs to another definition version");
   }
   const taskDefinition = catalog.tasks.find((task) => task.elementId === elementId);
   return taskDefinition === undefined

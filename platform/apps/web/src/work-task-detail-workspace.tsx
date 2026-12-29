@@ -33,6 +33,7 @@ import {
   ReplacementChoice,
   useStoredValues,
 } from "./stored-value.tsx";
+import { MissingForm, TaskWithoutEntries } from "./work-task-without-form.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
@@ -185,6 +186,7 @@ export function WorkTaskForm({
   onComplete,
   onReadAgain,
 }: WorkTaskFormProps) {
+  if (detail.emptyCompletion?.kind === "refused") return <MissingForm isClaimed={detail.workTask.claim !== null} />;
   if (detail.workTask.claim === null) {
     return <p role="alert">Claim this task before completing it.</p>;
   }
@@ -210,13 +212,25 @@ export function WorkTaskForm({
       </>
     );
   }
-  const field = detail.form?.fields[0];
-  if (field === undefined) return <p>This task has no generated form.</p>;
+  if (detail.form === null) {
+    return (
+      <>
+        {outdatedNotice}
+        <TaskWithoutEntries
+          meaning={detail.emptyCompletion}
+          isDisabled={blocked}
+          isPending={completionView.kind === WorkCompletionViewKind.Submitting}
+          onComplete={() => { onComplete({ kind: "none" }); }}
+        />
+      </>
+    );
+  }
+  const field = detail.form.fields[0];
   return (
     <>
       {outdatedNotice}
       <GeneratedForm
-        form={detail.form!}
+        form={detail.form}
         field={field}
         isDisabled={blocked}
         isPending={completionView.kind === WorkCompletionViewKind.Submitting}

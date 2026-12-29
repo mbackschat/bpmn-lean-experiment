@@ -120,7 +120,8 @@ export type LegacyWorkCompletionBinding = DeepReadonly<{
   actorId: string;
   task: WorkTaskReference;
   claimGeneration: number;
-  submittedField: WorkSubmittedField;
+  /** `null` completes a task that asks for no entries. */
+  submittedField: WorkSubmittedField | null;
 }>;
 
 export type WorkComputedSubmittedValue = Exclude<

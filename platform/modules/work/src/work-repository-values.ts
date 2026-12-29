@@ -21,13 +21,13 @@ import {
 } from "./work-contracts.js";
 import type {
   ConfirmedProcessWorkPublication,
-  LegacyWorkCompletionBinding,
   StoredWorkClaimReleaseAction,
   StoredWorkCompletionAction,
   WorkCompletionBinding,
   WorkCompletionOutcome,
   WorkKeptValue,
   WorkProcessObservation,
+  WorkSubmittedField,
   WorkTaskReference,
 } from "./work-contracts.js";
 
@@ -90,7 +90,7 @@ export function snapshotCompletionBinding(
       "submittedField",
       "task",
     ]);
-    return { ...common, submittedField: snapshotSubmittedField(binding.submittedField) };
+    return { ...common, submittedField: binding.submittedField === null ? null : snapshotSubmittedField(binding.submittedField) };
   }
   requireExactKeys(binding, "Work completion binding", [
     "actionId",
@@ -200,8 +200,8 @@ function requireCanonicalOrder(keys: readonly string[], name: string): void {
 }
 
 function snapshotSubmittedField(
-  field: LegacyWorkCompletionBinding["submittedField"],
-): LegacyWorkCompletionBinding["submittedField"] {
+  field: WorkSubmittedField,
+): WorkSubmittedField {
   requireExactKeys(field, "submitted field", ["declaredType", "key", "value"]);
   const key = requireString(field.key, "submitted field key");
   const { value } = field;

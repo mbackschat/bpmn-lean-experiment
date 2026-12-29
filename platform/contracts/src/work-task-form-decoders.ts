@@ -15,6 +15,7 @@ import { decodeHumanTaskCatalogV1, StructuredFormMaximumFields, structuredFormSi
 import { humanTaskCatalogSchemaVersion } from "./human-task-catalog.js";
 import type { StructuredFieldV1 } from "./human-task-catalog.js";
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
+import { decodePublicEmptyCompletion } from "./work-completion-without-form.js";
 import { structuredTaskFormSchemaVersion } from "./work-form-contracts.js";
 import type {
   HumanTaskCatalogBindingIdentityV1,
@@ -43,14 +44,15 @@ export const publicTaskDetailSignedPositions = /* @__PURE__ */ structuredFormSig
 /** Decodes legacy or structured form state without weakening the exact M3 arm. */
 export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
   requireObject(value, "Work task detail");
-  requireExactKeys(value, "Work task detail", ["form", "workTask"]);
-  const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   const formValue = readOwn(value, "form");
+  const hasEmptyCompletion = formValue === null && Object.hasOwn(value, "emptyCompletion");
+  requireExactKeys(value, "Work task detail", ["form", "workTask", ...(hasEmptyCompletion ? ["emptyCompletion"] : [])]);
+  const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   if (formValue === null) {
     if (hasLegacyForm(workTask.task.metadata)) {
       throw new TypeError("Work task detail.form must preserve published form metadata");
     }
-    return { workTask, form: null };
+    return { workTask, form: null, ...(hasEmptyCompletion ? { emptyCompletion: decodePublicEmptyCompletion(readOwn(value, "emptyCompletion")) } : {}) };
   }
   requireObject(formValue, "Work task detail.form");
   if (Object.hasOwn(formValue, "schemaVersion")) {

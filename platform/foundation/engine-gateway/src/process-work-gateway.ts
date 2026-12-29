@@ -6,6 +6,7 @@ import {
   completeWork,
   engineComputedValueCodes,
   engineProcessLocatorForCanonicalProcess,
+  engineEntriesExpectedCode,
   engineTaskNotOpenCode,
   engineTooManyStepsCodes,
   engineTooManyTimersCode,
@@ -221,6 +222,7 @@ function codeWord(code: string): string {
 function refusalReason(code: string | null): CompletionRefusalReason | null {
   if (code === null) return null;
   if (code === engineTaskNotOpenCode) return CompletionRefusalReason.TaskNotOpen;
+  if (code === engineEntriesExpectedCode) return CompletionRefusalReason.EntriesExpected;
   if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
   if (engineComputedValueCodes.includes(code)) return CompletionRefusalReason.ResultNotStorable;
   if (engineTooMuchDataCodes.includes(code)) return CompletionRefusalReason.TooMuchData;

@@ -13,6 +13,7 @@ import { FormValidationIssueCode } from "./work-form-contracts.js";
 import {
   structuredWorkCompletionRequestSchemaVersion,
 } from "./work-completion-contracts.js";
+import { decodeRequestWithoutEntries } from "./work-completion-without-form.js";
 import { decodePublicFormValue, decodeValueVersions } from "./work-task-form-decoders.js";
 import {
   decodePublicWorkTaskId,
@@ -58,6 +59,8 @@ export function decodeWorkCompletionRequest(value: unknown): WorkCompletionReque
   if (Object.hasOwn(value, "schemaVersion")) {
     return decodeStructuredWorkCompletionRequest(value);
   }
+  const withoutEntries = decodeRequestWithoutEntries(value);
+  if (withoutEntries !== null) return withoutEntries;
   requireExactKeys(value, "Work completion request", [
     "expectedClaimGeneration",
     "submittedValues",
