@@ -3,13 +3,15 @@ module
 public import Kernel.Hooks
 public import Kernel.State.Criteria
 public import Kernel.Laws.State.Chain
+public import Kernel.Feature.Correlation
 import all Kernel.Feature.Correlation
 
 /-! # Laws of API correlation criteria
 
 The rules of [CIB-EXT-0025](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0025--message-correlation-by-api-criteria-and-delivered-variables)
 and of the [subscriptions semantics](../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md#messages) for a
-delivery's or publication's API criteria, independent of `Kernel.Feature.Correlation` and `Kernel.State.Criteria`: what
+delivery's or publication's API criteria, independent of `Kernel.Feature.Correlation` and `Kernel.State.Criteria` but for
+the theorems that the kernel's variable criteria are the law's, which are stated of that evaluator: what
 one criterion means for a waiting item, that the criteria form a conjunction, which criteria the command is refused for
 before any waiting item or start is asked, which a start refuses, that a criterion reaching a start installs
 nothing, and the verdict on a modeled key's value
