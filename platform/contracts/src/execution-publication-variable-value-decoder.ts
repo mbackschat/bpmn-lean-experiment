@@ -4,11 +4,8 @@ import {
   requireExactKeys,
   requireObject,
 } from "./decoder-primitives.js";
+import { engineListMaximumMembers, engineTextMaximumBytes, engineValueMaximumBytes, utf8ByteLength } from "./engine-value-bounds.js";
 import { VariableValueKind } from "./execution-publications.js";
-
-const maximumStringListLength = 32;
-const maximumStringListMemberBytes = 1024;
-const maximumStringListValueBytes = 16_384;
 
 /** Decodes the complete representation-neutral semantic publication value union. */
 export function requirePublicationVariableValue(
@@ -58,16 +55,16 @@ function requireStringList(
   value: unknown,
   label: string,
 ): void {
-  if (!isDenseArray(value) || value.length > maximumStringListLength) {
+  if (!isDenseArray(value) || value.length > engineListMaximumMembers) {
     throw new TypeError(`${label}.value must be a dense list of at most 32 strings`);
   }
   value.forEach((member, index) => {
     const decoded = requireWireString(member, `${label}.value[${index}]`);
-    if (utf8ByteLength(decoded) > maximumStringListMemberBytes) {
+    if (utf8ByteLength(decoded) > engineTextMaximumBytes) {
       throw new TypeError(`${label}.value[${index}] exceeds 1024 UTF-8 bytes`);
     }
   });
-  if (serializeCanonicalJsonValue(taggedValue).byteLength > maximumStringListValueBytes) {
+  if (serializeCanonicalJsonValue(taggedValue).byteLength > engineValueMaximumBytes) {
     throw new TypeError(`${label} exceeds 16384 canonical UTF-8 bytes`);
   }
 }
@@ -86,18 +83,6 @@ function isDenseArray(value: unknown): value is unknown[] {
       key === "length" ||
       (typeof key === "string" && /^(?:0|[1-9][0-9]*)$/u.test(key) && Number(key) < value.length)
     );
-}
-
-function utf8ByteLength(value: string): number {
-  return [...value].reduce((total, scalar) => {
-    const codePoint = scalar.codePointAt(0);
-    if (codePoint === undefined) {
-      throw new TypeError("UTF-8 sizing requires Unicode scalar values");
-    }
-    if (codePoint <= 0x7f) return total + 1;
-    if (codePoint <= 0x7ff) return total + 2;
-    return total + (codePoint <= 0xffff ? 3 : 4);
-  }, 0);
 }
 
 function exact(value: object, label: string, keys: readonly string[]): void {

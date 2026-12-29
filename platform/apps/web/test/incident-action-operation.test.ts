@@ -129,6 +129,7 @@ const answers = {
   payloadTooLarge: { status: 413, firstSubmission: "refused" },
   conflict: { status: 409, firstSubmission: "refused" },
   forbidden: { status: 403, firstSubmission: "refused" },
+  notFound: { status: 404, firstSubmission: "refused" },
   incidentSnapshotUnavailable: { status: 503, firstSubmission: "refused" },
   listCeilingExceeded: { status: 503, firstSubmission: "refused" },
   internalFailure: { status: 500, firstSubmission: "uncertain" },
@@ -183,7 +184,7 @@ test("409 conflict leaves a repeat uncertain after an indeterminate result", asy
 
 for (const [name, answer] of [
   ["whose status disagrees with its code", errorAnswer(500, "conflict")],
-  ["with a code of another route", errorAnswer(404, "notFound")],
+  ["with a code of another route", errorAnswer(503, "workSnapshotUnavailable")],
   ["that does not decode", { status: 409, body: "Conflict" }],
   ["that belongs to another action", committed("action-2")],
 ] as const) {

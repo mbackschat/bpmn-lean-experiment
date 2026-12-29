@@ -223,7 +223,9 @@ export type AuthorizedIncidentActor = Readonly<{ actorId: string }>;
 
 export type IncidentMutationResult =
   | Readonly<{ kind: "result"; result: IncidentActionResult }>
-  | Readonly<{ kind: "forbidden" | "conflict" }>;
+  | Readonly<{ kind: "forbidden" | "conflict" }>
+  /** Only of the cancellation of an instance, which names one that the platform does not hold. */
+  | Readonly<{ kind: "notFound" }>;
 
 /**
  * `cause` is set only when a caught failure was met, which the HTTP boundary then reports, and `ceiling` only when the list

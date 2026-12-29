@@ -41,6 +41,15 @@ export function writeRenderedFailure(
   }
 }
 
+/** Writes one line of `facts` about something that is no failure of the platform; they may quote no stored business value. */
+export function writeFactLine(facts: Readonly<Record<string, string | number | null>>, writeLine: (line: string) => void = writeToStderr): void {
+  try {
+    writeLine(`${JSON.stringify(facts)}\n`);
+  } catch {
+    // As above: a closed sink changes no answer.
+  }
+}
+
 export function writeToStderr(line: string): void {
   process.stderr.write(line);
 }

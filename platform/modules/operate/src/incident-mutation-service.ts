@@ -88,6 +88,8 @@ type EarlierSubmission = typeof EarlierSubmission[keyof typeof EarlierSubmission
 
 type IncidentMutationSuccess = Extract<IncidentMutationResult, { kind: "result" }>;
 
+const unknownInstance = "unknownInstance";
+
 /** Coordinates durable exact binding, reserved-audit delivery, and Product 1 submission. */
 export class IncidentMutationService {
   readonly #options: IncidentMutationServiceOptions;
@@ -120,6 +122,7 @@ export class IncidentMutationService {
     const subject = interaction.kind === "cancelInstance"
       ? await this.#instanceSubject(interaction)
       : await this.#publishedSubject(interaction);
+    if (subject === unknownInstance) return { kind: "notFound" };
     if (subject === null) return { kind: "conflict" };
     const binding: IncidentActionBinding = { actionId, actorId, ...subject };
     const reservation = await this.#options.repository.reserve(
@@ -146,12 +149,13 @@ export class IncidentMutationService {
   }
 
   /**
-   * The registered instance itself, `null` where it is known to be over. No snapshot is read, so an instance whose
+   * The registered instance itself, `null` where it is known to be over; one that is not registered may still run. No snapshot is read, so an instance whose
    * incidents cannot be read is cancelled too; one that ended unnoticed is answered by the engine.
    */
   async #instanceSubject(interaction: CancelInstanceInteraction) {
     const registration = await this.#options.aggregation.registration(interaction.processInstanceId);
-    if (registration === null || registration.observation === "closed") return null;
+    if (registration === null) return unknownInstance;
+    if (registration.observation === "closed") return null;
     return { hostingInstance: registration.instance, locator: registration.locator, interaction };
   }
 

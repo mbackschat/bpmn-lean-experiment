@@ -273,6 +273,8 @@ function incidentMutationResponse(result: IncidentMutationResult): Response {
       return forbidden();
     case "conflict":
       return conflict();
+    case "notFound":
+      return errorResponse(404, PublicApiErrorCode.NotFound, "The platform knows no such Process instance.");
     case "result": {
       const decoded = decodeIncidentActionResult(result.result);
       return jsonResponse(decoded.state === "indeterminate" ? 202 : 200, decoded);

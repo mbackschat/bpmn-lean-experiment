@@ -192,9 +192,17 @@ test("an instance that ended meanwhile tells how it ended, and one known to be o
       assert.equal(await told(mutations, "later", cancel), "conflict");
       assert.equal(await stores.actions.get("later"), null);
       assert.deepEqual(gateway.sent, ["late"]);
-      assert.equal(await told(mutations, "elsewhere", { ...cancel, processInstanceId: "unregistered" }), "conflict");
     });
   }
+});
+
+test("an instance the platform does not know is told as unknown and not as over, and nothing is stored or sent", async () => {
+  await withStores(async (stores) => {
+    const gateway = engine();
+    assert.equal(await told(service(stores, gateway), "elsewhere", { ...cancel, processInstanceId: "unregistered" }), "notFound");
+    assert.equal(await stores.actions.get("elsewhere"), null);
+    assert.deepEqual(gateway.sent, []);
+  });
 });
 
 test("a cancellation beside an open Retry or an open release, in both orders, leaves no answer that is not proven", async () => {
