@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
@@ -22,6 +23,28 @@ export async function migrateAuditDatabase(connectionString: string): Promise<vo
       fileURLToPath(new URL("../../../recovery-runtime/migrations", import.meta.url)),
     ],
   });
+}
+
+/** A migrated database of its own beside that of `baseUrl`, for a test that changes what others rely on. */
+export async function createOwnDatabase(baseUrl: string): Promise<Readonly<{ runtime: PostgresqlRuntime; drop: () => Promise<void> }>> {
+  const name = `bpmn_audit_${randomUUID().replaceAll("-", "")}`;
+  const admin = createTestRuntime(baseUrl);
+  await admin.query({ text: `CREATE DATABASE "${name}"` });
+  const url = new URL(baseUrl);
+  url.pathname = `/${name}`;
+  const runtime = createTestRuntime(url.toString());
+  const drop = async () => {
+    await runtime.close();
+    await admin.query({ text: `DROP DATABASE "${name}" WITH (FORCE)` });
+    await admin.close();
+  };
+  try {
+    await migrateAuditDatabase(url.toString());
+  } catch (error: unknown) {
+    await drop();
+    throw error;
+  }
+  return { runtime, drop };
 }
 
 export function createTestRuntime(connectionString: string): PostgresqlRuntime {

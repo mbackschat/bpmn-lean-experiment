@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { incidentItem, workItem } from "./support/audit-repository-contract.ts";
@@ -11,7 +11,7 @@ const wait = { limitMs: 200, intervalMs: 5 };
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
 
 type Heads = Readonly<{ source: number; sink: number }>;
-type Damage = Readonly<{ matching?: number }>;
+type Damage = Readonly<{ page_events?: string; source_sum?: string; sink_sum?: string }>;
 type Look = (database: PostgresqlRuntime, signal?: AbortSignal) => Promise<readonly string[]>;
 
 /** Each look of a server at the two streams, with what the statement returns for the events 1 to `head`. */
@@ -42,7 +42,8 @@ for (const [name, look, rows] of looks) {
   test(`${name} is unavailable once the delivery took too long`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 2, sink: 1 }]);
     const began = performance.now();
-    await assert.rejects(look(database), /unavailable/u);
+    await assert.rejects(look(database), (error: Error) =>
+      /unavailable/u.test(error.message) && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryUndelivered);
     const tookMs = performance.now() - began;
     assert.ok(tookMs >= wait.limitMs - 1 && tookMs < 10 * wait.limitMs, String(tookMs));
     assert.ok(asked.length > 2 && asked.length <= wait.limitMs / wait.intervalMs + 2, String(asked.length));
@@ -50,7 +51,7 @@ for (const [name, look, rows] of looks) {
 
   test(`${name} stops waiting when its request ends`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 2, sink: 1 }]);
-    await assert.rejects(look(database, AbortSignal.abort()), /unavailable/u);
+    await assert.rejects(look(database, AbortSignal.abort()), (error: Error) => /unavailable/u.test(error.message) && !(error.cause instanceof DiagnosedFailure));
     assert.deepEqual(asked, [null]);
     const request = new AbortController();
     const { database: other, asked: askedOther } = databaseWith(rows, [{ source: 2, sink: 1 }], () => {
@@ -66,9 +67,9 @@ for (const [name, look, rows] of looks) {
     assert.deepEqual(asked, [null]);
   });
 
-  test(`${name} is unavailable where the tables hold another number of its events than it read`, async () => {
-    for (const matching of [1, 3]) {
-      const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, { matching });
+  test(`${name} is unavailable where it did not get each event that it asked for, or where an event stands twice for a missing one`, async () => {
+    for (const damage of [{ page_events: "1" }, { page_events: "3" }, { source_sum: "2" }, { sink_sum: "4" }]) {
+      const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, damage);
       await assert.rejects(look(database), /unavailable/u);
       assert.deepEqual(asked, [null]);
     }
@@ -94,12 +95,16 @@ function databaseWith(
       source_head: String(source), sink_head: String(sink),
       source_count: String(covered ? source : 0), source_first: covered ? "1" : null, source_last: covered ? String(source) : null,
       sink_count: String(covered ? sink : 0), sink_first: covered ? "1" : null, sink_last: covered ? String(sink) : null,
-      exact_coverage: true, filter_contradicted: false,
-      matching_events: String(damage.matching ?? events.length),
+      source_sum: covered ? sumThrough(source) : null, sink_sum: covered ? sumThrough(sink) : null,
+      exact_coverage: true, filter_contradicted: false, page_events: String(events.length), ...damage,
     };
     return { rows: events.length === 0 ? [{ ...status, ordinal: null }] : events.map((event) => ({ ...status, ...event })), rowCount: null };
   };
   return { asked, database: { query } as unknown as PostgresqlRuntime };
+}
+
+function sumThrough(head: number): string {
+  return String(head * (head + 1) / 2);
 }
 
 function workRows(head: number): readonly PostgresqlRow[] {

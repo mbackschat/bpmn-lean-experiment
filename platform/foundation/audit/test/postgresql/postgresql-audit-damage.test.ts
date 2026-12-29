@@ -11,7 +11,7 @@ import {
 
 import { incidentItem, workItem } from "../support/audit-repository-contract.ts";
 import type { AuditRepositoryHarness } from "../support/audit-repository-contract.ts";
-import { createHarness, createTestRuntime, migrateAuditDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+import { createHarness, createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
@@ -37,20 +37,21 @@ const streams = [
 if (baseUrl === undefined) {
   test("damage to the action history requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const runtime = createTestRuntime(baseUrl);
-  before(async () => { await migrateAuditDatabase(baseUrl); });
-  after(async () => { await runtime.close(); });
+  let database: Awaited<ReturnType<typeof createOwnDatabase>>;
+  before(async () => { database = await createOwnDatabase(baseUrl); });
+  after(async () => { await database.drop(); });
+  const run = async (text: string) => await database.runtime.query({ text });
 
   /** Three delivered events of each stream, damaged by `statements`. */
   const damagedBy = async (statements: readonly string[]): Promise<AuditRepositoryHarness> => {
-    const harness = await createHarness(runtime, { limitMs: 100, intervalMs: 50 });
+    const harness = await createHarness(database.runtime, { limitMs: 100, intervalMs: 50 });
     for (const ordinal of [1, 2, 3]) {
       await harness.publishWork(workItem(ordinal));
       await harness.work.record(workItem(ordinal));
       await harness.publishIncident(incidentItem(ordinal));
       await harness.incident.record(incidentItem(ordinal));
     }
-    for (const text of statements) assert.notEqual((await runtime.query({ text })).rowCount, 0, text);
+    for (const text of statements) assert.notEqual((await run(text)).rowCount, 0, text);
     return harness;
   };
 
@@ -101,4 +102,28 @@ if (baseUrl === undefined) {
       }
     });
   }
+
+  // The last test, since it leaves tables without their keys, which alone forbid this state.
+  test("an event that stands twice hides none that is missing", async () => {
+    const harness = await damagedBy([]);
+    for (const { source, sink, unavailable, passing, showing } of streams) {
+      const refused = async (state: string) => {
+        for (const look of [passing, showing]) await assert.rejects(look(harness), unavailable, `${sink}: ${state}`);
+      };
+      const double = async (table: string) => { await run(`INSERT INTO ${table} SELECT * FROM ${table} WHERE ordinal = 1`); };
+      for (const table of [source, sink]) {
+        await run(`DO $$ DECLARE name text; BEGIN
+          FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = '${table}'::regclass AND contype IN ('p', 'u') LOOP
+            EXECUTE format('ALTER TABLE ${table} DROP CONSTRAINT %I', name);
+          END LOOP; END $$`);
+        await run(`DELETE FROM ${table} WHERE ordinal = 2`);
+      }
+      await double(sink);
+      await refused("twice where it is delivered to");
+      await double(source);
+      await refused("twice in both");
+      await run(`DELETE FROM ${sink} WHERE ordinal = 1 AND ctid <> (SELECT min(ctid) FROM ${sink} WHERE ordinal = 1)`);
+      await refused("twice where it comes from");
+    }
+  });
 }

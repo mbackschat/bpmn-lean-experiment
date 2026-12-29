@@ -4,7 +4,7 @@
 
 ## What you can do
 
-Persist and page Work or incident-action audit events with exact filters, idempotent source identity, and opaque exclusive cursors. SQLite and PostgreSQL sinks retain each producer-owned source ordinal as a strict contiguous suffix. PostgreSQL reads show the events up to the producer's head at their beginning. They wait up to two seconds for the delivery of those, and fail closed unless producer stream and sink are byte-exact as far as the sink goes, which is at least to that head, and the producer stream has no gap behind it. Each repository can also capture one bounded, source-local snapshot for a hosting Process instance without claiming a shared order across the two audit streams.
+Persist and page Work or incident-action audit events with exact filters, idempotent source identity, and opaque exclusive cursors. SQLite and PostgreSQL sinks retain each producer-owned source ordinal as a strict contiguous suffix. PostgreSQL reads show the events up to the producer's head at their beginning. They wait up to two seconds for the delivery of those, and fail closed unless producer stream and sink agree in number, ordinals and content hashes as far as the sink goes, which is at least to that head, and the producer stream has no gap behind it. Each repository can also capture one bounded, source-local snapshot for a hosting Process instance without claiming a shared order across the two audit streams.
 
 ## Quick start
 
