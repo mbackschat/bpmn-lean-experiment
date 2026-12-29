@@ -83,11 +83,11 @@ Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-
 
 ## If a stored history is damaged
 
-A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes.
+A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes. A failing disk mostly shows itself as an error in the log of the PostgreSQL server, and a backup with `pg_dump` can then fail at the same place.
 
 The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
 
-- **Accept it as it is.** Only the history of this instance and its export are missing.
+- **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version stay unavailable as well. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
 ## Timer starts
