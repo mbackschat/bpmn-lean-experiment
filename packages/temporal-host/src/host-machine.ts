@@ -257,8 +257,10 @@ export interface Receiver<P, S> {
 /** The kind of a value in a User Task's completion that stands for the value which that name of the task has now. */
 const keptKind = "kept";
 
+/** A kept value has no other member: one with a value beside it stays as it is, for the codec to refuse. */
 const isKept = (binding: JsonValue): binding is { readonly name: string } =>
-  isRecord(binding) && isRecord(binding["value"]) && binding["value"]["kind"] === keptKind;
+  isRecord(binding) && typeof binding["name"] === "string" && isRecord(binding["value"]) && binding["value"]["kind"] === keptKind &&
+  Object.keys(binding["value"]).length === 1;
 
 /**
  * `stimulus` with each kept value of a User Task's completion replaced by the value the task shows under its name in
@@ -275,7 +277,7 @@ function withKeptValues<P, S, I>(port: KernelPort<P, S, I>, now: Receiver<P, S> 
     : port.taskValues(now.program, now.state, occurrence as unknown as OccurrenceId, values.filter(isKept).map(({ name }) => name)) as readonly Binding[] | null;
   const present = new Map((held ?? []).map(({ name, value }) => [name, value]));
   return { ...stimulus, action: { ...action, values: values.map((binding: JsonValue) =>
-    isKept(binding) ? { name: binding.name, value: present.get(binding.name) ?? { kind: "null" } } : binding) } } as JsonValue;
+    isKept(binding) ? { ...binding, value: present.get(binding.name) ?? { kind: "null" } } : binding) } } as JsonValue;
 }
 
 /** A caller's stimulus as the input `route` takes on the instance `now`, or the refusal the caller gets, which both hosts answer alike. */
