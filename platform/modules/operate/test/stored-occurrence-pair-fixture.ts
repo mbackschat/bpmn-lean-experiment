@@ -72,25 +72,11 @@ export function storedPairRow(
   };
 }
 
-/** The rows in which one statement reads the registration and `image`. */
+/** The row in which a statement reads the registration, the head of `image` and where its history ends. */
 export function executionRows(
   image: ExecutionPublicationProjectionImage | null, observation: string = registration.observation, unknownSince: string | null = null,
 ): readonly Readonly<Record<string, unknown>>[] {
-  const header = headColumns(image, observation, unknownSince);
-  const none = {
-    from_revision: null, through_revision: null, command_id: null, batch_json: null,
-    revision: null, batch_from_revision: null, record_json: null,
-  };
-  return image === null || image.batches.length === 0 ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
-    ...header,
-    from_revision: String(batch.fromRevision),
-    through_revision: String(batch.throughRevision),
-    command_id: Buffer.from(batch.commandId),
-    batch_json: canonical(batch),
-    revision: String(record.revision),
-    batch_from_revision: String(batch.fromRevision),
-    record_json: canonical(record),
-  })));
+  return [headColumns(image, observation, unknownSince)];
 }
 
 /** The columns of the registration and of the execution's head. */
@@ -111,7 +97,6 @@ function headColumns(image: ExecutionPublicationProjectionImage | null, observat
     head_revision: image === null ? null : String(image.headRevision),
     producer_head_revision: image === null ? null : String(image.producerHeadRevision),
     current_json: image === null || image.current === null ? null : canonical(image.current),
-    execution_gaps: storedGaps(image?.gaps),
     last_batch_revision: revisionText(image?.batches.at(-1)?.throughRevision),
     last_gap_revision: revisionText(image?.gaps.at(-1)?.throughRevision),
   };

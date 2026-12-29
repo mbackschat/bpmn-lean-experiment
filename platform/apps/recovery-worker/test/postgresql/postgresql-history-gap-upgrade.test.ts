@@ -12,7 +12,7 @@ import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
-  readStoredExecutionPublication,
+  readPostgresqlOccurrenceSnapshot,
 } from "@bpmn-lean/platform-operate";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
@@ -108,7 +108,7 @@ if (baseUrl === undefined) {
     });
     const { claimed, completed } = await loop.runOnce();
     assert.deepEqual([claimed, completed], [1, 1]);
-    const stored = await readStoredExecutionPublication(runtime, id);
-    assert.deepEqual([stored?.image?.headRevision, stored?.image?.gaps.map(({ afterRevision, throughRevision }) => [afterRevision, throughRevision])], [2, [[0, 2]]]);
+    const execution = (await readPostgresqlOccurrenceSnapshot(runtime, id))?.execution;
+    assert.deepEqual([execution?.headRevision, execution?.gaps.map(({ afterRevision, throughRevision }) => [afterRevision, throughRevision])], [2, [[0, 2]]]);
   });
 }

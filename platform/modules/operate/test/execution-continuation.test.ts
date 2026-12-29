@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
+import type { CommittedTransitionBatch, CurrentCommittedExecution, ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
   PostgresqlExecutionRecoveryStep,
-  readStoredExecutionPublication,
+  readPostgresqlOccurrenceSnapshot,
   withExecutionHistoryGap,
 } from "@bpmn-lean/platform-operate";
 import type { ExecutionPublicationProjectionImage } from "@bpmn-lean/platform-operate";
 
 import { completedPage, current, firstPage, identity, registration, secondPage } from "./execution-publication-fixture.ts";
-import { executionBatch } from "./long-history-fixture.ts";
-import { executionRows, storedExecution } from "./stored-occurrence-pair-fixture.ts";
+import { executionRows, storedExecution, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
 
 const id = registration.instance.processInstanceId;
 const key = new TextEncoder().encode(id);
@@ -33,7 +32,7 @@ function executionTables() {
     if (text.includes("INSERT INTO bpmn_platform.operate_execution_publications (")) {
       header = { identity_json: first, status: second, head_revision: String(third), producer_head_revision: fourth === null ? null : String(fourth), current_json: values[5] };
     } else if (text.includes("INSERT INTO bpmn_platform.operate_execution_publication_batches")) {
-      batches.push({ from_revision: String(first), through_revision: String(second), command_id: third, batch_json: fourth });
+      batches.push({ from_revision: String(first), through_revision: String(second), command_id_hex: Buffer.from(third as Uint8Array).toString("hex"), batch_json: fourth });
     } else if (text.includes("INSERT INTO bpmn_platform.operate_execution_publication_records")) {
       records.push({ revision: String(first), batch_from_revision: String(second), record_json: third });
     } else if (text.includes("INSERT INTO bpmn_platform.operate_execution_history_gaps")) {
@@ -41,13 +40,11 @@ function executionTables() {
     } else if (text.includes("AS now_epoch_ms")) {
       return { rows: [{ now_epoch_ms: String(noticedAtEpochMs) }] };
     } else if (/^\s*WITH registration/u.test(text)) {
-      const row = { ...none, ...header, execution_gaps: gaps, last_batch_revision: batches.at(-1)?.through_revision ?? null, last_gap_revision: gaps.at(-1)?.through_revision ?? null };
-      if (!text.includes("record_json")) return { rows: [row] };
+      return { rows: [{ ...none, ...header, last_batch_revision: batches.at(-1)?.through_revision ?? null, last_gap_revision: gaps.at(-1)?.through_revision ?? null }] };
+    } else if (text.includes("AS execution_records")) {
       reads.whole += 1;
-      return {
-        rows: batches.length === 0 ? [row]
-          : batches.flatMap((batch) => records.filter((record) => record.batch_from_revision === batch.from_revision).map((record) => ({ ...row, ...batch, ...record }))),
-      };
+      const head = Object.fromEntries(Object.entries(header).map(([name, value]) => [`execution_${name}`, value]));
+      return { rows: [{ ...storedPairRow(null, null), ...head, execution_batches: batches, execution_records: records, execution_gaps: gaps }] };
     }
     return { rows: [], rowCount: 1 };
   };
@@ -60,6 +57,21 @@ async function step(session: never, answers: readonly unknown[]) {
   return await new PostgresqlExecutionRecoveryStep({ runtime: session, gateway: { observe: async () => waiting.shift() } as never }).prepare(key);
 }
 
+/** An input of the engine after `after` that commits `records` revisions. */
+function batchOf(after: number, records: number): CommittedTransitionBatch {
+  const common = { element: "Timer_1", sourceType: "intermediateCatchEvent" } as const;
+  return {
+    commandId: `command-${String(after)}`, fromRevision: after, throughRevision: after + records,
+    transitions: [
+      { ...common, revision: after + 1, role: { kind: "input", input: after === 0 ? "start" : "timerFire" } },
+      ...Array.from({ length: records - 1 }, (_, index) => ({ ...common, revision: after + index + 2, role: { kind: "arrive", flow: "Flow_1" } as const })),
+    ],
+  };
+}
+
+const completed = (revision: number): CurrentCommittedExecution => ({ ...completedPage().current!, revision });
+const stopped = (revision: number): CurrentCommittedExecution => ({ ...current(revision), stopped: "stoppedByEngine" as never });
+
 test("a step that goes on from the stored head leaves what folding the whole history makes of the same pages, and never reads that history", async () => {
   let seed = 7;
   const choose = (below: number) => {
@@ -67,46 +79,68 @@ test("a step that goes on from the stored head leaves what folding the whole his
     return seed % below;
   };
   const seen = new Set<string>();
-  for (let history = 0; history < 60; history += 1) {
+  for (let history = 0; history < 150; history += 1) {
     const { session, reads } = executionTables();
     let whole: ExecutionPublicationProjectionImage = createEmptyExecutionPublicationProjection(identity);
     for (let round = 0; round < 12; round += 1) {
       const answers: unknown[] = [];
-      if (choose(8) === 0) {
+      const after = whole.headRevision;
+      const hasEnded = whole.current !== null && whole.current.state.status !== "running";
+      const hasStopped = whole.current?.stopped !== undefined;
+      const isOver = hasEnded || hasStopped;
+      const turn = choose(12);
+      if (turn === 0) {
         answers.push({ kind: "unavailable", stopped: "endedOutsideEngine" });
-        whole = { ...whole, status: "endedOutside" as never };
-        seen.add("a mark");
+        if (!isOver || whole.status !== "healthy") whole = { ...whole, status: "endedOutside" as never };
+        seen.add(isOver ? "a mark after the end" : "a mark");
+      } else if (turn === 1) {
+        answers.push({ kind: "notFound" });
+        seen.add("an unknown instance");
+      } else if (hasEnded || (turn === 2 && whole.current !== null)) {
+        // The state at the stored head is read again, and may name now why the instance stopped.
+        const again = hasEnded ? completed(after) : choose(2) === 0 ? stopped(after) : current(after);
+        const page: ExecutionPublicationPage = { ...identity, requestedAfterRevision: after, pageThroughRevision: after, headRevision: after, batches: [], current: again };
+        answers.push({ kind: "available", page });
+        whole = applyExecutionPublicationPage(whole, page);
+        seen.add(hasEnded ? "an ended instance read again" : again.stopped === undefined ? "nothing new" : hasStopped ? "a stop read again" : "a stop learned later");
       } else {
-        const lost = choose(5) === 0 ? 1 + choose(3) : 0;
-        if (lost > 0) {
-          const throughRevision = whole.headRevision + lost;
+        if (!hasStopped && choose(5) === 0) {
+          const throughRevision = after + 1 + choose(3);
           const early = choose(2) === 0;
           answers.push({ kind: "gap", retainedAfterRevision: throughRevision, early });
-          whole = withExecutionHistoryGap(whole, { afterRevision: whole.headRevision, throughRevision, noticedAtEpochMs, ...(early ? { early } : {}) });
+          whole = withExecutionHistoryGap(whole, { afterRevision: after, throughRevision, noticedAtEpochMs, ...(early ? { early } : {}) });
           seen.add("a gap");
         }
-        const after = whole.headRevision;
-        const mayRepeat = after > 0 && whole.producerHeadRevision === after;
-        const batches = Array.from({ length: mayRepeat ? choose(4) : 1 + choose(3) }, (_, index) => executionBatch(after + index));
-        const through = after + batches.length;
-        const headRevision = batches.length === 0 ? through : Math.max(whole.producerHeadRevision ?? 0, through + choose(2) * choose(3));
+        const batches: CommittedTransitionBatch[] = [];
+        let through = whole.headRevision;
+        for (let count = 1 + choose(3); count > 0; count -= 1) {
+          batches.push(batchOf(through, 1 + choose(3)));
+          through = batches.at(-1)!.throughRevision;
+        }
+        const headRevision = Math.max(whole.producerHeadRevision ?? 0, through + choose(2) * choose(3));
+        const state = [null, current, current, current, completed, stopped][choose(6)]!;
         const page: ExecutionPublicationPage = {
-          ...identity, requestedAfterRevision: after, pageThroughRevision: through, headRevision, batches,
-          current: headRevision === through && (batches.length === 0 || choose(4) > 0) ? current(through) : null,
+          ...identity, requestedAfterRevision: whole.headRevision, pageThroughRevision: through, headRevision, batches,
+          current: headRevision === through ? state?.(through) ?? null : null,
         };
         answers.push({ kind: "available", page });
         whole = applyExecutionPublicationPage(whole, page);
-        seen.add(batches.length === 0 ? "nothing new" : headRevision > through ? "a page of several" : page.current === null ? "a head without its state" : "the last page");
+        if (batches.some(({ transitions }) => transitions.length > 1)) seen.add("an input of several records");
+        if (hasStopped) seen.add("it goes on after a stop");
+        seen.add(headRevision > through ? "a page before the last" : page.current === null ? "a head without its state" : page.current.stopped !== undefined ? "a stop" : page.current.state.status);
       }
       const prepared = await step(session, answers);
       if (prepared.kind !== "complete" && prepared.kind !== "undecided") return assert.fail(JSON.stringify(prepared));
       await prepared.apply?.(session);
       assert.equal(reads.whole, 0);
-      assert.deepEqual((await readStoredExecutionPublication(session, id))?.image, whole);
+      assert.deepEqual((await readPostgresqlOccurrenceSnapshot(session, id))?.execution ?? createEmptyExecutionPublicationProjection(identity), whole);
       reads.whole = 0;
     }
   }
-  assert.equal(seen.size, 6, [...seen].join(", "));
+  assert.deepEqual([...seen].toSorted(), [
+    "a gap", "a head without its state", "a mark", "a mark after the end", "a page before the last", "a stop", "a stop learned later", "a stop read again",
+    "an ended instance read again", "an input of several records", "an unknown instance", "completed", "it goes on after a stop", "nothing new", "running",
+  ]);
 });
 
 test("what contradicts the stored head is refused without the history too", async () => {

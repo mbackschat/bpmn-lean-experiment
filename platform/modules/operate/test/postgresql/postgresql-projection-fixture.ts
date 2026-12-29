@@ -5,7 +5,6 @@ import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   readPostgresqlOccurrenceSnapshot,
-  readStoredExecutionPublication,
 } from "@bpmn-lean/platform-operate";
 import type {
   ExecutionPublicationProjectionImage,
@@ -61,12 +60,12 @@ export async function observeOccurrence(
   await runtime.transaction(await prepareOccurrence(runtime, exact, page));
 }
 
-/** The stored execution, read and judged as recovery reads it. */
+/** The stored execution, read and judged as a whole. */
 export async function readExecution(
   session: PostgresqlSession,
   processInstanceId: string,
 ): Promise<ExecutionPublicationProjectionImage | null> {
-  return (await readStoredExecutionPublication(session, processInstanceId))?.image ?? null;
+  return (await readPostgresqlOccurrenceSnapshot(session, processInstanceId))?.execution ?? null;
 }
 
 /** The stored occurrences, read and judged as recovery reads them. */
