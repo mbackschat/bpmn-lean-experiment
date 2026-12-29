@@ -20,7 +20,7 @@ import type {
   ExecutionPublicationProjectionImage,
   PublicationObservationRequest,
 } from "./execution-publication-contracts.js";
-import { isFinal } from "./execution-publication-projection.js";
+import { isFinal, retainedBatchFrom } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 
 export enum FlowNodeOccurrenceProjectionStatus {
@@ -198,6 +198,28 @@ export function applyFlowNodeOccurrencePage(
   execution: ExecutionPublicationProjectionImage,
   executionHead: "exact" | "mayBeAhead" = "exact",
 ): FlowNodeOccurrenceProjectionImage {
+  requireAuthority(page, execution, executionHead);
+  const fold = foldOf(prior);
+  return foldPage(fold, page, execution) ? imageOf(fold) : prior;
+}
+
+/** What `applyFlowNodeOccurrencePage` makes of `pages`, one after the other, from nothing. */
+export function applyFlowNodeOccurrencePages(
+  identity: PublicationIdentity,
+  pages: readonly FlowNodeOccurrencePage[],
+  execution: ExecutionPublicationProjectionImage,
+): FlowNodeOccurrenceProjectionImage {
+  const fold = foldOf(createEmptyFlowNodeOccurrenceProjection(identity));
+  for (const page of pages) {
+    requireAuthority(page, execution, "exact");
+    foldPage(fold, page, execution);
+  }
+  return imageOf(fold);
+}
+
+function requireAuthority(
+  page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage, executionHead: "exact" | "mayBeAhead",
+): void {
   if (
     !isCompleteExecution(execution) ||
     (executionHead === "exact"
@@ -206,7 +228,6 @@ export function applyFlowNodeOccurrencePage(
   ) {
     throw new FlowNodeOccurrenceAuthorityNotReadyError();
   }
-  return foldPage(prior, page, execution);
 }
 
 /**
@@ -219,10 +240,10 @@ export function replayStoredFlowNodeOccurrences(
   batches: readonly FlowNodeOccurrenceBatch[],
   execution: ExecutionPublicationProjectionImage,
 ): FlowNodeOccurrenceProjectionImage {
-  let image = createEmptyFlowNodeOccurrenceProjection(identity);
+  const fold = foldOf(createEmptyFlowNodeOccurrenceProjection(identity));
   for (let index = 0; index < batches.length; index += 100) {
     const page = batches.slice(index, index + 100);
-    image = foldPage(image, {
+    foldPage(fold, {
       ...identity,
       requestedAfterRevision: page[0]!.fromRevision,
       pageThroughRevision: page.at(-1)!.throughRevision,
@@ -230,21 +251,39 @@ export function replayStoredFlowNodeOccurrences(
       batches: page,
     }, execution);
   }
+  return imageOf(fold);
+}
+
+/** As an execution's fold (`execution-publication-projection.ts`), with the place of each occurrence among `occurrences` by its key. */
+type OccurrenceFold = Omit<{ -readonly [Key in keyof FlowNodeOccurrenceProjectionImage]: FlowNodeOccurrenceProjectionImage[Key] }, "batches" | "occurrences"> & {
+  batches: FlowNodeOccurrenceBatch[];
+  occurrences: ProjectedFlowNodeOccurrence[];
+  readonly places: Map<string, number>;
+};
+
+function foldOf(image: FlowNodeOccurrenceProjectionImage): OccurrenceFold {
+  return {
+    ...image, batches: [...image.batches], occurrences: [...image.occurrences],
+    places: new Map(image.occurrences.map(({ occurrence }, index) => [flowNodeOccurrenceKeyText(occurrence), index])),
+  };
+}
+
+function imageOf({ places: _, ...image }: OccurrenceFold): FlowNodeOccurrenceProjectionImage {
   return image;
 }
 
 /**
- * Folds one page onto `priorValue`, against the batches that E1 retains, whole or not. A page that ends before the
+ * Brings `fold` further by one page and answers whether that added anything, against the batches that E1 retains, whole or not. A page that ends before the
  * retained head is a late answer, not a contradiction, as long as each of its batches equals the retained one. A late one
  * that adds nothing leaves the image as it is, its status too (`applyExecutionPublicationPage`).
  */
 function foldPage(
-  priorValue: FlowNodeOccurrenceProjectionImage,
+  fold: OccurrenceFold,
   pageValue: FlowNodeOccurrencePage,
   execution: ExecutionPublicationProjectionImage,
-): FlowNodeOccurrenceProjectionImage {
-  const prior = structuredClone(priorValue);
-  const identity = structuredClone(prior.identity);
+): boolean {
+  const { identity, batches, occurrences, places } = fold;
+  const prior = { headRevision: fold.headRevision, producerHeadRevision: fold.producerHeadRevision };
   const page = decodeFlowNodeOccurrencePublicationPage(
     structuredClone(pageValue),
     { ...identity, afterRevision: pageValue.requestedAfterRevision, limit: 100 },
@@ -260,19 +299,11 @@ function foldPage(
     throw integrity("occurrence cursor or producer head is not monotonic");
   }
 
-  const batches = [...prior.batches];
-  const occurrences = prior.occurrences.map((value) => structuredClone(value));
-  const indexByKey = new Map(occurrences.map((occurrence, index) => [
-    flowNodeOccurrenceKeyText(occurrence.occurrence),
-    index,
-  ]));
   let headRevision = prior.headRevision;
   for (const batch of page.batches) {
     requireAlignedBatch(batch, execution);
     if (batch.throughRevision <= prior.headRevision) {
-      const retained = batches.find(({ fromRevision }) =>
-        fromRevision === batch.fromRevision
-      );
+      const retained = retainedBatchFrom(batches, batch.fromRevision);
       if (
         retained === undefined ||
         canonicalBatchText(retained) !== canonicalBatchText(batch)
@@ -287,10 +318,10 @@ function foldPage(
     for (const transition of batch.transitions) {
       transition.started.forEach((started, startIndex) => {
         const key = flowNodeOccurrenceKeyText(started.occurrence);
-        if (indexByKey.has(key)) throw integrity("occurrence key was started again");
-        indexByKey.set(key, occurrences.length);
+        if (places.has(key)) throw integrity("occurrence key was started again");
+        places.set(key, occurrences.length);
         occurrences.push({
-          occurrence: structuredClone(started.occurrence),
+          occurrence: started.occurrence,
           startRevision: transition.revision,
           startIndex,
           sourceType: started.sourceType,
@@ -298,16 +329,16 @@ function foldPage(
         });
       });
       for (const ended of transition.ended) {
-        const index = indexByKey.get(flowNodeOccurrenceKeyText(ended.occurrence));
+        const index = places.get(flowNodeOccurrenceKeyText(ended.occurrence));
         const existing = index === undefined ? undefined : occurrences[index];
         if (index === undefined || existing === undefined || existing.terminal !== null) {
           throw integrity("occurrence terminal does not resolve one retained open start");
         }
-        occurrences.splice(index, 1, { ...existing, terminal: ended.terminal });
+        occurrences[index] = { ...existing, terminal: ended.terminal };
       }
     }
     headRevision = batch.throughRevision;
-    batches.push(structuredClone(batch));
+    batches.push(batch);
   }
   if (headRevision !== Math.max(prior.headRevision, page.pageThroughRevision)) {
     throw integrity("occurrence page does not end at the projected head");
@@ -317,16 +348,10 @@ function foldPage(
   }
   if (page.requestedAfterRevision < prior.headRevision && headRevision === prior.headRevision &&
       page.headRevision === prior.producerHeadRevision) {
-    return prior;
+    return false;
   }
-  return {
-    identity,
-    status: FlowNodeOccurrenceProjectionStatus.Healthy,
-    headRevision,
-    producerHeadRevision: page.headRevision,
-    batches,
-    occurrences,
-  };
+  Object.assign(fold, { status: FlowNodeOccurrenceProjectionStatus.Healthy, headRevision, producerHeadRevision: page.headRevision });
+  return true;
 }
 
 /** Every committed input has one occurrence batch over the same command and revisions as its execution batch. */
@@ -334,9 +359,7 @@ function requireAlignedBatch(
   occurrence: FlowNodeOccurrenceBatch,
   execution: ExecutionPublicationProjectionImage,
 ): void {
-  const retained = execution.batches.find(({ fromRevision }) =>
-    fromRevision === occurrence.fromRevision
-  );
+  const retained = retainedBatchFrom(execution.batches, occurrence.fromRevision);
   if (
     retained === undefined ||
     retained.commandId !== occurrence.commandId ||

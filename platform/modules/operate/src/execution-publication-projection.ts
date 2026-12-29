@@ -23,6 +23,19 @@ import type {
 } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 
+/**
+ * An image that is read on in place: its `batches` and `gaps` are its own, and everything in them is shared. So a history costs
+ * one pass over it, however long it is. Whoever holds one gives it up when a page is refused.
+ */
+type ExecutionFold = Omit<{ -readonly [Key in keyof ExecutionPublicationProjectionImage]: ExecutionPublicationProjectionImage[Key] }, "batches" | "gaps"> & {
+  batches: CommittedTransitionBatch[];
+  gaps: ExecutionHistoryGap[];
+};
+
+function foldOf(image: ExecutionPublicationProjectionImage): ExecutionFold {
+  return { ...image, batches: [...image.batches], gaps: [...image.gaps] };
+}
+
 export function createEmptyExecutionPublicationProjection(
   identity: PublicationIdentity,
 ): ExecutionPublicationProjectionImage {
@@ -72,18 +85,21 @@ export function markedExecutionPublication(
 export function withExecutionHistoryGap(
   image: ExecutionPublicationProjectionImage, gap: ExecutionHistoryGap,
 ): ExecutionPublicationProjectionImage {
+  const fold = foldOf(image);
+  passExecutionHistoryGap(fold, gap);
+  return fold;
+}
+
+function passExecutionHistoryGap(fold: ExecutionFold, gap: ExecutionHistoryGap): void {
   const { afterRevision, throughRevision } = gap;
-  if (afterRevision !== image.headRevision || throughRevision <= afterRevision) {
+  if (afterRevision !== fold.headRevision || throughRevision <= afterRevision) {
     throw integrity("execution history gap does not begin at the projected head");
   }
-  return {
-    ...image,
-    status: ExecutionPublicationProjectionStatus.Healthy,
-    headRevision: throughRevision,
-    producerHeadRevision: Math.max(image.producerHeadRevision ?? 0, throughRevision),
-    gaps: [...image.gaps, { ...gap }],
-    current: null,
-  };
+  fold.status = ExecutionPublicationProjectionStatus.Healthy;
+  fold.headRevision = throughRevision;
+  fold.producerHeadRevision = Math.max(fold.producerHeadRevision ?? 0, throughRevision);
+  fold.gaps.push({ ...gap });
+  fold.current = null;
 }
 
 /** The `gaps` before, between and after `batches` as read on from `afterRevision`, and where that ends. A break is refused. */
@@ -92,8 +108,9 @@ export function readOnWithGaps(
 ): Readonly<{ throughRevision: number; passed: readonly ExecutionHistoryGap[] }> {
   let throughRevision = afterRevision;
   const passed: ExecutionHistoryGap[] = [];
+  const gapAfter = new Map(gaps.map((gap) => [gap.afterRevision, gap]));
   const passGaps = (): void => {
-    for (let gap; (gap = gaps.find((next) => next.afterRevision === throughRevision)) !== undefined;) {
+    for (let gap; (gap = gapAfter.get(throughRevision)) !== undefined;) {
       passed.push(gap);
       ({ throughRevision } = gap);
     }
@@ -115,12 +132,12 @@ export function replayStoredExecutionPublication(
   batches: readonly CommittedTransitionBatch[],
   gaps: readonly ExecutionHistoryGap[],
 ): ExecutionPublicationProjectionImage {
-  let image = createEmptyExecutionPublicationProjection(identity);
+  const fold = foldOf(createEmptyExecutionPublicationProjection(identity));
   if (headRevision === 0) {
     if (batches.length + gaps.length > 0 || producerHeadRevision !== null || current !== null) {
       throw new TypeError("revision-zero projection retained positive publication content");
     }
-    return { ...image, status };
+    return { ...fold, status };
   }
   if (producerHeadRevision === null) throw new TypeError("positive stored head has no producer head");
   const { throughRevision, passed } = readOnWithGaps(0, batches, gaps);
@@ -128,18 +145,29 @@ export function replayStoredExecutionPublication(
     throw new TypeError("stored publication projection columns disagree");
   }
   const apply = (after: number, through: number, page: Pick<ExecutionPublicationPage, "batches" | "current">): void => {
-    image = applyExecutionPublicationPage(image, decodeExecutionPublicationPage({
+    foldExecutionPublicationPage(fold, decodeExecutionPublicationPage({
       ...identity, requestedAfterRevision: after, pageThroughRevision: through, headRevision: producerHeadRevision, ...page,
     }, { ...identity, afterRevision: after, limit: 1 }));
   };
-  const missing = [...gaps];
+  let next = 0;
   for (const batch of batches) {
-    while (missing[0]?.afterRevision === image.headRevision) image = withExecutionHistoryGap(image, missing.shift()!);
+    for (; gaps[next]?.afterRevision === fold.headRevision; next += 1) passExecutionHistoryGap(fold, gaps[next]!);
     apply(batch.fromRevision, batch.throughRevision, { batches: [batch], current: null });
   }
-  for (const gap of missing) image = withExecutionHistoryGap(image, gap);
+  for (const gap of gaps.slice(next)) passExecutionHistoryGap(fold, gap);
   if (current !== null) apply(headRevision, headRevision, { batches: [], current });
-  return { ...image, producerHeadRevision, status };
+  return { ...fold, producerHeadRevision, status };
+}
+
+/** The batch that begins at `fromRevision`. Retained batches lie in the order of their revisions. */
+export function retainedBatchFrom<Batch extends Readonly<{ fromRevision: number }>>(batches: readonly Batch[], fromRevision: number): Batch | undefined {
+  let low = 0;
+  for (let high = batches.length; low < high;) {
+    const middle = (low + high) >>> 1;
+    if (batches[middle]!.fromRevision < fromRevision) low = middle + 1;
+    else high = middle;
+  }
+  return batches[low]?.fromRevision === fromRevision ? batches[low] : undefined;
 }
 
 /**
@@ -150,11 +178,25 @@ export function replayStoredExecutionPublication(
  * are passed over: the occurrences have stopped there for good, so the history could not be made whole with them.
  */
 export function applyExecutionPublicationPage(
-  priorValue: ExecutionPublicationProjectionImage,
-  pageValue: ExecutionPublicationPage,
+  prior: ExecutionPublicationProjectionImage,
+  page: ExecutionPublicationPage,
 ): ExecutionPublicationProjectionImage {
-  const prior = structuredClone(priorValue);
-  const page = structuredClone(pageValue);
+  const fold = foldOf(prior);
+  return foldExecutionPublicationPage(fold, structuredClone(page)) ? fold : prior;
+}
+
+/** What `applyExecutionPublicationPage` makes of `pages`, one after the other, from nothing. */
+export function applyExecutionPublicationPages(
+  identity: PublicationIdentity, pages: readonly ExecutionPublicationPage[],
+): ExecutionPublicationProjectionImage {
+  const fold = foldOf(createEmptyExecutionPublicationProjection(identity));
+  for (const page of pages) foldExecutionPublicationPage(fold, structuredClone(page));
+  return fold;
+}
+
+/** Brings `fold` further by `page`, which it keeps parts of, and answers whether the page added anything. */
+function foldExecutionPublicationPage(fold: ExecutionFold, page: ExecutionPublicationPage): boolean {
+  const prior = { ...fold };
   requireSameIdentity(prior.identity, page);
   const producerHeadRevision = Math.max(prior.producerHeadRevision ?? 0, page.headRevision);
   const late = page.requestedAfterRevision < prior.headRevision;
@@ -165,14 +207,12 @@ export function applyExecutionPublicationPage(
     throw integrity("publication cursor or producer head is not monotonic");
   }
 
-  const batches = [...prior.batches];
+  const { batches } = fold;
   let headRevision = prior.headRevision;
   for (const batch of page.batches) {
     if (batch.throughRevision <= prior.headRevision) {
       if (prior.gaps.some((gap) => gap.afterRevision <= batch.fromRevision && batch.throughRevision <= gap.throughRevision)) continue;
-      const retained = batches.find(({ fromRevision }) =>
-        fromRevision === batch.fromRevision
-      );
+      const retained = retainedBatchFrom(batches, batch.fromRevision);
       if (retained === undefined || !sameJson(retained, batch)) {
         throw integrity("overlapping publication batch changed");
       }
@@ -216,17 +256,10 @@ export function applyExecutionPublicationPage(
   }
   if (late && headRevision === prior.headRevision && producerHeadRevision === prior.producerHeadRevision &&
       sameJson(current, prior.current)) {
-    return prior;
+    return false;
   }
-  return {
-    identity: prior.identity,
-    status: ExecutionPublicationProjectionStatus.Healthy,
-    headRevision,
-    producerHeadRevision,
-    batches,
-    gaps: prior.gaps,
-    current,
-  };
+  Object.assign(fold, { status: ExecutionPublicationProjectionStatus.Healthy, headRevision, producerHeadRevision, current });
+  return true;
 }
 
 /**

@@ -32,6 +32,7 @@ import type {
 } from "./execution-publication-contracts.js";
 import {
   applyExecutionPublicationPage,
+  applyExecutionPublicationPages,
   createEmptyExecutionPublicationProjection,
   isFinal,
   markedExecutionPublication,
@@ -121,12 +122,7 @@ export class SqliteExecutionPublicationRepository
     registration: OperateProcessRegistration,
     pages: readonly ExecutionPublicationPage[],
   ): Promise<ExecutionPublicationProjectionImage> {
-    let candidate = createEmptyExecutionPublicationProjection(
-      projectionIdentityFromRegistration(registration),
-    );
-    for (const page of pages) {
-      candidate = applyExecutionPublicationPage(candidate, page);
-    }
+    const candidate = applyExecutionPublicationPages(projectionIdentityFromRegistration(registration), pages);
     if (
       candidate.headRevision === 0 ||
       candidate.current === null ||
