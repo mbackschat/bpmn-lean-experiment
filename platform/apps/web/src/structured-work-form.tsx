@@ -16,6 +16,7 @@ import type {
   FormValidationIssue,
   PublicFormValue,
   PublicStructuredTaskFormV1,
+  ResolutionActionV1,
   StructuredFieldV1,
 } from "@bpmn-lean/platform-contracts";
 
@@ -37,8 +38,12 @@ export function StructuredWorkForm({
   issues,
   onSubmit,
 }: StructuredWorkFormProps) {
-  const firstAction = form.taskDefinition.form.actions[0]!;
-  const [selectedActionId, setSelectedActionId] = useState(firstAction.id);
+  const blockedActions = blockedStructuredActions(form);
+  const isBlocked = (actionId: string): boolean => blockedActions.some(({ action }) => action.id === actionId);
+  const firstAction = form.taskDefinition.form.actions.find(({ id }) => !isBlocked(id)) ?? form.taskDefinition.form.actions[0]!;
+  const [chosenActionId, setSelectedActionId] = useState(firstAction.id);
+  // The task may be read again while the form is open, and then another action may be the blocked one.
+  const selectedActionId = isBlocked(chosenActionId) ? firstAction.id : chosenActionId;
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>(() =>
     initialStructuredFormDraft(form)
   );
@@ -81,10 +86,10 @@ export function StructuredWorkForm({
     }
   };
 
-  const incompatibleFields = form.taskDefinition.form.fields.filter((_field, index) =>
-    form.fields[index]!.compatibility === "incompatible"
-  );
-  if (incompatibleFields.length > 0) {
+  if (blockedActions.length === form.taskDefinition.form.actions.length) {
+    const incompatibleFields = form.taskDefinition.form.fields.filter((field) =>
+      blockedActions.some(({ fields }) => fields.includes(field))
+    );
     return (
       <div className={styles.structuredForm!}>
         <p className={styles.taskDescription}>{form.taskDefinition.description}</p>
@@ -112,6 +117,16 @@ export function StructuredWorkForm({
                 {issueMessage(issue, form)}
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+      {blockedActions.length === 0 ? null : (
+        <div className={styles.formIssues!} role="note">
+          <p>A stored value does not fit its field, so these choices are unavailable. The others leave the value as it is.</p>
+          <ul>
+            {blockedActions.flatMap(({ action, fields }) => fields.map((field) => (
+              <li key={JSON.stringify([action.id, field.key])}>{action.label}: {field.label}</li>
+            )))}
           </ul>
         </div>
       )}
@@ -155,7 +170,7 @@ export function StructuredWorkForm({
             key={action.id}
             type="button"
             variant={buttonVariant(action.intent)}
-            isDisabled={isDisabled}
+            isDisabled={isDisabled || isBlocked(action.id)}
             onPress={() => submit(action.id)}
           >
             {action.label}
@@ -279,6 +294,18 @@ export function initialStructuredFormDraft(
   )));
 }
 
+/** The actions that show a field whose stored value the field cannot show, each with those fields. */
+function blockedStructuredActions(form: PublicStructuredTaskFormV1): readonly Readonly<{
+  action: ResolutionActionV1;
+  fields: readonly StructuredFieldV1[];
+}>[] {
+  const { actions, fields } = form.taskDefinition.form;
+  const incompatible = fields.filter((_field, index) => form.fields[index]!.compatibility === "incompatible");
+  return actions
+    .map((action) => ({ action, fields: incompatible.filter((field) => isVisible(field, action.id)) }))
+    .filter((blocked) => blocked.fields.length > 0);
+}
+
 export function visibleStructuredFields(
   form: PublicStructuredTaskFormV1,
   resolutionActionId: string,
@@ -301,12 +328,11 @@ export function prepareStructuredFormSubmission(
   const issues: FormValidationIssue[] = [];
   const fields: (readonly [string, unknown])[] = [];
   form.taskDefinition.form.fields.forEach((field, index) => {
-    const current = form.fields[index]!;
-    if (current.compatibility === "incompatible") {
+    if (!isVisible(field, resolutionActionId)) return;
+    if (form.fields[index]!.compatibility === "incompatible") {
       issues.push(issue(FormValidationIssueCode.CurrentValueIncompatible, { kind: "field", key: field.key }));
       return;
     }
-    if (!isVisible(field, resolutionActionId)) return;
     const result = normalizeDraftField(field, draft[field.key], resolutionActionId);
     switch (result.kind) {
       case "accepted":

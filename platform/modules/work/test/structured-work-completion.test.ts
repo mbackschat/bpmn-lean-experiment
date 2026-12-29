@@ -180,7 +180,7 @@ test("invalid structured input reserves nothing and calls the gateway zero times
   }
 });
 
-test("hidden incompatible current data rejects before reservation, dispatch, or audit", async () => {
+test("a value that its field cannot show stays with an action that hides the field, and one that shows it mutates nothing", async () => {
   const harness = await createHarness({
     inputVariables: [{
       name: "resolutionReason",
@@ -191,8 +191,8 @@ test("hidden incompatible current data rejects before reservation, dispatch, or 
     await claim(harness);
     const beforeAudit = structuredClone(harness.audit);
     const result = await harness.service.completeTask(
-      "hidden-incompatible-1",
-      structuredRequest("approve", { riskFlags: [] }),
+      "incompatible-1",
+      structuredRequest("abort", { resolutionReason: "Duplicate", riskFlags: [] }),
     );
     assert.deepEqual(result, {
       kind: "formValidationFailed",
@@ -202,8 +202,15 @@ test("hidden incompatible current data rejects before reservation, dispatch, or 
       }],
     });
     assert.equal(harness.completionCalls, 0);
-    assert.equal(await harness.repository.getCompletionAction("hidden-incompatible-1"), null);
+    assert.equal(await harness.repository.getCompletionAction("incompatible-1"), null);
     assert.deepEqual(harness.audit, beforeAudit);
+
+    const approve = structuredRequest("approve", { riskFlags: [] });
+    const approved = await harness.service.completeTask("approve-1", approve);
+    assert.ok(approved.kind === "result" && approved.result.state === "committed", JSON.stringify(approved));
+    assert.deepEqual(harness.lastSubmittedValues[1], { name: "resolutionReason", value: { kind: "kept" } });
+    assert.deepEqual(await harness.service.completeTask("approve-1", approve), approved);
+    assert.equal(harness.completionCalls, 1);
   } finally {
     await harness.close();
   }

@@ -413,6 +413,13 @@ test("a kept value of an item without a value is null, since a completion writes
   assert.deepEqual(await clearing.amount(), { kind: "null" }, "a null that is submitted still clears the item");
 });
 
+test("a kept value may be one that the form's field cannot show", async () => {
+  const several: EngineValue = { kind: "stringList", value: ["one", "two"] };
+  const { requestChanges, amount } = await reviewing([{ name: "Property_ApprovedAmount", value: several }]);
+  await requestChanges({ kind: "kept" });
+  assert.deepEqual(await amount(), several);
+});
+
 test("keeping a value of a task that is no longer open is the kernel's own rejection", async () => {
   const host = await started();
   const result = await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion: {
