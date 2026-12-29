@@ -29,17 +29,16 @@ export class SharedReading<Value> {
 
   /** A reading that begins after this call. Everybody who asks for one before it begins gets the same. */
   async renew(): Promise<Value> {
-    this.#next ??= this.#beginNext();
+    if (this.#running === null && this.#next === null) return await this.#begin();
+    this.#next ??= this.#beginAfterRunning();
     return await this.#next;
   }
 
-  async #beginNext(): Promise<Value> {
-    try {
-      // Nobody may join this one any more once it reads.
-      while (this.#running !== null) await this.#running.catch(() => undefined);
-    } finally {
-      this.#next = null;
-    }
+  /** Called while a reading runs, so that it waits before it lets go of the place its own promise is put in. */
+  async #beginAfterRunning(): Promise<Value> {
+    while (this.#running !== null) await this.#running.catch(() => undefined);
+    // Nobody may join this one any more once it reads.
+    this.#next = null;
     return await this.#begin();
   }
 

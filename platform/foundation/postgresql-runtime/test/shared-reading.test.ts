@@ -67,6 +67,17 @@ test("who needs a newer reading gets one that begins after the running one, toge
   }
 });
 
+test("each one who needs a newer reading while none runs gets one of its own time", async () => {
+  const { begun, shared, end } = readings();
+  for (const number of [1, 2, 3]) {
+    const renewed = shared.renew();
+    await new Promise(setImmediate);
+    assert.equal(begun.length, number);
+    end(number);
+    assert.equal(await renewed, number);
+  }
+});
+
 test("refuses to share for no time", () => {
   for (const time of [0, -1, 0.5, Number.NaN]) assert.throws(() => new SharedReading(async () => 1, time), TypeError);
 });
