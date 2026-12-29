@@ -59,6 +59,14 @@ export class WorkTaskNotKnownError extends WorkSnapshotUnavailableError {
   }
 }
 
+/** A task that is in none of the open instances read, while not all of them were read recently enough to be sure that it is gone. */
+export class WorkTaskNotFoundError extends WorkTaskNotKnownError {
+  constructor() {
+    super();
+    this.name = "WorkTaskNotFoundError";
+  }
+}
+
 export type SystemWorkTask = Readonly<{
   registration: WorkProcessRegistration;
   task: PublicWorkTask["task"];
@@ -291,7 +299,7 @@ export class WorkService {
     // The reading may be an older one, so the instance itself is asked again.
     if (found !== undefined) return await this.#findIn(found.registration, taskId);
     // The task may belong to an instance that is missing from the list or was read before it, so its absence is not known.
-    if (system.unread.length !== 0 || system.aged !== undefined || !isAllRecorded) throw new WorkTaskNotKnownError();
+    if (system.unread.length !== 0 || system.aged !== undefined || !isAllRecorded) throw new WorkTaskNotFoundError();
     return null;
   }
 

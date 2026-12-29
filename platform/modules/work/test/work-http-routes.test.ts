@@ -10,6 +10,7 @@ import {
 import {
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import {
@@ -193,9 +194,11 @@ test("answers a type error of the work as an internal failure and only one of th
   assert.equal((await createRoutes({}).handle(broken))?.status, 400);
 });
 
-test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says to try again", async () => {
+test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says what is known", async () => {
   const caused = new WorkTaskNotKnownError(new TypeError("damaged"));
-  for (const [failure, reports] of [[new WorkTaskNotKnownError(), []], [caused, [caused]]] as const) {
+  const unread = "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is.";
+  const notFound = "This task was not found. It is probably done already, but not every open Process instance was read recently, so that is not certain. A claim on it stays as it is.";
+  for (const [failure, message, reports] of [[new WorkTaskNotKnownError(), unread, []], [caused, unread, [caused]], [new WorkTaskNotFoundError(), notFound, []]] as const) {
     const recorded = recordingInternalFailures();
     const fail = async () => { throw failure; };
     const routes = createRoutes({ getTaskDetail: fail, claimTask: fail }, undefined, recorded.reporter);
@@ -204,7 +207,7 @@ test("a task nobody can tell of now is no 404 to whoever opens it or acts on it,
       assert.equal(response?.status, 503);
       assert.deepEqual(await response?.json(), { error: {
         code: "workSnapshotUnavailable",
-        message: "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is.",
+        message,
       } });
     }
     assert.deepEqual(recorded.reports.map(({ error }) => error), [...reports, ...reports]);

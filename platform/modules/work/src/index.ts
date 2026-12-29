@@ -46,6 +46,7 @@ export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 export type {

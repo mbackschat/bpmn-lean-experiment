@@ -8,7 +8,7 @@ import type {
   IncidentSnapshot,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
+import { IncidentEntryNotFoundError, IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { ProcessInstanceRepository } from "./contracts.js";
 import { currentIncidentList } from "./incident-list.js";
 import type { IncidentListParts, ReadInstance } from "./incident-list.js";
@@ -134,7 +134,7 @@ export class IncidentAggregationService {
     const found = host();
     if (found !== undefined) return await this.registration(found.hostingInstance.processInstanceId);
     // It may belong to an instance that is missing here or was read before it, so that it is gone is not known.
-    if (parts.unread.length !== 0 || parts.aged !== null || !isAllRecorded) throw new IncidentSnapshotUnavailableError();
+    if (parts.unread.length !== 0 || parts.aged !== null || !isAllRecorded) throw new IncidentEntryNotFoundError();
     return null;
   }
 

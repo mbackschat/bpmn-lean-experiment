@@ -10,6 +10,7 @@ import {
   PostgresqlWorkTaskLookup,
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import type { ExactCurrentWorkTaskGateway, SystemWorkTask } from "@bpmn-lean/platform-work";
@@ -118,7 +119,7 @@ test("a task of an instance nobody has registered is gone only when every open i
   assert.equal(await tasks({ knownAbsent: true }).exact.findVisibleTask(id), null);
   for (const setup of [{ knownAbsent: false }, { knownAbsent: true, unrecorded: true }]) {
     const { exact, asked } = tasks(setup);
-    await assert.rejects(exact.findVisibleTask(id), WorkTaskNotKnownError);
+    await assert.rejects(exact.findVisibleTask(id), WorkTaskNotFoundError);
     assert.deepEqual(asked, []);
   }
 });

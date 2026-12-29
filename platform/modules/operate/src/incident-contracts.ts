@@ -232,6 +232,14 @@ export class IncidentSnapshotUnavailableError extends Error {
   }
 }
 
+/** An incident or held step that is in none of the open instances read, while not all of them were read recently enough to be sure that it is gone. */
+export class IncidentEntryNotFoundError extends IncidentSnapshotUnavailableError {
+  constructor() {
+    super();
+    this.name = "IncidentEntryNotFoundError";
+  }
+}
+
 export class OperateIncidentIntegrityError extends Error {
   constructor(message: string) {
     super(message);

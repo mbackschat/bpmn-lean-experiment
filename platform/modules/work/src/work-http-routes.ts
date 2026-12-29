@@ -41,6 +41,7 @@ import type {
 
 import {
   WorkSnapshotUnavailableError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
@@ -139,7 +140,7 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return snapshotUnavailable(error instanceof WorkTaskNotKnownError);
+        return snapshotUnavailable(unavailableMessage(error));
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
@@ -395,10 +396,17 @@ function forbidden(): Response {
   return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
 }
 
-function snapshotUnavailable(ofOneTask: boolean): Response {
-  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, ofOneTask
+function snapshotUnavailable(message: string): Response {
+  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, message);
+}
+
+function unavailableMessage(error: WorkSnapshotUnavailableError): string {
+  if (error instanceof WorkTaskNotFoundError) {
+    return "This task was not found. It is probably done already, but not every open Process instance was read recently, so that is not certain. A claim on it stays as it is.";
+  }
+  return error instanceof WorkTaskNotKnownError
     ? "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is."
-    : "The current Work snapshot is unavailable.");
+    : "The current Work snapshot is unavailable.";
 }
 
 function internalFailure(): Response {

@@ -7,7 +7,7 @@ import type { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-reader.js";
 import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 import type { WorkTaskCandidate } from "./work-service.js";
-import { WorkTaskNotKnownError } from "./work-service.js";
+import { WorkTaskNotFoundError } from "./work-service.js";
 import { projectWorkTaskSnapshot } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
@@ -40,7 +40,8 @@ export class PostgresqlWorkSnapshotService {
   /**
    * Whom to ask for a task, however old the list is and however many instances are open. `null` says that it is gone, and
    * only where that is certain: its instance is over, or a list within the permitted age read every open instance and found
-   * it in none. A task that is only not stored yet, or stored no more, comes without itself, for the engine to tell.
+   * it in none. The pages link a called instance's task from the list alone, so whoever follows a link had it from a reading
+   * that is no newer than that one. A task that is only not stored yet, or stored no more, comes without itself, for the engine to tell.
    */
   async findTaskCandidate(taskId: PublicWorkTaskId): Promise<WorkTaskCandidate | null> {
     const { lookup, registrations } = this.#options;
@@ -53,7 +54,7 @@ export class PostgresqlWorkSnapshotService {
       return { registration, task: null, claim: await registrations.getClaim({ hostingProcessInstanceId: processInstanceId, taskId }) };
     }
     // An instance called by another, or one that Product 2 has not taken up: nobody tells whom to ask.
-    if (await this.#options.hasUnrecordedInstances() || !await lookup.isKnownAbsent(taskId)) throw new WorkTaskNotKnownError();
+    if (await this.#options.hasUnrecordedInstances() || !await lookup.isKnownAbsent(taskId)) throw new WorkTaskNotFoundError();
     return null;
   }
 }
