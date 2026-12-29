@@ -88,6 +88,18 @@ test("a called process brings the processes of its own document that it calls, a
   assert.deepEqual(carried(program), ["Check 1 of 5", "Inner 4 of 5"]);
 });
 
+test("of a process that a registered program carries in two versions, a process takes the one its Call was bound to and no other", async () => {
+  const [first, second] = [registered(1, await read(definitions(task("Check"))), ["Check", 1]), registered(3, await read(definitions(task("Check"))), ["Check", 2])];
+  const order = registered(2, bound(programWithCalled(await read(definitions(calling("Order", "Check"))), { deploymentId: 2, versions: [["Order", 1]] }, [first])), ["Order", 1]);
+  const file = await read(definitions(calling("Shop", "Order", "Check") + calling("Side", "Check").replace("Call1", "Call3")));
+  const shop = registered(4, bound(programWithCalled(file, { deploymentId: 4, versions: [["Shop", 1], ["Side", 1]] }, [order, second])), ["Shop", 1], ["Side", 1]);
+  assert.deepEqual(carried(shop.program as Json), ["Side 1 of 4", "Check 1 of 1", "Check 2 of 3", "Order 1 of 2"]);
+  const calls = async (key: string) => carried(bound(programWithCalled(await read(definitions(calling("Top", key))), { deploymentId: 5, versions: [["Top", 1]] }, [shop])));
+  assert.deepEqual(await calls("Side"), ["Check 2 of 3", "Side 1 of 4"]);
+  // The copy of the older caller keeps the version it was deployed with.
+  assert.deepEqual(await calls("Shop"), ["Check 1 of 1", "Check 2 of 3", "Order 1 of 2", "Shop 1 of 4"]);
+});
+
 test("a second process of a registered document is called as its first is", async () => {
   const file = await read(definitions(calling("Check", "Inner") + task("Inner")));
   const program = bound(programWithCalled(await read(definitions(calling("Order", "Inner"))), { deploymentId: 9, versions: [["Order", 1]] },
@@ -136,9 +148,26 @@ test("a Message id that stands for another Message in the called process is refu
   const check = registered(1, await read(definitions(waiting("Check", "Paid")), relations), ["Check", 1]);
   const answer = programWithCalled(await read(definitions(waiting("Order", "Cancelled", callCheck)), relations), as, [check]);
   assert.deepEqual(answer, { unbound: UnboundCause.Message, call: { element: "Call", key: "Check", namespace: null, binding: CallBindingKind.Latest },
-    found: { deploymentId: 1, version: 1 }, messageId: "Message_1" });
+    messageId: "Message_1", held: { name: "Cancelled", process: null, through: [] },
+    met: { name: "Paid", process: { key: "Check", version: 1, deploymentId: 1 }, through: [] } });
   // The same file saved under two names: one Message, whichever process waits for it.
   assert.deepEqual(carried(bound(programWithCalled(await read(definitions(waiting("Order", "Paid", callCheck)), relations), as, [check]))), ["Check 1 of 1"]);
+});
+
+test("a Message id whose Message was renamed between two versions of a process names both, and through which process each is reached", async () => {
+  const relations = [...cibKey, "CIB-LIM-0022"];
+  const model = (body: string) => read(definitions(body), relations);
+  const paid = registered(1, await model(waiting("Check", "Paid")), ["Check", 1]);
+  const bill = registered(2, bound(programWithCalled(await model(calling("Bill", "Check")), { deploymentId: 2, versions: [["Bill", 1]] }, [paid])), ["Bill", 1]);
+  const order = registered(3, bound(programWithCalled(await model(calling("Order", "Bill")), { deploymentId: 3, versions: [["Order", 1]] }, [bill])), ["Order", 1]);
+  const settled = registered(4, await model(waiting("Check", "Settled")), ["Check", 2]);
+  const older = { name: "Paid", process: { key: "Check", version: 1, deploymentId: 1 }, through: ["Bill", "Order"] };
+  const newer = { name: "Settled", process: { key: "Check", version: 2, deploymentId: 4 }, through: [] };
+  for (const [first, last, held, met] of [["Order", "Check", older, newer], ["Check", "Order", newer, older]] as const) {
+    const answer = programWithCalled(await model(calling("Shop", first, last)), { deploymentId: 5, versions: [["Shop", 1]] }, [order, settled]);
+    assert.ok("unbound" in answer && answer.unbound === UnboundCause.Message);
+    assert.deepEqual([answer.messageId, answer.held, answer.met], ["Message_1", held, met]);
+  }
 });
 
 test("where a Message is its QName, one of the same id and name in another namespace is another Message", async () => {

@@ -4,7 +4,7 @@
  * newest registered version of each (`programWithCalled`). It is right only for the population as it was read, so it goes with
  * what it was assembled for, which the population compares when the registration's turn comes (`AssembledFor`).
  */
-import { UnboundCause, openCalls, programWithCalled, type BoundProgram, type KernelJson, type RegisteredProgram } from "@bpmn-lean/bpmn-source";
+import { UnboundCause, openCalls, programWithCalled, type BoundProgram, type KernelJson, type MessageHolder, type RegisteredProgram } from "@bpmn-lean/bpmn-source";
 import type { Program } from "@bpmn-lean/kernel";
 import type { AssembledFor } from "@bpmn-lean/temporal-host/host";
 
@@ -49,10 +49,13 @@ export async function callerProgram(host: EngineHost, own: JsonValue, decoded: P
   return "program" in bound ? { program: bound.program as JsonValue, assembledFor } : unboundCall(decoded.identity.processId, bound);
 }
 
-function unboundCall(caller: string, bound: Extract<BoundProgram, { readonly unbound: UnboundCause }>): EngineFailure {
+type Unbound = Extract<BoundProgram, { readonly unbound: UnboundCause }>;
+
+function unboundCall(caller: string, bound: Unbound): EngineFailure {
+  const failure = (evidence: string): EngineFailure => ({ code: engineCrossDeploymentCallCode, evidence });
+  if (bound.unbound === UnboundCause.Message) return failure(messageClash(caller, bound));
   const called = `\`${bound.call.key}\``;
   const found = bound.found === null ? called : `${called} version ${String(bound.found.version)}`;
-  const failure = (evidence: string): EngineFailure => ({ code: engineCrossDeploymentCallCode, evidence });
   switch (bound.unbound) {
     case UnboundCause.Missing:
       return { code: calledProcessMissingCode, evidence: `\`${caller}\` calls the process ${called}, which is not deployed. Deploy ${called} first, then \`${caller}\` again.` };
@@ -62,7 +65,24 @@ function unboundCall(caller: string, bound: Extract<BoundProgram, { readonly unb
       return failure(`The newest process ${found} is in another namespace than \`${caller}\` names. Give one of the two processes another key.`);
     case UnboundCause.Options:
       return failure(`${found} was deployed with other profile options than \`${caller}\` has now. Deploy ${called} again with the profile of \`${caller}\`, then \`${caller}\`.`);
-    case UnboundCause.Message:
-      return failure(`\`${caller}\` and the processes it calls use the id ${bound.messageId} for two different Messages, one of them in or behind ${found}. Give one of them an id of its own.`);
   }
+}
+
+/**
+ * Both Messages of one id, each with the process that waits for it, and what to do. Two versions of one process mean that a Message
+ * was renamed and that a process deployed in between still has the older version: no file is wrong then, and deploying the ones in
+ * between again brings the newer version. Anything else needs an id of its own in one file.
+ */
+function messageClash(caller: string, { messageId, held, met }: Extract<Unbound, { readonly unbound: UnboundCause.Message }>): string {
+  const told = ({ name, process }: MessageHolder): string => `${name === null ? "one" : `"${name}"`} in ${
+    process === null ? `\`${caller}\`` : `\`${process.key}\` version ${String(process.version)}`}`;
+  const namespaces = held.name !== null && held.name === met.name ? ", which are in different namespaces" : "";
+  const clash = `\`${caller}\` and the processes it calls use the id ${messageId} for two different Messages: ${told(held)} and ${told(met)}${namespaces}.`;
+  const deployedAgain = (keys: readonly string[]): string => keys.map((key) => `\`${key}\` again, then `).join("");
+  if (held.process === null || met.process === null) return `${clash} Give the Message in \`${caller}\` an id of its own.`;
+  if (held.process.key === met.process.key) {
+    const [older] = held.process.deploymentId < met.process.deploymentId ? [held] : [met];
+    return `${clash} \`${older.through[0]!}\` still has the older version. Deploy ${deployedAgain(older.through)}\`${caller}\`.`;
+  }
+  return `${clash} Give the Message in \`${met.process.key}\` an id of its own. Deploy \`${met.process.key}\`, then ${deployedAgain(met.through)}\`${caller}\`.`;
 }

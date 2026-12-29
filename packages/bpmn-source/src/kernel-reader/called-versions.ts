@@ -40,11 +40,24 @@ export enum UnboundCause {
   Message = "message",
 }
 
-/** The program, or the first Call in document order that is bound to nothing, with the deployment that was `found` for it. */
+/**
+ * Which process waits for a Message that a program holds: one of the deploying document for `null`, else a copy, which the program
+ * reaches `through` the processes named, the one that calls it first. `name` is `null` for a name that is no literal.
+ */
+export type MessageHolder = Readonly<{
+  name: string | null;
+  process: Readonly<{ key: string; version: number; deploymentId: number }> | null;
+  through: readonly string[];
+}>;
+
+/**
+ * The program, or the first Call in document order that is bound to nothing, with the deployment that was `found` for it, or with
+ * both Messages of one id: the one the program `held` before and the one it `met` behind this Call.
+ */
 export type BoundProgram =
   | Readonly<{ program: KernelJson }>
   | Readonly<{ unbound: Exclude<UnboundCause, UnboundCause.Message>; call: OpenCall; found: FoundDeployment | null }>
-  | Readonly<{ unbound: UnboundCause.Message; call: OpenCall; found: FoundDeployment; messageId: string }>;
+  | Readonly<{ unbound: UnboundCause.Message; call: OpenCall; messageId: string; held: MessageHolder; met: MessageHolder }>;
 
 /** The registered deployment a Call found, with the version of the process it names. */
 export type FoundDeployment = Readonly<{ deploymentId: number; version: number }>;
@@ -105,30 +118,40 @@ function optionsText(program: Fields): string {
   return JSON.stringify(ordered(options));
 }
 
-/** Every Message the elements wait for (`Kernel.MessageTrigger`), as its channel's identifiers and the text of its name. */
-function awaitedMessages(value: KernelJson): readonly (readonly [string, string])[] {
+/** The text of a value that the document writes out, `null` for one a run computes. */
+function literalText(value: KernelJson): string | null {
+  if (typeof value === "string") return value;
+  const literal = value === null || typeof value !== "object" || Array.isArray(value) ? undefined : value["literal"];
+  return literal === undefined ? null : literalText(fields(literal, "literal")["value"] ?? null);
+}
+
+/** Every Message the elements wait for (`Kernel.MessageTrigger`), as its channel's identifiers and its name. */
+function awaitedMessages(value: KernelJson): readonly (readonly [string, KernelJson])[] {
   if (value === null || typeof value !== "object") return [];
   if (Array.isArray(value)) return value.flatMap(awaitedMessages);
   const { messageRef, correlation, interfaceRef, operationRef, name } = value;
   return messageRef === undefined || correlation === undefined ? Object.values(value).flatMap(awaitedMessages)
-    : typeof messageRef === "string" ? [[JSON.stringify([messageRef, interfaceRef ?? null, operationRef ?? null]), JSON.stringify(name)]] : [];
+    : typeof messageRef === "string" ? [[JSON.stringify([messageRef, interfaceRef ?? null, operationRef ?? null]), name ?? null]] : [];
 }
 
 /** The Messages of a program by their channel, each document's own apart where a Message is its QName and not its name. */
 class MessageIds {
-  readonly #messages = new Map<string, string>();
+  readonly #messages = new Map<string, Readonly<{ message: string; holder: MessageHolder }>>();
   readonly #byName: boolean;
 
   constructor(program: Fields) {
     this.#byName = fields(program["options"], "options")["messageNames"] === "addresses";
   }
 
-  /** Takes the Messages of `elements`, of a document in `namespace`, and answers the id of the first that stands for another one already. */
-  taken(elements: KernelJson[], namespace: KernelJson | undefined): string | null {
+  /** Takes the Messages of `elements`, of a document in `namespace`, and answers the first whose id stands for another one already. */
+  taken(elements: KernelJson[], namespace: KernelJson | undefined, by: Omit<MessageHolder, "name">):
+    Readonly<{ messageId: string; held: MessageHolder; met: MessageHolder }> | null {
     for (const [channel, name] of awaitedMessages(elements)) {
-      const message = this.#byName ? name : JSON.stringify([namespace, name]);
-      if ((this.#messages.get(channel) ?? message) !== message) return (JSON.parse(channel) as [string])[0];
-      this.#messages.set(channel, message);
+      const message = JSON.stringify(this.#byName ? name : [namespace, name]);
+      const holder = { name: literalText(name), ...by };
+      const held = this.#messages.get(channel);
+      if (held === undefined) this.#messages.set(channel, { message, holder });
+      else if (held.message !== message) return { messageId: (JSON.parse(channel) as [string])[0], held: held.holder, met: holder };
     }
     return null;
   }
@@ -140,34 +163,43 @@ const versionIn = (versions: RegisteredProgram["versions"], key: string): number
   return found[1];
 };
 
-type Carried = Readonly<{ key: string; deploymentId: number; copy: Copy }>;
+/** A copy a program carries; `by` is the process of the same registered program whose Call it was taken for. */
+type Carried = Readonly<{ key: string; deploymentId: number; copy: Copy; by: Carried | null }>;
+
+const throughOf = ({ by }: Carried): string[] => by === null ? [] : [by.key, ...throughOf(by)];
 
 /**
  * The processes of a registered deployment that a Call to its process `key` may reach: this one and those of its own document,
- * renamed and stamped, and those it carries from others, as it carries them.
+ * renamed and stamped, and those it carries from others, as it carries them. A registered program may carry a process in two
+ * versions, each for another caller. A Call to the latest one takes what the kernel binds it to (`CallBinding.selects`): the newest
+ * that is not of a later deployment than the calling process. A version it is not bound to would only take room and make this
+ * program look like its caller.
  */
 function reached(registered: RegisteredProgram, key: string): readonly Carried[] {
   const program = fields(registered.program, "program");
   const { deploymentId, versions } = registered;
   const byKey = resolvesByKey(program);
-  const own = (ownKey: string): Carried => {
+  const own = (ownKey: string, by: Carried | null): Carried => {
     const source = sourceProcess(registered, ownKey);
     if (source === null) throw new TypeError(`assembly: deployment ${String(deploymentId)} does not declare ${ownKey}`);
     const definition = { ...source.definition, version: versionIn(versions, ownKey) };
-    return { key: ownKey, deploymentId, copy: copyOf(program, { ...source, definition }, (id) => carriedId(id, deploymentId)) };
+    return { key: ownKey, deploymentId, copy: copyOf(program, { ...source, definition }, (id) => carriedId(id, deploymentId)), by };
   };
-  const taken: Carried[] = [own(key)];
+  const taken: Carried[] = [own(key, null)];
   // `taken` grows while it is walked, so the Calls of what is taken are followed too. Each process is taken once.
-  for (const { copy } of taken) {
-    for (const call of copy.elements.map(callPayload)) {
+  for (const caller of taken) {
+    for (const call of caller.copy.elements.map(callPayload)) {
       const name = call === null ? null : calledName(call, byKey);
-      if (name === null) continue;
-      for (const process of processesOf(program)) {
-        const definition = definitionOf(process);
-        const from = (definition["deployment"] ?? deploymentId) as number;
-        if (!names(name, definition, byKey) || taken.some((each) => each.key === name.key && each.deploymentId === from)) continue;
-        taken.push(from === deploymentId ? own(name.key)
-          : { key: name.key, deploymentId: from, copy: copyOf(program, sourceOf(process, definition), (id) => id) });
+      if (call === null || name === null) continue;
+      const eligible = processesOf(program).map((process) => ({ process, definition: definitionOf(process) }))
+        .map((each) => ({ ...each, from: (each.definition["deployment"] ?? deploymentId) as number }))
+        .filter(({ definition, from }) => names(name, definition, byKey) && from <= caller.deploymentId);
+      const newest = Math.max(...eligible.map(({ from }) => from));
+      for (const { process, definition, from } of eligible) {
+        if (bindingOf(call) === CallBindingKind.Latest && from !== newest) continue;
+        if (taken.some((each) => each.key === name.key && each.deploymentId === from)) continue;
+        taken.push(from === deploymentId ? own(name.key, caller)
+          : { key: name.key, deploymentId: from, copy: copyOf(program, sourceOf(process, definition), (id) => id), by: caller });
       }
     }
   }
@@ -190,7 +222,7 @@ export function programWithCalled(own: KernelJson, as: Readonly<Pick<RegisteredP
   const open = openCalls(own);
   if (open.length === 0) return { program: own };
   const messages = new MessageIds(program);
-  messages.taken(jsonList(program["elements"], "elements"), rootDefinition(program)["namespace"]);
+  messages.taken(jsonList(program["elements"], "elements"), rootDefinition(program)["namespace"], { process: null, through: [] });
   for (const call of open) {
     const foundIn = ({ deploymentId, versions }: RegisteredProgram): FoundDeployment => ({ deploymentId, version: versionIn(versions, call.key) });
     const unbound = (cause: Exclude<UnboundCause, UnboundCause.Message>, found: RegisteredProgram | null): BoundProgram =>
@@ -206,8 +238,10 @@ export function programWithCalled(own: KernelJson, as: Readonly<Pick<RegisteredP
       const id = JSON.stringify([each.key, each.deploymentId]);
       if (carried.has(id)) continue;
       carried.set(id, each);
-      const messageId = messages.taken(each.copy.elements, definitionOf(fields(each.copy.process, "called process"))["namespace"]);
-      if (messageId !== null) return { unbound: UnboundCause.Message, call, found: foundIn(source), messageId };
+      const { namespace, version } = definitionOf(fields(each.copy.process, "called process"));
+      const clash = messages.taken(each.copy.elements, namespace,
+        { process: { key: each.key, version: version as number, deploymentId: each.deploymentId }, through: throughOf(each) });
+      if (clash !== null) return { unbound: UnboundCause.Message, call, ...clash };
     }
   }
   const copies = [...carried.values()].sort((left, right) => compareIds(left.key, right.key) || left.deploymentId - right.deploymentId)
