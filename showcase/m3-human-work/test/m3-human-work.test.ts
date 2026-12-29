@@ -68,8 +68,6 @@ const processWorkflowId = (processInstanceId: string): string =>
 
 test("runs the complete durable Human Work slice", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m3-human-work-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m3-human-work-service-${process.pid}`,
@@ -78,6 +76,9 @@ test("runs the complete durable Human Work slice", async () => {
     40_000,
     "M3 Human Work Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   const namespace = environmentNamespace(environment);
   const client = environment.client;
   let platform: PlatformServerRuntime | undefined;

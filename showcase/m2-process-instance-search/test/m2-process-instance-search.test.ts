@@ -83,8 +83,6 @@ const messageSourceUrl = new URL(
 
 test("searches three confirmed Product 2 starts without discovering private Temporal starts", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-process-search-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m2-process-search-service-${process.pid}`,
@@ -93,6 +91,9 @@ test("searches three confirmed Product 2 starts without discovering private Temp
     environmentStartupDeadlineMs,
     "M2 Process-instance search Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   const namespace = environmentNamespace(environment);
   const client = environment.client;
   let platform: PlatformServerRuntime | undefined;

@@ -85,8 +85,6 @@ const sourceUrl = new URL(
 
 test("M2 schedules engine occurrences, refuses a superseded version, decides cancellation races, and replays", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-scheduling-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m2-scheduling-service-${process.pid}`,
@@ -95,6 +93,9 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
     environmentStartupDeadlineMs,
     "M2 Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   const namespace = environmentNamespace(environment);
   const client = environment.client;
   let platform: PlatformServerRuntime | undefined;
@@ -534,13 +535,14 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
 
 test("an active timer starts its version by itself over a real Temporal, and a schedule for the same date tells the same instance", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-active-timer-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({ identity: `bpmn-m2-active-timer-service-${process.pid}`, downloadDirectory: temporalCacheDirectory }),
     environmentStartupDeadlineMs,
     "active timer Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   let platform: PlatformServerRuntime | undefined;
   let worker: ShowcaseWorker | undefined;
   try {
