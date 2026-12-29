@@ -35,3 +35,11 @@ test("a deployed application's line names its own files and those of its depende
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a line of facts is one JSON line, and a sink that fails changes nothing", async () => {
+  const { writeFactLine } = await import("@bpmn-lean/platform-failure-log");
+  const lines: string[] = [];
+  writeFactLine({ event: "completionRefused", code: null, elementId: "a\nb", activation: 1 }, (line) => { lines.push(line); });
+  assert.deepEqual(lines, ['{"event":"completionRefused","code":null,"elementId":"a\\nb","activation":1}\n']);
+  assert.doesNotThrow(() => { writeFactLine({ event: "x" }, () => { throw new Error("closed"); }); });
+});

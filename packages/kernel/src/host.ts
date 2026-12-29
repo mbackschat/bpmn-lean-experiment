@@ -66,6 +66,7 @@ import {
 } from "./il/types.js";
 import {
   ActivationRole,
+  type Cause, CauseTag,
   instanceOf, instanceText,
   instanceRoot,
   type Binding,
@@ -507,6 +508,14 @@ function publicKey(program: Program, key: OccurrenceKey): OccurrenceKey {
 }
 
 /**
+ * Lean's `Host.publicCause`: what caused a transition of `element`, with the flow a token arrived on as its author wrote it: that
+ * flow ends at `element`.
+ */
+function publicCause(program: Program, element: ElementId | null, cause: Cause): Cause {
+  return cause.tag === CauseTag.Arrive && element !== null ? { ...cause, flow: publicFlow(program, element, cause.flow) } : cause;
+}
+
+/**
  * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes, its opened
  * items and its decisions, which `publishedWrites`, `publishedOpened` and `publishedDecisions` give apart.
  */
@@ -514,7 +523,7 @@ function publicTransition(
   program: Program, transition: Transition, started: Transition["started"], ended: Transition["ended"], ready: Transition["ready"],
 ): Transition {
   return {
-    cause: transition.cause,
+    cause: publicCause(program, transition.element, transition.cause),
     owner: transition.owner,
     element: transition.element === null ? null : programPublicId(program, transition.element),
     started: started.map((fact) => ({

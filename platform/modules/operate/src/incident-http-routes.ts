@@ -28,6 +28,7 @@ import type {
   PublicApiErrorResponse,
   PublicEffectIncidentId,
   ProjectionRead,
+  PublicIncident,
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -50,6 +51,8 @@ import type { IncidentMutationService } from "./incident-mutation-service.js";
 
 type IncidentAggregationOperations = Readonly<{
   currentSnapshot(): Promise<ProjectionRead<PublicIncidentSnapshot>>;
+  /** One incident by its own identity, `null` only where it is certain that it stands no more. */
+  findIncident(incidentId: PublicEffectIncidentId): Promise<ProjectionRead<PublicIncident> | null>;
 }>;
 
 type IncidentMutationOperations = Pick<
@@ -58,7 +61,7 @@ type IncidentMutationOperations = Pick<
 >;
 
 type IncidentAuditOperations = Readonly<{
-  search(request: NormalizedIncidentAuditRequest): Promise<IncidentAuditPage>;
+  search(request: NormalizedIncidentAuditRequest, signal?: AbortSignal): Promise<IncidentAuditPage>;
 }>;
 
 type IncidentHttpRoutesOptions = Readonly<{
@@ -127,7 +130,7 @@ export class IncidentHttpRoutes {
         ? await readActionRequest(request)
         : await requireEmptyGet(request);
       await this.options.outbox.reconcileAll();
-      return await this.#dispatch(route, actorId, actionRequest);
+      return await this.#dispatch(route, actorId, actionRequest, request.signal);
     } catch (error: unknown) {
       if (error instanceof IncidentHttpRequestError) {
         return errorResponse(error.status, error.code, error.message);
@@ -159,6 +162,7 @@ export class IncidentHttpRoutes {
     route: MatchedRoute,
     actorId: string,
     actionRequest: IncidentActionRequest | null,
+    signal: AbortSignal,
   ): Promise<Response> {
     switch (route.kind) {
       case RouteKind.List:
@@ -171,7 +175,7 @@ export class IncidentHttpRoutes {
       case RouteKind.Audit:
         return jsonResponse(
           200,
-          decodeIncidentAuditPage(await this.options.audit.search(route.request)),
+          decodeIncidentAuditPage(await this.options.audit.search(route.request, signal)),
         );
     }
   }
@@ -185,15 +189,8 @@ export class IncidentHttpRoutes {
   }
 
   async #detail(incidentId: PublicEffectIncidentId): Promise<Response> {
-    const read = await this.options.aggregation.currentSnapshot();
-    const snapshot = decodePublicIncidentSnapshot(read.value);
-    const incident = snapshot.incidents.find((candidate) =>
-      incidentIdsEqual(candidate.incident.id, incidentId)
-    );
-    if (incident !== undefined) return projectionResponse(decodePublicIncident(incident), read);
-    // The incident may belong to an instance that is missing from the snapshot, so that it does not exist is not known.
-    if (snapshot.unread !== undefined) throw new IncidentSnapshotUnavailableError();
-    return notFound();
+    const read = await this.options.aggregation.findIncident(incidentId);
+    return read === null ? notFound() : projectionResponse(decodePublicIncident(read.value), read);
   }
 
   async #action(
@@ -276,21 +273,13 @@ function incidentMutationResponse(result: IncidentMutationResult): Response {
       return forbidden();
     case "conflict":
       return conflict();
+    case "notFound":
+      return errorResponse(404, PublicApiErrorCode.NotFound, "The platform knows no such Process instance.");
     case "result": {
       const decoded = decodeIncidentActionResult(result.result);
       return jsonResponse(decoded.state === "indeterminate" ? 202 : 200, decoded);
     }
   }
-}
-
-function incidentIdsEqual(
-  left: PublicEffectIncidentId,
-  right: PublicEffectIncidentId,
-): boolean {
-  return left.generation === right.generation &&
-    left.effectId.processInstanceId === right.effectId.processInstanceId &&
-    left.effectId.elementId === right.effectId.elementId &&
-    left.effectId.activation === right.effectId.activation;
 }
 
 function jsonResponse(status: number, value: unknown): Response {

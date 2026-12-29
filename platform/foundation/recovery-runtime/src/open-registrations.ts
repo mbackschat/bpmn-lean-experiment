@@ -174,6 +174,14 @@ async function askWhileAnswered<Registration, Observed>(
   });
 }
 
+/** What one instance answers alone, and `null` for silence, which ends as early as for a whole list. A failure is thrown. */
+export async function answerOrSilence<Answer>(ask: () => Promise<Answer>): Promise<Answer | null> {
+  const [reply] = await askWhileAnswered([null], ask);
+  if (reply === undefined || reply === null) return null;
+  if ("failed" in reply) throw reply.failed;
+  return reply.observed;
+}
+
 function missingBecause(reply: Reply<Readonly<{ status: string }>>): UnreadCause | null {
   if (reply === null || "failed" in reply) return "unanswered";
   switch (reply.observed.status) {

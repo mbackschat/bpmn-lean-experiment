@@ -6,6 +6,7 @@ import {
   decodeWorkClaimResult,
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
+  engineValueMaximumBytes,
   parseStrictJson,
   workCompletionCanonicalJsonByteLength,
 } from "@bpmn-lean/platform-contracts";
@@ -150,7 +151,7 @@ function snapshotStructuredCompletion(
       throw new TypeError("structured completion patch must contain submitted values");
     }
     const exact = { key: requireString(binding.key, "structured completion key"), value };
-    if (workCompletionCanonicalJsonByteLength(value) > 16_384 ||
+    if (workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes ||
         workCompletionCanonicalJsonByteLength(exact) > 20_480) {
       throw new TypeError("structured completion binding exceeds its canonical ceiling");
     }
@@ -282,7 +283,7 @@ export function completionResult(
         state: "rejected",
         actionId: binding.actionId,
         taskId: binding.task.taskId,
-        engineResult: { kind: "semantic", outcome: outcome.outcome },
+        engineResult: { kind: "semantic", outcome: outcome.outcome, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) },
       };
     case "processClosed":
     case "notTaken":

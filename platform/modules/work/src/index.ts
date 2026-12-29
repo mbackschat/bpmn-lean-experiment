@@ -44,9 +44,11 @@ export {
 export type {
   PostgresqlWorkSnapshotServiceOptions,
 } from "./postgresql-work-snapshot-service.js";
+export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNotKnownError,
 } from "./work-service.js";
 export type {
   ActorVisibleSystemWorkTask,

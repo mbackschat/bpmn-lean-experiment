@@ -12,7 +12,7 @@ export type InstanceCancellationNotice = Readonly<{
   /** Whether the same cancellation must be submitted again before anything else is. */
   resubmit: boolean;
   /**
-   * What the answer says of the instance's end. `known`: it is over, so a status read too early offers no second
+   * What the answer says of the instance's end. `known`: it is over, or unknown to the platform for good, so a status read too early offers no second
    * cancellation. `open`: this cancellation may have ended it or still do so. `none`: this cancellation ends nothing.
    */
   end: "known" | "open" | "none";
@@ -21,6 +21,11 @@ export type InstanceCancellationNotice = Readonly<{
 /** Whether an instance can be cancelled by what was last read of it, which may be older than its end. */
 export function isCancellable(current: PublicCommittedExecution): boolean {
   return current.state.status === ProcessStatus.Running && !isLeft(current);
+}
+
+/** Whether a cancellation has nothing left to end. What cannot be read (`null`) is not over, except once `released`: nobody follows it any more. */
+export function isKnownOver(current: PublicCommittedExecution | null, notice: InstanceCancellationNotice | null, released: boolean): boolean {
+  return released || notice?.end === "known" || (current !== null && !isCancellable(current));
 }
 
 export const pendingCancellation: InstanceCancellationNotice =
@@ -38,6 +43,10 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
     if (cause instanceof IncidentOperationsApiError && cause.status === 409 && cause.code === "conflict") {
       return known("The instance is over.", "status", "known");
     }
+    // The server looks for the stored cancellation before it looks for the instance, so it holds neither.
+    if (cause instanceof IncidentOperationsApiError && cause.status === 404 && cause.code === "notFound") {
+      return known("This platform no longer knows the instance or this cancellation, and sends nothing any more. The cancellation may have been sent before. Search for the instance again.", "error", "known");
+    }
     const reason = cause instanceof IncidentOperationsApiError ? "The server answered without an outcome." : "No usable answer arrived.";
     return uncertain(`${reason} If the cancellation was recorded, the platform goes on sending it by itself`);
   }
@@ -50,8 +59,9 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
       return known(unknownIncidentActionMessage(cancellation), "status", "open");
     case "refused":
       // The page or list the button stood on was older than the end of the instance, so this is an answer and no failure.
-      return cancellation.code === "conflict"
-        ? known("The instance is over.", "status", "known")
+      if (cancellation.code === "conflict") return known("The instance is over.", "status", "known");
+      return cancellation.code === "notFound"
+        ? known("Nothing was cancelled: this platform does not know the instance. Its database may have been put back to an older state since this page was opened. Search for the instance again.", "error", "none")
         : known(`The cancellation was refused, and this submission sent nothing to the Process. ${refusalAdvice(cancellation.code)}`, "error", "none");
     case "rejected":
       return rejected(cancellation.engineResult);

@@ -1,6 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
+  CompletionRefusalReason,
   PublicProcessInstanceIdentity,
   PublicFormValue,
   PublicWorkTaskId,
@@ -195,6 +196,7 @@ export type WorkCompletionOutcome =
   | DeepReadonly<{
       kind: "semanticRejected";
       outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
+      reason?: CompletionRefusalReason;
     }>
   | DeepReadonly<{ kind: "processClosed" }>
   | DeepReadonly<{ kind: "indeterminate" }>;

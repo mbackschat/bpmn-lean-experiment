@@ -13,10 +13,12 @@ import type {
   PopulationResult,
   PopulationScope,
   LabelledDeployment,
+  NewestVersions,
   RegisteredDeployment,
   RegistrationAnswer,
 } from "./population-contract.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
+import type { DeploymentVersions } from "./population-registration.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
 import type { PendingStep } from "./untaken-steps.js";
 
@@ -244,6 +246,14 @@ export interface PopulationHost {
    * registration's answer: the Workflow alone does not tell a deployment from one refused after its Workflow started.
    */
   registered(deploymentId: number): Promise<RegisteredDeployment | null>;
+  /** The version `registered`'s deployment gave each process of its own document, `null` when it is lost. */
+  registeredVersions(deploymentId: number): Promise<DeploymentVersions | null>;
+  /**
+   * How many deploy ordinals the population gave out, refused deployments' included, and the newest version of each of `keys`,
+   * none for a key no registered deployment contains. It may be over by the time it is used, which a registration made with it tells
+   * (`DeploymentRequest.assembledFor`, refused `calledOvertakenCode`).
+   */
+  newestVersions(keys: readonly string[]): Promise<NewestVersions>;
   /** The ordinals of every registered deployment in deploy order, a lost one included: the ingress alone tells them. */
   deploymentIds(): Promise<readonly number[]>;
   /** As `registered`, with the label in place of the program. */

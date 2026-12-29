@@ -25,6 +25,52 @@ for (const kind of ["boolean", "string"] as const) {
   });
 }
 
+test("a text above what the engine stores is told at its field while one types, is not sent, and is taken once shortened @responsive", async ({ page }) => {
+  const requests = await installWorkFixtures(page, [legacyDetail("string", 1)]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "decision", exact: true });
+  await expect(field).toHaveAccessibleDescription(/Room for 1,024 more characters/u);
+  await field.fill("ä".repeat(513));
+  await expect(field).toHaveValue("ä".repeat(513));
+  await expect(page.getByText("Too long by 1 character. Shorten the text.")).toBeVisible();
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect(field).toBeFocused();
+  expect(requests).toHaveLength(0);
+  await field.fill("ä".repeat(512));
+  await expect(page.getByText("Room for 0 more characters.")).toBeVisible();
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(1);
+});
+
+test("a completion the engine refuses tells the person why, and the task can be completed again @responsive", async ({ page }) => {
+  await installWorkFixtures(page, [legacyDetail("string", 1)]);
+  const submitted: unknown[] = [];
+  await page.route("**/api/v1/work-task-completions/**", (route) => {
+    const { taskId, submittedValues } = route.request().postDataJSON() as { taskId: unknown; submittedValues: unknown };
+    submitted.push(submittedValues);
+    const actionId = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify(submitted.length > 1 ? { state: "committed", actionId, taskId } : {
+        state: "rejected", actionId, taskId, engineResult: { kind: "semantic", outcome: "unsupported", reason: "tooMuchData" },
+      }),
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "decision", exact: true });
+  await field.fill("Keep my exact draft");
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Nothing was changed, and the task stays open. Shorter texts can help");
+  await expect(page.getByRole("button", { name: "Back to tasks" })).toBeEnabled();
+  await expect(field).toBeEnabled();
+  await expect(field).toHaveValue("Keep my exact draft");
+  await field.fill("Shorter");
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect.poll(() => submitted).toEqual(["Keep my exact draft", "Shorter"].map((value) => [{ key: "decision", value: { kind: "string", value } }]));
+});
+
 test("structured resolution buttons stay content-sized in narrow containers @responsive", async ({ page }) => {
   await installWorkFixtures(page, [structuredDetail(1)]);
   await page.goto("/");

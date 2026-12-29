@@ -19,6 +19,7 @@ import {
   type WorkVisibleTaskReader,
   unreadableTasks,
   WorkSnapshotUnavailableError,
+  WorkTaskNotKnownError,
 } from "./work-service.js";
 
 type WorkDetailGatewayPort = Readonly<{
@@ -137,12 +138,12 @@ export class WorkTaskDetailService {
         return null;
       case "unknown":
       case "unavailable":
-        throw new WorkSnapshotUnavailableError();
+        throw new WorkTaskNotKnownError();
       case "unreadable":
         throw unreadableTasks(current.registration, result.cause);
       case "found":
         if (!sameTask(result.detail.task, current.task)) {
-          throw new WorkSnapshotUnavailableError();
+          throw new WorkTaskNotKnownError();
         }
         return { inputVariables: result.detail.inputVariables };
     }

@@ -1,7 +1,6 @@
 import {
   BooleanChoice,
   Button,
-  TextField,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +25,7 @@ import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completio
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
 import { ChangedValueNote, changedValueMessage, useStoredValues } from "./stored-value.tsx";
+import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
 const StructuredWorkForm = lazy(async () => {
@@ -264,7 +264,7 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
     <form className={styles.form} onSubmit={submit}>
       {isRefused ? <p role="alert">{changedValueMessage(field.key)}</p> : null}
       {field.type === "string" ? (
-        <TextField
+        <WorkTextField
           label={field.key}
           name={field.key}
           value={typeof entry === "string" ? entry : initial.kind === "string" ? initial.value : ""}

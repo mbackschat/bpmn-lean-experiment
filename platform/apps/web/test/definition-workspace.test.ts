@@ -203,6 +203,12 @@ test("a deployment near the engine's limit says how many it has taken, beside th
   assert.doesNotMatch(html, /about this model/u);
 });
 
+test("a form field that allows more text than the engine stores is told with the number that fits and what to do", () => {
+  const html = deployedWorkspace([{ code: "platform.formTextLimited", element: "ReviewException", detail: "resolutionReason" }]);
+  assert.match(html, /<strong>1 notice about this model<\/strong>/u);
+  assert.match(html, /<li>Task <code>ReviewException<\/code>: its form field <code>resolutionReason<\/code> allows more text than the engine stores, which is 1,024 plain letters and fewer with letters such as ä or é\. The form says while one types how much still fits, and takes no more\. For longer texts, spread them over several fields\.<\/li>/u);
+});
+
 test("an explicit start that was not followed after a loss is told so, and only then", () => {
   const at = "2026-12-29T02:00:00.000Z";
   const timer: PublicTimerStart = {

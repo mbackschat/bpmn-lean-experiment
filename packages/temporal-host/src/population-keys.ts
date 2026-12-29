@@ -105,6 +105,17 @@ export function keyShardRead(state: KeyShardState, ask: RegistryAsk): RegistryRe
   };
 }
 
+/** The newest registered version of a process key: its number and the deployment that gave it, the last one containing the key. */
+export type NewestVersion = readonly [key: string, version: number, deploymentId: number];
+
+/**
+ * The newest version of each of `keys` the shard holds a record of. Each deployment containing a key counts it and so writes its
+ * record, and no other one does (`registryWrites`), so the record's count is that version and its stamp that deployment.
+ */
+export function keyShardNewest(state: KeyShardState, keys: readonly string[]): readonly NewestVersion[] {
+  return keys.flatMap((key) => state.keys.filter((record) => record.key === key).map(({ count, ordinal }): NewestVersion => [key, count, ordinal]));
+}
+
 /** The records a shard holds, without their stamps. */
 export function keyShardRecords(state: KeyShardState): RegistryRecords {
   return { keys: state.keys.map(unstamped<KeyRecord>), names: state.names.map(unstamped<NameRecord>) };

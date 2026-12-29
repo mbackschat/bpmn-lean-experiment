@@ -256,6 +256,9 @@ export type {
 export {
   PostgresqlIncidentSnapshotService,
 } from "./postgresql-incident-snapshot-service.js";
+export type { PublishedInteraction } from "./incident-subjects.js";
+export { PostgresqlIncidentLookup } from "./postgresql-incident-lookup.js";
+export type { StoredIncidentSubject } from "./postgresql-incident-lookup.js";
 export {
   PostgresqlIncidentMutationAggregation,
 } from "./postgresql-incident-mutation-aggregation.js";

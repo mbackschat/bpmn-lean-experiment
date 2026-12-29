@@ -80,7 +80,7 @@ test("an amount that the chosen action hides stops nothing and stays as the othe
 
 /** An instance whose amount is 500 and whose two tasks are claimed. */
 async function reviewing({ deploy, send }: SilenceableServer, name: string) {
-  const { version } = await deploy(`${name}.bpmn`, "bpmn-2.0.2", source.replace("<bpmn:startEvent", `<!-- ${name} --><bpmn:startEvent`));
+  const { version } = await deploy(`${name}.bpmn`, "bpmn-2.0.2", source.replace("urn:test:two-reviews", `urn:test:${name}`));
   const started = await send("PUT", definitionVersionStartPath(processId, version, name),
     JSON.stringify({ initialVariables: [{ name: "Amount", value: { kind: "integer", value: 500 } }] }));
   assert.equal(started.status, 201, JSON.stringify(started.body));

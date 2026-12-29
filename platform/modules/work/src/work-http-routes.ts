@@ -44,6 +44,7 @@ import type {
 
 import {
   WorkSnapshotUnavailableError,
+  WorkTaskNotKnownError,
 } from "./work-service.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
 
@@ -75,7 +76,7 @@ type WorkTaskOperations = Readonly<{
 }>;
 
 type WorkAuditOperations = Readonly<{
-  search(request: ReturnType<typeof matchWorkAuditPath> & object): Promise<WorkAuditPage>;
+  search(request: ReturnType<typeof matchWorkAuditPath> & object, signal?: AbortSignal): Promise<WorkAuditPage>;
 }>;
 
 type WorkHttpRoutesOptions = Readonly<{
@@ -141,7 +142,7 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable(error.awaited) : ceilingExceeded(error.ceiling);
+        return error.ceiling === null ? snapshotUnavailable(error instanceof WorkTaskNotKnownError) : ceilingExceeded(error.ceiling);
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
@@ -189,7 +190,7 @@ export class WorkHttpRoutes {
       case RouteKind.Audit:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return jsonResponse(200, await this.options.audit.search(route.request));
+        return jsonResponse(200, await this.options.audit.search(route.request, request.signal));
     }
   }
 
@@ -397,9 +398,9 @@ function forbidden(): Response {
   return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
 }
 
-function snapshotUnavailable(awaited: boolean): Response {
-  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, awaited
-    ? "This task is not in the task list, and new Process instances have not been read into it yet. Try again in a moment."
+function snapshotUnavailable(ofOneTask: boolean): Response {
+  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, ofOneTask
+    ? "Whether this task is still open is not known at the moment. Try again in a moment."
     : "The current Work snapshot is unavailable.");
 }
 

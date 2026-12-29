@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
+import { engineListMaximumMembers } from "./engine-value-bounds.js";
 import {
   humanTaskCatalogSchemaVersion,
   ResolutionActionIntent,
@@ -22,7 +23,6 @@ const identifierMaximumBytes = 256;
 const displayTextMaximumBytes = 4_096;
 const processStringMaximumBytes = 8_192;
 const maximumChoiceOptions = 64;
-const maximumMultipleChoiceItems = 32;
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
@@ -134,7 +134,7 @@ const multipleChoiceFieldSchema = z.object({
   kind: z.literal("multipleChoice"),
   defaultValue: z.array(identifier).nullable(),
   options: z.array(choiceOptionSchema).min(1).max(maximumChoiceOptions),
-  maxItems: boundedNonnegativeInteger.max(maximumMultipleChoiceItems),
+  maxItems: boundedNonnegativeInteger.max(engineListMaximumMembers),
 }).strict();
 
 const structuredFieldSchema = z.discriminatedUnion("kind", [
@@ -290,7 +290,7 @@ function validateField(
       return field.options.length;
     case "multipleChoice":
       validateChoiceOptions(field.options, fieldIndex, context);
-      if (field.maxItems > Math.min(field.options.length, maximumMultipleChoiceItems)) {
+      if (field.maxItems > Math.min(field.options.length, engineListMaximumMembers)) {
         addIssue(context, ["fields", fieldIndex, "maxItems"], "maxItems exceeds the option or catalog limit");
       }
       if (field.defaultValue !== null) {

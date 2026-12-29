@@ -423,7 +423,7 @@ function service(
   } as const;
   return new IncidentMutationService({
     reportFailure,
-    aggregation: new IncidentAggregationService({ repository: processRepository, gateway, reportUnread: () => undefined }),
+    aggregation: new IncidentAggregationService({ repository: processRepository, gateway, hasUnrecordedInstances: async () => false, reportUnread: () => undefined }),
     repository: actionRepository,
     gateway,
     outbox: new IncidentActionAuditOutboxService(actionRepository, sink),

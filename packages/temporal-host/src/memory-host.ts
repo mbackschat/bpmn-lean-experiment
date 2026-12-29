@@ -66,6 +66,7 @@ import type {
   PopulationScope,
   RegisteredAnswer,
   LabelledDeployment,
+  NewestVersions,
   RegisteredDeployment,
   UnsettledEmit,
 } from "./population-contract.js";
@@ -295,7 +296,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const refusal = this.port.admit(program);
         const answer = driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now(),
-          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label, runId: randomUUID() }); });
+          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label, runId: randomUUID() }); },
+          request.assembledFor ?? null);
         if (!("refused" in answer)) return answer;
         const known = recorded();
         return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, { ...answer, ...(known === null ? {} : { earlier: known }) });
@@ -311,6 +313,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       registered: async (deploymentId): Promise<RegisteredDeployment | null> => {
         const program = this.#populations.get(name)?.programs.get(deploymentId);
         return program === undefined ? null : { deploymentId, program: program.wire };
+      },
+      registeredVersions: async (deploymentId) => this.#populations.get(name)?.driver.versionsOf(deploymentId) ?? null,
+      newestVersions: async (keys): Promise<NewestVersions> => {
+        const { driver } = held();
+        return { ordinals: driver.ingress.deployments, newest: driver.newestVersions(keys) };
       },
       deploymentIds: async (): Promise<readonly number[]> => registeredDeploymentIds(held().driver.ingress),
       labelled: async (deploymentId): Promise<LabelledDeployment | null> => {

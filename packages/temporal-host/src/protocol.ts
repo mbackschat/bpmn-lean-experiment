@@ -15,7 +15,8 @@ import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, OccurrenceId, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
-import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { DeploymentRequestRecord, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { DeploymentVersions } from "./population-registration.js";
 import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, RegistrationVerdict, ShardRegistered } from "./population-registry.js";
 import type { ShardName } from "./population-shards.js";
 import type { TimerDriverView, TimerOrder } from "./timer-driver.js";
@@ -123,6 +124,8 @@ export const populationEmitUpdate = defineUpdate<Exclude<EmitVerdict, { readonly
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string, digest: string | null]>("populationResult");
 /** The deploy ordinals of the registered deployments, in deploy order; `null` of an ingress not opened. */
 export const populationDeploymentsQuery = defineQuery<readonly number[] | null>("deployments");
+/** How many deploy ordinals the ingress gave out, refused deployments' included; `null` of an ingress not opened. */
+export const populationOrdinalsQuery = defineQuery<number | null>("deployOrdinals");
 /** Whether the ingress stands, for a reader that waits for no command; `null` of an ingress not opened. */
 export const populationStandingQuery = defineQuery<IngressStanding | null>("populationStanding");
 /** How many commands and hand-offs the ingress has queued or in flight; `null` of an ingress not opened. */
@@ -133,6 +136,8 @@ export const deploymentProgramQuery = defineQuery<JsonValue>("program");
 export const deploymentLabelQuery = defineQuery<Readonly<{ label: JsonValue; runId: string }>>("label");
 /** The deployment's registered summary (`DeploymentArgs.summary`). */
 export const deploymentSummaryQuery = defineQuery<Wire>("summary");
+/** The version the deployment gave each process of its own document. */
+export const deploymentVersionsQuery = defineQuery<DeploymentVersions>("versions");
 /** An order to a Timer start's driver, answered at once whether it is taken or not. */
 export const timerOrderUpdate = defineUpdate<TimerOrdered, [TimerOrder]>("timerOrder");
 export const timerViewQuery = defineQuery<TimerDriverView>("timerView");
@@ -154,6 +159,8 @@ export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readon
   [lookup: KeyedLookup, after: IdentityAfter | null, limit: number]>("registryIdentityLookup");
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
 export const keyShardReadQuery = defineQuery<RegistryRecords | null, [ask: RegistryAsk]>("keyShardRead");
+/** The newest version of each key the key shard holds a record of (`keyShardNewest`). */
+export const keyShardNewestQuery = defineQuery<readonly NewestVersion[] | null, [keys: readonly string[]]>("keyShardNewest");
 /** The refusal the key shard would give `writes`, `null` within the answer when it has room (`keyShardRoom`). */
 export const keyShardRoomQuery = defineQuery<Readonly<{ refused: string | null }> | null, [writes: KeyWrites]>("keyShardRoom");
 /** The key shard's records replaced by `writes`; writing them again changes nothing. */

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             id="Definitions_PaymentArrival" targetNamespace="urn:bpmn-lean:scenarios:message-start-population:payment-arrival">
+  <message id="Message_PaymentAtStart" name="paymentReceived" />
+  <process id="Process_PaymentArrival" name="Record a payment that arrives unannounced" isExecutable="true">
+    <startEvent id="StartPayment" name="Payment received">
+      <messageEventDefinition id="StartPayment_Message" messageRef="Message_PaymentAtStart" />
+    </startEvent>
+    <userTask id="RecordPayment" name="Record the payment" />
+    <endEvent id="PaymentRecorded" name="Payment recorded" />
+    <sequenceFlow id="Flow_PaymentStarted" sourceRef="StartPayment" targetRef="RecordPayment" />
+    <sequenceFlow id="Flow_PaymentRecorded" sourceRef="RecordPayment" targetRef="PaymentRecorded" />
+  </process>
+</definitions>

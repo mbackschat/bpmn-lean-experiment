@@ -15,6 +15,7 @@ import type {
   RetainedCompletionOperation,
   WorkCompletionResolution,
 } from "../src/work-completion-operation.ts";
+import { rejectedCompletionMessage } from "../src/work-completion-refusal.ts";
 import { WorkApiClient } from "../src/work-tasks-api.ts";
 
 const taskId = { processInstanceId: "process-1", elementId: "Review", activation: 1 } as const;
@@ -46,6 +47,31 @@ const answers = {
   firstSubmission: "notAccepted" | "validationFailed" | "transportFailed";
 }>>;
 
+test("each refusal of the engine tells the person what became of the task and what to do, and never the engine's word for it", () => {
+  const told = (engineResult: object) =>
+    rejectedCompletionMessage({ state: "rejected", actionId: "7f3a", taskId, engineResult } as Parameters<typeof rejectedCompletionMessage>[0]);
+  const semantic = (outcome: string, reason?: string) => told({ kind: "semantic", outcome, ...(reason === undefined ? {} : { reason }) });
+  const messages = [
+    [semantic("rejected", "taskNotOpen"), /^This task is no longer open: .* Nothing you entered was taken\. Copy what you want to keep, then go back to the tasks/u],
+    [semantic("rejected", "valueTooLarge"), /too long for the engine to store.*Shorten the longest texts/u],
+    [semantic("unsupported", "resultNotStorable"), /a later step computes something from the instance's data that the engine cannot compute or store.*Shorter texts or smaller numbers can help/u],
+    [semantic("unsupported", "tooMuchData"), /more data at once than the engine can take.*Shorter texts can help/u],
+    [semantic("unsupported", "tooManySteps"), /more steps at once than the engine can take, as in a loop that does not end, or would pass long business keys to many called Processes.*Check your entries.*shorten a business key/u],
+    [semantic("unsupported", "tooManyTimers"), /more Timers at once than the engine can keep/u],
+    [semantic("rolledBack"), /because a later step failed.*Check your entries, since that step may depend on them/u],
+    [semantic("semanticFailure"), /because a later step failed.*Check your entries, since that step may depend on them/u],
+    [semantic("unsupported"), /something that the engine cannot carry out/u],
+    [semantic("rejected"), /^The engine refused the completion\. Nothing was changed\./u],
+  ] as const;
+  for (const [message, expected] of messages) {
+    assert.match(message, expected);
+    assert.doesNotMatch(message, /semantic|rolledBack|unsupported|host\.|undefined/u);
+    assert.equal(message.includes("tell whoever"), message.includes("Name action 7f3a to them"), "whoever is told needs what the log names it by");
+  }
+  assert.equal(new Set(messages.map(([message]) => message)).size, 9, "only a rolled back and a failed step read alike");
+  assert.doesNotMatch(semantic("unsupported", "tooManySteps"), /horter texts/u, "of the texts only a business key counts there");
+});
+
 for (const code of WorkApiErrorCodes) {
   const { status, firstSubmission } = answers[code];
 
@@ -58,7 +84,8 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(outdatesTaskDetail(resolution), firstSubmission !== "transportFailed");
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
-      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "listCeilingExceeded");
+      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "listCeilingExceeded" || code === "payloadTooLarge");
+      assert.equal(view.message.includes("shorten the longest texts"), code === "payloadTooLarge");
       assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
       assert.equal(view.message.includes(`server reason for ${code}`), code === "listCeilingExceeded");
     }

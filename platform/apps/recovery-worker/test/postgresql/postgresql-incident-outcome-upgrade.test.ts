@@ -107,7 +107,7 @@ if (baseUrl === undefined) {
     const mutations = new IncidentMutationService({
       reportFailure: () => undefined,
       aggregation: {
-        currentSnapshot: async () => assert.fail("recovery asks for no snapshot"),
+        publishedSubject: async () => assert.fail("recovery looks for no subject"),
         registration: async () => assert.fail("recovery asks for no registration"),
       },
       repository: actions,

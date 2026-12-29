@@ -359,3 +359,39 @@ async function nodeRequest(
     request.end(options.body);
   });
 }
+
+test("a read learns that nobody waits for its answer and that the server stops, and a change learns neither", { timeout: 5_000 }, async () => {
+  const signals = new Map<string, AbortSignal>();
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: () => undefined,
+    routes: [async (request) => {
+      signals.set(new URL(request.url).pathname, request.signal);
+      await answered;
+      return new Response("answer");
+    }],
+  });
+  const until = async (reached: () => boolean) => {
+    for (let tries = 0; tries < 1_000 && !reached(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  };
+  const answers: Promise<NodeResponse>[] = [];
+  let whileStopping: boolean[] = [];
+  await withListeningServer(server, async (port) => {
+    const leaving = sendNodeRequest({ host: "127.0.0.1", port, path: "/left" }).on("error", () => undefined);
+    leaving.end();
+    answers.push(nodeRequest(port, { path: "/read", headers: { Connection: "close" } }), nodeRequest(port, { method: "PUT", path: "/change", headers: { Connection: "close" }, body: "x" }));
+    await until(() => signals.size === 3);
+    assert.deepEqual([...signals.values()].map(({ aborted }) => aborted), [false, false, false]);
+    leaving.destroy();
+    await until(() => signals.get("/left")!.aborted);
+    assert.deepEqual([signals.get("/left")!.aborted, signals.get("/read")!.aborted], [true, false]);
+    setTimeout(() => {
+      whileStopping = [signals.get("/read")!.aborted, signals.get("/change")!.aborted];
+      answer();
+    }, 20);
+  });
+  assert.deepEqual(whileStopping, [true, false]);
+  assert.deepEqual((await Promise.all(answers)).map(({ status }) => status), [200, 200]);
+});

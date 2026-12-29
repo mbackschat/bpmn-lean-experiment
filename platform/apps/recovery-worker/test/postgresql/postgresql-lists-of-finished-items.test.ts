@@ -11,7 +11,7 @@ import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/s
 import { completedPage, firstPage, pageOf, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
 import { observeExecution, observeOccurrence } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
-import { snapshotDatabase } from "./support/snapshot-lists.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const [running, few, many] = [20, 3_000, 12_000];
@@ -19,7 +19,7 @@ const [running, few, many] = [20, 3_000, 12_000];
 if (baseUrl === undefined) {
   test("what recovery's lists read requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "lists-of-finished");
+  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "lists-of-finished");
   before(async () => {
     await create();
     await migrate();

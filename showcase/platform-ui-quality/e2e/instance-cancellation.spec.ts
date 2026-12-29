@@ -13,6 +13,7 @@ test("a running instance is cancelled after one confirmation, and offers no seco
   await cancel.click();
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
   await expect(dialog).toContainText("This ends the instance and every instance it called. It cannot be undone.");
+  await expect(dialog).toContainText(`Instance ${failedProcessLabels.processInstanceId}`);
   await expect(dialog.getByRole("button", { name: "Keep Process running" })).toBeFocused();
   expect(await horizontalOverflowFindings(dialog)).toEqual([]);
   await page.keyboard.press("Escape");
@@ -40,6 +41,22 @@ test("an instance that ended meanwhile is told as ended and not as an error", as
   await expect(page.getByRole("status").filter({ hasText: "The instance had already ended: completed." })).toBeFocused();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Cancel Process", exact: true })).toHaveCount(0);
+});
+
+test("an instance whose history can never be read again is cancelled from its page, which says that its state is not known @responsive", async ({ page }) => {
+  const sent = await openRunning(page, [{ state: "committed" }]);
+  await page.route("**/execution?**", unavailableFor);
+  await page.reload();
+  const detail = page.locator('[data-ui="process-execution-detail"]');
+  await expect(detail.getByRole("alert")).toContainText("Committed execution publication unavailable.");
+  const note = detail.getByText("Whether this instance still runs is not known here.");
+  await expect(note).toBeVisible();
+  expect(await horizontalOverflowFindings(detail)).toEqual([]);
+  await cancelProcess(page);
+  await expect(page.getByRole("status").filter({ hasText: "The instance is cancelled." })).toBeFocused();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel Process", exact: true })).toHaveCount(0);
+  expect(sent.map(({ body }) => body)).toEqual([{ kind: "cancelInstance", processInstanceId: failedProcessLabels.processInstanceId }]);
 });
 
 test("a dialog stands while the status cannot be read for a moment, and leads back to its button", async ({ page }) => {

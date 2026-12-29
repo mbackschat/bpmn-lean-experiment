@@ -863,9 +863,9 @@ structure Hooks where
   /-- Starts: the root start Events a start input's trigger fires, in document order; `chooseStart` picks the one
   the input starts. `Kernel.Population` asks it too, to start every fired start. -/
   startsFired : Ctx → StartInput → Except Failure (List ElementId) := fun _ _ => .ok []
-  /-- Correlation: whether the open item is a correlated Message subscription on the channel whose criteria, evaluated
-  in the current state, equal the delivered correlation; `false` for any other item. `Kernel.Population` asks it to
-  find the candidates of a correlated publication. -/
+  /-- Correlation: whether a publication on the channel with these criteria reaches the open item, read in the current
+  state: a Message subscription, or a Receive Task's own wait under `MessageCorrelation.apiCriteria`; `false` for any
+  other item. `Kernel.Population` asks it to find a publication's receivers. -/
   correlates : Ctx → OpenItem → MessageChannel → List CorrelationMatch → State → Except Failure Bool :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "correlates") -- a registry without the hook
   /-- Subscriptions: the open item a `deliver` input fires, with its firing, or the delivery's refusal; `Kernel.Step`

@@ -4,6 +4,13 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import {
+  engineListMaximumMembers,
+  engineTextMaximumBytes,
+  engineValueMaximumBytes,
+  textFieldRoom,
+  utf8ByteLength,
+} from "./engine-value-bounds.js";
 import { decodeHumanTaskCatalogV1, StructuredFormMaximumFields, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
 import { humanTaskCatalogSchemaVersion } from "./human-task-catalog.js";
 import type { StructuredFieldV1 } from "./human-task-catalog.js";
@@ -29,17 +36,6 @@ import type {
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 const valueVersion = /^[\w-]{22}$/u;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
-const maximumStringListMembers = 32;
-const maximumStringListMemberBytes = 1_024;
-const maximumTaggedValueBytes = 16_384;
-
-type TextEncoderConstructor = new () => Readonly<{
-  encode(input?: string): Uint8Array;
-}>;
-
-const RuntimeTextEncoder = (
-  globalThis as typeof globalThis & Readonly<{ TextEncoder: TextEncoderConstructor }>
-).TextEncoder;
 
 /** Where a task detail holds its structured form's own Integers; the fields' current values are tagged. */
 export const publicTaskDetailSignedPositions = /* @__PURE__ */ structuredFormSignedPositions(["form", "taskDefinition", "form"]);
@@ -134,9 +130,9 @@ export function decodePublicFormValue(
 
 /** Whether the form contract carries `items` as a `stringList`; the engine bounds its members but not the whole list. */
 export function isPublicStringList(items: readonly string[]): boolean {
-  return items.length <= maximumStringListMembers &&
-    items.every((item) => utf8Bytes(item) <= maximumStringListMemberBytes) &&
-    serializeCanonicalJsonValue({ kind: "stringList", value: items }).length <= maximumTaggedValueBytes;
+  return items.length <= engineListMaximumMembers &&
+    items.every((item) => utf8ByteLength(item) <= engineTextMaximumBytes) &&
+    serializeCanonicalJsonValue({ kind: "stringList", value: items }).length <= engineValueMaximumBytes;
 }
 
 function decodeStructuredTaskDetail(
@@ -312,8 +308,7 @@ function isCompatible(field: StructuredFieldV1, value: PublicFormValue): boolean
   if (value.kind === "absent" || value.kind === "null") return true;
   switch (field.kind) {
     case "text":
-      return value.kind === "string" && utf8Bytes(value.value) <= 8_192 &&
-        scalarLength(value.value) >= field.minLength && scalarLength(value.value) <= field.maxLength;
+      return value.kind === "string" && scalarLength(value.value) >= field.minLength && textFieldRoom(value.value, field.maxLength) >= 0;
     case "boolean":
       return value.kind === "boolean";
     case "integer":
@@ -353,8 +348,4 @@ function isLeapYear(year: number): boolean {
 
 function scalarLength(value: string): number {
   return [...value].length;
-}
-
-function utf8Bytes(value: string): number {
-  return new RuntimeTextEncoder().encode(value).length;
 }

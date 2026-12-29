@@ -36,6 +36,7 @@ export {
   type PopulationResult,
   type PopulationScope,
   type LabelledDeployment,
+  type NewestVersions,
   type RegisteredDeployment,
   type TimerFiringArgs,
 } from "./population-contract.js";
@@ -44,9 +45,9 @@ export { actionFailedCode } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
-export { deploymentCapacityCode, deploymentRequestConflictCode } from "./population-registration.js";
+export { calledOvertakenCode, deploymentCapacityCode, deploymentRequestConflictCode, type AssembledFor, type DeploymentVersions } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";
-export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
+export { keyShardCapacity, type DeploymentRequestRecord, type NewestVersion } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
 export { historyBudget } from "./population-history.js";
 export { inputUpdateId, processInstanceWorkflowId, timerDriverWorkflowId, timerFiringWorkflowId } from "./population-address.js";

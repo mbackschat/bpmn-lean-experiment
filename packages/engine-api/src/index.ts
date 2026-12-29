@@ -123,12 +123,12 @@ export {
   type EngineDefinitionMessageStartResult,
   type EngineMessageStartSelection,
 } from "./definition-message-start.js";
+export { engineCrossDeploymentCallCode } from "./caller-program.js";
 export {
   EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
   compileDefinitionForDeployment,
   compileStoredBpmnDefinition,
-  engineCrossDeploymentCallCode,
   engineDeploymentCapacity,
   engineDefinitionNotDeployedCode,
   engineDeployedVersion,
@@ -228,6 +228,9 @@ export {
 } from "./process-observation.js";
 export { FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause, type PopulationSighting as EngineSighting } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
+export {
+  engineComputedValueCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
+} from "./completion-refusal.js";
 export {
   EngineOpenWorkStatus,
   EngineWorkDetailStatus,

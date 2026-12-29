@@ -27,6 +27,30 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 - **The write-ahead log of PostgreSQL grows faster than the database,** by 5 to 9 KB for each step (measured on 2026-12-29). Plan for it where you archive it.
 - **A Timer or loop that runs often in one instance** costs the most. A longer interval saves the space.
 
+### How long the action history takes
+
+Every look at **Action history**, at the operator history of an instance and at its export compares all recorded actions of its kind with a second copy, so that none can be missing or changed unnoticed. It therefore takes longer with every action ever recorded, whoever looks and whatever the filter. **Once it needs more than five seconds, it is refused,** for everybody: nothing is lost and the rest of Product 2 goes on, but the history cannot be read. It cannot be prevented yet, only put off.
+
+A task that somebody claims and completes is two actions. The last row was measured on 2026-12-29 with a disk that read about 450 MB a second; the other rows and the years are derived from it.
+
+| Actions recorded | First look, read from the disk | Next look, from memory |
+|---|---|---|
+| 7,000 | 0.05 s | 0.01 s |
+| 70,000 | 0.4 s | 0.1 s |
+| 700,000 | 4.4 s | 0.7 s |
+
+| Actions a day | First look takes 2 seconds after | First look refused after |
+|---|---|---|
+| 200 | 4 years | 10 years |
+| 2,000 | 5 months | 1 year |
+| 20,000 | 2 weeks | 5 weeks |
+
+- **It depends on the disk above all.** A look reads about 2 GB for 700,000 actions. A disk that reads 125 MB a second needs about 16 seconds for that, and the refusal comes at about 210,000 actions: after 2.9 years, 3.5 months or 11 days.
+- **What puts the day off:** memory that holds what a look reads, about 2 GB for 700,000 actions, or a faster disk. With enough memory a refused first look can succeed when it is repeated, since a part is in memory by then, and looks from memory take five seconds only at about 5 million actions. The limit of five seconds cannot be changed.
+- **Try it early.** Restart the computer the database runs on, since a restart of PostgreSQL alone leaves the files in memory. Then open **Action history** and note the time. `SELECT head FROM bpmn_platform.audit_work_sink_head;` tells how many events are recorded, about three for two actions. The time grows in proportion.
+- **When the day has come,** actions are still recorded, and a query of the database reads them: `SELECT event_json FROM bpmn_platform.audit_work_events ORDER BY ordinal DESC LIMIT 100;` for tasks, and the same from `bpmn_platform.audit_incident_events` for what operators did.
+- **An action is shown a moment after it was taken,** once the recovery Worker has delivered it. A look waits up to two seconds for it. If looks are refused while the history is short, read the server's log: it names an action that was not delivered in time, and then the recovery Worker does not run or reports why it fails. Without that line, the look took too long or something is damaged.
+
 ## What may be put back
 
 | What was lost | What to put back |
@@ -83,11 +107,11 @@ Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-
 
 ## If a stored history is damaged
 
-A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes.
+A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes. A failing disk mostly shows itself as an error in the log of the PostgreSQL server, and a backup with `pg_dump` can then fail at the same place.
 
 The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
 
-- **Accept it as it is.** Only the history of this instance and its export are missing.
+- **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version stay unavailable as well. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
 ## Timer starts

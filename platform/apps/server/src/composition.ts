@@ -63,7 +63,7 @@ import {
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { BpmnEngineGatewayRuntimeOptions } from "@bpmn-lean/platform-engine-gateway";
-import { writeToStderr } from "@bpmn-lean/platform-failure-log";
+import { writeFactLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
@@ -226,6 +226,7 @@ async function createLocalPlatformServer(
     earlierPublicationWaitMs: answerLimitMs * earlierPartShare,
     ...engineDeploymentRuntimeOptions(snapshot.engineDeployment),
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
+    reportRefusedCompletion: (refused) => { writeFactLine({ event: "completionRefused", ...refused }); },
     ...(engineHostRuntime === undefined ? {} : { engineHostRuntime }),
   });
   const artifacts = new FileArtifactStore(
@@ -305,6 +306,7 @@ async function createLocalPlatformServer(
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
       gateway: engineRuntime.processOperations,
+      hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
     });
     const incidentActions = new SqliteIncidentActionRepository(
@@ -606,6 +608,10 @@ async function createLocalPlatformServer(
           value: await incidents.currentSnapshot(),
           freshness: null,
         }),
+        findIncident: async (incidentId) => {
+          const value = await incidents.findIncident(incidentId);
+          return value === null ? null : { value, freshness: null };
+        },
       },
       mutations: incidentMutations,
       audit: incidentAuditSearch,
@@ -631,6 +637,7 @@ async function createLocalPlatformServer(
         readHumanTaskCatalog: ({ processId, version }) =>
           repository.getHumanTaskCatalog({ processId, version }),
       },
+      hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     });
     const workDetails = new WorkTaskDetailService({

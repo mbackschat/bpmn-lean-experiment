@@ -1,4 +1,4 @@
-import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
+import { FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
   PublicFormField,
@@ -122,6 +122,9 @@ export class WorkCompletionService {
       }
       const submittedField = projectSubmittedField(field, request.submittedValues[0]);
       if (submittedField === null) return { kind: "formValueIncompatible" };
+      if (submittedField.declaredType === "string" && textFieldRoom(submittedField.value.value) < 0) {
+        return rejected([{ code: FormValidationIssueCode.ValueTooLarge, target: { kind: "field", key: field.key } }]);
+      }
       binding = {
         actionId,
         actorId,

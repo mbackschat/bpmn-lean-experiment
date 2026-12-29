@@ -104,10 +104,17 @@ export type EngineRejectedDefinitionCompilation = Readonly<{
 
 export type EngineDefinitionCompilationResult = EngineAcceptedDefinitionCompilation | EngineRejectedDefinitionCompilation;
 
-/** An accepted compilation together with the program the host runs; internal to Product 1. */
+/**
+ * The program a document compiles to by itself. What a version runs is the program it registered, which holds processes of other
+ * deployments where the document calls some, so this one is compared and assembled but not sent to run (`runnableProgram`). It is an
+ * interface, which no JSON value is, so that the compiler refuses it where a program is sent.
+ */
+export interface DocumentProgram { readonly ofDocument: JsonValue }
+
+/** An accepted compilation of a document, together with its program; internal to Product 1. */
 export type CompiledDefinition = Readonly<{
   compilation: EngineAcceptedDefinitionCompilation;
-  program: JsonValue;
+  program: DocumentProgram;
 }>;
 
 /** Compiles one source of its own; a stored version compiles through `compileStoredBpmnDefinition`. */
@@ -226,17 +233,23 @@ function admissionDiagnostics(read: ReadDefinition, refusals: readonly Admission
   return { diagnostics: answers.flatMap(({ diagnostics }) => diagnostics), complete: answers.every(({ complete }) => complete) };
 }
 
-/**
- * Admits a decoded source: its compilation, or every refusal the kernel reports, each naming its refused element, or after
- * `waitMs` at the latest `host.admission.noVerdict`, whose cause `report` is told.
- */
+/** Admits a decoded source: its compilation, or why it has none (`admissionRejection`). */
 export async function admitDefinition(read: ReadDefinition, waitMs: number, report: AdmissionReporter):
   Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
+  return await admissionRejection(read, waitMs, report) ?? compiledDefinition(read);
+}
+
+/**
+ * Why a decoded source is not admitted: every refusal the kernel reports, each naming its refused element, or after `waitMs` at the
+ * latest `host.admission.noVerdict`, whose cause `report` is told. `null` admits it.
+ */
+export async function admissionRejection(read: ReadDefinition, waitMs: number, report: AdmissionReporter):
+  Promise<EngineRejectedDefinitionCompilation | null> {
   const verdict = await programAdmission.admit(read.program, waitMs, report);
   if (verdict === "undecodable") throw new TypeError("the admission thread could not read a program this thread decoded");
   if ("unfinished" in verdict) return rejected(read.source, engineAdmissionNoVerdictCode, null, verdict.unfinished.evidence);
   const { diagnostics: [first, ...rest], complete } = admissionDiagnostics(read, verdict.refusals);
-  if (first === undefined) return compiledDefinition(read);
+  if (first === undefined) return null;
   return { status: EngineDefinitionCompilationStatus.Rejected, source: read.source, diagnostics: [first, ...rest],
     complete: complete && verdict.skipped.length === 0 };
 }
@@ -244,7 +257,7 @@ export async function admitDefinition(read: ReadDefinition, waitMs: number, repo
 /** What a source compiles to, for a caller that knows it is admitted or lets its registration decide. */
 export function compiledDefinition({ source, profile, overlay, resources, program, decoded, notices }: ReadDefinition): CompiledDefinition {
   return {
-    program,
+    program: { ofDocument: program },
     compilation: {
       status: EngineDefinitionCompilationStatus.Accepted,
       source,
@@ -260,6 +273,13 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       notices,
     },
   };
+}
+
+/** `read` with `program` in place of its document's own, assembled with processes of other deployments, for its admission. */
+export function withProgram(read: ReadDefinition, program: JsonValue): ReadDefinition {
+  const decoded = decodeProgram(program);
+  if (!decoded.ok) throw new TypeError(`an assembled program does not decode: ${decoded.refusal}`);
+  return { ...read, program, decoded: decoded.value };
 }
 
 /** The one coded refusal of a stage that stops at its first, so the report is not complete. */

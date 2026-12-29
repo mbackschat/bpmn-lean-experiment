@@ -301,10 +301,37 @@ The one decision of every filter of the published journal. -/
 def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
   program.publishesOccurrences key.element && key.role.published
 
+/-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
+deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in
+`packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the element's identifier carries past its authored
+one is dropped. Flows of two copies cannot collide: admission refuses a repeated flow identifier anywhere in the
+program (`il.reference`, `Admission.Flow.references`), so only their published, authored identifiers coincide, as their
+elements' do. -/
+def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowId :=
+  match program.element? element with
+  | none => flow
+  | some found =>
+    let id := found.header.id.value.toList
+    let source := found.header.origin.sourceId.toList
+    let suffix := id.drop source.length
+    let chars := flow.value.toList
+    if source.isPrefixOf id && !suffix.isEmpty && suffix.isSuffixOf chars then
+      ⟨String.ofList (chars.take (chars.length - suffix.length))⟩
+    else flow
+
+/-- What caused a transition of `element`, with the flow a token arrived on as its author wrote it (`publicFlow`): that flow
+ends at `element`. -/
+def publicCause (program : Program) (element : Option ElementId) : Cause → Cause
+  | .arrive flow => .arrive ((element.map fun target => publicFlow program target flow).getD flow)
+  | .input tag => .input tag
+  | .signal name => .signal name
+  | .idle scope => .idle scope
+
 /-- `transition` as a host publishes it: without its variable writes, its opened items and its decisions, which
 `publishedWrites`, `publishedOpened` and `publishedDecisions` give apart. -/
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
+    cause := publicCause program transition.element transition.cause
     element := transition.element.map program.publicId
     started := transition.started.map fun fact =>
       { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
@@ -342,24 +369,6 @@ def currentInputs (state : State) (item : OpenItem) (view : WaitView) : WaitView
 /-- The called definition of each process instance by its root scope occurrence (`FeatureSlots.instances`). -/
 def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
   state.slots.instances.map fun _ data => data.definition
-
-/-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
-deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in
-`packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the element's identifier carries past its authored
-one is dropped. Flows of two copies cannot collide: admission refuses a repeated flow identifier anywhere in the
-program (`il.reference`, `Admission.Flow.references`), so only their published, authored identifiers coincide, as their
-elements' do. -/
-def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowId :=
-  match program.element? element with
-  | none => flow
-  | some found =>
-    let id := found.header.id.value.toList
-    let source := found.header.origin.sourceId.toList
-    let suffix := id.drop source.length
-    let chars := flow.value.toList
-    if source.isPrefixOf id && !suffix.isEmpty && suffix.isSuffixOf chars then
-      ⟨String.ofList (chars.take (chars.length - suffix.length))⟩
-    else flow
 
 /-- A job wait's view with its phase's flow as its author wrote it (`publicFlow`), as `publicRef` publishes its element. -/
 def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
