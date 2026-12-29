@@ -406,7 +406,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       jobPriorityOverrides: [],
     };
     return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed),
-      ...outputCollectionNotices(ctx.nodes, elements, flows, options)],
+      ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options)],
       refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };

@@ -4,6 +4,8 @@
  * its admission stay as they are.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
@@ -27,10 +29,16 @@ const model = (body: string, roots = ""): string => `<?xml version="1.0" encodin
 <bpmn:process id="P" isExecutable="true"><bpmn:dataObject id="Results" isCollection="true"/>
 <bpmn:dataObjectReference id="R" dataObjectRef="Results"/>${body}</bpmn:process>${roots}</bpmn:definitions>`;
 
-async function noticesOf(xml: string, relations: readonly string[] = ["CIB-LIM-0001"]): Promise<Accepted["notices"]> {
+/** The relations of the whole CIB profile, for the forms that `CIB-LIM-0001` alone does not read. */
+const { bpmn: { relationships: relations } } = JSON.parse(await readFile(new URL("../../../profiles/cibseven-2.2.0/profile.json", import.meta.url), "utf8")) as
+  Readonly<{ bpmn: Readonly<{ relationships: readonly string[] }> }>;
+
+async function noticesOf(xml: string, selected: readonly string[] = ["CIB-LIM-0001"], dmn?: string): Promise<Accepted["notices"]> {
+  const file = dmn === undefined ? null : new TextEncoder().encode(dmn);
   const result = await readKernelProgram({
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "output-collection", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
-  }, kernelProfileOptions(relations));
+    decisions: file === null ? [] : [{ name: "a.dmn", bytes: file, sha256: createHash("sha256").update(file).digest("hex") }],
+  }, kernelProfileOptions(selected));
   assert.equal(result.kind, "read", JSON.stringify(result));
   return (result as Accepted).notices;
 }
@@ -62,9 +70,55 @@ test("each step that names the list is told once, wherever the definition shows 
     [ignored, named("Review")]);
 });
 
+test("an expression that the program holds as a text names the list too, wherever one can stand", async () => {
+  const sum = "${bean.sum(Results)}";
+  const field = `<bpmn:extensionElements><camunda:field name="f" expression="${sum}"/></bpmn:extensionElements>`;
+  const listener = (inner: string): string => `<bpmn:extensionElements>${inner}</bpmn:extensionElements>`;
+  const steps: ReadonlyArray<readonly [step: string, body: string]> = [
+    ["S", `<bpmn:serviceTask id="S" camunda:expression="${sum}"/>`],
+    ["S", `<bpmn:serviceTask id="S" camunda:expression="\${Results.size()}"/>`],
+    ["S", `<bpmn:serviceTask id="S" camunda:expression="\${bean.sum(Results, ü)}"/>`],
+    ["S", `<bpmn:serviceTask id="S" camunda:delegateExpression="${sum}"/>`],
+    ["S", `<bpmn:serviceTask id="S" camunda:class="a.B">${field}</bpmn:serviceTask>`],
+    ["S", `<bpmn:sendTask id="S" camunda:expression="${sum}"/>`],
+    ["S", `<bpmn:businessRuleTask id="S" camunda:expression="${sum}"/>`],
+    ["T", `<bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition id="MD" camunda:expression="${sum}"/></bpmn:intermediateThrowEvent>`],
+    ["U", `<bpmn:userTask id="U">${listener(`<camunda:taskListener event="create" expression="${sum}"/>`)}</bpmn:userTask>`],
+    ["U", `<bpmn:userTask id="U">${listener(`<camunda:executionListener event="start" expression="${sum}"/>`)}</bpmn:userTask>`],
+    ["G", `<bpmn:exclusiveGateway id="G"/><bpmn:userTask id="U"/><bpmn:sequenceFlow id="F" sourceRef="G" targetRef="U">${listener(`<camunda:executionListener event="take" expression="${sum}"/>`)}</bpmn:sequenceFlow>`],
+  ];
+  for (const [step, body] of steps) assert.deepEqual(await noticesOf(model(review() + body)), [ignored, named(step)], body);
+});
+
+test("an Event is named itself, not the task it stands at or the Event Sub-Process it starts", async () => {
+  const condition = (variable = "", text = "${Results != null}"): string =>
+    `<bpmn:conditionalEventDefinition id="CD"${variable}><bpmn:condition xsi:type="bpmn:tFormalExpression">${text}</bpmn:condition></bpmn:conditionalEventDefinition>`;
+  const steps: ReadonlyArray<readonly [step: string, body: string]> = [
+    ["B", `<bpmn:userTask id="U"/><bpmn:boundaryEvent id="B" attachedToRef="U">${condition()}</bpmn:boundaryEvent>`],
+    ["B", `<bpmn:userTask id="U"/><bpmn:boundaryEvent id="B" attachedToRef="U"><bpmn:timerEventDefinition id="TD"><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">\${Results}</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>`],
+    ["Begin", `<bpmn:subProcess id="E" triggeredByEvent="true"><bpmn:startEvent id="Begin">${condition()}</bpmn:startEvent></bpmn:subProcess>`],
+    ["C", `<bpmn:intermediateCatchEvent id="C">${condition(' camunda:variableName="Results"', "${true}")}</bpmn:intermediateCatchEvent>`],
+  ];
+  for (const [step, body] of steps) assert.deepEqual(await noticesOf(model(review() + body), relations), [ignored, named(step)], body);
+});
+
+test("a Business Rule Task whose decision reads the list names it, and another decision of the file does not", async () => {
+  const table = (id: string, input: string): string => `<decision id="${id}" name="${id}">
+<decisionTable id="T_${id}" hitPolicy="FIRST"><input id="I_${id}"><inputExpression id="IE_${id}" typeRef="integer"><text>${input}</text></inputExpression></input><output id="O_${id}" name="o_${id}" typeRef="integer"/>
+<rule id="Rule_${id}"><inputEntry id="IN_${id}"><text/></inputEntry><outputEntry id="OE_${id}"><text>5</text></outputEntry></rule></decisionTable></decision>`;
+  const file = (...tables: readonly string[]): string =>
+    `<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Defs" name="N" namespace="urn:t">${tables.join("")}</definitions>`;
+  const rule = `<bpmn:businessRuleTask id="Rate" camunda:decisionRef="rate" camunda:mapDecisionResult="singleEntry" camunda:resultVariable="r"/>`;
+  const told = async (dmn: string) => await noticesOf(model(review() + rule), relations, dmn);
+  assert.deepEqual(await told(file(table("rate", "Results"))), [ignored, named("Rate")]);
+  assert.deepEqual(await told(file(table("rate", "amount"), table("other", "Results"))), [ignored]);
+});
+
 test("a longer name, a text and another process are no reader of the list", async () => {
   const others = `<bpmn:userTask id="U">${parameter("${Results2 == 'Results' and other.Results}")}</bpmn:userTask>
-<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>execution.setVariable("x", myResults + Results_2 + $Results)</bpmn:script></bpmn:scriptTask>`;
+<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>execution.setVariable("x", myResults + Results_2 + $Results)</bpmn:script></bpmn:scriptTask>
+<bpmn:serviceTask id="V" camunda:expression="\${bean.sum('Results', other.Results, bean.Results())}"/>
+<bpmn:serviceTask id="W" camunda:class="org.Results"/><bpmn:serviceTask id="X" camunda:type="external" camunda:topic="Results"/>`;
   assert.deepEqual(await noticesOf(model(review() + others)), [ignored]);
   const called = `<bpmn:process id="Q" isExecutable="true"><bpmn:userTask id="V">${parameter("${Results}")}</bpmn:userTask></bpmn:process>`;
   assert.deepEqual(await noticesOf(model(review(), called)), [ignored]);

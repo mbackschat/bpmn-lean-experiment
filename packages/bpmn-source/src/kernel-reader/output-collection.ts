@@ -1,11 +1,13 @@
 /**
  * What the author of a loop with a `loopDataOutputRef` is told where the profile fills no output collection
  * (`multiInstanceOutputs = none`, CIB-LIM-0001): the loop's Activity with the list, then the steps of the same process
- * that name the list. The steps are read from the program, whose expressions are already parsed, so a text that only
- * looks like the name is no reader; a script's code is searched for the name as a word. A list that a decision file
- * reads, or a Call that hands over all variables, is not found.
+ * that name the list. The steps are read from the program. Most of its expressions are parsed, so a text that only looks
+ * like the name is no reader; those it holds as a text, as a Service Task's `camunda:expression`, are parsed here. A
+ * script's code, and an expression outside the grammar, is searched for the name as a word. Naming is not reading: a script
+ * may fill the list. A Call that hands over all variables is not found.
  */
-import { requireId } from "./model.js";
+import { parseJuel } from "./juel.js";
+import { ReadRefusal, requireId } from "./model.js";
 import type { ModelNode, ReaderNotice } from "./model.js";
 import type { KernelJson, KernelProfileOptions } from "./wire.js";
 
@@ -22,7 +24,22 @@ type Found = Readonly<{
   declared: Array<Readonly<{ activity: string; list: string }>>;
   /** The names each step's expressions read and its scripts contain. */
   named: Map<string, Set<string>>;
+  /** The decision that each Business Rule Task names by its id. */
+  decided: Map<string, string>;
 }>;
+
+const wordsOf = (text: string): readonly string[] => text.split(/[^\p{L}\p{N}_$]+/u);
+
+/** The parsed nodes of an expression the program holds as a text, `null` for one outside the grammar or nested too deep for it. */
+function parsedText(text: string): readonly KernelJson[] | null {
+  try {
+    return parseJuel(text);
+  } catch (error: unknown) {
+    // The program carries the text unparsed, so its depth refuses nothing.
+    if (error instanceof ReadRefusal) return null;
+    throw error;
+  }
+}
 
 function collect(value: KernelJson, step: string | null, found: Found, inScript: boolean): void {
   if (Array.isArray(value)) {
@@ -31,15 +48,31 @@ function collect(value: KernelJson, step: string | null, found: Found, inScript:
   }
   const fields = fieldsOf(value);
   if (fields === null) {
-    if (inScript && typeof value === "string") for (const word of value.split(/[^\p{L}\p{N}_$]+/u)) note(found, step, word);
+    if (typeof value !== "string") return;
+    const nodes = !inScript && /[#$]\{/u.test(value) ? parsedText(value) : null;
+    if (nodes !== null) for (const node of nodes) collect(node, step, found, false);
+    else if (inScript || /[#$]\{/u.test(value)) for (const word of wordsOf(value)) note(found, step, word);
     return;
   }
-  // A boundary Event stands in its host's envelope with a header of its own.
   const id = fieldsOf(fields.header)?.id;
   const own = typeof id === "string" ? id : step;
   for (const [key, child] of Object.entries(fields)) {
+    // A copy of the Event Sub-Process's Start Event, which stands among the elements itself.
+    if (key === "eventSubProcess") continue;
+    if (key === "boundaries" && Array.isArray(child)) {
+      // A boundary Event stands in its host's envelope, without a header.
+      for (const boundary of child) {
+        const event = fieldsOf(boundary)?.id;
+        collect(boundary, typeof event === "string" ? event : own, found, false);
+      }
+      continue;
+    }
     const name = fieldsOf(child)?.name;
     if (variableForms.has(key) && typeof name === "string") note(found, own, name);
+    // The one variable whose changes a conditional Event waits for (`camunda:variableName`).
+    if (key === "variableName" && typeof child === "string") note(found, own, child);
+    const decision = key === "decision" ? fieldsOf(fieldsOf(child)?.literal)?.value : undefined;
+    if (typeof decision === "string" && own !== null) found.decided.set(own, decision);
     if (key === "outputCollection" && typeof child === "string" && own !== null) found.declared.push({ activity: own, list: child });
     collect(child, own, found, inScript || key === "script");
   }
@@ -51,13 +84,25 @@ function note(found: Found, step: string | null, name: string): void {
   found.named.set(step, names.add(name));
 }
 
+/** Adds to each Business Rule Task the names its decision reads. One that needs other decisions is refused at deployment (`decision.requirements`). */
+function noteDecisions(found: Found, resources: readonly KernelJson[]): void {
+  for (const resource of resources) {
+    const held = fieldsOf(resource)?.decisions;
+    for (const decision of Array.isArray(held) ? held : []) {
+      const fields = fieldsOf(decision);
+      for (const [step, id] of found.decided) if (fields?.id === id) collect(fields.logic ?? null, step, found, false);
+    }
+  }
+}
+
 export function outputCollectionNotices(nodes: ReadonlyMap<string, ModelNode>, elements: readonly KernelJson[], flows: readonly KernelJson[],
-  options: Pick<KernelProfileOptions, "multiInstanceOutputs">): readonly ReaderNotice[] {
+  decisionResources: readonly KernelJson[], options: Pick<KernelProfileOptions, "multiInstanceOutputs">): readonly ReaderNotice[] {
   if (options.multiInstanceOutputs === "aggregates") return [];
-  const found: Found = { declared: [], named: new Map() };
+  const found: Found = { declared: [], named: new Map(), decided: new Map() };
   for (const element of elements) collect(element, null, found, false);
   // A Sequence Flow's condition is its source's, the step at which the author sees the choice.
   for (const flow of flows) collect(flow, String(fieldsOf(flow)?.source), found, false);
+  noteDecisions(found, decisionResources);
 
   const processOf = (id: string): string | null => {
     const node = nodes.get(id);
