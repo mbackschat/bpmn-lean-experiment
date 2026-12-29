@@ -82,7 +82,7 @@ type Stores = Readonly<{ processes: SqliteProcessInstanceRepository; actions: Sq
 function service({ processes, actions }: Stores, gateway: Engine, record: (event: IncidentAuditEvent) => void = () => undefined) {
   return new IncidentMutationService({
     reportFailure: () => undefined,
-    aggregation: new IncidentAggregationService({ repository: processes, gateway, reportUnread: () => undefined }),
+    aggregation: new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: () => undefined }),
     repository: actions,
     gateway,
     outbox: new IncidentActionAuditOutboxService(actions, { record: async ({ ordinal, event }) => { record(event); return ordinal; } }),

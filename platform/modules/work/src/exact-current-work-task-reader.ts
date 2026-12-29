@@ -13,6 +13,7 @@ import type {
   HumanTaskCatalogReader,
 } from "./human-task-catalog-reader.js";
 import {
+  catalogIdentityFor,
   readBoundHumanTaskDefinitionByIdentity,
 } from "./human-task-catalog-reader.js";
 import type {
@@ -20,11 +21,12 @@ import type {
   ExactCurrentActorVisibleWorkTask,
   SystemWorkTask,
   WorkTaskAccess,
+  WorkTaskCandidate,
   WorkTaskCandidateReader,
   WorkExactTaskDetailReader,
 } from "./work-service.js";
-import { unreadableTasks, WorkSnapshotUnavailableError } from "./work-service.js";
-import { projectVisibleSystemWorkTask } from "./work-task-projection.js";
+import { unreadableTasks, WorkSnapshotUnavailableError, WorkTaskNotKnownError } from "./work-service.js";
+import { projectEngineOpenWorkTask, projectVisibleSystemWorkTask } from "./work-task-projection.js";
 
 export type ExactCurrentWorkTaskGateway = Readonly<{
   readWorkDetail(request: Readonly<{
@@ -86,17 +88,34 @@ export class ExactCurrentWorkTaskReader
     taskId: PublicWorkTaskId,
     includeInputVariables: boolean,
   ): Promise<ExactCurrentActorVisibleWorkTask | null> {
-    const candidate = await this.options.candidates.findTaskCandidate(
-      structuredClone(taskId),
-    );
+    const candidate = await this.options.candidates.findTaskCandidate(structuredClone(taskId));
     if (candidate === null) return null;
-    const inputVariableNames = includeInputVariables
-      ? inputVariableNamesFor(candidate)
-      : [];
+    const namesFor = (item: SystemWorkTask) => includeInputVariables ? inputVariableNamesFor(item) : [];
+    let item = candidate.task === null ? null : candidate;
+    const asked = item === null ? [] : namesFor(item);
+    let detail = await this.#ask(candidate, taskId, asked);
+    if (detail === null) return null;
+    if (item === null || !sameTask(detail.task, item.task)) {
+      // Nothing was stored of the task, or it has changed since: the engine's own word stands for it.
+      item = await this.#currentItem(candidate, detail.task);
+      const needed = namesFor(item);
+      if (JSON.stringify(needed) !== JSON.stringify(asked)) {
+        detail = await this.#ask(candidate, taskId, needed);
+        if (detail === null) return null;
+        if (!sameTask(detail.task, item.task)) throw new WorkTaskNotKnownError();
+      }
+    }
+    if (!includeInputVariables && detail.inputVariables.length !== 0) throw new WorkSnapshotUnavailableError();
+    const visible = projectVisibleSystemWorkTask(item, this.options.actors, this.options.authorization);
+    return visible === null ? null : { ...visible, inputVariables: structuredClone(detail.inputVariables) };
+  }
+
+  /** The task as the engine has it now, `null` where it has none. */
+  async #ask({ registration }: WorkTaskCandidate, taskId: PublicWorkTaskId, inputVariableNames: readonly string[]) {
     const result = await this.options.gateway.readWorkDetail({
-      locator: candidate.registration.locator,
-      hostingProcessInstanceId: candidate.registration.instance.processInstanceId,
-      taskId: structuredClone(candidate.task.id),
+      locator: registration.locator,
+      hostingProcessInstanceId: registration.instance.processInstanceId,
+      taskId: structuredClone(taskId),
       inputVariableNames,
     });
     switch (result.status) {
@@ -105,27 +124,26 @@ export class ExactCurrentWorkTaskReader
         return null;
       case "unknown":
       case "unavailable":
-        throw new WorkSnapshotUnavailableError();
+        throw new WorkTaskNotKnownError();
       case "unreadable":
-        throw unreadableTasks(candidate.registration, result.cause);
-      case "found": {
-        if (!sameTask(result.detail.task, candidate.task) ||
-            (!includeInputVariables && result.detail.inputVariables.length !== 0)) {
-          throw new WorkSnapshotUnavailableError();
-        }
-        const visible = projectVisibleSystemWorkTask(
-          candidate,
-          this.options.actors,
-          this.options.authorization,
-        );
-        return visible === null
-          ? null
-          : {
-              ...visible,
-              inputVariables: structuredClone(result.detail.inputVariables),
-            };
-      }
+        throw unreadableTasks(registration, result.cause);
+      case "found":
+        return result.detail;
     }
+  }
+
+  async #currentItem(candidate: WorkTaskCandidate, current: PublicWorkTask["task"]): Promise<SystemWorkTask> {
+    const { registration, claim } = candidate;
+    let task: SystemWorkTask["task"];
+    try {
+      task = projectEngineOpenWorkTask(current, registration.instance);
+    } catch (cause: unknown) {
+      throw unreadableTasks(registration, cause);
+    }
+    const structuredTask = candidate.task === null
+      ? await readBoundHumanTaskDefinitionByIdentity(this.options.catalogs, catalogIdentityFor(registration.instance), task.id.elementId)
+      : candidate.structuredTask;
+    return { registration, claim, task, structuredTask };
   }
 }
 

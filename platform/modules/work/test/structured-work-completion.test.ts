@@ -392,6 +392,7 @@ async function createHarness(options: Readonly<{
   };
   const work = new WorkService({
     ends: { hasKnownEnd: async () => false },
+    hasUnrecordedInstances: async () => false,
     repository,
     gateway,
     actors,

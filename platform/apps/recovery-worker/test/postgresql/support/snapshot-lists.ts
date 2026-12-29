@@ -46,6 +46,7 @@ export function snapshotDatabase(baseUrl: string, name: string) {
   const runtime = connect(connectionString, name, 12);
   return {
     runtime,
+    connectionString,
     create: async () => { await admin.query({ text: `CREATE DATABASE "${databaseName}"` }); },
     /** Applies the migrations up to `last`, by default all of them. */
     migrate: async (last = Number.MAX_SAFE_INTEGER) => {

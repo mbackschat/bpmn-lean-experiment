@@ -8,7 +8,7 @@ import {
   publicUnsupportedEntries,
   publicUntakenSteps,
 } from "@bpmn-lean/platform-contracts";
-import type { PublicHeldStep, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicEffectIncidentId, PublicHeldStep, PublicIncident, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
@@ -18,8 +18,10 @@ import type {
   IncidentSnapshot,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
+import { IncidentSnapshotUnavailableError, OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { ProcessInstanceRepository } from "./contracts.js";
+import { incidentIdsEqual, incidentIn, namedInstanceId, observedOperations, subjectIn } from "./incident-subjects.js";
+import type { HostedSubject, PublishedInteraction } from "./incident-subjects.js";
 import {
   requirePositiveSafeInteger,
   snapshotObservationResult,
@@ -30,6 +32,8 @@ export type IncidentAggregationServiceOptions = Readonly<{
   gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   maxRegistrations?: number;
   maxIncidents?: number;
+  /** Whether the engine has instances that Product 2 has not taken up, so that no list and no registration tells of them. */
+  hasUnrecordedInstances(): Promise<boolean>;
   /** Told once when an instance begins to be missing from the list by a failure, because the list itself goes on. */
   reportUnread(failure: DiagnosedFailure): void;
 }>;
@@ -44,10 +48,12 @@ export class IncidentAggregationService {
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   readonly #open: OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>;
   readonly #maxIncidents: number;
+  readonly #hasUnrecordedInstances: () => Promise<boolean>;
 
   constructor(options: IncidentAggregationServiceOptions) {
     this.#repository = options.repository;
     this.#gateway = options.gateway;
+    this.#hasUnrecordedInstances = options.hasUnrecordedInstances;
     this.#open = new OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>({
       limit: requirePositiveSafeInteger(options.maxRegistrations ?? currentListCeilings.openInstances, "maxRegistrations"),
       key: ({ instance }) => instance.processInstanceId,
@@ -110,6 +116,53 @@ export class IncidentAggregationService {
       ...(untakenSteps === null ? {} : { untakenSteps }),
       ...(unread === null ? {} : { unread }),
     };
+  }
+
+  /**
+   * The incident or held step that `interaction` names. Only its own instance is asked where that is registered, so neither
+   * the ceiling of the list nor another instance's silence keeps anybody from it. Nobody tells which instance hosts a
+   * called one, so for an entry of such all are asked.
+   */
+  async publishedSubject(interaction: PublishedInteraction): Promise<HostedSubject | null> {
+    const named = await this.registration(namedInstanceId(interaction));
+    if (named !== null) {
+      const observed = await observedOperations(this.#gateway, named);
+      const subject = observed === null ? null : subjectIn(observed, interaction);
+      return subject === null ? null : { registration: named, subject };
+    }
+    const snapshot = await this.currentSnapshot();
+    const entries = [
+      ...snapshot.incidents.map(({ hostingInstance, incident, availableInteractions }) =>
+        ({ hostingInstance, incidents: [{ incident, interactions: availableInteractions }], heldSteps: [] })),
+      ...(snapshot.heldSteps ?? []).map(({ hostingInstance, heldStep }) => ({ hostingInstance, incidents: [], heldSteps: [heldStep] })),
+    ];
+    for (const entry of entries) {
+      const subject = subjectIn(entry, interaction);
+      if (subject === null) continue;
+      const registration = await this.registration(entry.hostingInstance.processInstanceId);
+      if (registration === null) throw new OperateIncidentIntegrityError("the subject of the action has no exact registration");
+      return { registration, subject };
+    }
+    await this.#requireComplete(snapshot);
+    return null;
+  }
+
+  /** One incident, found as `publishedSubject` finds it. */
+  async findIncident(incidentId: PublicEffectIncidentId): Promise<PublicIncident | null> {
+    const named = await this.registration(incidentId.effectId.processInstanceId);
+    if (named !== null) {
+      const observed = await observedOperations(this.#gateway, named);
+      return observed === null ? null : incidentIn(observed, named.instance, incidentId);
+    }
+    const snapshot = await this.currentSnapshot();
+    const incident = snapshot.incidents.find((candidate) => incidentIdsEqual(candidate.incident.id, incidentId));
+    if (incident === undefined) await this.#requireComplete(snapshot);
+    return incident ?? null;
+  }
+
+  /** An entry absent from the list may belong to an instance that is missing from it, so that it is gone is not known. */
+  async #requireComplete({ unread }: IncidentSnapshot): Promise<void> {
+    if (unread !== undefined || await this.#hasUnrecordedInstances()) throw new IncidentSnapshotUnavailableError();
   }
 
   async registration(

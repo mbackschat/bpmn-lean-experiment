@@ -86,6 +86,7 @@ import {
   readPostgresqlHistoryLosses,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
+  PostgresqlIncidentLookup,
   PostgresqlIncidentMutationAggregation,
   PostgresqlIncidentSnapshotReader,
   PostgresqlIncidentSnapshotService,
@@ -105,6 +106,7 @@ import {
   PostgresqlWorkRepository,
   PostgresqlWorkSnapshotReader,
   PostgresqlWorkSnapshotService,
+  PostgresqlWorkTaskLookup,
   WorkAuditService,
   WorkHttpRoutes,
   WorkMutationService,
@@ -329,6 +331,18 @@ function composeSharedPlatformServer(
     host: engine.correlatedMessageHost,
   });
 
+  // The recovery Workers search and take up; a server only tells.
+  const instanceSearch = new InstanceSearchService({
+    repository: new PostgresqlInstanceSearchRepository(database),
+    engine: engine.processOperations,
+    population: enginePopulation,
+    recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
+    version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
+    deployments: new EngineDeploymentVersions({ repository: definitions, engine: engine.processOperations }),
+    takeUp: async () => { throw new TypeError("a server takes up no instance"); },
+  });
+  const hasUnrecordedInstances = async () => await instanceSearch.hasUnrecorded();
+
   const incidentReader = new PostgresqlIncidentSnapshotReader({
     runtime: database,
     maxAgeMs: projectionMaxAgeMs,
@@ -343,13 +357,17 @@ function composeSharedPlatformServer(
   );
   const releases = new PostgresqlInstanceReleaseRepository(database);
   const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
+  const incidentAggregation = new PostgresqlIncidentMutationAggregation({
+    lookup: new PostgresqlIncidentLookup({ runtime: database, maxAgeMs: projectionMaxAgeMs }),
+    repository: processRepository,
+    gateway: engine.processOperations,
+    maxAgeMs: projectionMaxAgeMs,
+    hasUnrecordedInstances,
+  });
   const incidentMutations = new IncidentMutationService({
     isReleased,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
-    aggregation: new PostgresqlIncidentMutationAggregation({
-      reader: incidentReader,
-      repository: processRepository,
-    }),
+    aggregation: incidentAggregation,
     repository: incidentActions,
     recovery: incidentActions,
     gateway: engine.processOperations,
@@ -368,7 +386,9 @@ function composeSharedPlatformServer(
       maxProcesses: config.maxWorkProcesses,
       maxTasks: config.maxWorkTasks,
     }),
+    lookup: new PostgresqlWorkTaskLookup({ runtime: database, maxAgeMs: projectionMaxAgeMs }),
     registrations: workRepository,
+    hasUnrecordedInstances,
     actors,
     authorization: taskAuthorization,
     operationsAuthorization,
@@ -425,7 +445,9 @@ function composeSharedPlatformServer(
     correlatedMessageService,
     processInstances,
     incidentSnapshot,
+    incidentAggregation,
     incidentMutations,
+    instanceSearch,
     processOperations: engine.processOperations,
     workSnapshot,
     workDetails,
@@ -466,7 +488,9 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   correlatedMessageService: DefinitionCorrelatedMessageService;
   processInstances: ProcessInstanceSearchService;
   incidentSnapshot: PostgresqlIncidentSnapshotService;
+  incidentAggregation: PostgresqlIncidentMutationAggregation;
   incidentMutations: IncidentMutationService;
+  instanceSearch: InstanceSearchService;
   processOperations: BpmnEngineGatewayRuntime["processOperations"];
   workSnapshot: PostgresqlWorkSnapshotService;
   workDetails: WorkTaskDetailService;
@@ -554,16 +578,6 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     population: dependencies.enginePopulation,
     reportInternalFailure,
   });
-  // The recovery Workers search and take up; a server only tells.
-  const instanceSearch = new InstanceSearchService({
-    repository: new PostgresqlInstanceSearchRepository(database),
-    engine: dependencies.processOperations,
-    population: dependencies.enginePopulation,
-    recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
-    version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
-    deployments: new EngineDeploymentVersions({ repository: definitions, engine: dependencies.processOperations }),
-    takeUp: async () => { throw new TypeError("a server takes up no instance"); },
-  });
   const instanceReleases = new PostgresqlInstanceReleaseRepository(database);
   const instanceReleaseRoutes = new InstanceReleaseHttpRoutes({
     actors,
@@ -572,7 +586,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     reportInternalFailure,
   });
   const instanceSearchRoutes = new InstanceSearchHttpRoutes({
-    actors, authorization: operationsAuthorization, search: instanceSearch, reportInternalFailure,
+    actors, authorization: operationsAuthorization, search: dependencies.instanceSearch, reportInternalFailure,
   });
   const historyLossRoutes = new HistoryLossesHttpRoutes({
     actors,
@@ -594,7 +608,10 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const incidentRoutes = new IncidentHttpRoutes({
     actors,
     authorization: operationsAuthorization,
-    aggregation: dependencies.incidentSnapshot,
+    aggregation: {
+      currentSnapshot: async () => await dependencies.incidentSnapshot.currentSnapshot(),
+      findIncident: async (incidentId) => await dependencies.incidentAggregation.findIncident(incidentId),
+    },
     mutations: dependencies.incidentMutations,
     audit: new IncidentAuditSearchService(incidentAuditRepository),
     outbox: backgroundAuditDelivery,
@@ -619,7 +636,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     },
     audit: workAudit,
     outbox: backgroundAuditDelivery,
-    hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
+    hasUnrecordedInstances: async () => await dependencies.instanceSearch.hasUnrecorded(),
     reportInternalFailure,
   });
   const operatorAuditRoutes = new OperatorAuditExportHttpRoutes({

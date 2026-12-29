@@ -5,21 +5,22 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import type {
-  ProjectionRead,
   PublicIncident,
-  PublicIncidentSnapshot,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 import {
   IncidentActionAuditOutboxService,
   IncidentMutationService,
-  OperateIncidentIntegrityError,
+  IncidentSnapshotUnavailableError,
+  PostgresqlIncidentLookup,
   SqliteIncidentActionRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type {
   IncidentOperationSubmission,
   OperateProcessRegistration,
+  PublishedInteraction,
+  StoredIncidentSubject,
 } from "@bpmn-lean/platform-operate";
 
 import {
@@ -31,7 +32,7 @@ test("prepares one exact shared incident action without fleet observation", asyn
     const owningId = "instance\u0000A";
     const otherId = "instance-B";
     const current = incident(owningId);
-    let projectionReads = 0;
+    let lookups = 0;
     const registrationLookups: string[] = [];
     const submissions: IncidentOperationSubmission[] = [];
     let fleetLists = 0;
@@ -76,16 +77,17 @@ test("prepares one exact shared incident action without fleet observation", asyn
       cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
     };
     const aggregation = new PostgresqlIncidentMutationAggregation({
-      reader: {
-        read: async (): Promise<ProjectionRead<PublicIncidentSnapshot>> => {
-          projectionReads += 1;
-          return {
-            value: { incidents: [structuredClone(current)] },
-            freshness: { observedAfterEpochMs: 1, maxAgeMs: 1_000 },
-          };
+      lookup: {
+        find: async (interaction) => {
+          lookups += 1;
+          return stored(registrations.get(owningId)!, current, interaction);
         },
+        isKnownAbsent: async () => assert.fail("a stored incident is not absent"),
       },
       repository,
+      gateway,
+      maxAgeMs: 1_000,
+      hasUnrecordedInstances: async () => false,
     });
     const mutations = mutationService(aggregation, actions, gateway);
 
@@ -96,8 +98,8 @@ test("prepares one exact shared incident action without fleet observation", asyn
     );
 
     assert.equal(result.kind === "result" && result.result.state, "committed");
-    assert.equal(projectionReads, 1);
-    assert.deepEqual(registrationLookups, [owningId]);
+    assert.equal(lookups, 1);
+    assert.deepEqual(registrationLookups, []);
     assert.equal(fleetLists, 0);
     assert.equal(fleetObservations, 0);
     assert.deepEqual(submissions, [{
@@ -113,37 +115,123 @@ test("prepares one exact shared incident action without fleet observation", asyn
   });
 });
 
-test("fails mutation integrity when the exact projected registration is missing or mismatched", async () => {
-  await withActionRepository(async ({ actions }) => {
-    const current = incident("instance\u0000A");
-    for (const [actionId, retained] of [
-      ["missing", null],
-      ["mismatched", registration(1, "different", "locator")],
-    ] as const) {
-      const aggregation = new PostgresqlIncidentMutationAggregation({
-        reader: fixedReader({ incidents: [current] }),
-        repository: { getRegistration: async () => structuredClone(retained) },
-      });
-      const mutations = mutationService(aggregation, actions, {
-        submitIncidentOperation: async () => {
-          throw new Error("mutation must fail before Product 1 submission");
-        },
-        releaseHeldStep: async () => assert.fail("an incident is no held step"),
-        cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
-      });
+type Setup = Readonly<{
+  /** The entry as it is stored; `old` says that it is older than permitted. */
+  incident?: PublicIncident;
+  old?: boolean;
+  closed?: boolean;
+  registered?: boolean;
+  knownAbsent?: boolean;
+  unrecorded?: boolean;
+  engine?: unknown;
+}>;
 
-      await assert.rejects(
-        mutations.submitAuthorized(
-          { actorId: "operator" },
-          actionId,
-          current.availableInteractions[0],
-        ),
-        (error: unknown) => error instanceof OperateIncidentIntegrityError &&
-          error.message === "the subject of the action has no exact registration",
-      );
-    }
+function finding({ incident: entry, old = false, closed = false, registered = true, knownAbsent = false, unrecorded = false, engine }: Setup) {
+  const asked: string[] = [];
+  const hosting = { ...registration(1, "host", "locator"), observation: closed ? "closed" : "active" } as const;
+  const aggregation = new PostgresqlIncidentMutationAggregation({
+    lookup: {
+      find: async (interaction) => entry === undefined ? null : { ...stored(hosting, entry, interaction), ...(old ? { observedAtEpochMs: null } : {}) },
+      isKnownAbsent: async () => knownAbsent,
+    },
+    repository: { getRegistration: async (id) => registered && id === "host" ? hosting : null },
+    gateway: { observeIncidents: async ({ hostingProcessInstanceId }) => { asked.push(hostingProcessInstanceId); return engine; } },
+    maxAgeMs: 1_000,
+    hasUnrecordedInstances: async () => unrecorded,
   });
+  return { aggregation, asked };
+}
+
+const observed = (...incidents: PublicIncident[]) => ({
+  status: "observed", unsupportedIncidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] },
+  incidents: incidents.map(({ incident: one, availableInteractions }) => ({ incident: one, interactions: availableInteractions })),
 });
+
+test("a stored entry is enough for an action however old it is, and shown without asking only within the permitted age", async () => {
+  const entry = incident("host");
+  const [retry] = entry.availableInteractions;
+  for (const old of [false, true]) {
+    const { aggregation, asked } = finding({ incident: entry, old, engine: observed(entry) });
+    assert.deepEqual((await aggregation.publishedSubject(retry))?.subject, { incident: entry.incident, interaction: retry });
+    assert.deepEqual(asked, []);
+    assert.deepEqual(await aggregation.findIncident(retry.incidentId), { value: entry, freshness: old ? null : { observedAfterEpochMs: 5, maxAgeMs: 1_000 } });
+    assert.deepEqual(asked, old ? ["host"] : []);
+  }
+  const gone = finding({ incident: entry, old: true, engine: observed() });
+  assert.equal(await gone.aggregation.findIncident(retry.incidentId), null);
+  const over = finding({ incident: entry, closed: true });
+  assert.deepEqual([await over.aggregation.publishedSubject(retry), await over.aggregation.findIncident(retry.incidentId), over.asked], [null, null, []]);
+});
+
+test("an action the stored incident did not offer, and an entry that is not stored, are asked of the instance itself", async () => {
+  const entry = incident("host");
+  const [retry] = entry.availableInteractions;
+  const cancel = { kind: "cancelIncidentProcess", processInstanceId: "host", incidentId: retry.incidentId } as const;
+  const now: PublicIncident = { ...entry, availableInteractions: [retry, cancel] };
+  assert.deepEqual((await finding({ incident: entry, engine: observed(now) }).aggregation.publishedSubject(cancel))?.subject, { incident: entry.incident, interaction: cancel });
+  const { aggregation, asked } = finding({ engine: observed(entry) });
+  assert.equal((await aggregation.publishedSubject(retry))?.registration.locator, "locator");
+  assert.equal(await aggregation.publishedSubject(cancel), null);
+  assert.deepEqual((await aggregation.findIncident(retry.incidentId))?.value, entry);
+  assert.deepEqual(asked, ["host", "host", "host"]);
+  for (const status of ["unknown", "unavailable"]) {
+    await assert.rejects(finding({ engine: { status } }).aggregation.publishedSubject(retry), IncidentSnapshotUnavailableError);
+    await assert.rejects(finding({ engine: { status } }).aggregation.findIncident(retry.incidentId), IncidentSnapshotUnavailableError);
+  }
+  assert.equal(await finding({ engine: { status: "closed" } }).aggregation.publishedSubject(retry), null);
+});
+
+test("an entry of an instance nobody has registered is gone only when every open instance was read in time", async () => {
+  const [retry] = incident("called").availableInteractions;
+  const release = { kind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: retry.incidentId.effectId } } as const;
+  for (const interaction of [retry, release]) {
+    assert.equal(await finding({ knownAbsent: true }).aggregation.publishedSubject(interaction), null);
+    for (const setup of [{ knownAbsent: false }, { knownAbsent: true, unrecorded: true }]) {
+      await assert.rejects(finding(setup).aggregation.publishedSubject(interaction), IncidentSnapshotUnavailableError);
+    }
+  }
+});
+
+test("one stored entry is decoded alone, and damage in its row is told with its cause", async () => {
+  const entry = incident("caller");
+  const [retry] = entry.availableInteractions;
+  const hosting = registration(4, "caller", "locator");
+  const bytes = (text: string) => Buffer.from(text, "utf8");
+  const process = {
+    ordinal: "4", process_instance_id: bytes("caller"), process_id: bytes("Process_Incident"), definition_version: "1", source_sha256: "a".repeat(64),
+    public_identity_json: JSON.stringify(hosting.instance), process_locator: bytes("locator"), observation: "active", observed_at: new Date(5), fresh: true,
+  };
+  const value: PublicIncident = { ...entry, hostingInstance: hosting.instance };
+  const row = {
+    ...process, incident_process_instance_id: bytes("caller"), incident_element_id: bytes("ServiceTask"), incident_activation: "1", incident_generation: "1",
+    incident_json: JSON.stringify(value), held_steps_json: null,
+  };
+  const lookup = (rows: readonly object[]) => new PostgresqlIncidentLookup({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1 });
+  assert.deepEqual(await lookup([row]).find(retry), { registration: hosting, subject: { incident: entry.incident, interaction: retry }, incident: value, observedAtEpochMs: 5 });
+  assert.equal((await lookup([{ ...row, fresh: false }]).find(retry))?.observedAtEpochMs, null);
+  assert.equal(await lookup([]).find(retry), null);
+  for (const damaged of [[row, row], [{ ...row, incident_generation: "2" }], [{ ...row, incident_json: "{}" }], [{ ...row, public_identity_json: null }]]) {
+    await assert.rejects(lookup(damaged).find(retry), (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.cause !== undefined);
+  }
+  const held = { id: { life: "life-1", number: 3, occurrence: { ...retry.incidentId.effectId, processInstanceId: "called" } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" };
+  const release = { kind: "releaseHeldStep", heldStepId: held.id } as const;
+  const holds = { ...row, incident_process_instance_id: null, incident_element_id: null, incident_activation: null, incident_generation: null, incident_json: null };
+  assert.deepEqual((await lookup([{ ...holds, held_steps_json: JSON.stringify([held]) }]).find(release))?.subject, { interaction: release });
+  for (const [rows, known] of [[[{ known_absent: true }], true], [[{ known_absent: false }], false], [[], false]] as const) {
+    assert.equal(await lookup(rows).isKnownAbsent(release), known);
+  }
+});
+
+/** What the lookup tells of `entry` for `interaction`, read at the instant 5. */
+function stored(hosting: OperateProcessRegistration, entry: PublicIncident, interaction: PublishedInteraction): StoredIncidentSubject {
+  const offered = entry.availableInteractions.some((candidate) => JSON.stringify(candidate) === JSON.stringify(interaction));
+  return {
+    registration: structuredClone(hosting),
+    subject: offered && interaction.kind !== "releaseHeldStep" ? { incident: entry.incident, interaction } : null,
+    incident: structuredClone(entry),
+    observedAtEpochMs: 5,
+  };
+}
 
 function mutationService(
   aggregation: PostgresqlIncidentMutationAggregation,
@@ -170,17 +258,6 @@ function mutationService(
       }),
     },
   });
-}
-
-function fixedReader(
-  snapshot: PublicIncidentSnapshot,
-): Readonly<{ read(): Promise<ProjectionRead<PublicIncidentSnapshot>> }> {
-  return {
-    read: async () => ({
-      value: structuredClone(snapshot),
-      freshness: { observedAfterEpochMs: 1, maxAgeMs: 1_000 },
-    }),
-  };
 }
 
 function registration(
