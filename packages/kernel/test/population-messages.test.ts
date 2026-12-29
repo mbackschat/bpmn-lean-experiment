@@ -455,6 +455,34 @@ test("a publication reaches a Receive Task in a called process under the called 
   assert.deepEqual(resolutions(result), [noMatch, reached(inner, "CT")]);
 });
 
+test("a publication reaches a Receive Task that compensates, under its instance's criteria and once", () => {
+  // `T`'s handler `H`, which no flow reaches, begins when the throwing End Event compensates it.
+  const compensated = append(
+    replace(replace(base(), "T", activity("T", userWork(), { compensationHandlers: ["H"] })), "E",
+      end("E", { compensation: { payload: { activity: null, waitForCompletion: true } } })),
+    activity("H", awaited, { incoming: [], outgoing: [], forCompensation: true }));
+  const program = rooted(wired(withOptions({ ...compensated, variables: ["note"] }, cibOptions)), "Compensated");
+  const criteria = [...matching("processVariable", "a", "note"), ...matching("businessKey", "key-1"), ...matching("processInstance", "W1")];
+  const result = populate([definition("d1", program)], [program], [
+    begun("W1", "d1", [{ name: "note", value: string("a") }], { businessKey: "key-1" }),
+    publish("early", { name: "Order" }, "executionsOnly"),
+    {
+      kind: "instance", definitionRef: "d1", instanceId: "W1",
+      stimulus: {
+        kind: "command", commandId: "complete", occurrence: { processInstanceId: "W1", elementId: "T", activation: 1 },
+        action: { kind: "completeUserTask", values: [] },
+      },
+    },
+    publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("processVariable", "z", "note") }),
+    publish("p2", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "a", "note") }),
+    publish("p3", { name: "Order" }, "executionsOnly", { criteria }),
+    publish("p4", { name: "Order" }, "executionsOnly", { criteria }),
+  ]);
+  assert.equal(result.inputFailures, undefined);
+  assert.deepEqual(resolutions(result).filter((resolution) => resolution !== undefined), [noMatch, noMatch, noMatch, reached("W1", "H"), noMatch]);
+  assert.equal(((result.processStates as Json[])[0] as Json).status, "completed");
+});
+
 test("no publication reaches a Receive Task under modeled keys, by name under Message descriptions, or on no Message", () => {
   const modeled = waitingAt("Modeled", activity("T", awaited), {});
   const described = waitingAt("Described", activity("T", awaited), { ...cibOptions, messageNames: "description" });
