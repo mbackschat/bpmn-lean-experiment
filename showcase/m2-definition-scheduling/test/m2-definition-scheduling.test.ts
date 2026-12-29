@@ -566,7 +566,7 @@ test("an active timer starts its version by itself over a real Temporal, and a s
     }
     assert.deepEqual([timer.state, timer.pending, timer.lastStart?.dueAt, timer.notMade], ["finished", false, dueAt, []]);
     const { value: schedule } = await waitForScheduleStatus(origin, version, scheduleId, DefinitionScheduleStatus.Started);
-    assert.equal(schedule.processInstanceId, timer.lastStart?.processInstanceId);
+    assert.equal(schedule.instance.processInstanceId, timer.lastStart?.processInstanceId);
     assert.equal((await listWorkflowIds(environment.client, [workflowType])).length, 1, "one instance for the date");
   } finally {
     const cleanups = [
