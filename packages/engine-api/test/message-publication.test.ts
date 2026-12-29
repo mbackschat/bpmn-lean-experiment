@@ -61,6 +61,8 @@ type Model = Readonly<{ path: string; sourceId: string; processId: string; profi
 const settlement: Model = { path: "message-key-correlation/process.bpmn", sourceId: "settlement", processId: "Process_SettlementCorrelation", profile: keyProfile };
 const orders: Model = { path: orderModel, sourceId: "orders", processId: "Process_OrderConfirmation", profile: criteriaProfile };
 const intake: Model = { path: intakeModel, sourceId: "intake", processId: "Process_ConfirmationIntake", profile: criteriaProfile };
+const collections: Model = { path: "open-rows/receive-task-payload-correlation/embedded-payment.bpmn", sourceId: "collections", processId: "Process_EmbeddedPayment", profile: criteriaProfile };
+const arrivals: Model = { path: "open-rows/message-start-population/payment-arrival.bpmn", sourceId: "arrivals", processId: "Process_PaymentArrival", profile: criteriaProfile };
 const payloads: Model = { path: payloadModel, sourceId: "payloads", processId: "Process_PayloadCatches", profile: criteriaProfile };
 
 async function identity(model: Model): Promise<EngineDefinitionIdentity> {
@@ -141,6 +143,31 @@ test("a publication by name reaches the one instance its criterion matches and i
   assert.deepEqual((await variablesOf(host, orders, "order-b")).find((binding) => binding.name === "confirmedBy"),
     { name: "confirmedBy", value: text("ops") });
   assert.equal((await variablesOf(host, orders, "order-a")).some((binding) => binding.name === "confirmedBy"), false);
+});
+
+test("a publication by name or by channel reaches a waiting Receive Task before a Message start of the same name", async () => {
+  const addresses = [
+    { kind: "name", name: "paymentReceived" }, { kind: "channel", channel: { kind: "directMessage", messageId: "Message_Payment" } },
+  ] as const;
+  for (const message of addresses) {
+    const host = testHost();
+    await deploy(host, collections);
+    await deploy(host, arrivals);
+    await start(host, collections, "order-a", [{ name: "orderId", value: text("A-1") }]);
+    await start(host, collections, "order-b", [{ name: "orderId", value: text("B-2") }]);
+    const published = await publishEngineMessage(request(host, {
+      message, mode: EngineMessagePublicationMode.Any, criteria: onOrder("B-2"), variables: [{ name: "paidBy", value: text("bank") }],
+    }));
+    assert.deepEqual(published.status === EnginePopulationCommandStatus.Resolved && published.result.resolution, {
+      kind: EnginePopulationResolutionKind.Committed,
+      target: { processInstanceId: "order-b", elementId: "AwaitPayment", activation: 1 },
+      locator: locatorOf("order-b"),
+      cascade: [],
+    }, message.kind);
+    assert.deepEqual((await variablesOf(host, collections, "order-b")).find((binding) => binding.name === "paidBy"),
+      { name: "paidBy", value: text("bank") });
+    assert.equal((await variablesOf(host, collections, "order-a")).some((binding) => binding.name === "paidBy"), false);
+  }
 });
 
 test("a result names the deployments a Signal could not ask, and one that names none of them is no result", async () => {

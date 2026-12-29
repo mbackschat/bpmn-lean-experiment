@@ -12,7 +12,8 @@ import { test } from "node:test";
 import { runPopulation } from "./lean-paired.ts";
 
 import {
-  activity, base, catchEvent, criterion, duration, end, flow, message, replace, start, text, userWork, variable, wired, withOptions,
+  activity, append, base, boundary, callWork, catchEvent, criterion, definitionRef, duration, end, eventBased, eventSubProcess, flow, gateway, itemDecl,
+  loop, mapping, message, receiveWork, replace, scope, start, text, userWork, variable, wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 
 type Json = Record<string, unknown>;
@@ -304,4 +305,197 @@ test("a publication that falls through to a start is refused for a business-key 
   const states = result.processStates as Json[];
   assert.equal(states.length, 1);
   assert.deepEqual((states[0] as Json).variables, []);
+});
+
+/** What the `cibseven` profiles select of the options a publication to a wait reads. */
+const cibOptions = {
+  messageCorrelation: "apiCriteria", messageNames: "addresses", evaluator: "juel", deliveryVariables: "installs", localValues: "activityLocals",
+};
+const awaited = receiveWork({ messageRef: "M_Order", name: text("Order") });
+/** `key`'s process: a none start to `wait`, the element `T`, then a User Task `After`; and, with `startsToo`, a root Message start on `Order`. */
+const waitingAt = (key: string, wait: Json, options: Json = cibOptions, startsToo = false): Json => rooted(wired(withOptions({
+  ...base(),
+  variables: ["note", "items"],
+  elements: [start("S"), wait, activity("After", userWork()), end("E"), ...(startsToo ? [start("SM", orderMessage())] : [])],
+  flows: [flow("f1", "S", "T"), flow("f2", "T", "After"), flow("f3", "After", "E"), ...(startsToo ? [flow("f4", "SM", "After")] : [])],
+}, options)), key);
+const string = (value: string): Json => ({ kind: "string", value });
+const matching = (kind: string, value: string, name?: string): Json[] =>
+  [{ target: { kind, ...(name === undefined ? {} : { name }) }, expected: string(value) }];
+const begun = (instanceId: string, definitionRef = "d1", variables: Json[] = [], over: Json = {}): Json => ({
+  kind: "instance", definitionRef, instanceId, stimulus: { kind: "start", commandId: `start-${instanceId}`, instanceId, variables, ...over },
+});
+const reached = (processInstanceId: string, elementId = "T", activation = 1): Json =>
+  ({ kind: "committed", target: { processInstanceId, elementId, activation } });
+const noMatch = { kind: "noMatch" };
+const receiving = waitingAt("Receiving", activity("T", awaited));
+
+test("a publication by name or by channel reaches a waiting Receive Task once, before a start, and installs its variables", () => {
+  const program = waitingAt("Receiving", activity("T", awaited), cibOptions, true);
+  for (const address of [{ name: "Order" }, { channel: order }]) {
+    const result = populate([definition("d1", program)], [program], [
+      begun("W1"),
+      publish("other", { name: "Other" }, "any"),
+      publish("p1", address, "any", { variables: [{ name: "note", value: string("paid") }] }),
+      publish("p2", address, "executionsOnly"),
+    ]);
+    assert.deepEqual(resolutions(result), [noMatch, reached("W1"), noMatch], JSON.stringify(address));
+    const [state, ...others] = result.processStates as Json[];
+    assert.deepEqual(others, [], "the Message start of the same name starts nothing");
+    assert.deepEqual((state?.openWaits as Json[]).map((wait) => (wait.id as Json).elementId), ["After"]);
+    assert.deepEqual((state?.variables as Json[]).filter((entry) => entry.name === "note").map((entry) => entry.value), [string("paid")]);
+  }
+});
+
+test("a publication reaches every kind of Message wait by its name and by its channel", () => {
+  const program = (elements: Json[], flows: Json[]): Json => ({ ...base(), elements, flows });
+  const passed = [start("S"), activity("T", userWork()), end("E")];
+  const through = [flow("f1", "S", "T"), flow("f2", "T", "E")];
+  const waits: Record<string, Json> = {
+    R: program([start("S"), activity("R", awaited), end("E")], [flow("f1", "S", "R"), flow("f2", "R", "E")]),
+    C: program([start("S"), catchEvent("C", orderMessage()), end("E")], [flow("f1", "S", "C"), flow("f2", "C", "E")]),
+    A: program([start("S"), gateway("G", eventBased()), catchEvent("A", orderMessage()), catchEvent("D", duration("PT1H")), end("E"), end("F")],
+      [flow("f1", "S", "G"), flow("g1", "G", "A"), flow("g2", "G", "D"), flow("h1", "A", "E"), flow("h2", "D", "F")]),
+    B: program([start("S"), activity("T", userWork(), { boundaries: [boundary("B", orderMessage(), { outgoing: ["b1"] })] }), end("E"), end("F")],
+      [...through, flow("b1", "B", "F")]),
+    XS: withEventSubProcessStart(program([...passed, scope("X", eventSubProcess(orderMessage(), true))], through), "X"),
+  };
+  for (const [element, model] of Object.entries(waits)) {
+    const deployed = rooted(wired(withOptions(model, { ...cibOptions, interruptedScopeEnd: "completed" })), `Waits${element}`);
+    for (const address of [{ name: "Order" }, { channel: order }]) {
+      const result = populate([definition("d1", deployed)], [deployed], [begun("W1"), publish("p1", address, "executionsOnly")]);
+      assert.equal((resolutions(result)[0] as Json).kind, "committed", `${element} ${JSON.stringify(address)} ${JSON.stringify(result)}`);
+      assert.equal(((resolutions(result)[0] as Json).target as Json).processInstanceId, "W1");
+    }
+  }
+});
+
+test("a waiting Receive Task is selected by API criteria: a variable of its instance, its business key or its instance", () => {
+  const criteria: [Json[], Json[]][] = [
+    [matching("processVariable", "b", "note"), matching("processVariable", "z", "note")],
+    [matching("businessKey", "key-2"), matching("businessKey", "key-9")],
+    [matching("processInstance", "W2"), matching("processInstance", "W9")],
+  ];
+  for (const [held, other] of criteria) {
+    const result = populate([definition("d1", receiving)], [receiving], [
+      begun("W1", "d1", [{ name: "note", value: string("a") }], { businessKey: "key-1" }),
+      begun("W2", "d1", [{ name: "note", value: string("b") }], { businessKey: "key-2" }),
+      publish("p0", { name: "Order" }, "executionsOnly", { criteria: other }),
+      publish("p1", { name: "Order" }, "executionsOnly", { criteria: held }),
+    ]);
+    assert.deepEqual(resolutions(result), [noMatch, reached("W2")], JSON.stringify(held));
+  }
+});
+
+test("waits of one Message name are ambiguous together, whichever of them are Receive Tasks", () => {
+  const catching = waitingAt("Catching", catchEvent("T", orderMessage()));
+  const result = populate([definition("d1", receiving), definition("d2", catching)], [receiving, catching], [
+    begun("W1"),
+    begun("W2", "d2"),
+    publish("p1", { name: "Order" }, "any"),
+    publish("p2", { name: "Order", definition: { processKey: "Receiving" } }, "any"),
+    publish("p3", { name: "Order" }, "any"),
+  ]);
+  assert.deepEqual(resolutions(result), [{ kind: "ambiguous" }, reached("W1"), reached("W2")]);
+});
+
+test("a publication that reaches a Receive Task carries a payload exactly when the task has a Data Output", () => {
+  const output = receiveWork({ messageRef: "M_Order", name: text("Order") }, false, { dataOutputs: [itemDecl("Out")], outputSets: 1 });
+  const mapped = waitingAt("Mapped", activity("T", output, { outputs: [mapping("note", variable("Out"), "dataAssociation")] }));
+  const failed = (code: string): Json =>
+    ({ kind: "failed", target: { processInstanceId: "W1", elementId: "T", activation: 1 }, outcome: "rejected", code });
+  const answers = (program: Json, payloads: (Json | null)[]): Json => populate([definition("d1", program)], [program], [
+    begun("W1"),
+    ...payloads.map((payload, index) => publish(`p${String(index)}`, { name: "Order" }, "executionsOnly", payload === null ? {} : { payload })),
+  ]);
+  const written = answers(mapped, [null, string("paid")]);
+  assert.deepEqual(resolutions(written), [failed("message-payload-required"), reached("W1")]);
+  const variables = ((written.processStates as Json[])[0] as Json).variables as Json[];
+  assert.deepEqual(variables.filter((entry) => entry.name === "note").map((entry) => entry.value), [string("paid")]);
+  assert.deepEqual(resolutions(answers(receiving, [string("paid"), null])), [failed("message-payload-not-accepted"), reached("W1")]);
+});
+
+test("a local criterion reads a looping Receive Task's own frame, or its instance's scope where it has none (CIB-LIM-0039)", () => {
+  const each = activity("T", awaited, { multiInstance: loop({ inputDataItem: null, outputDataItem: null, elementVariable: "item" }) });
+  const items = { name: "items", value: { kind: "stringList", value: ["apple", "pear"] } };
+  const bound = { ...cibOptions, multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" };
+  const answers = (options: Json): unknown[] => {
+    const looping = waitingAt("Looping", each, options);
+    return resolutions(populate([definition("d1", looping)], [looping], [
+      begun("W1", "d1", [items]),
+      publish("p1", { name: "Order" }, "executionsOnly"),
+      publish("p2", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "pear", "item") }),
+    ]));
+  };
+  assert.deepEqual(answers(bound), [{ kind: "ambiguous" }, noMatch]);
+  const single = populate([definition("d1", receiving)], [receiving], [
+    begun("W1", "d1", [{ name: "note", value: string("a") }]),
+    publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "a", "note") }),
+  ]);
+  assert.deepEqual(resolutions(single), [noMatch], "the root's variable is no local one of the task");
+  // Without a frame of its own the task waits in its instance's scope, which holds the element.
+  const { localValues: _, ...unframed } = bound;
+  assert.deepEqual(answers(unframed), [{ kind: "ambiguous" }, reached("W1", "T", 2)]);
+});
+
+test("a publication reaches a Receive Task in a called process under the called instance's own identity", () => {
+  const called = withFlows(
+    append(replace(base(), "T", activity("T", callWork())), start("CS"), activity("CT", awaited, { incoming: [], outgoing: [] }), end("CE")),
+    flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
+  const caller = rooted(wired(withOptions({
+    ...called,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }, cibOptions)), "Caller");
+  const inner = "call:2:W1:1:T:1";
+  const result = populate([definition("d1", caller)], [caller], [
+    begun("W1"),
+    publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("processInstance", "W1") }),
+    publish("p2", { name: "Order" }, "executionsOnly", { criteria: matching("processInstance", inner) }),
+  ]);
+  assert.deepEqual(resolutions(result), [noMatch, reached(inner, "CT")]);
+});
+
+test("a publication reaches a Receive Task that compensates, under its instance's criteria and once", () => {
+  // `T`'s handler `H`, which no flow reaches, begins when the throwing End Event compensates it.
+  const compensated = append(
+    replace(replace(base(), "T", activity("T", userWork(), { compensationHandlers: ["H"] })), "E",
+      end("E", { compensation: { payload: { activity: null, waitForCompletion: true } } })),
+    activity("H", awaited, { incoming: [], outgoing: [], forCompensation: true }));
+  const program = rooted(wired(withOptions({ ...compensated, variables: ["note"] }, cibOptions)), "Compensated");
+  const criteria = [...matching("processVariable", "a", "note"), ...matching("businessKey", "key-1"), ...matching("processInstance", "W1")];
+  const result = populate([definition("d1", program)], [program], [
+    begun("W1", "d1", [{ name: "note", value: string("a") }], { businessKey: "key-1" }),
+    publish("early", { name: "Order" }, "executionsOnly"),
+    {
+      kind: "instance", definitionRef: "d1", instanceId: "W1",
+      stimulus: {
+        kind: "command", commandId: "complete", occurrence: { processInstanceId: "W1", elementId: "T", activation: 1 },
+        action: { kind: "completeUserTask", values: [] },
+      },
+    },
+    publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("processVariable", "z", "note") }),
+    publish("p2", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "a", "note") }),
+    publish("p3", { name: "Order" }, "executionsOnly", { criteria }),
+    publish("p4", { name: "Order" }, "executionsOnly", { criteria }),
+  ]);
+  assert.equal(result.inputFailures, undefined);
+  assert.deepEqual(resolutions(result).filter((resolution) => resolution !== undefined), [noMatch, noMatch, noMatch, reached("W1", "H"), noMatch]);
+  assert.equal(((result.processStates as Json[])[0] as Json).status, "completed");
+});
+
+test("no publication reaches a Receive Task under modeled keys, by name under Message descriptions, or on no Message", () => {
+  const modeled = waitingAt("Modeled", activity("T", awaited), {});
+  const described = waitingAt("Described", activity("T", awaited), { ...cibOptions, messageNames: "description" });
+  const addressless = waitingAt("Addressless", activity("T", receiveWork()));
+  const unanswered = (program: Json, address: Json): void => {
+    const result = populate([definition("d1", program)], [program], [begun("W1"), publish("p1", address, "executionsOnly")]);
+    assert.deepEqual(resolutions(result), [noMatch], JSON.stringify(address));
+    const [state] = result.processStates as Json[];
+    assert.deepEqual((state?.openWaits as Json[]).map((wait) => (wait.id as Json).elementId), ["T"], "the task waits on");
+  };
+  unanswered(modeled, { channel: order });
+  unanswered(modeled, { name: "Order" });
+  unanswered(described, { name: "Order" });
+  // CIB declares no event subscription for a Receive Task without a Message (CIB-INT-0004).
+  unanswered(addressless, { channel: { kind: "unspecifiedMessage" } });
 });

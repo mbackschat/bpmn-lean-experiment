@@ -17,7 +17,10 @@ import {
   ValueTag,
   assertNever,
   compareStrings,
+  elementActivity,
+  programElement,
   triggerMessage,
+  workReceive,
   type CorrelationCriterion,
   type Trigger,
   type Value,
@@ -26,6 +29,7 @@ import {
   compareScopeOccurrenceId,
   CriterionTargetTag,
   FailureTag,
+  SemanticCause,
   committed,
   failed,
   failedWith,
@@ -33,6 +37,8 @@ import {
   instanceRoot,
   messageChannelEquals,
   openKindView,
+  ownScope,
+  semanticFailure,
   type CorrelationMatch,
   type EvalContext,
   type MessageChannel,
@@ -318,7 +324,14 @@ export function correlationAccepts(
   return assertNever(ctx.program.options.messageCorrelation);
 }
 
-/** `Hooks.correlates`. Under `ModeledKey` a publication reaches only a subscription that models a key. */
+/**
+ * `Hooks.correlates`. Under `ModeledKey` a publication reaches only a subscription that models a key. A Message wait
+ * whose element declares no subscription (`subscriptionOf`) is a Receive Task's: it models no key
+ * (`work.receive.correlation`), so a publication reaches it only under `ApiCriteria`, whose criteria its own scope
+ * answers, as the delivery that follows reads them (`feature/work.ts#triggerActivity`). On the unspecified channel it is
+ * no event subscription of CIB's, and only a delivery addressed to its occurrence resumes it (CIB-INT-0004). No other
+ * element opens such a wait, so a kind added later fails here instead of being delivered to under a Receive Task's rules.
+ */
 export function correlates(
   ctx: Ctx,
   item: OpenItem,
@@ -328,8 +341,22 @@ export function correlates(
 ): Result<boolean> {
   const waiting = openKindView(item.kind).channel;
   const subscription = subscriptionOf(ctx, item.element);
-  if (waiting === null || subscription === null) return committed(false);
-  if (!messageChannelEquals(waiting, channel)) return committed(false);
+  if (waiting === null || !messageChannelEquals(waiting, channel)) return committed(false);
+  if (subscription === null) {
+    const element = programElement(ctx.program, item.element);
+    const activity = element === null ? null : elementActivity(element);
+    if (activity === null || workReceive(activity[1].work) === null) {
+      return semanticFailure(SemanticCause.Invariant, "message-wait-without-subscription");
+    }
+    if (channel.messageId === null) return committed(false);
+    switch (ctx.program.options.messageCorrelation) {
+      case MessageCorrelation.ModeledKey:
+        return committed(false);
+      case MessageCorrelation.ApiCriteria:
+        return criteriaHold(state, ownScope(state, item.id.occurrence, item.scope), correlation);
+    }
+    return assertNever(ctx.program.options.messageCorrelation);
+  }
   if (criteria(subscription.trigger).length === 0 && ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey) {
     return committed(false);
   }
