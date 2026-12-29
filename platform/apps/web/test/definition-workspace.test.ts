@@ -93,7 +93,7 @@ test("reads the choice for the timer only where one was made, and refuses anothe
 
 test("the deployment form says beside the choice for the timer what no choice means", () => {
   const html = renderToStaticMarkup(createElement(TimerStartChoice, { disabled: false }));
-  assert.match(html, /<select name="timerStart" aria-describedby="([^"]+)">.*<option value="" selected="">Same as the version before<\/option>.*<p id="\1"[^>]*>A held timer stays held, [^<]* An active timer whose date has passed starts one instance at once\.<\/p>/su);
+  assert.match(html, /<select name="timerStart" aria-describedby="([^"]+)">.*<option value="" selected="">Same as the version before<\/option>.*<p id="\1"[^>]*>A held timer stays held\. [^<]* An active timer whose date has passed starts one instance at once\.<\/p>/su);
 });
 
 test("reads exact overlay bytes and literal identity without parsing or calculating them", async () => {
