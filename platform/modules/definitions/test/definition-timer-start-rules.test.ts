@@ -6,7 +6,8 @@ import { DefinitionTimerRejectedError } from "@bpmn-lean/platform-definitions";
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
-import { answered, hasEnded, nextOrder } from "../src/definition-timer-start-rules.js";
+const { answered, hasEnded, nextOrder } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
+  typeof import("../src/definition-timer-start-rules.ts");
 
 type EngineSide = Readonly<{ state: TimerStartState; revision: number }> | null;
 

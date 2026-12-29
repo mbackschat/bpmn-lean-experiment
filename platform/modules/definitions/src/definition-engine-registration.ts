@@ -43,7 +43,7 @@ export async function readPendingVersion(
  * refused for this deployment or for the moment, or a version left pending, `DefinitionRegistrationUndecidedError`.
  */
 export async function registerRetainedDefinitionVersion(
-  registrar: DefinitionVersionRegistrar,
+  registrar: Pick<DefinitionVersionRegistrar, "registerDefinitionVersion">,
   definition: DefinitionMetadata,
   retained: RetainedDefinitionArtifacts,
   unproducible: UnproducibleVersion,
@@ -83,6 +83,7 @@ export function announcingRegistrations(
 ): DefinitionCompiler & DefinitionVersionRegistrar {
   return {
     compileDefinition: (request) => engine.compileDefinition(request),
+    registeredVersions: (sendBeforeEpochMs) => engine.registeredVersions(sendBeforeEpochMs),
     registerDefinitionVersion: async (request) => {
       const answer = await engine.registerDefinitionVersion(request);
       if (answer.status === DefinitionRegistrationStatus.Registered) await registered();

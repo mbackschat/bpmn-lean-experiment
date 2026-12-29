@@ -34,7 +34,7 @@ test("two inputs of one instance under one command identifier hand on the Signal
   };
   const programs = { Waits: await boundarySequence("signal", false, ["W", ["Z"]]), Twice: await signalThrowerTwice("Z") };
   for (const [index, [instanceId, program]] of Object.entries(programs).entries()) {
-    const deployed = await answered(() => population.registerDeployment({ deploymentRequestId: instanceId, digest: instanceId, program }));
+    const deployed = await answered(() => population.registerDeployment({ deploymentRequestId: instanceId, label: null, digest: instanceId, program }));
     assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, index + 1);
     assert.equal((await answered(() => processes.start({ workflowId: instanceId, program, config, population: { population: "P", deploymentId: index + 1 },
       start: { kind: "start", commandId: "start", instanceId, variables: [] } }))).outcome, "committed");

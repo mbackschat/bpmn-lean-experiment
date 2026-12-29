@@ -35,6 +35,7 @@
 }
 
 .toolbar select,
+.deployForm select,
 .deployForm input {
   width: 100%;
   min-height: 44px;
@@ -56,6 +57,7 @@
   display: grid;
   gap: var(--ui-space-4);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .deployForm p {

@@ -6,7 +6,7 @@ import {
   readPlatformServerConfig,
 } from "@bpmn-lean/platform-server";
 
-import { snapshotPlatformServerConfig } from "../src/config.ts";
+const { snapshotPlatformServerConfig } = await import(new URL("../dist/config.js", import.meta.url).href) as typeof import("../src/config.ts");
 
 const engineDeployment = {
   profiles: { standard: [] },

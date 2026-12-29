@@ -102,6 +102,8 @@ export async function startPlatform(
     fakeActorGroups: ["reviewers"],
     maxWorkProcesses: 10,
     maxWorkTasks: 20,
+    // The schedule alone starts the occurrence.
+    timerStartDefault: "held",
   });
   try {
     assert.equal(await runtime.listen(), origin);

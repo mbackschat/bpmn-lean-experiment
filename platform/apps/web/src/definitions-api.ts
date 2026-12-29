@@ -6,6 +6,7 @@ import {
   decodeDefinitionListResponse,
   decodeResolvedBpmnDiagramPresentation,
   decodeDefinitionVersionListResponse,
+  decodeLostDefinitionVersionsResponse,
   decodeProcessInstanceStartResult,
   decodePublicApiErrorResponse,
   definitionDecisionFilesPath,
@@ -13,13 +14,16 @@ import {
   definitionVersionPresentationPath,
   definitionVersionStartPath,
   definitionVersionsPath,
+  DefinitionDeployApiErrorCodes,
   DefinitionStartApiErrorCodes,
   definitionVersionSourcePath,
   LegacyPublicApiErrorCodes,
+  lostDefinitionVersionsPath,
   parseWireJson,
   serializeDefinitionVersionStartCommand,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionDeployApiErrorCode,
   DefinitionStartApiErrorCode,
   DefinitionVersionStartCommand,
   DefinitionDecisionFilesResponse,
@@ -27,6 +31,7 @@ import type {
   DefinitionListResponse,
   DefinitionVersionListResponse,
   DeployedDefinitionVersion,
+  LostDefinitionVersionsResponse,
   ProcessInstanceStartResult,
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
@@ -43,13 +48,17 @@ export type DefinitionDeploymentInput = Readonly<{
   semanticProfile: string;
   sourceOverlay?: Readonly<{ id: string; sha256: string; bytes: Uint8Array }>;
   decisionFiles?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
+  /** The number of a lost version to restore. */
+  asVersion?: number;
 }>;
+
+type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode;
 
 export class DefinitionApiError extends Error {
   readonly status: number;
-  readonly code: DefinitionStartApiErrorCode;
+  readonly code: ErrorCode;
 
-  constructor(status: number, code: DefinitionStartApiErrorCode, message: string) {
+  constructor(status: number, code: ErrorCode, message: string) {
     super(message);
     this.name = "DefinitionApiError";
     this.status = status;
@@ -97,6 +106,7 @@ export class DefinitionApiClient {
     const url = this.#url(definitionsCollectionPath());
     url.searchParams.set("sourceId", sourceId);
     url.searchParams.set("semanticProfile", semanticProfile);
+    if (input.asVersion !== undefined) url.searchParams.set("asVersion", String(input.asVersion));
     const response = await this.#fetch(url, {
       method: "POST",
       headers: plain ? {
@@ -106,7 +116,7 @@ export class DefinitionApiClient {
       body: plain ? bytes : deploymentMultipart(bytes, sourceOverlay, decisionFiles),
     });
     if (response.status !== 201 && response.status !== 422) {
-      return await this.#throwApiError(response);
+      return await this.#throwApiError(response, DefinitionDeployApiErrorCodes);
     }
     const result = decodeResponse(
       await readJson(response),
@@ -120,6 +130,12 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("deployment HTTP status does not match its result status");
     }
     return result;
+  }
+
+  async listLostVersions(): Promise<LostDefinitionVersionsResponse> {
+    const response = await this.#fetch(this.#url(lostDefinitionVersionsPath()), { headers: { accept: "application/json" } });
+    if (response.status !== 200) return await this.#throwApiError(response, DefinitionDeployApiErrorCodes);
+    return decodeResponse(await readJson(response), decodeLostDefinitionVersionsResponse, "lost-versions response");
   }
 
   async listDefinitions(): Promise<DefinitionListResponse> {
@@ -278,7 +294,7 @@ export class DefinitionApiClient {
 
   async #throwApiError(
     response: Response,
-    codes: readonly DefinitionStartApiErrorCode[] = LegacyPublicApiErrorCodes,
+    codes: readonly ErrorCode[] = LegacyPublicApiErrorCodes,
   ): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),

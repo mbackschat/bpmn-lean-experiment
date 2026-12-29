@@ -297,7 +297,7 @@ The implementation may select a maintained MIT-compatible PostgreSQL driver and 
 No load test is required for this increment. Correctness evidence must nevertheless use a real PostgreSQL 18 service and prove:
 
 - two API replicas deploy, list, start, schedule, publish Message Start, retrieve source, retrieve generated presentation, and join Human Task catalogs through the same exact bytes;
-- concurrent same-Process version allocation produces a gap-free unique order without blocking unrelated Process IDs;
+- concurrent same-Process version allocation produces a unique order, without gaps but over numbers that only the engine still has, and without blocking unrelated Process IDs;
 - two recovery workers claim disjoint bounded work, survive one worker's death after lease acquisition, and complete through lease loss without duplicate facts or lost outcomes;
 - response loss after an external Temporal call recovers the current exact result and changed content conflicts;
 - Work and incident audit delivery remains idempotent and separately ordered under duplicate delivery;

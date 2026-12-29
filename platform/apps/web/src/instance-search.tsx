@@ -76,7 +76,7 @@ function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
       {deployments.length === 0 ? null : <ul>{deployments.map((deployment) => <li key={deployment.number}><Deployment deployment={deployment} /></li>)}</ul>}
       {moreVersions ? <p>There are more versions than are listed here.</p> : null}
       {versions.some(({ state }) => state === "missing") || deployments.some(({ processId }) => processId !== null)
-        ? <p>Deploy missing versions in the order of their numbers, before any other file of the same process: each deployment takes the next free number.{deployments.length === 0 ? null : <> Where only the engine's number is known, a lower one was deployed earlier.</>}</p> : null}
+        ? <p>“Add BPMN definition” under Definitions names every version that the platform lost. There the file with the highest number of its process comes back by itself, and an older one once you choose the version to restore, in any order. Bring the versions back before you deploy anything new of the same process: a new version ends what the current one has scheduled.</p> : null}
       {undecided === 0 ? null : <p role="status">{found === 0 ? `${instances(undecided)} without a record` : undecided === 1 ? "One more instance" : `${String(undecided)} more instances`} could not be asked yet whether {undecided === 1 ? "it" : "they"} really began.</p>}
       {foreign === 0 ? null : <p>{foreign === 1 ? "One entry" : `${String(foreign)} entries`} in the engine's list {foreign === 1 ? "is" : "are"} no instance of this platform, or cannot be read by it.</p>}
       {searchedAt === null
@@ -93,7 +93,7 @@ function Version({ version: { processId, version, sourceSha256, state, instances
     case "unconfirmed":
       return <>{run}, which the platform has, but the engine has not confirmed that version yet. Once it does, {count === 1 ? "it is" : "they are"} taken up.</>;
     case "missing":
-      return <>{run}, which the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any; it must become version {String(version)}.</>;
+      return <>{run}, which the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again as version {String(version)}, together with the DMN files it had, if any.</>;
     case "replaced":
       return <>{run}, but the platform has something else as version {String(version)}: another file, profile or overlay than the one with the checksum <code>{sourceSha256}</code>, or other DMN files with it. It cannot show {count === 1 ? "this instance" : "these instances"}.</>;
   }
@@ -102,7 +102,7 @@ function Version({ version: { processId, version, sourceSha256, state, instances
 /** What the engine began by itself tells its version by the engine's number alone, and only the engine knows the file behind it. */
 function Deployment({ deployment: { number, processId, sourceSha256, instances: count } }: Readonly<{ deployment: UnrecordedDeployment }>) {
   if (processId === null) return <>{instances(count)} {count === 1 ? "runs" : "run"} a version that the platform does not have, and nobody told yet which file it is. The engine has it under the number {number}.</>;
-  return <>{instances(count)} {count === 1 ? "runs" : "run"} a version of {processId} that the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any, unless somebody else deployed it to the same engine. The engine has it under the number {number}.</>;
+  return <>{instances(count)} {count === 1 ? "runs" : "run"} a version of {processId} that the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any, as the version that it was, unless somebody else deployed it to the same engine. The engine has it under the number {number}.</>;
 }
 
 /** The count at the beginning of a sentence. */

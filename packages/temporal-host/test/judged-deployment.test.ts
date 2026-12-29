@@ -36,7 +36,7 @@ const versionOf = (text: string): Promise<JsonValue> => programOf(new TextEncode
 const [good, refused] = [await versionOf(asynchronous.replace(' camunda:async="true"', "")), await versionOf(asynchronous)];
 const refusal = "throw.signal.asynchronous";
 
-const request = (deploymentRequestId: string, program: JsonValue) => ({ deploymentRequestId, digest: `digest of ${deploymentRequestId}`, program });
+const request = (deploymentRequestId: string, program: JsonValue) => ({ deploymentRequestId, label: null, digest: `digest of ${deploymentRequestId}`, program });
 const message = (commandId: string) => ({ commandId, address: { name: "Nobody" }, criteria: [], variables: [], mode: "executionsOnly" });
 
 /** A population on the stand-in, whose programs `judges` judges, the kernel without it. */

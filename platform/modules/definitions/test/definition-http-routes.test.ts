@@ -25,6 +25,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
+  DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
   ExactArtifactStore,
@@ -564,7 +565,9 @@ function createFixture(
   const definitions: DefinitionMetadata[] = [];
   const versionListProcessIds: string[] = [];
   const answered = new Set<string>();
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository = {
+    storedNumbers: async (requested) => new Set(definitions.filter(({ processId: stored }) => stored === requested).map(({ version }) => version)),
+    allocateAt: async () => { throw new Error("nothing is lost in this fixture"); },
     allocateNext: async (metadata: NewDefinitionMetadata) => {
       const version = definitions.filter(
         (candidate) => candidate.processId === metadata.processId,

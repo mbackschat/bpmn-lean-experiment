@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 
 import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
 
-import { hourMs, nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.js";
+import { hourMs, nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
 
 const { Active, Held } = TimerStartWish;
 const beganMs = Date.parse("2027-01-01T00:00:00.000Z");
@@ -127,7 +127,7 @@ async function storePending(platform: Awaited<ReturnType<typeof begin>>["platfor
   const metadata = (await platform.definitions.listVersions(processId)).at(-1)!;
   return await platform.definitions.allocateNext({
     processId, source: metadata.source, semanticProfile: metadata.semanticProfile, startCapabilities: metadata.startCapabilities, sourceOverlay: null,
-  }, null, [], platform.service.ofNewVersion(choice, null));
+  }, null, [], 0, platform.service.ofNewVersion(choice, null));
 }
 
 test("a version that waits for its registration leaves the running timer alone, and a hold on that one holds it as well", async (context) => {
@@ -278,7 +278,7 @@ async function comesBack(context: TestContext, engineWish: TimerStartWish | null
   const emptied = installation.open(`${installation.file}.emptied`, engine);
   await emptied.definitions.allocateNext({
     processId, source: metadata.source, semanticProfile: metadata.semanticProfile, startCapabilities: metadata.startCapabilities, sourceOverlay: null,
-  }, null, [], emptied.service.ofNewVersion(choice, null, true));
+  }, null, [], 0, emptied.service.ofNewVersion(choice, null, true));
   await emptied.definitions.recordEngineRegistration({ processId, version: 1 }, { state: "registered" });
   return { clock, engine, platform: emptied };
 }
@@ -311,7 +311,7 @@ test("such a version is held where the engine has no timer for it, and an operat
   await platform.definitions.allocateNext({
     processId, source: metadata.source, semanticProfile: metadata.semanticProfile, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: null }] },
     sourceOverlay: null,
-  }, null, [], platform.service.ofNewVersion(Active, null, true));
+  }, null, [], 0, platform.service.ofNewVersion(Active, null, true));
   assert.equal((await platform.timer(2)).state, "held");
   await platform.deploy(nightly("three"), Held);
   clock.nowMs += 3 * hourMs;

@@ -36,6 +36,8 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
 
+import { registeringEngine } from "./support/engine-registration.ts";
+
 const encoder = new TextEncoder();
 /** A recovery that is to report nothing. */
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
@@ -68,6 +70,8 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
   asked(processId: string): readonly string[] {
     return this.requests.filter((key) => key.startsWith(`${processId}/`));
   }
+
+  readonly registeredVersions = registeringEngine().registeredVersions;
 
   async compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult> {
     return {

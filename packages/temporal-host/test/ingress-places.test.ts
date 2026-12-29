@@ -236,7 +236,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     await temporal.settle(() => false, { patient: false });
   };
   for (const [order, { deploymentId, json }] of deployments) {
-    const [deployed] = await settled([call((ingress) => ingress.registerDeployment({ deploymentRequestId: order, digest: "d", program: json }))]);
+    const [deployed] = await settled([call((ingress) => ingress.registerDeployment({ deploymentRequestId: order, label: null, digest: "d", program: json }))]);
     assert.equal("deploymentId" in deployed! ? deployed.deploymentId : deployed!.refused, deploymentId);
   }
   await settled([...chains.keys()].map((workflowId) => call(() => register(workflowId))));
@@ -308,7 +308,7 @@ test("while a fan-out is under way its queue holds four places, so registrations
     update("emit", { reference: { workflowId: instances[index]!, revision: 1, commandId: `c${String(index)}`, count: 1, digest: "" }, behind: null })));
   assert.deepEqual(offered, Array.from({ length: commands }, () => ({ kind: "accepted" })));
   const deployed = await settled(Array.from({ length: commands }, (_, index) =>
-    call((client) => client.registerDeployment({ deploymentRequestId: `d${String(index)}`, digest: "d", program }))));
+    call((client) => client.registerDeployment({ deploymentRequestId: `d${String(index)}`, label: null, digest: "d", program }))));
   assert.equal(deployed.length, commands);
   assert.equal((await settled(Array.from({ length: commands }, (_, order) => register(instances[order]!)))).length, commands);
   open();
@@ -511,12 +511,12 @@ test("a deployment request is recorded only once every other key shard took the 
   const { deployments, requestRecords } = calls;
   let open = (): void => undefined;
   gate.keys = new Promise((resolve) => { open = resolve; });
-  const registering = call((client) => client.registerDeployment({ deploymentRequestId: "request", digest: "d", program }));
+  const registering = call((client) => client.registerDeployment({ deploymentRequestId: "request", label: null, digest: "d", program }));
   await temporal.settle(() => false, { patient: false });
   assert.deepEqual([calls.deployments - deployments, calls.requestRecords - requestRecords], [1, 0]);
   // So a refusal that knows no earlier sending decides nothing about the request: this one is registering meanwhile.
   const others = new PopulationClient(client, "P", { ...config, historyEventBudget: 5 });
-  assert.deepEqual(await settled([call(() => others.registerDeployment({ deploymentRequestId: "request", digest: "d", program }))]),
+  assert.deepEqual(await settled([call(() => others.registerDeployment({ deploymentRequestId: "request", label: null, digest: "d", program }))]),
     [{ refused: "host.population.configurationConflict" }]);
   open();
   const [answer] = await settled([registering]);
@@ -530,7 +530,7 @@ test("a Run ends though deployers who never pause keep registering, and each req
   const deployers = Array.from({ length: 3 }, (_, deployer) => call(async (client) => {
     let deployed = 0;
     for (; !stop; deployed += 1) {
-      const answer = await client.registerDeployment({ deploymentRequestId: `${String(deployer)}-${String(deployed)}`, digest: "d", program });
+      const answer = await client.registerDeployment({ deploymentRequestId: `${String(deployer)}-${String(deployed)}`, label: null, digest: "d", program });
       assert.ok("deploymentId" in answer);
     }
     return deployed;
@@ -562,7 +562,7 @@ test("deployments made while a scan takes its time fill the Run to its history b
   const deployers = Array.from({ length: 60 }, (_, index) => call(async (client) => {
     for (;;) {
       try {
-        const answer = await client.registerDeployment({ deploymentRequestId: `more-${String(index)}`, digest: "d", program });
+        const answer = await client.registerDeployment({ deploymentRequestId: `more-${String(index)}`, label: null, digest: "d", program });
         return "deploymentId" in answer ? answer.deploymentId : assert.fail(answer.refused);
       } catch (error) {
         // Its caller makes it again.
@@ -585,7 +585,7 @@ test("deployments made while a scan takes its time fill the Run to its history b
 
 test("a delivery under way keeps its room in the Run's history from a deployment, which the next Run takes", async () => {
   const { call, settled, until, run, hold, calls, program, update } = await ingress(0, 1);
-  const request = { deploymentRequestId: "more", digest: "d", program, config };
+  const request = { deploymentRequestId: "more", label: null, digest: "d", program, config };
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));
   await until("the delivery", () => calls.deliveries === 1);
@@ -596,7 +596,7 @@ test("a delivery under way keeps its room in the Run's history from a deployment
   assert.ok((await settled([refused]))[0] instanceof WorkflowUpdateFailedError);
   open();
   assert.deepEqual((await settled([broadcast])).map(inAWord), ["fanOut"]);
-  const [deployed] = await settled([call((client) => client.registerDeployment({ deploymentRequestId: "more", digest: "d", program }))]);
+  const [deployed] = await settled([call((client) => client.registerDeployment({ deploymentRequestId: "more", label: null, digest: "d", program }))]);
   assert.ok(deployed !== undefined && "deploymentId" in deployed);
   assert.notEqual(run().info.runId, first);
 });
@@ -930,7 +930,7 @@ test("a Run that began to end and goes on, since a deployment took the room, kee
   gate.deployment = new Promise((resolve) => { start = resolve; });
   const before = calls.deployments;
   // One alone: those behind it would go to the next Run, before they are judged.
-  const deployed = [call((client) => client.registerDeployment({ deploymentRequestId: "late", digest: "d", program }))];
+  const deployed = [call((client) => client.registerDeployment({ deploymentRequestId: "late", label: null, digest: "d", program }))];
   await until("the deployment's start", () => calls.deployments === before + 1);
   const go = hold();
   open();

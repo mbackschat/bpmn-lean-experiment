@@ -42,6 +42,8 @@ export default defineConfig({
         PLATFORM_PARSER_DEADLINE_MS: "5000",
         PLATFORM_PORT: String(apiPort),
         PLATFORM_TEMPORAL_TASK_QUEUE: "bpmn-m2-process-instance-search",
+        // The schedule alone starts the occurrence.
+        PLATFORM_TIMER_START_DEFAULT: "held",
       },
       reuseExistingServer: false,
       timeout: 60_000,

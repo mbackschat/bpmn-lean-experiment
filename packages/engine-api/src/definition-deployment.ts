@@ -17,6 +17,7 @@ import {
   chainCapacity,
   deploymentRequestConflictCode,
   registrationRefusedForGood,
+  sendingBefore,
   type DeploymentAnswer,
   type PopulationHost,
   type PopulationScope,
@@ -165,6 +166,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   try {
     answer = await host.population.registerDeployment({
       deploymentRequestId,
+      label: deploymentLabel(compiled),
       digest: programSha256(compiled),
       program: compiled.program,
     });
@@ -205,6 +207,37 @@ async function otherDecisionFiles(host: EngineHost, deploymentId: number, files:
   if (registered === null) return false;
   const digests = (member(registered.program, "decisionResources") as readonly JsonValue[]).map((resource) => member(resource, "sourceSha256") as string);
   return !sameJson(digests.sort(), files.map(({ sha256 }) => sha256).sort());
+}
+
+/**
+ * What the engine registered as `deploymentId`: the definition version it was named, the digests of its DMN files in ascending order,
+ * and the Run that a Temporal put back to an older state does not give to another one (`LabelledDeployment`).
+ */
+export type EngineDeployedVersion = Readonly<{ deploymentId: number; runId: string; definition: EngineDefinitionIdentity; decisionFiles: readonly string[] }>;
+
+/** The label a version registers with. Its request identifier and its digest say the same, but nobody can read a version out of them. */
+function deploymentLabel({ compilation: { definition, resources } }: CompiledDefinition): JsonValue {
+  return { definition, decisionFiles: resources.map(({ sha256 }) => sha256).sort() };
+}
+
+/** The ordinals of all the engine's registered deployments in deploy order. A question without an answer is thrown. */
+export async function engineDeploymentIds(host: EngineHost, sendBeforeEpochMs: number): Promise<readonly number[]> {
+  return await sendingBefore(sendBeforeEpochMs, () => host.population.deploymentIds());
+}
+
+/**
+ * The version behind such an ordinal, `null` where nobody can tell it any more: its Workflow is lost, or it was registered with no
+ * label that names a version. A question without an answer is thrown.
+ */
+export async function engineDeployedVersion(host: EngineHost, deploymentId: number, sendBeforeEpochMs: number): Promise<EngineDeployedVersion | null> {
+  const held = await sendingBefore(sendBeforeEpochMs, () => host.population.labelled(deploymentId));
+  if (held === null) return null;
+  const { label, runId } = held;
+  const [definition, decisionFiles] = [member(label, "definition"), member(label, "decisionFiles")];
+  const ref = member(definition, "ref");
+  if (typeof member(ref, "definitionKey") !== "string" || !Number.isSafeInteger(member(ref, "version")) || typeof member(ref, "sha256") !== "string" ||
+      typeof member(definition, "profile") !== "string" || !Array.isArray(decisionFiles)) return null;
+  return { deploymentId, runId, definition: definition as EngineDefinitionIdentity, decisionFiles: decisionFiles as readonly string[] };
 }
 
 /** The result of a registration the population decided. */

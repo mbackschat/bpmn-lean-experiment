@@ -86,7 +86,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
   offerEmit: { population: longest, reference: { workflowId: "chain", revision: 1, commandId: longest, count: 1, digest: "" }, behind: null, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
-  startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
+  startDeployment: { population: longest, deploymentId: 1, label: null, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
   readCommandRecord: { population: longest, commandId: longest },
   writeCommandRecord: { population: longest, record: { digest: "d", answer: { commandId: longest, ordinal: 1, atMs: 0, resolution: null, chain: null } } },

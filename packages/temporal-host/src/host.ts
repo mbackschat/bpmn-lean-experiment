@@ -35,6 +35,7 @@ export {
   type PopulationRefusal,
   type PopulationResult,
   type PopulationScope,
+  type LabelledDeployment,
   type RegisteredDeployment,
   type TimerFiringArgs,
 } from "./population-contract.js";

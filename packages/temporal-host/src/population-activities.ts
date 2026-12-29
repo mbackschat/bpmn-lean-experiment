@@ -830,7 +830,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     startDeployment: async (request) => {
       const { client } = Context.current();
       const args: DeploymentArgs = {
-        population: request.population, deploymentId: request.deploymentId, program: request.program, summary: request.summary,
+        population: request.population, deploymentId: request.deploymentId, label: request.label, program: request.program, summary: request.summary,
       };
       try {
         await client.workflow.start<(args: DeploymentArgs) => Promise<void>>(deploymentWorkflowType, {

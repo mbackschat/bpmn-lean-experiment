@@ -81,7 +81,7 @@ async function hosted(losing: JsonValue = byMessage, { loses = () => false, chan
     return told.answer!;
   };
   const deploy = async (request: string, program: JsonValue): Promise<number> => {
-    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: request, digest: request, program })));
+    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: request, label: { of: request }, digest: request, program })));
     return "deploymentId" in deployed ? deployed.deploymentId : assert.fail(JSON.stringify(deployed));
   };
   await deploy("first", losing);
@@ -220,6 +220,12 @@ test("a client reads the deployments that Temporal still holds, and of a lost on
   assert.deepEqual((await answer(calling(() => population.deployments()))).map(({ deploymentId }) => deploymentId), [2, 3, 4]);
   assert.deepEqual(await answer(calling(() => population.registered(2))), { deploymentId: 2, program: receiver });
   assert.equal(await answer(calling(() => population.registered(1))), null);
+  assert.deepEqual(await answer(calling(() => population.deploymentIds())), [1, 2, 3, 4], "the ordinals tell the lost one too");
+  const labelled = async (deploymentId: number) => (await answer(calling(() => population.labelled(deploymentId))))!;
+  const last = await labelled(4);
+  assert.deepEqual(last, { deploymentId: 4, runId: last.runId, label: { of: "again" } });
+  assert.deepEqual([(await labelled(4)).runId === last.runId, (await labelled(3)).runId === last.runId], [true, false], "each has a Run of its own");
+  assert.equal(await answer(calling(() => population.labelled(1))), null);
 });
 
 /** The instance the Message `M` starts under the command `one`, and the attempts of its start that the deployment is lost before. */

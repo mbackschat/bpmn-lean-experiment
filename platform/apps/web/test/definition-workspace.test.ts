@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { DefinitionDecisionFilesResponse, DeploymentNotice } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDecisionFilesResponse, DeploymentNotice, LostDefinitionVersionsResponse } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -38,6 +38,9 @@ const module = await bundled("../src/deferred-definition-workspace.tsx") as Read
 }>;
 const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx") as Readonly<{
   DecisionFileList: ComponentType<Readonly<{ answer: DefinitionDecisionFilesResponse }>>;
+}>;
+const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
+  LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
 }>;
 const { DefinitionWorkspace } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
@@ -161,6 +164,37 @@ test("lists a deployment's notices as sentences, not as an error", () => {
   // A code this page does not know is shown with what it names, never dropped and never a crash.
   assert.match(html, /<li>Element <code>Task_Approve<\/code>:[^<]*<code>reader\.futureNotice<\/code>[^<]*<code>Flow_9<\/code>/u);
   assert.doesNotMatch(html, /role="alert"|Not deployed|rejected/u);
+});
+
+test("what a deployment did to a lost version is said before the notices about the model, and not counted as one", () => {
+  const html = deployedWorkspace([
+    { code: "platform.lostVersionReplaced", element: "Order", detail: "3" }, { code: "reader.valueListIgnored", element: "Task_Rate", detail: "Input_1" },
+    { code: "platform.deploymentUnreadable", element: "Order", detail: "7 and 9" },
+  ]);
+  assert.match(html, /<p>Version 3 of Order, which this platform does not have, was the current one and is replaced by this one\. What it had scheduled has ended[^<]*<\/p><p>The engine has deployments whose process and version nobody can read\. Its own numbers for them: 7 and 9\.[^<]*<\/p><p id="[^"]+"><strong>1 notice about this model/u);
+  const back = deployedWorkspace([{ code: "platform.versionRestoredNotCurrent", element: "Order", detail: "3" }]);
+  assert.match(back, /<p>The version has come back under its number\. It is not the current one: the engine starts Order by version 3, as before\.<\/p>/u);
+  assert.doesNotMatch(back, /about this model/u);
+  assert.match(deployedWorkspace([{ code: "platform.versionRestored", element: "Order", detail: "3" }]), /had this file as version 3 of Order, which this platform had lost/u);
+});
+
+test("the form offers to restore a version only while lost ones are known", () => {
+  const render = (lost: LostDefinitionVersionsResponse): string => renderToStaticMarkup(createElement(LostVersions, { lost, disabled: false })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+  assert.equal(render({ versions: [], unreadableDeployments: [] }), "");
+  const version = { processId: "Order", version: 3, deployment: 8, sourceSha256: "5f2c".repeat(16), semanticProfile: "p", sourceOverlayId: null, decisionFiles: ["a1b2".repeat(16)], current: true };
+  const html = render({ versions: [version, { ...version, version: 2, deployment: 4, current: false, decisionFiles: [] }], unreadableDeployments: [5] });
+  assert.match(html, new RegExp(`Version 3 of Order, the current one: the file with the checksum <code>${version.sourceSha256}</code>, profile p, a DMN file with the checksum <code>${version.decisionFiles[0]!}</code>`, "u"));
+  assert.match(html, /<select name="asVersion"><option value="" selected="">A new version<\/option><option value="3">Restore as version 3 of Order<\/option><option value="2">Restore as version 2 of Order<\/option><\/select>/u);
+  assert.match(html, /replaces the current one, and what the current one had scheduled ends[\s\S]*does not make the file the current version[\s\S]*one more deployment whose process and version nobody can read, under the number 5\./u);
+  assert.doesNotMatch(render({ versions: [], unreadableDeployments: [5, 6] }), /select/u);
+});
+
+test("the version to restore goes with the files, and none is sent for a new version", async () => {
+  const form = deploymentForm();
+  form.set("asVersion", "");
+  assert.equal("asVersion" in await module.readDefinitionDeploymentInput(form), false);
+  form.set("asVersion", "2");
+  assert.equal((await module.readDefinitionDeploymentInput(form)).asVersion, 2);
 });
 
 test("a refusal counts its findings, and a check that did not finish passes for none", () => {

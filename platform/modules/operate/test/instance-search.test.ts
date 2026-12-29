@@ -72,7 +72,7 @@ function platform({ pageSize = 500 } = {}) {
         const status = at.starts.get(id) ?? "committed";
         return status === "committed" ? { status, directIntent: at.held.some(({ processInstanceId, definition }) => processInstanceId === id && definition === null) ? null : intent, ended: at.ended.has(id) } : { status };
       },
-      deployedSource: async (number) => {
+      deployedVersion: async (number) => {
         at.sources.push(number);
         return number === 99 ? null : { processId: "Order_Process", sourceSha256: "5f".repeat(32) };
       },

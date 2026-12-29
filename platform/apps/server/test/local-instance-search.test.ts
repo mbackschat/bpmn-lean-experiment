@@ -94,7 +94,7 @@ test("for two hours neither kind of round keeps the other from its work by faili
           return { instances: [...Date.now() >= lost.startedAtEpochMs ? [lost] : [], ...started()].filter(({ startedAtEpochMs }) => since === null || startedAtEpochMs >= since), foreign: 0, next: null };
         },
         instanceStart: async () => ({ status: "committed", directIntent: null, ended: false }),
-        deployedSource: async () => null,
+        deployedVersion: async () => null,
       },
       recordedInstances: async (ids) => ({ recorded: new Set(ids.filter((id) => recorded.has(id))), open: new Set() }),
       version: async (processId, version) => ({ registration: "registered", definition: { processId, version, source: { sha256: "5f".repeat(32) }, semanticProfile: "cibseven-2.2.0", sourceOverlay: null } as never }),

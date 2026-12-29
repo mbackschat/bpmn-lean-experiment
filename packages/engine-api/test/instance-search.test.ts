@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, cancelEngineProcess, engineDeployedSource, engineDeploymentNumber, engineDirectStartProtocol, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
+  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, cancelEngineProcess, engineDirectStartProtocol, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
   startBpmnDefinitionVersion, type EngineHost,
 } from "@bpmn-lean/engine-api";
 import { ChainState, type ListedChain, type ProcessHost } from "@bpmn-lean/temporal-host/host";
@@ -58,20 +58,6 @@ test("only the running instances are listed where only those are asked for", asy
   const locator = engineProcessLocatorForCanonicalProcess(testPopulation, "direct");
   await cancelEngineProcess({ host, locator, hostingProcessInstanceId: "direct", commandId: "end" }, Infinity);
   assert.deepEqual([await names(true), await names(false)], [[], ["direct"]]);
-});
-
-test("the engine tells a version's deployment number, and of a number the process and the file", async () => {
-  const { host, definition } = await begun();
-  const number = await engineDeploymentNumber(host, definition, Infinity);
-  assert.ok(number !== null);
-  assert.deepEqual(await engineDeployedSource(host, number, Infinity), { processId: "Process_SequentialUserTask", sourceSha256: definition.ref.sha256 });
-  assert.equal(await engineDeploymentNumber(host, { ...definition, ref: { ...definition.ref, version: 2 } }, Infinity), null);
-  assert.equal(await engineDeployedSource(host, number + 1, Infinity), null);
-  const silent = { ...host, population: Object.assign(Object.create(host.population) as EngineHost["population"], {
-    deployment: () => Promise.reject(new Error("no Worker answers")), registered: () => Promise.reject(new Error("no Worker answers")),
-  }) };
-  await assert.rejects(engineDeploymentNumber(silent, definition, Infinity), /no Worker/u);
-  await assert.rejects(engineDeployedSource(silent, number, Infinity), /no Worker/u);
 });
 
 test("a start is committed, not committed, undecided or gone by what its chain says, and undecided where nothing answers", async () => {

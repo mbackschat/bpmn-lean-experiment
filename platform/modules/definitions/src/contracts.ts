@@ -6,9 +6,8 @@ import type {
   DefinitionCompilationResult,
   DefinitionSourceOverlaySelection,
 } from "@bpmn-lean/platform-engine-gateway";
-import { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
-  FailureDiagnosis,
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
   PublicTimerStart,
@@ -36,6 +35,8 @@ export type DefinitionDeploymentRequest = Readonly<{
   decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
   /** Whether the version starts instances by its timer; without a choice as the version before, or as the installation is set. */
   timerStart?: TimerStartWish | null;
+  /** The number of a version that the engine has and this platform lost, to store the file under it again; none makes a new version. */
+  asVersion?: number | null;
 }>;
 
 export type DefinitionReference = Readonly<{
@@ -217,10 +218,12 @@ export interface ExactArtifactStore {
 
 /** Metadata capability consumed by the definitions business workflow. */
 export interface DefinitionRepository {
+  /** Stores a version under the number after the highest one given of its process and after `above`, the highest one used elsewhere. */
   allocateNext(
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    above?: number,
     timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
@@ -271,13 +274,25 @@ export type UnregisteredVersion = DefinitionReference & Readonly<{ registration:
 /** The number under which an engine, named by its first Run, registered each stored version: all that an instance it began by itself tells of its version. An engine put back to an older state gives numbers out again. */
 export interface DefinitionDeploymentNumberRepository {
   versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null>;
-  /** The registered versions whose number is not known here, higher versions first. */
-  listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
   /** Records a number for a stored version, in the place of what was recorded for either. */
   recordDeployment(engineRunId: string, reference: DefinitionReference, deploymentId: number): Promise<void>;
   forgetDeployment(engineRunId: string, reference: DefinitionReference): Promise<void>;
   /** A stored version with this file that the engine did not register, one it may still answer for before one it refused. */
   unregisteredVersion(processId: string, sourceSha256: string): Promise<UnregisteredVersion | null>;
+}
+
+/** The numbers of a process's stored versions, and the way back for one that the store lost, as a restored one did. */
+export interface DefinitionNumberRepository {
+  /** Every number stored, a pending and a refused version's too, but none that no version can have. */
+  storedNumbers(processId: string): Promise<ReadonlySet<number>>;
+  /** Stores a version under `version`, or answers `null` where one is stored under it. */
+  allocateAt(
+    metadata: NewDefinitionMetadata,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    version: number,
+    timerStart?: NewTimerStart,
+  ): Promise<DefinitionMetadata | null>;
 }
 
 /** Exact source-bound catalog lookup consumed by Product 2 Work. */
@@ -384,6 +399,25 @@ export class DefinitionRegistrationUndecidedError extends DiagnosedFailure {
     this.name = "DefinitionRegistrationUndecidedError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;
+  }
+}
+
+/** Raised when a file was sent as the version `definition`, which the engine does not have or has with something else. */
+export class DefinitionNotRestorableError extends Error {
+  readonly definition: DefinitionReference;
+
+  constructor(definition: DefinitionReference) {
+    super(`the engine has no definition ${definition.processId}/${definition.version} of the file sent`);
+    this.name = "DefinitionNotRestorableError";
+    this.definition = { processId: definition.processId, version: definition.version };
+  }
+}
+
+/** Raised when the engine did not tell which versions it has, so that no number was given and nothing stored. */
+export class DefinitionEngineVersionsUntoldError extends DiagnosedFailure {
+  constructor(cause: unknown) {
+    super(cause instanceof DiagnosedFailure ? cause.diagnosis : FailureDiagnosis.EngineVersionsUntold, { cause });
+    this.name = "DefinitionEngineVersionsUntoldError";
   }
 }
 

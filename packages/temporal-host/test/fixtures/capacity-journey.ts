@@ -421,7 +421,7 @@ async function populated(host: ProcessHost, population: PopulationHost, config: 
   const programs = await handoffPrograms();
   const deployments: number[] = [];
   for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]]] as const) {
-    const answer = await population.registerDeployment({ deploymentRequestId: request, digest: request, program });
+    const answer = await population.registerDeployment({ deploymentRequestId: request, label: null, digest: request, program });
     if (!("deploymentId" in answer)) return false;
     deployments.push(answer.deploymentId);
   }
@@ -435,7 +435,7 @@ async function populated(host: ProcessHost, population: PopulationHost, config: 
   await start(chains.emitter, programs[emitter], deployments[0]!, emitterInstance);
   for (let index = 0; index < freeable; index += 1) {
     const key = `Free_${String(index)}`;
-    const answer = await population.registerDeployment({ deploymentRequestId: key, digest: key, program: await freeableProgram(key, "S") });
+    const answer = await population.registerDeployment({ deploymentRequestId: key, label: null, digest: key, program: await freeableProgram(key, "S") });
     if (!("deploymentId" in answer)) return false;
     const fired = await population.command("timerStart", {
       commandId: `fire-${String(answer.deploymentId)}`, deploymentId: answer.deploymentId, startEvent: "S", dueMs: answer.deployedAtMs,
@@ -449,7 +449,7 @@ async function populated(host: ProcessHost, population: PopulationHost, config: 
 export async function freeHandoffRoom(population: PopulationHost, count = freeable): Promise<void> {
   for (let index = 0; index < count; index += 1) {
     const key = `Free_${String(index)}`;
-    const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, digest: `${key}/next`,
+    const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, label: null, digest: `${key}/next`,
       program: await freeableProgram(key, "S_next") });
     assert.ok("deploymentId" in answer, `the new version of ${key}: ${JSON.stringify(answer)}`);
   }

@@ -570,6 +570,8 @@ async function startPlatform(
     fakeActorGroups: ["reviewers"],
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
+    // The schedule alone starts the occurrence.
+    timerStartDefault: "held",
   });
   try {
     assert.equal(await runtime.listen(), origin);

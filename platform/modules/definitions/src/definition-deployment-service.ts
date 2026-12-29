@@ -21,6 +21,7 @@ import {
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
   DefinitionDeploymentIntegrityError,
+  DefinitionNotRestorableError,
 } from "./contracts.js";
 import type {
   DecisionElsewhere,
@@ -31,6 +32,7 @@ import type {
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionNotice,
+  DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
   ExactArtifactStore,
@@ -45,10 +47,18 @@ import {
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { contentOf, engineVersions, lostVersions, numberNotices, planNumber, sameContent, type LostDefinitionVersion } from "./engine-numbers.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
 const structuredHumanWorkProfile = "bpmn-2.0.2";
+
+/**
+ * How long the engine has to tell which versions it has, and when after a deployment came in it must have told them, the model's
+ * check included. The server gives up a request after 30 s, whose sender would then not learn that nothing was stored.
+ */
+const engineAskedMs = 5_000;
+const engineToldByMs = 27_000;
 
 type HumanTaskCatalogProjector = Readonly<{
   project(
@@ -70,7 +80,7 @@ type HumanTaskCatalogProjector = Readonly<{
 export class DefinitionDeploymentService {
   readonly #compiler: DefinitionCompiler & DefinitionVersionRegistrar;
   readonly #artifacts: ExactArtifactStore;
-  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository;
+  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
   readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
@@ -78,7 +88,7 @@ export class DefinitionDeploymentService {
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
     artifacts: ExactArtifactStore,
-    repository: DefinitionRepository & DefinitionEngineRegistrationRepository,
+    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
     timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
@@ -94,6 +104,8 @@ export class DefinitionDeploymentService {
   async deploy(
     request: DefinitionDeploymentRequest,
   ): Promise<DefinitionDeploymentResult> {
+    const toldByEpochMs = Date.now() + engineToldByMs;
+    const asVersion = request.asVersion ?? null;
     const sourceBytes = Uint8Array.from(request.bytes);
     const sourceId = request.sourceId;
     const semanticProfile = request.semanticProfile;
@@ -144,6 +156,18 @@ export class DefinitionDeploymentService {
             definition: undefined,
           };
         }
+        const metadata = {
+          processId,
+          source,
+          semanticProfile: acceptedSemanticProfile,
+          startCapabilities,
+          sourceOverlay: cloneSourceOverlayIdentity(sourceOverlay),
+        };
+        const content = contentOf(metadata, decisionFiles);
+        // The engine first: a version that another deployment stores and registers between the two questions is then in the store.
+        const { versions, unreadable } = await engineVersions(this.#compiler, Math.min(toldByEpochMs, Date.now() + engineAskedMs));
+        const plan = planNumber(content, asVersion, versions, await this.#repository.storedNumbers(processId));
+        if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
         await this.#artifacts.put({
           sha256: source.sha256,
           bytes: sourceBytes,
@@ -152,29 +176,31 @@ export class DefinitionDeploymentService {
           await this.#artifacts.put({ sha256: sourceOverlay.sha256, bytes: sourceOverlay.bytes });
         }
         for (const { sha256, bytes } of resources) await this.#artifacts.put({ sha256, bytes });
-        const definition = await this.#repository.allocateNext(
-          {
-            processId,
-            source,
-            semanticProfile: acceptedSemanticProfile,
-            startCapabilities,
-            sourceOverlay: cloneSourceOverlayIdentity(sourceOverlay),
-          },
-          catalog.catalog,
-          decisionFiles,
-          this.#timerStarts?.ofNewVersion(timerChoice, compilation.timerStartSchedule),
-        );
+        // Where the platform lost this version, or the one it follows without saying what it wants, the engine tells the timer's state.
+        const afterLoss = plan.restore !== null || (timerChoice === null && plan.current?.lost === true);
+        const timerStart = this.#timerStarts?.ofNewVersion(timerChoice, compilation.timerStartSchedule, afterLoss);
+        let definition: DefinitionMetadata | null = null;
+        if (plan.restore !== null) {
+          const place = { processId, version: plan.restore };
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore, timerStart) ?? await this.#repository.get(place);
+          // Stored under that number already, by a request whose answer was lost or by another server: it is answered again.
+          if (definition === null || !sameContent(contentOf(definition, await this.#repository.decisionFiles(place)), content)) {
+            if (asVersion !== null) throw new DefinitionNotRestorableError(place);
+            definition = null;
+          }
+        }
+        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart);
         const registration = await this.#registerThrough(definition);
         if (registration.state === "refused") {
           throw new DefinitionEngineRegistrationError(definition, registration.code);
         }
-        const timerStart = await this.#timerStarts?.followRegistration(definition) ?? null;
+        const followedTimer = await this.#timerStarts?.followRegistration(definition) ?? null;
         return {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: compilation.notices.map(cloneNotice),
-          timerStart,
+          notices: [...compilation.notices.map(cloneNotice), ...numberNotices(processId, definition.version, plan, unreadable)],
+          timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
         };
       }
@@ -204,6 +230,12 @@ export class DefinitionDeploymentService {
       register: async (definition) => await this.#register(definition, UnproducibleVersion.LeavePending),
       wait: this.#wait,
     }, options);
+  }
+
+  /** The versions that the engine has and this platform lost, and the engine's numbers of those whose version nobody can tell. */
+  async listLostVersions(): Promise<Readonly<{ versions: readonly LostDefinitionVersion[]; unreadable: readonly number[] }>> {
+    const { versions, unreadable } = await engineVersions(this.#compiler, Date.now() + engineAskedMs);
+    return { versions: await lostVersions(versions, this.#repository), unreadable };
   }
 
   async listLatestDefinitions(): Promise<ReadonlyArray<DefinitionMetadata>> {

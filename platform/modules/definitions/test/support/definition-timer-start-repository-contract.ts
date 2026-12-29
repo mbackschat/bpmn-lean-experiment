@@ -7,7 +7,7 @@ import type {
   DefinitionEngineRegistrationRepository, DefinitionRepository, DefinitionTimerStartRepository, NewDefinitionMetadata, NewTimerStart, StoredTimerStart,
 } from "@bpmn-lean/platform-definitions";
 
-import { timerMetadata } from "./definitions-repository-contract.js";
+import { timerMetadata } from "./definitions-repository-contract.ts";
 
 export type DefinitionTimerStartRepositoryFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionEngineRegistrationRepository;
@@ -39,10 +39,10 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
   };
 
   contract("a version is stored with its timer, which takes over what the last version that was not refused has", async ({ definitions, timers }) => {
-    await definitions.allocateNext(process("P"), null, [], chosen(Held));
-    const second = await definitions.allocateNext(process("P"), null, [], chosen(Active));
+    await definitions.allocateNext(process("P"), null, [], 0, chosen(Held));
+    const second = await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
     await definitions.recordEngineRegistration(second, { state: "refused", code: "test.refused" });
-    await definitions.allocateNext(process("P"), null, [], chosen(null));
+    await definitions.allocateNext(process("P"), null, [], 0, chosen(null));
     const { running, newest, timers: stored } = await timers.ofProcess("P");
     assert.deepEqual([running, newest, named(stored)], [null, 3, ["P/1", "P/3"]]);
     assert.deepEqual(stored[1], {
@@ -53,7 +53,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
   });
 
   contract("a version without a Timer start has no timer, and one whose storer says nothing of it is held", async ({ definitions, timers }) => {
-    await definitions.allocateNext({ ...process("None"), startCapabilities: { messageStarts: [], timerStarts: [] } }, null, [], chosen(Active));
+    await definitions.allocateNext({ ...process("None"), startCapabilities: { messageStarts: [], timerStarts: [] } }, null, [], 0, chosen(Active));
     await definitions.allocateNext(process("Said"), null, []);
     const stored = await timers.list(100);
     assert.deepEqual(named(stored), ["Said/1"]);
@@ -61,7 +61,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
   });
 
   contract("a timer is written only as it was read, with everything the engine told", async ({ definitions, timers }) => {
-    const stored = await definitions.allocateNext(process("P"), null, [], chosen(Active));
+    const stored = await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
     await definitions.recordEngineRegistration(stored, { state: "registered" });
     const read = (await timers.ofProcess("P")).timers[0]!;
     const next: StoredTimerStart = {
@@ -77,9 +77,9 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
   });
 
   contract("a change is decided and stored at once for the version and the later ones that wait", async ({ definitions, timers }) => {
-    const first = await definitions.allocateNext(process("P"), null, [], chosen(Active));
+    const first = await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
     await definitions.recordEngineRegistration(first, { state: "registered" });
-    await definitions.allocateNext(process("P"), null, [], chosen(Active));
+    await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
     const hold = { reference: { processId: "P", version: 1 }, state: Held, revision: 1, actorId: "olga", atEpochMs };
     const outcomes = await Promise.all([timers.change(hold), timers.change({ ...hold, actorId: "otto" })]);
     assert.deepEqual(outcomes.map(({ kind }) => kind).sort(), ["changed", "otherRevision"]);
@@ -90,11 +90,11 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
   contract("the list tells the running and the waiting versions, first those with something that did not happen", async ({ definitions, timers }) => {
     for (const processId of ["A", "B", "C"]) {
       for (let version = 1; version <= 2; version += 1) {
-        const stored = await definitions.allocateNext(process(processId), null, [], chosen(Active));
+        const stored = await definitions.allocateNext(process(processId), null, [], 0, chosen(Active));
         await definitions.recordEngineRegistration(stored, processId === "C" ? { state: "refused", code: "test.refused" } : { state: "registered" });
       }
     }
-    await definitions.allocateNext(process("A"), null, [], chosen(Active));
+    await definitions.allocateNext(process("A"), null, [], 0, chosen(Active));
     const running = (await timers.ofProcess("B")).timers[1]!;
     await timers.replace(running, { ...running, engine: { ...engineTimer(TimerStartState.Stopped, null), stoppedBy: "test.stopped" } });
     assert.deepEqual(named(await timers.list(100)), ["B/2", "A/2", "A/3"]);
@@ -110,7 +110,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     const later = new Date(now + 3_600_000).toISOString();
     const passed = new Date(now - 60_000).toISOString();
     for (const processId of ["Fresh", "New", "Looking", "Looked", "Passed", "Sleeping", "Old", "Held", "Ended", "Waiting"]) {
-      const stored = await definitions.allocateNext(process(processId), null, [], chosen(Active));
+      const stored = await definitions.allocateNext(process(processId), null, [], 0, chosen(Active));
       if (processId !== "Waiting") await definitions.recordEngineRegistration(stored, { state: "registered" });
     }
     await read("Fresh", engineTimer(TimerStartState.Active, later), 0, { confirmed: false });
@@ -122,7 +122,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     await read("Held", engineTimer(TimerStartState.Held, passed), 302_000, { wanted: Held });
     await read("Ended", engineTimer(TimerStartState.Finished, null), 9_000_000);
     assert.deepEqual([...await due()].sort(), ["Fresh", "Held", "Looked", "New", "Old", "Passed"]);
-    const next = await definitions.allocateNext(process("Sleeping"), null, [], chosen(null));
+    const next = await definitions.allocateNext(process("Sleeping"), null, [], 0, chosen(null));
     await definitions.recordEngineRegistration(next, { state: "registered" });
     await read("Sleeping", engineTimer(TimerStartState.Active, later), 0);
     assert.ok((await due()).includes("Sleeping"), "the version before still has a timer to end");

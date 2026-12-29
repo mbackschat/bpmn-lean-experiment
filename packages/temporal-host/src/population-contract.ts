@@ -61,10 +61,14 @@ export interface PopulationIngressArgs {
   readonly carried: IngressState<Wire> | null;
 }
 
-/** `summary` is the deployment's registered summary, which the ingress reads from it whenever it needs one. */
+/**
+ * `label` is what its registrant knows the deployment by, kept and answered as it came (`DeploymentRequest`); `summary` is its
+ * registered summary, which the ingress reads from it whenever it needs one.
+ */
 export interface DeploymentArgs {
   readonly population: string;
   readonly deploymentId: number;
+  readonly label: JsonValue;
   readonly program: JsonValue;
   readonly summary: Wire;
 }
@@ -104,12 +108,25 @@ export interface RegisteredDeployment {
 }
 
 /**
+ * A registered deployment: its deploy ordinal, the label it was registered with, and the Run of its Workflow. A Temporal put back to
+ * an older state gives the ordinals it lost out again, each to a new Run. So one still under its Run was never lost, nor any before it.
+ */
+export interface LabelledDeployment {
+  readonly deploymentId: number;
+  readonly runId: string;
+  readonly label: JsonValue;
+}
+
+/**
  * A deployment to register: the caller's request identifier, its definition identity's digest and its program; `config`
- * is the chain configuration the caller expects the ingress to run with (`configurationConflict`).
+ * is the chain configuration the caller expects the ingress to run with (`configurationConflict`). The host reads nothing of
+ * `label`: a caller that lost its own records tells by it what it registered, which the digests do not say. A repeated
+ * request changes no label.
  */
 export interface DeploymentRequest {
   readonly config: HostConfig;
   readonly deploymentRequestId: string;
+  readonly label: JsonValue;
   readonly digest: string;
   readonly program: JsonValue;
 }
@@ -375,6 +392,7 @@ export interface IntentsRequest {
 export interface StartDeploymentRequest {
   readonly population: string;
   readonly deploymentId: number;
+  readonly label: JsonValue;
   readonly program: JsonValue;
   readonly summary: Wire;
 }

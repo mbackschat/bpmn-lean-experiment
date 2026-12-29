@@ -241,12 +241,14 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   if (!(source instanceof File) || source.size === 0) throw new TypeError("Choose a nonempty BPMN XML file.");
   if (typeof semanticProfile !== "string" || semanticProfile.length === 0) throw new TypeError("Enter the exact semantic profile ID.");
   const sourceId = source.name;
+  const restored = form.get("asVersion");
+  const asVersion = typeof restored === "string" && restored !== "" ? { asVersion: Number(restored) } : {};
   // A file field without a choice submits one file without a name.
   const chosen = form.getAll("decisionFiles").filter((file) => file instanceof File && (file.name.length > 0 || file.size > 0)) as File[];
   if (chosen.some(({ size }) => size === 0)) throw new TypeError("Choose nonempty DMN files.");
   const hasOverlay = overlay instanceof File && (overlay.name.length > 0 || overlay.size > 0);
   if (!hasOverlay && (id === null || id === "") && (sha256 === null || sha256 === "")) {
-    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile, ...await decisionFilesOf(chosen) };
+    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile, ...asVersion, ...await decisionFilesOf(chosen) };
   }
   if (!hasOverlay || !(overlay instanceof File) || typeof id !== "string" || id.length === 0 || typeof sha256 !== "string" || sha256.length === 0) {
     throw new TypeError("Supply the source overlay file, ID and SHA-256 together.");
@@ -256,7 +258,7 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new TypeError("Source overlay SHA-256 must contain exactly 64 lowercase hexadecimal characters.");
   const [bytes, overlayBytes] = await Promise.all([source.arrayBuffer(), overlay.arrayBuffer()]);
   return {
-    bytes: new Uint8Array(bytes), sourceId, semanticProfile,
+    bytes: new Uint8Array(bytes), sourceId, semanticProfile, ...asVersion,
     sourceOverlay: { id, sha256, bytes: new Uint8Array(overlayBytes) },
     ...await decisionFilesOf(chosen),
   };

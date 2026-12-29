@@ -49,7 +49,7 @@ Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-IN
 Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A server or recovery Worker of the version before that is left running does not notice it: it would register a new version without its DMN files, which can end that version as refused for good. So stop all of them first. A local data directory of the version before is brought there at its first start. Callers of the API meet two changes with it:
 
 - `GET /api/v1/instance-search` can name the state `unconfirmed` for a version, which a strict reader of the former three refuses.
-- `POST /api/v1/definitions` answers 409 `conflict` where the engine holds the version's number with other DMN files, as after a restore. The number is used up then.
+- `POST /api/v1/definitions` answers 409 `conflict` where the engine holds the version's number with other DMN files. Only a deployment whose version nobody can read still leads to this, as [below](#versions-that-come-back); the number is used up then.
 
 A start no longer takes the shared lists of tasks and incidents away until they are read again. No migration belongs to this. While servers of the version before still run, those answer as before. Callers of the API meet three changes with it:
 
@@ -64,6 +64,15 @@ Migration 0040 brings the instances that [the engine began by itself](../../../d
 - The step metrics of a version can be unavailable until the histories of its instances that were recorded now are read. An ended one that Temporal removes before its turn keeps them unavailable, and there is no remedy for that yet.
 - The recovery Workers, or the local server, ask Temporal for its list every half minute and no longer only every ten minutes.
 - The answer of `GET /api/v1/instance-search` has the new required field `deployments` and no longer has `startedByEngine`. It names what the engine began by itself in versions that the platform does not have; those it has are in no number any more.
+
+### Versions that come back
+
+A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.
+
+- **Begin with a fresh population and empty storage, as for every release until now.** Deployments that an earlier trial installation registered do not say which version they are. If you go on with one all the same, they stay runnable, but each deployment answers that nobody can read them, and one of them that the platform loses cannot be told or restored.
+- `POST /api/v1/definitions` asks the engine first. Without its answer it is 503 `engineVersionsUnavailable`, and nothing is stored; until now the version was stored and registered later.
+- `POST /api/v1/definitions` takes `asVersion`, the number of a lost version to restore, and answers 409 `versionNotRestorable` where the engine has no such version of these files. A Message start name that another process has is 409 `conflict` and no longer 500.
+- `GET /api/v1/definitions/lost-versions` is new. The numbers of a process can have gaps.
 
 ## Tests
 

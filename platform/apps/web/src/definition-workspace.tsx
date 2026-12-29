@@ -19,6 +19,7 @@ import { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { DefinitionStartPanel } from "./definition-start-panel";
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import type { DefinitionApiClient } from "./definitions-api";
+import { LostVersionsQuestion } from "./lost-versions.tsx";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
 import { MessageStartPublicationPanel } from "./message-start-publication-panel";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -149,6 +150,7 @@ export function DefinitionWorkspace({
             Source overlay SHA-256
             <input disabled={deploying} name="sourceOverlaySha256" type="text" />
           </label>
+          <LostVersionsQuestion api={api} disabled={deploying} />
           {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
           {deployment?.status === DefinitionDeployStatus.Rejected ? <DeploymentResult result={deployment} /> : null}
           {deploying ? <p role="status">Deploying… Please wait for the result before closing this dialog.</p> : null}
@@ -243,17 +245,36 @@ function DefinitionDetails({
 }
 
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
-function DeploymentNotices({ notices }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
+function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
-  if (notices.length === 0) return null;
+  const lost = all.map((notice) => lostVersionSentence(notice)).filter((sentence) => sentence !== null);
+  const notices = all.filter((notice) => lostVersionSentence(notice) === null);
+  if (notices.length === 0) return lost.length === 0 ? null : <div className={styles.notices}>{lost.map((sentence) => <p key={sentence}>{sentence}</p>)}</div>;
   return (
     <div className={styles.notices}>
+      {lost.map((sentence) => <p key={sentence}>{sentence}</p>)}
       <p id={heading}><strong>{notices.length} notice{notices.length === 1 ? "" : "s"} about this model</strong></p>
       <ul aria-labelledby={heading}>
         {notices.map((notice, index) => <li key={`${notice.code}:${index}`}>{noticeSentence(notice)}</li>)}
       </ul>
     </div>
   );
+}
+
+/** What the platform says of the versions that it lost and the engine has, and of no element of the model; `null` for any other notice. */
+function lostVersionSentence({ code, element, detail }: DeploymentNotice): string | null {
+  switch (code) {
+    case "platform.versionRestored":
+      return `The engine had this file as version ${detail} of ${element}, which this platform had lost. It has come back under that number, and the engine starts the process by it as before.`;
+    case "platform.versionRestoredNotCurrent":
+      return `The version has come back under its number. It is not the current one: the engine starts ${element} by version ${detail}, as before.`;
+    case "platform.lostVersionReplaced":
+      return `Version ${detail} of ${element}, which this platform does not have, was the current one and is replaced by this one. What it had scheduled has ended and does not come back. Its instances go on, and the platform cannot show them until you restore that version.`;
+    case "platform.deploymentUnreadable":
+      return `The engine has deployments whose process and version nobody can read. Its own numbers for them: ${detail}. If one was a version that this platform lost, the version deployed now can have got its number.`;
+    default:
+      return null;
+  }
 }
 
 /** A code this page does not know still names what the engine reported, so a newer engine loses nothing here. */

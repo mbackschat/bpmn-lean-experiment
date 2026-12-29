@@ -62,7 +62,7 @@ async function memory() {
   const host = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
   const population = host.createPopulation("P", config);
   const program = await waits("message");
-  assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "r", digest: "d", program }));
+  assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "r", label: null, digest: "d", program }));
   let sent = 0;
   return {
     population, publish: (commandId: string, name?: string) => population.command("publish", publication(commandId, name)),
@@ -145,7 +145,7 @@ function hosted(scheduler: Partial<Scheduler> = {}, continuationBytes: number | 
       }
     },
     deploy: async (program: JsonValue) => {
-      const deployed = await answered(() => population.registerDeployment({ deploymentRequestId: `r${String(programs.size)}`, digest: "d", program }));
+      const deployed = await answered(() => population.registerDeployment({ deploymentRequestId: `r${String(programs.size)}`, label: null, digest: "d", program }));
       if ("refused" in deployed) return assert.fail(deployed.refused);
       programs.set(deployed.deploymentId, program);
       return deployed;
@@ -381,7 +381,7 @@ async function refusingHosts(): Promise<readonly RefusingHost[]> {
   };
   const inMemory = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
   const [first, conflicting] = [inMemory.createPopulation("P", config), inMemory.population("P", other)];
-  assert.ok("deploymentId" in await first.registerDeployment({ deploymentRequestId: "r", digest: "d", program: await waits("message") }));
+  assert.ok("deploymentId" in await first.registerDeployment({ deploymentRequestId: "r", label: null, digest: "d", program: await waits("message") }));
   return [
     { name: "Temporal", command: (content) => command("publish", content), underOther: (content) => answered(() => second.command("publish", content)), nextRun },
     { name: "memory", command: (content) => first.command("publish", content), underOther: (content) => conflicting.command("publish", content),

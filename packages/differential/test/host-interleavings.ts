@@ -199,7 +199,7 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
       const program = workload.sources[deploymentId - 1] as JsonValue;
       const definitionRef = step["definitionRef"] as string;
       const digest = createHash("sha256").update(JSON.stringify(program)).digest("hex");
-      const answer = await ingress.registerDeployment({ deploymentRequestId: `request-${String(deploymentId)}`, digest, program });
+      const answer = await ingress.registerDeployment({ deploymentRequestId: `request-${String(deploymentId)}`, label: null, digest, program });
       if ("refused" in answer) {
         return { ordinal: null, refusal: hostRefusal(answer.refused),
           value: { definitionRef, outcome: { kind: "deploymentRefused", code: answer.refused } } };

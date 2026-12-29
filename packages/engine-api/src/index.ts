@@ -128,12 +128,15 @@ export {
   compileStoredBpmnDefinition,
   engineCrossDeploymentCallCode,
   engineDefinitionNotDeployedCode,
+  engineDeployedVersion,
+  engineDeploymentIds,
   engineDeploymentScope,
   engineProgramChangedCode,
   registerEngineDeployment,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,
   type EngineDeploymentScope,
+  type EngineDeployedVersion,
 } from "./definition-deployment.js";
 export {
   EnginePopulationCommandStatus,
@@ -261,9 +264,6 @@ export {
 } from "./process-operations.js";
 export {
   EngineInstanceStart, type EngineInstanceStartAnswer,
-  type EngineDeployedSource,
-  engineDeployedSource,
-  engineDeploymentNumber,
   engineInstanceStart,
   engineInstancesSince,
   type EngineListedInstance,

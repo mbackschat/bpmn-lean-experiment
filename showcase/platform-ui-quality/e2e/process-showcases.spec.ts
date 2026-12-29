@@ -84,7 +84,7 @@ for (const modelId of ["request-review-with-form", "external-service-recording",
     await page.route("**/Prepared_Showcase/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
     await page.route("**/api/v1/definitions?*", (route) => {
       prepared = true;
-      return route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } });
+      return route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } });
     });
     await page.route("**/versions/3/starts/*", (route) => {
       starts++;

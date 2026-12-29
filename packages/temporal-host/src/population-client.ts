@@ -64,6 +64,7 @@ import {
   type PopulationRefusal,
   type PopulationResult,
   type RegisteredAnswer,
+  type LabelledDeployment,
   type RegisteredDeployment,
   type RegistrationAnswer,
   type TakenCommand,
@@ -81,6 +82,7 @@ import { sendingBefore } from "./send-limit.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
 import {
+  deploymentLabelQuery,
   deploymentProgramQuery,
   keyShardRequestQuery,
   populationBacklogQuery,
@@ -334,7 +336,7 @@ export class PopulationClient implements PopulationHost {
    * (`askDeployment`), so one deployment, superseded or not, never fails the reading of the others.
    */
   async deployments(): Promise<readonly RegisteredDeployment[]> {
-    const deploymentIds = await this.asked(() => this.ingress().query(populationDeploymentsQuery));
+    const deploymentIds = await this.deploymentIds();
     return (await Promise.all(deploymentIds.map((deploymentId) => this.registered(deploymentId)))).filter((held) => held !== null);
   }
 
@@ -342,6 +344,17 @@ export class PopulationClient implements PopulationHost {
   async registered(deploymentId: number): Promise<RegisteredDeployment | null> {
     const held = await askDeployment(this.client, this.population, deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
     return held === null ? null : { deploymentId, program: held.answer };
+  }
+
+  /** The ordinals of every registered deployment in deploy order, a lost one included. */
+  async deploymentIds(): Promise<readonly number[]> {
+    return this.asked(() => this.ingress().query(populationDeploymentsQuery));
+  }
+
+  /** The registered deployment `deploymentId` with its label, `null` when it is lost. */
+  async labelled(deploymentId: number): Promise<LabelledDeployment | null> {
+    const held = await askDeployment(this.client, this.population, deploymentId, (deployment) => deployment.query(deploymentLabelQuery));
+    return held === null ? null : { deploymentId, ...held.answer };
   }
 
   /**

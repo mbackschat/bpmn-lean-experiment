@@ -80,6 +80,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
   readonly #engine = registeringEngine();
   readonly registered = this.#engine.registered;
   readonly registerDefinitionVersion = this.#engine.registerDefinitionVersion;
+  readonly registeredVersions = this.#engine.registeredVersions;
   readonly #processId: string;
   readonly #gate: Promise<void>;
   readonly #timerStarts: ReadonlyArray<Readonly<{
@@ -404,6 +405,7 @@ test("a version the engine refuses to register stays stored but unlisted, and th
   await withRepository(async ({ repository }) => {
     const accepted = new AcceptedCompiler("Process_Refused");
     const refusing: DefinitionCompiler & DefinitionVersionRegistrar = {
+      ...registeringEngine(),
       compileDefinition: (request) => accepted.compileDefinition(request),
       registerDefinitionVersion: async () => ({
         status: DefinitionRegistrationStatus.Refused,

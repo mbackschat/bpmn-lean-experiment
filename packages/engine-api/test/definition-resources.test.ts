@@ -17,7 +17,9 @@ import {
   compileDefinitionForDeployment,
   completeWork,
   engineDefinitionMessageStartWorkflowId,
+  engineDeploymentIds,
   engineProcessLocatorForCanonicalProcess,
+  engineDeployedVersion,
   listEngineTimerStartOccurrences,
   observeEngineProcessExecution,
   observeOpenWork,
@@ -404,4 +406,23 @@ test("a program over the host's bound says how much of it its tables take", asyn
   if (result.status !== EngineDefinitionCompilationStatus.Rejected) return;
   assert.equal(result.diagnostics[0].code, "host.capacity.program");
   assert.match(result.diagnostics[0].evidence, /Its decision tables take \d+ KiB of \d+\.$/u);
+});
+
+test("the engine tells of each deployment the version, its overlay and its DMN files, and of one without such a label nothing", async () => {
+  const host = testHost();
+  const bytes = await scenarioBytes(`${directory}/bonus-later.bpmn`);
+  const files = [await scenarioFile("first-table.dmn")];
+  const request = await stored(host, bytes, "Process_BonusLater", files, 3);
+  await deployed(request);
+  const [deploymentId] = await engineDeploymentIds(host, Infinity);
+  const { runId, ...version } = (await engineDeployedVersion(host, deploymentId!, Infinity))!;
+  assert.equal(typeof runId, "string");
+  assert.deepEqual(version, { deploymentId,
+    definition: { ref: { definitionKey: "Process_BonusLater", version: 3, sha256: request.expectedSha256 }, profile: profile.id, sourceOverlay: null },
+    decisionFiles: files.map((resource) => resource.sha256) });
+  const { program } = (await host.population.registered(deploymentId!))!;
+  assert.ok("deploymentId" in await host.population.registerDeployment({ deploymentRequestId: "another client's", label: null, digest: "d", program }));
+  assert.deepEqual(await engineDeploymentIds(host, Infinity), [deploymentId, deploymentId! + 1]);
+  assert.equal(await engineDeployedVersion(host, deploymentId! + 1, Infinity), null);
+  assert.equal(await engineDeployedVersion(host, deploymentId! + 2, Infinity), null);
 });

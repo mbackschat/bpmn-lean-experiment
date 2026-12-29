@@ -72,7 +72,7 @@ async function startedByMessage(body: string, ...steps: readonly string[]): Prom
 
 /** Deploys `program` on `hosts` and starts it by a Message with `variables`: the instance's identity, or the code it was refused with. */
 async function started({ population, ask }: Hosts, program: JsonValue, variables: readonly JsonValue[]): Promise<string> {
-  assert.ok("deploymentId" in await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program })));
+  assert.ok("deploymentId" in await ask(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program })));
   const answer = JSON.stringify(await ask(() => population.command("publish",
     { commandId: "m", address: { name: "M" }, criteria: [], variables: [...variables], mode: "any" })));
   const code = /"code":"([^"]+)"/u.exec(answer)?.[1];
@@ -129,7 +129,7 @@ async function sized(body: string, ...sequences: readonly (readonly [string, str
 
 /** The instance `I` of `program` in the Workflow `W`, which its caller started in the population. */
 async function own({ processes, population, ask }: Hosts, program: JsonValue) {
-  assert.ok("deploymentId" in await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program })));
+  assert.ok("deploymentId" in await ask(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program })));
   const start = { kind: "start", commandId: "start", instanceId: "I", variables: [] };
   assert.equal((await ask(() => processes.start({ workflowId: "W", program, config, population: { population: "P", deploymentId: 1 }, start }))).outcome, "committed");
   return {

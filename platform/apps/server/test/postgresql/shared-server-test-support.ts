@@ -105,6 +105,7 @@ export function createCrossReplicaEngineRuntime(
         },
         startCapabilities: capabilities(),
       }),
+      registeredVersions: async () => ({ versions: [], unreadable: [] }),
       // A deploy registers the version with the engine's population before it answers (DefinitionDeploymentService).
       registerDefinitionVersion: async (request: Readonly<{
         bytes: Uint8Array;

@@ -7,6 +7,7 @@ export * from "./definition-decoders.js";
 export * from "./definition-presentation-decoders.js";
 export * from "./definition-presentation.js";
 export * from "./definition-routes.js";
+export * from "./lost-definition-versions.js";
 export * from "./definition-start-command.js";
 export * from "./definition-schedule-decoders.js";
 export * from "./definition-schedule-routes.js";

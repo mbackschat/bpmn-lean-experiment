@@ -15,7 +15,7 @@ import { BpmnEngineGateway, BpmnTimerStartGateway } from "@bpmn-lean/platform-en
 import type { DefinitionTimerHost } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
-import { profile, text } from "./decision-file-platform.js";
+import { profile, text } from "./decision-file-platform.ts";
 
 export const processId = "Nightly";
 export const hourMs = 3_600_000;
@@ -92,8 +92,8 @@ export async function timerInstallation(context: TestContext, clock: { nowMs: nu
       const list = async (): Promise<readonly PublicTimerStart[]> => (await service.list()).timerStarts;
       return {
         definitions, repository, service, deployment, failures, list,
-        deploy: async (bytes: Uint8Array, timerStart: TimerStartWish | null = null): Promise<PublicTimerStart | null> => {
-          const result = await deployment.deploy({ bytes, decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined, timerStart });
+        deploy: async (bytes: Uint8Array, timerStart: TimerStartWish | null = null, asVersion: number | null = null): Promise<PublicTimerStart | null> => {
+          const result = await deployment.deploy({ bytes, decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined, timerStart, asVersion });
           if (result.status !== DefinitionDeploymentStatus.Deployed) throw new Error(JSON.stringify(result.diagnostics));
           return result.timerStart;
         },

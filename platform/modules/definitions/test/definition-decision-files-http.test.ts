@@ -79,9 +79,10 @@ test("a version without files lists none, and an unknown version or name is not 
   assert.equal((await ask(`${definitionDecisionFilesPath("Plain", 1)}/%ff`)).status, 400);
 });
 
-test("after a restore a version number that the engine holds with other DMN files is told as used up, and the next deployment goes on", async () => {
+test("a version number that a deployment nobody can read has with other DMN files is told as used up, and the next deployment goes on", async () => {
   const before = decisionPlatform();
   await before.deploy(ruleProcess("P"), [{ name: "rate.dmn", bytes: table("5") }]);
+  before.host.population.labelled = async () => null;
   const reported: unknown[] = [];
   const { deploy } = server(undefined, decisionPlatform(before.host), ({ error }) => { reported.push(error); });
   const changed = [{ name: "rate.dmn", bytes: table("6") }];

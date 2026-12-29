@@ -6,8 +6,8 @@ import test from "node:test";
 
 import { SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository } from "@bpmn-lean/platform-definitions";
 
-import { registerDefinitionTimerStartRepositoryContract } from "./support/definition-timer-start-repository-contract.js";
-import { timerMetadata } from "./support/definitions-repository-contract.js";
+import { registerDefinitionTimerStartRepositoryContract } from "./support/definition-timer-start-repository-contract.ts";
+import { timerMetadata } from "./support/definitions-repository-contract.ts";
 
 async function repositories() {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-timer-start-rows-"));

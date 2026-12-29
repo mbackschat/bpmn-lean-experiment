@@ -174,6 +174,9 @@ async function fulfillPublicRequest(
   if (request.method() === "GET" && path === "/api/v1/definitions") {
     return json(route, { definitions: [definition] });
   }
+  if (request.method() === "GET" && path === "/api/v1/definitions/lost-versions") {
+    return json(route, { versions: [], unreadableDeployments: [] });
+  }
   if (
     request.method() === "GET" &&
     path === `/api/v1/definitions/${encodeURIComponent(processId)}/versions`

@@ -194,7 +194,7 @@ test("a population registers no program that admission refuses or whose check do
   await servedBy(environment.nativeConnection, queue, [], async () => {
     await createPopulation(environment.client, queue, name, config);
     const register = async (deploymentRequestId: string, program: JsonValue) => {
-      const answer = await population.registerDeployment({ deploymentRequestId, digest: deploymentRequestId, program });
+      const answer = await population.registerDeployment({ deploymentRequestId, label: null, digest: deploymentRequestId, program });
       return "refused" in answer ? answer.refused : answer.deploymentId;
     };
     assert.equal(await register("good", await changed(() => undefined)), 1);

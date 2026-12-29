@@ -8,8 +8,8 @@ import {
 import { recordingInternalFailures, unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { DefinitionHttpRoutes, DefinitionTimerStartHttpRoutes } from "@bpmn-lean/platform-definitions";
 
-import { profile } from "./support/decision-file-platform.js";
-import { nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.js";
+import { profile } from "./support/decision-file-platform.ts";
+import { nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
 
 async function begin(context: TestContext, operator: () => { actorId: string } | null = () => ({ actorId: "olga" })) {
   const clock = { nowMs: Date.parse("2027-01-01T00:00:00.000Z") };
@@ -61,7 +61,7 @@ test("a change that cannot be made says why and what to wait for", async (contex
   assert.equal(status, 409);
   assert.match(message, /engine has not confirmed yet/u);
   const { source, semanticProfile, startCapabilities } = (await platform.definitions.listVersions(processId))[0]!;
-  await platform.definitions.allocateNext({ processId, source, semanticProfile, startCapabilities, sourceOverlay: null }, null, [], platform.service.ofNewVersion(null, null));
+  await platform.definitions.allocateNext({ processId, source, semanticProfile, startCapabilities, sourceOverlay: null }, null, [], 0, platform.service.ofNewVersion(null, null));
   assert.match((await refusal(2, "active", 1))[1], /has not registered this version yet/u);
   engine.silent = false;
   await platform.deploy(nightly("three"));

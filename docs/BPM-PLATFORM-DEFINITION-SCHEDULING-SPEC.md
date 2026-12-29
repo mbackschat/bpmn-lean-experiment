@@ -256,7 +256,8 @@ The look for [the engine of this environment](BPM-PLATFORM-INCIDENT-OPERATIONS-S
 
 ### Limits
 
-- A version that the platform lost and that nobody deployed again keeps its timer in the engine, also when a newer version is deployed; it ends when the lost version is brought back under its number.
+- A version that the platform lost and that nobody deployed again keeps its timer, which goes on as it was and is in no list. Once a newer version is deployed, the engine refuses its next start and ends it.
+- A one-shot schedule and an active timer may be meant for the same date. The engine starts one instance for it, and the schedule ends `refused` where the timer came first, so a version whose dates somebody chooses by schedules is better held.
 - A running version that the engine does not have, as after Temporal was put back to a state from before its registration, keeps an unconfirmed timer until the engine has it again. Nothing starts instances of it meanwhile.
 - A date whose start was under way when its timer was held may still begin its instance.
 
