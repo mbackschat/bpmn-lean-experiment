@@ -49,7 +49,7 @@ The search goes on from the time in the backup, in a round every ten minutes. Wi
 
 1. **Stop all of Product 2, every program that deploys to it or starts instances, all engine Workers and all Workers that carry out service tasks,** and then Temporal. Note the time. Never point Product 2 at a copy of Temporal while the original still runs: both have the same identity, so Product 2 cannot tell them apart.
 2. **Find out which services cannot bear to be called again, and leave their Workers stopped until that is settled.** The instances go on from the state in Temporal's backup. Whatever was done after it is undone in the engine and not in the world: a task completed since is open again, a service that was called since can be called again, and a timer that is overdue fires as soon as the engine Workers run. This includes the [timers that start processes](#when-everything-was-put-back), so count the services that such a process calls among them.
-3. **Copy what is there now, damaged or not, and keep it,** Product 2's database above all: it is often whole and newer than its backup, and has the operator history, the claims and the files of the versions deployed since. Never start a server on it. Find out from it, or from whoever operated Product 2, which timers were held or released and which versions were deployed since the backups.
+3. **Copy what is there now, damaged or not, and keep it,** Product 2's database above all: it is often whole and newer than its backup, and has the operator history, the claims and the files of the versions deployed since. Never start a server on it. Find out from it, or from whoever operated Product 2, which timers were held or released and which versions were deployed since the backups. [This query](#what-the-copy-tells-of-the-timers) reads both from the copy.
 4. **Put back Temporal and its Workflow list,** then Product 2's database, each with the backups that the order above gives. What Temporal itself needs for that stands in [its own guide](https://docs.temporal.io/self-hosted-guide).
 5. **Choose the releases.** The engine Workers get the release that ran when Temporal's backup was made: another one may be unable to [carry on the instances](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#steps-the-engine-fails-to-carry-out). They must [never be older than the server](../platform/apps/server/README.md) of Product 2, which else accepts starts that they refuse for good. Product 2's database gets the release its backup belongs to, or a later one after its migrations.
 6. **Check the address, the Namespace and the Task Queue** in the settings of Product 2.
@@ -63,7 +63,7 @@ Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-
 
 - **An instance that began after Temporal's backup** is unknown there. It can be released, and the release asks for the confirmation that Temporal was put back on purpose and that no other copy of it runs.
 - **An instance that went on after that backup** has a history here that the engine no longer knows. It can stay wrong, and Product 2 can give it up.
-- **A version that was deployed after that backup** stands here and is not known to the engine. Deploy its files again; they get a new number. Until then nothing starts this process by a timer.
+- **A version that was deployed after that backup** stands here and is not known to the engine. Deploy its files again; they get a new number. Until then nothing starts this process by a timer. A timer with a fixed date that has passed starts at once then, so read [this](#before-the-users-come-back) first.
 - **A timer** goes on from its state in that backup until Product 2 has read it, also one that was held since. [Below](#when-temporal-alone-was-put-back) is what follows.
 
 ## Timer starts
@@ -89,7 +89,24 @@ The timers go on from Temporal's backup as soon as the engine Workers run, which
 - **An active timer whose date has passed since that backup starts one instance at once,** for the first such date, also if that date had its instance before the loss. The other dates up to now are not made up and stand under “Dates without an instance”.
 - **What was held, released or deployed after both backups is forgotten on both sides.** A timer that was held since runs again, and nothing holds it by itself. Where a version was deployed since, the timer of the version before it runs again.
 
-So nobody can hold a timer here before it has had its chance to start one instance. What protects you is step 2: as long as the Workers of the services stand still, such an instance calls none of them. Once Product 2 runs, hold again what was held, deploy again what was deployed, end the instances that are one too many, and only then start those Workers.
+So nobody can hold a timer here before it has had its chance to start one instance. What protects you is step 2: as long as the Workers of the services stand still, such an instance calls none of them. Once Product 2 runs, hold again what was held, deploy again what was deployed, end the instances that are one too many, and only then start those Workers. The dates of a version count from its new deployment, and a fixed date that has passed starts one instance at once. Where that start has already happened, deploy with “Hold the timer”.
+
+#### What the copy tells of the timers
+
+This query only reads. Run it with `psql` on the copied database, with PostgreSQL alone running on it and no server or Worker of Product 2. If the copy is one of PostgreSQL's files, start PostgreSQL on a second copy, since it writes to them itself.
+
+```sql
+SET default_transaction_read_only = on;
+SELECT convert_from(definition.process_id, 'UTF8') AS process, definition.version,
+  timer.wanted, timer.confirmed, timer.engine_state, timer.set_by, timer.set_by_actor,
+  to_timestamp(timer.set_at_epoch_ms / 1000.0) AS set_at
+FROM bpmn_platform.definition_versions AS definition
+LEFT JOIN bpmn_platform.definition_timer_starts AS timer
+  ON timer.process_id = definition.process_id AND timer.version = definition.version
+ORDER BY process, definition.version;
+```
+
+It names every version that was deployed. `wanted` tells whether its timer was to be `active` or `held`, `set_by` and `set_by_actor` who decided that, and `set_at` when. It is empty for a version without a Timer start. Only the newest version of a process that the engine registered runs its timer; an earlier one mostly has `replaced` as its `engine_state`. Where `confirmed` is false, the engine had not confirmed the state yet. A copy from a release before the timers started instances by themselves has no such table.
 
 ### When Temporal alone was put back
 
@@ -103,10 +120,10 @@ If you can choose the time, as before a move of Temporal or an exercise, **hold 
 
 ### Before the users come back
 
-Do this under Operations, Timers, in this order. The page shows 100 timers at most, and first those that need a look.
+Do this under Operations, Timers, in this order. The page shows 100 timers at most: first those that the engine has not confirmed, then those with dates without an instance. It says when there are more, but not whether one of the others is in the wrong state. With more than 100 timers, ask for each version that the page does not show: `GET /api/v1/definitions/{processId}/versions/{version}/timer-start` answers with the same state to whoever belongs to the operations group.
 
 1. **Wait until the page tells the present state.** No row says “As it was on” with a date any more, and none says that the engine has not confirmed it, except a version that the engine has lost. That takes about five minutes after the recovery Workers were started. “Refresh timers” reads the list again.
-2. **Deploy each process again whose version the engine has lost.** The new version takes over what was wanted of the lost one.
+2. **Deploy each process again whose version the engine has lost.** The new version takes over what was wanted of the lost one, and its dates count from the new deployment. A fixed date that has passed starts one instance at once. Where that start has already happened, choose “Hold the timer”.
 3. **Compare each state with what you want,** and hold or release the timer. A release goes on with the first date after it and makes up none. If a hold is not confirmed, “Ask the engine again” tries it at once.
 4. **Look at “Last starts”** where a date may have started twice. “Open instance” leads to the instance, and “Cancel Process” there ends it.
 5. **Go through “Dates without an instance”.** Start by hand what is still needed, then choose “Mark as done”. Marks made after the backup are lost, so old entries can stand there again.
@@ -131,4 +148,4 @@ Where the backup is older than the retention period, send no start again before 
 
 ## Local mode
 
-Local mode keeps everything of Product 2 in its data directory. Copy that directory as a whole while the server is stopped, and the database file of the local Temporal with Temporal stopped as well: a file copied while it is written to can be broken. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#quick-start) there, with or without a restore.
+Local mode keeps everything of Product 2 in its data directory. Copy that directory as a whole while the server is stopped, and the database file of the local Temporal with Temporal stopped as well: a file copied while it is written to can be broken. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. For [the query](#what-the-copy-tells-of-the-timers) take a second copy of the directory. In the file `definitions.sqlite` both tables have no `bpmn_platform.` before their names, `process_id` is plain text, and `datetime(timer.set_at_epoch_ms / 1000, 'unixepoch')` gives the time. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#quick-start) there, with or without a restore.
