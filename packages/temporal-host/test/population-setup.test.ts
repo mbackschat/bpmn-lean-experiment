@@ -4,6 +4,8 @@ import { test } from "node:test";
 
 import { NamespaceNotFoundError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
+import { describes } from "./fixtures/described-chain.ts";
+
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { setUpEnginePopulation, setUpFreshEnginePopulation } = await load("population-setup") as typeof import("../src/population-setup.ts");
 
@@ -48,6 +50,7 @@ function served({ taskQueue: name = 'a "queue"', ingress, workflows = [], schedu
     },
     options: { namespace: "default" },
     workflowService: {
+      ...describes(() => status === undefined ? null : 1).workflowService,
       listWorkflowExecutions: async ({ query, pageSize, nextPageToken }: { query: string; pageSize: number | null; nextPageToken: Uint8Array | null }) => {
         pageSizes.push(pageSize);
         if (nextPageToken === null) asked.push(query);

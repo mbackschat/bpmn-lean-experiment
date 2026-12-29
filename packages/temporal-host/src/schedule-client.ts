@@ -6,11 +6,11 @@ import {
   ScheduleAlreadyRunning,
   ScheduleNotFoundError,
   ScheduleOverlapPolicy,
-  WorkflowNotFoundError,
   type Client,
   type ScheduleDescription,
 } from "@temporalio/client";
 
+import { isAbsent } from "./not-found.js";
 import { timerFiringWorkflowId } from "./population-address.js";
 import { timerFiringWorkflowType, type CommandAnswer, type TimerFiringArgs } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
@@ -83,7 +83,7 @@ export class ScheduleClient implements ScheduleHost {
     try {
       status = (await handle.describe()).status.name;
     } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return null;
+      if (await isAbsent(this.client, workflowId, error)) return null;
       throw error;
     }
     switch (status) {

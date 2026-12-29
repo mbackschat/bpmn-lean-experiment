@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
+import { notHeld } from "./fixtures/described-chain.ts";
 
 const { AnswerLostError, PopulationClient, readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
   typeof import("../src/population-client.ts");
@@ -57,7 +58,7 @@ const recordReader = (commandId: string, record: unknown, codecs: readonly Codec
   workflowService: {
     getWorkflowExecutionHistory: async ({ namespace, execution: { workflowId } }: { namespace: string; execution: { workflowId: string } }) => {
       assert.deepEqual([namespace, workflowId], ["N", commandRecordWorkflowId("P", commandId)]);
-      if (record === null) throw Object.assign(new Error("workflow not found"), { code: 5, details: "workflow not found", metadata: {} });
+      if (record === null) throw notHeld();
       let payloads: Payload[] = [defaultPayloadConverter.toPayload({ population: "P", record })];
       for (const codec of codecs) payloads = await codec.encode(payloads, { type: "workflow", namespace, workflowId });
       return { history: { events: [{ workflowExecutionStartedEventAttributes: { input: { payloads } } }] }, nextPageToken: null };

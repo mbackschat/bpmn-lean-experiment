@@ -3,16 +3,17 @@
  * that is never answered waits without end, and the ingress with it, so the population goes on without such a deployment
  * (`population-lost.ts`).
  */
-import { WorkflowNotFoundError, type Client, type WorkflowHandle } from "@temporalio/client";
+import type { Client, WorkflowHandle } from "@temporalio/client";
 
 import { closedForGood, isUnaskable } from "./closed-chain.js";
+import { isAbsent } from "./not-found.js";
 import { deploymentWorkflowId } from "./population-address.js";
 
 /**
  * What `ask` reads of the deployment `deploymentId`, which registered, so its Workflow was started; `null` once nobody can
- * read it any more: Temporal holds no such Workflow, or it closed for good where the server puts it no Query. A Query that
- * fails otherwise is thrown, to be asked again: no Worker or service answers, or the Worker that took it could not replay
- * the Run, which the server reports as it does a Query that Worker does not know, so another Worker may answer it.
+ * read it any more: the server says that it holds no such Workflow (`isAbsent`), or it closed for good where the server
+ * puts it no Query. A Query that fails otherwise is thrown, to be asked again: no Worker or service answers, or the Worker
+ * that took it could not replay the Run, which the server reports as it does a Query that Worker does not know, so another Worker may answer it.
  */
 export async function askDeployment<T>(client: Client, population: string, deploymentId: number,
   ask: (deployment: WorkflowHandle) => Promise<T>): Promise<{ readonly answer: T } | null> {
@@ -24,7 +25,7 @@ export async function askDeployment<T>(client: Client, population: string, deplo
     try {
       return { answer: await ask(deployment) };
     } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return null;
+      if (await isAbsent(client, workflowId, error)) return null;
       if (!isUnaskable(error)) throw error;
       if (closed) return null;
       const { runId, status } = await deployment.describe();

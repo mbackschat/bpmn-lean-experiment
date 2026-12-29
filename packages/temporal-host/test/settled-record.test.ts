@@ -11,6 +11,7 @@ import { WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Clien
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { EmitRequest, HeldIntents } from "../src/population-contract.ts";
+import { describes } from "./fixtures/described-chain.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -86,16 +87,14 @@ test("the record of a settlement says nothing of the next life of the same ident
   assert.equal((await read())?.intents.length, 1, "owed");
 });
 
+const statusCodes = { RUNNING: 1, TERMINATED: 5, removed: null } as const;
+
 /** What a settlement does that its chain takes no more: the records it starts, by what Temporal then tells of the chain. */
 async function settled(chain: "TERMINATED" | "RUNNING" | "removed", startsRecord: () => Promise<unknown>) {
   const records: unknown[] = [];
   const gone = new WorkflowNotFoundError("workflow execution already completed", "chain", undefined);
-  const client = { withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
-    getHandle: () => ({
-      executeUpdate: () => Promise.reject(gone),
-      describe: () => chain === "removed" ? Promise.reject(gone)
-        : Promise.resolve({ runId: "last", status: { name: chain, code: chain === "RUNNING" ? 1 : 5 }, raw: { workflowExecutionInfo: { firstRunId: "first" } } }),
-    }),
+  const client = { ...describes(() => statusCodes[chain]), withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
+    getHandle: () => ({ executeUpdate: () => Promise.reject(gone) }),
     start: (type: string, { taskQueue, workflowIdReusePolicy, args }: Readonly<Record<string, unknown>>) => {
       records.push([type, taskQueue, workflowIdReusePolicy, args]);
       return startsRecord();
@@ -118,20 +117,14 @@ test("a settlement leaves one record for a closed chain, none for one Temporal r
 /** What `readPopulationIntents` answers and asks, by what Temporal tells of the chain once its Query is answered. */
 async function readOwed(described: "TERMINATED" | "RUNNING" | "removed", record: boolean) {
   const asked: string[] = [];
-  const gone = (workflowId: string) => Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined));
   const held = { instanceId: "R", intents: [{}] };
-  const client = { withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
-    getHandle: (workflowId: string) => {
-      const chain = workflowId === "chain";
-      return {
-        query: async () => { asked.push("Signals"); return { text: JSON.stringify(held), next: null }; },
-        describe: () => {
-          asked.push(chain ? "chain" : "record");
-          return chain && described === "removed" || !chain && !record ? gone(workflowId)
-            : Promise.resolve({ runId: "last", status: { name: described, code: described === "RUNNING" ? 1 : 5 }, raw: { workflowExecutionInfo: { firstRunId: "first" } } });
-        },
-      };
-    },
+  const service = describes((workflowId) => {
+    const chain = workflowId === "chain";
+    asked.push(chain ? "chain" : "record");
+    return chain ? statusCodes[described] : record ? statusCodes.RUNNING : statusCodes.removed;
+  });
+  const client = { ...service, withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
+    getHandle: () => ({ query: async () => { asked.push("Signals"); return { text: JSON.stringify(held), next: null }; } }),
   } } as unknown as Client;
   const answer = await new MockActivityEnvironment({ taskQueue: "q" }, { client }).run(createPopulationActivities().readPopulationIntents, { workflowId: "chain", revision: 3 });
   return [answer === null ? "nothing" : answer.intents.length, asked];
