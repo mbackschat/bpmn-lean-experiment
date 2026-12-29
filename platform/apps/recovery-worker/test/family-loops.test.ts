@@ -370,6 +370,7 @@ test("a family's items never read reach the claims of its loop", async () => {
 test("each list asks about four instances at once and takes its whole round as one batch, and every other family keeps the settings", async () => {
   const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
   const options = loopOptions();
+  const lists: readonly string[] = [RecoveryWorkerFamily.OperateIncidentSnapshot, RecoveryWorkerFamily.WorkSnapshot];
   const paces = new Map<string, readonly number[]>();
   for (const family of recoveryWorkerFamilies) {
     const waiting = [...keys];
@@ -391,7 +392,7 @@ test("each list asks about four instances at once and takes its whole round as o
         handle: async ({ itemKey }: { itemKey: Uint8Array }) => {
           most = Math.max(most, underWay += 1);
           const is = (key: Uint8Array) => Buffer.compare(itemKey, key) === 0;
-          await wait(is(silent) ? 200 : 1);
+          await wait(is(silent) && lists.includes(family) ? 200 : 1);
           underWay -= 1;
           if (is(silent)) answeredBesideTheSilent = answered;
           if (is(broken)) throw new Error("no answer");
@@ -406,7 +407,6 @@ test("each list asks about four instances at once and takes its whole round as o
       paces.set(family, [most, claimed, completed, retried, answeredBesideTheSilent]);
     });
   }
-  const lists: readonly string[] = [RecoveryWorkerFamily.OperateIncidentSnapshot, RecoveryWorkerFamily.WorkSnapshot];
   assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, lists.includes(family) ? [4, 40, 39, 1, 38] : [1, 10, 9, 1, 0]]));
 });
 
