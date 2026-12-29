@@ -26,6 +26,7 @@ const { ProcessClient, PopulationClient } = await load("client") as typeof impor
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
 const { commandRecordWorkflowId, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { answerReserve, fittedIngress, ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { widestCutSignals } = await load("cut-signals") as typeof import("../src/cut-signals.ts");
 const driver = await load("population") as typeof import("../src/population.ts");
 const { emptyIngress, populationCapacity } = driver;
 const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
@@ -447,9 +448,9 @@ test("the widest answer waits for its record beside all the ingress admits, and 
     renderResolution: (parts: JsonValue) => parts, emptyRegistry: null } as unknown as PopulationPort<never, never, never>;
   type State = import("../src/population.ts").IngressState<never>;
   const queued = (state: State, commandId: string, pad: number) => driver.enqueueCommand(frame, state, commandId, "publish", { pad: "p".repeat(pad) }, digest, []);
-  // The counts of its 256 registry shards at their widest, as the at-rest measure holds room for them.
+  // The counts of its 256 registry shards and the cut Signals at their widest, as the at-rest measure holds room for them.
   const widestCount = { count: registryCapacity.registrations, keys: Number.MAX_SAFE_INTEGER, version: Number.MAX_SAFE_INTEGER };
-  let state: State = { ...emptyIngress, registered: Array.from({ length: 256 }, () => widestCount) };
+  let state: State = { ...emptyIngress, registered: Array.from({ length: 256 }, () => widestCount), cutSignals: widestCutSignals };
   for (let pad = 60_000, index = 0; pad >= 1;) {
     const next = queued(state, index === 0 ? "c" : `q${String(index)}`, pad);
     if ("state" in next) [state, index] = [next.state, index + 1];

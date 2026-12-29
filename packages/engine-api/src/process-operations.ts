@@ -9,17 +9,19 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import {
   ObservedKind,
   closed,
+  confirmationLimitMs,
   observeProcess,
   requireOccurrence,
   submitCommand,
   untakenSteps,
+  within,
   type EngineCommandResult,
   type EngineHeldStep,
   type EngineHoldId,
@@ -95,12 +97,22 @@ export type EngineFailingInstance = Readonly<{ processInstanceId: string; reason
 export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: FailingReason; sinceEpochMs: number | null }>;
 
 /**
- * Why the engine takes no Message, Signal or new start although none of its steps fails (`PopulationHost.standing`): nothing
- * while it goes on, and `known` is false where it gave no answer.
+ * A Signal that an instance threw and that did not reach everybody who waited for it (CIB-LIM-0144): it reached `reached`, at
+ * least one more was left out and waits on, and how many there were nobody counted. Its thrower was told nothing.
+ */
+export type EngineCutSignal = Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>;
+
+/**
+ * What the engine says of itself (`PopulationHost.standing`); `known` is false where it gave no answer, and the rest then empty.
  */
 export type EngineIngressReading = Readonly<{
   known: boolean;
+  /** Why it takes no Message, Signal or new start although none of its steps fails, nothing while it goes on. */
   stands: readonly Readonly<{ cause: PopulationStand["cause"]; sinceEpochMs: number | null }>[];
+  /** How near it is to stopping each further instance that begins to wait, `null` where it ended or was never created. */
+  waiting: WaitingRoom | null;
+  /** The newest ones, the oldest of them first. An instance that Temporal no longer names has no identity here. */
+  cutSignals: readonly EngineCutSignal[];
 }>;
 
 export type EngineFailing = Readonly<{
@@ -131,10 +143,25 @@ export async function failingEngineInstances(host: EngineHost): Promise<EngineFa
 
 async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
   try {
-    return { known: true, stands: (await host.population.standing()).map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })) };
+    const { stands, waiting, cutSignals } = await host.population.standing();
+    return {
+      known: true, stands: stands.map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })), waiting,
+      cutSignals: await Promise.all(cutSignals.map(async ({ workflowId, atMs, reached }): Promise<EngineCutSignal> =>
+        ({ atEpochMs: atMs, processInstanceId: workflowId === null ? null : await throwerOf(host, workflowId), reached }))),
+    };
   } catch (error) {
     reportUnanswered(host, error);
-    return { known: false, stands: [] };
+    return { known: false, stands: [], waiting: null, cutSignals: [] };
+  }
+}
+
+/** The instance of the chain `workflowId`, `null` where nobody can tell it now. */
+async function throwerOf(host: EngineHost, workflowId: string): Promise<string | null> {
+  try {
+    return retainedInstanceId((await within(confirmationLimitMs, host.processes.describe(workflowId)))?.memo ?? null);
+  } catch (error) {
+    reportUnanswered(host, error);
+    return null;
   }
 }
 

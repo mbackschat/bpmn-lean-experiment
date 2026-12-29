@@ -120,7 +120,7 @@ function heldSteps({ firstRunId, holds }: HostSnapshot): readonly EngineHeldStep
  * How long the question that confirms untaken steps may take. The engine client sets no deadline, and the readers of a list
  * give the whole instance up after 5 and 7.5 seconds, its incidents included, so this one ends well before. A judgement.
  */
-const confirmationLimitMs = 2_000;
+export const confirmationLimitMs = 2_000;
 
 /**
  * The steps of the instance `observed` that no Worker has taken for `untakenAfterMs`, at `nowEpochMs` of this process. Not
@@ -140,7 +140,7 @@ export async function untakenSteps(host: EngineHost, observed: Extract<Observed,
 }
 
 /** The answer, or a failure once it has taken longer than `limitMs`; an answer after that is dropped. */
-async function within<Answer>(limitMs: number, answer: Promise<Answer>): Promise<Answer> {
+export async function within<Answer>(limitMs: number, answer: Promise<Answer>): Promise<Answer> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => { reject(new Error(`no answer within ${String(limitMs)} ms`)); }, limitMs);

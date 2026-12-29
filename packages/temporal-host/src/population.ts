@@ -21,6 +21,7 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
+import { withCutSignal, type CutSignal } from "./cut-signals.js";
 import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import type { ClosingAnswer, ThrownSignal } from "./population-closing.js";
@@ -302,12 +303,14 @@ export interface IngressState<M> {
    * ledger's commands (`resumedState`). Never carried, so no bound measures them.
    */
   readonly answers: readonly (readonly [number, SettledCommand])[];
+  /** The newest Signals that did not reach everybody who waited, for whoever asks (`populationStandingQuery`). */
+  readonly cutSignals: readonly CutSignal[];
   readonly current: InFlight<M> | null;
 }
 
 export const emptyIngress: IngressState<never> = {
   ordinal: 0, deployments: 0, refused: [], currentIds: [], readings: null, identityBytes: 0, identifierBytes: 0, registered: [], shards: noShards, ledger: [], queue: [],
-  timers: emptyTimerLedger, tickets: 0, answers: [], current: null,
+  timers: emptyTimerLedger, tickets: 0, answers: [], cutSignals: [], current: null,
 };
 
 /**
@@ -758,7 +761,8 @@ export function thrownAhead<P, S, M>(port: PopulationPort<P, S, M>, { current }:
 }
 
 /** The action a fan-out needs next, or the finished item; `limit` is the most its answer may grow the ingress. */
-function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, limit: number): readonly [IngressState<M>, Action | null] {
+function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, held: IngressState<M>, limit: number): readonly [IngressState<M>, Action | null] {
+  let state = held;
   const current = inFlight(state);
   if (!isFanningOut(current)) throw new TypeError("not fanning out");
   const phase = current.phase;
@@ -767,6 +771,10 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
     case "done": {
       const entries = port.hostCapacityEntries(next.entries, next.stopped, phase.stop === null ? phase.budget : 0, phase.stop ?? fanOutCapacityCode);
       const finish = phase.finish;
+      if (next.stopped) {
+        const thrower = finish.kind === "committed" ? finish.chain : current.item.kind === "emit" ? current.item.reference.workflowId : null;
+        state = { ...state, cutSignals: withCutSignal(state.cutSignals, thrower, current.atMs, port.renderEntries(entries)) };
+      }
       switch (finish.kind) {
         case "committed": return [resolve(port, state, { kind: "committed", target: finish.target, cascade: entries }, finish.chain), null];
         case "fanOut": return [resolve(port, state, { kind: "fanOut", entries: [...finish.prefix, ...entries] }), null];

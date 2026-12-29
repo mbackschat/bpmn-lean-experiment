@@ -13,14 +13,15 @@ import type { PopulationChain } from "../src/population-memory.ts";
 import type { JsonValue, Wire } from "../src/port.ts";
 
 const load = async (name: string): Promise<unknown> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as unknown;
-const { chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort: port } = await load("population-port") as typeof import("../src/population-port.ts");
 const { MemoryPopulation, heldChains } = await load("population-memory") as typeof import("../src/population-memory.ts");
 const population = await load("population") as typeof import("../src/population.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
-const { emptyIngress, fanOutCapacityCode, populationCapacity } = population;
+const { cutSignalsKept, emptyIngress, fanOutCapacityCode, populationCapacity } = population;
+const { ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
 
 const frame = { population: "P", config: { scheduling: Scheduling.External, historyEventBudget: null },
   rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
@@ -44,7 +45,7 @@ const waiting = (identities: readonly string[]): Scan => ({ kind: "signalScan", 
   ({ workflowId: `w${String(index)}`, instanceId, refusesVariables: false, receivers: [JSON.parse(receiver.replaceAll("recalled_0", instanceId)) as Wire] })) });
 
 /** The state's fan-out run to its end over `scan`, each receiver committing and throwing nothing, and how many it reached. */
-function run(initial: Ingress, scan: Scan, meanwhile: (state: Ingress) => Ingress = (state) => state): { readonly resolution: Resolution; readonly reached: number } {
+function run(initial: Ingress, scan: Scan, meanwhile: (state: Ingress) => Ingress = (state) => state): { readonly resolution: Resolution; readonly reached: number; readonly state: Ingress } {
   let state = initial;
   for (let reached = 0; ;) {
     const [next, action] = advancedPastRecords(population, port, frame, state, 1);
@@ -52,7 +53,7 @@ function run(initial: Ingress, scan: Scan, meanwhile: (state: Ingress) => Ingres
       const settled = next.ledger.at(-1);
       assert.ok(settled !== undefined);
       const resolution = settled.kind === "command" ? settled.answer.resolution : { kind: "emit", entries: settled.entries };
-      return { resolution: resolution as unknown as Resolution, reached };
+      return { resolution: resolution as unknown as Resolution, reached, state: next };
     }
     let given: import("../src/population.ts").Answer;
     switch (action.kind) {
@@ -83,7 +84,7 @@ function broadcast(scan: Scan, commandId = "recall", meanwhile?: (state: Ingress
 
 const refusal = { kind: "rejected", code: fanOutCapacityCode };
 /** Whether the broadcast was refused; one that was not reached all `count` receivers, and one that was reached none. */
-function refused({ resolution, reached }: ReturnType<typeof run>, count: number, kind: string): boolean {
+function refused({ resolution, reached }: Pick<ReturnType<typeof run>, "resolution" | "reached">, count: number, kind: string): boolean {
   if (resolution.kind === "rejected") {
     assert.deepEqual([resolution, reached], [refusal, 0]);
     return true;
@@ -147,6 +148,35 @@ test("a hand-off's cascade past its answer's room reaches the receivers that fit
   assert.ok(reached > 160 && reached < 180, String(reached));
   assert.equal(resolution.entries?.length, reached + 1);
   assert.equal(resolution.entries?.at(-1)?.code, fanOutCapacityCode);
+});
+
+/** `state` once chain `workflowId` handed over a Signal for which `count` instances wait, and how many it reached. */
+function handedOff(state: Ingress, workflowId: string, count: number, identityLength?: number) {
+  const offered = population.enqueueEmit(frame, state, { workflowId, revision: 1, commandId: "own", count: 1, digest: "" }, []);
+  assert.ok("state" in offered);
+  return run(offered.state, waiting(Array.from({ length: count }, (_, index) => identity(index, identityLength))));
+}
+
+test("a hand-off whose Signal leaves waiting instances out is remembered with its thrower and how many it reached, and a whole one is not", () => {
+  const whole = handedOff(resting, "whole", 20);
+  assert.deepEqual([whole.reached, whole.state.cutSignals], [20, []]);
+  const wide = handedOff(whole.state, "wide", 180);
+  const capped = handedOff(wide.state, "capped", populationCapacity.receivers + 1, 8);
+  assert.equal(capped.reached, populationCapacity.receivers);
+  // Its own cap and the kernel's are the same number, and then the kernel's stop stands.
+  assert.deepEqual(capped.state.cutSignals.map(({ workflowId, reached }) => [workflowId, reached]), [["wide", wide.reached], ["capped", capped.reached]]);
+  assert.ok(capped.state.cutSignals.every(({ atMs }) => atMs === 1));
+});
+
+test("the ingress remembers the newest cut Signals alone, and what it measures at rest never grows with them", () => {
+  const thrower = (index: number) => `bpmn-process-sha256:${String(index).padStart(64, "0")}`;
+  const bytes = ({ ledger: _ledger, ...state }: Ingress) => restingIngressBytes(frame, { ...state, ledger: [] } as Ingress);
+  let state = resting;
+  for (let index = 0; index <= cutSignalsKept; index += 1) state = handedOff(state, thrower(index), 180).state;
+  assert.deepEqual(state.cutSignals.map(({ workflowId }) => workflowId), Array.from({ length: cutSignalsKept }, (_, index) => thrower(index + 1)));
+  assert.equal(bytes(state), bytes({ ...state, cutSignals: [] }));
+  const widest = state.cutSignals.map((cut) => ({ ...cut, atMs: Number.MAX_SAFE_INTEGER, reached: populationCapacity.receivers, code: "population-cascade-bound" }));
+  assert.ok(ingressContinuationBytes(port, frame, { ...state, cutSignals: widest }) <= bytes(state) + canonicalBytes(state.ledger));
 });
 
 test("a memory population refuses the broadcast alike, leaves every instance waiting and answers a repeat the same", () => {

@@ -182,6 +182,8 @@ test("the next Run of an ingress knows which shards are open", async () => {
 const older = {
   "no word on its shards": [({ shards, ...carried }: Carried): Carried => { assert.ok(shards !== undefined); return carried; },
     /the carried state does not tell which shards are open/u],
+  "no word on its cut Signals": [({ cutSignals, ...carried }: Carried): Carried => { assert.ok(cutSignals !== undefined); return carried; },
+    /the carried state does not tell which Signals were cut/u],
   "a Timer ledger that lists single dates": [(carried: Carried): Carried => ({ ...carried, timers: [[1, 0, 3_600_000, [10_800_000]]] }),
     /the carried state holds Timer start entries of an earlier build/u],
 } as const satisfies Readonly<Record<string, readonly [(carried: Carried) => Carried, RegExp]>>;

@@ -638,7 +638,7 @@ test("a fan-out that reaches a receiver every fifty seconds is not told as stand
   const broadcast = call((client) => client.command("broadcast", recall)).catch((error: unknown) => error);
   await until("most receivers", () => calls.deliveries === recalled - 2);
   assert.ok(temporal.now - began > 20 * 60_000, String(temporal.now - began));
-  assert.deepEqual(await settled([call((client) => client.standing())]), [[]]);
+  assert.deepEqual(await settled([call(async (client) => (await client.standing()).stands)]), [[]]);
   assert.ok(!((await settled([broadcast]))[0] instanceof Error));
 });
 

@@ -6,6 +6,7 @@
  * the Run's fence makes once a scan encode the machine.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
+import { widestCutSignals } from "./cut-signals.js";
 import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
@@ -54,6 +55,8 @@ export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: Ingr
   // An ingress of a version before shards were opened may have any of them, or have lost one: neither can be told, so it
   // fails its Workflow Task here and begins nothing.
   if (state.shards as unknown === undefined) throw new TypeError("the carried state does not tell which shards are open");
+  // Without them the first Signal that is cut would fail the Workflow Task in the middle of its command.
+  if (state.cutSignals as unknown === undefined) throw new TypeError("the carried state does not tell which Signals were cut");
   // An entry of a version that listed single dates has no ranges. Read as one it would fail only at the start's next firing,
   // in the middle of a command, so it fails here as well.
   if (state.timers.some(([, , , , ranges]) => ranges as unknown === undefined)) {
@@ -193,7 +196,7 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  */
 export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<M>): number {
   const queue = [...itemsInFlight(state), ...state.queue];
-  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), queue, current: null, registered: registeredAtMost }));
+  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), queue, current: null, registered: registeredAtMost, cutSignals: widestCutSignals }));
 }
 
 /**

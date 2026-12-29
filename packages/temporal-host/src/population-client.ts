@@ -71,7 +71,7 @@ import {
   type RegistrationAnswer,
   type TakenCommand,
 } from "./population-contract.js";
-import { PopulationStandCause, type PopulationStand } from "./failing-step.js";
+import { PopulationStandCause, type PopulationStand, type PopulationStanding } from "./failing-step.js";
 import type { JsonValue } from "./port.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
@@ -602,18 +602,19 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  async standing(): Promise<readonly PopulationStand[]> {
+  async standing(): Promise<PopulationStanding> {
     try {
-      const { standing, stepSinceMs, deploymentSinceMs } = await sendingBefore(Date.now() + operatorMs, () =>
+      const { standing, stepSinceMs, deploymentSinceMs, waiting, cutSignals } = await sendingBefore(Date.now() + operatorMs, () =>
         this.asked(() => this.ingress().query(populationStandingQuery)));
       const waits = (cause: PopulationStandCause, sinceMs: number | null): readonly PopulationStand[] =>
         sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
       const codes = standing.map((code): PopulationStand =>
         ({ cause: code === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }));
       // A step may wait for what a code tells or for something else, which nobody could tell apart here.
-      return [...codes, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+      const stands = [...codes, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+      return { stands, waiting, cutSignals };
     } catch (error) {
-      if (error instanceof PopulationGoneError) return [{ cause: PopulationStandCause.Gone, sinceMs: null }];
+      if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, cutSignals: [] };
       throw error;
     }
   }

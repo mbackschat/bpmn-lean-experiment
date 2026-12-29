@@ -302,7 +302,8 @@ for (const [name, begin, short, first] of [
 test("the next Run begins while the room of a deployment under way is still left", async () => {
   const held = 9_000;
   const admission = { ...frame, continuationBytes: frame.continuationBytes - held };
-  let state = starting(160, 36_000);
+  // The queue stops short of the room of the Signals the ingress may come to remember, so this command is as much larger.
+  let state = starting(160, 38_000);
   const fence = fenceOf(state);
   await accept(fence, 1_780);
   const rolls = { plain: -1, held: -1 };

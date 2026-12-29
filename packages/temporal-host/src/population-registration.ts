@@ -280,6 +280,28 @@ export function registeredChains<M>(state: IngressState<M>): number {
   return state.registered.reduce((sum, shard) => sum + shard.count, 0);
 }
 
+/** How many the population holds of what it takes only so many of. */
+export interface Room {
+  readonly held: number;
+  readonly limit: number;
+}
+
+/**
+ * What stops an instance that begins to wait once either is full (CIB-LIM-0143): the instances that wait for a Message or a
+ * Signal, and the distinct addresses they wait at.
+ */
+export interface WaitingRoom {
+  readonly instances: Room;
+  readonly addresses: Room;
+}
+
+export function waitingRoom<M>(state: IngressState<M>): WaitingRoom {
+  return {
+    instances: { held: registeredChains(state), limit: populationCapacity.registrations },
+    addresses: { held: registeredAddressKeys(state), limit: populationCapacity.addressKeys },
+  };
+}
+
 /** `state` with shard `shard`'s count, unless the ingress already holds a later one. */
 export function withRegistered<M>(state: IngressState<M>, shard: number, outcome: ShardCount): IngressState<M> {
   const held = state.registered[shard];

@@ -11,7 +11,8 @@ import type {
   EmitReference,
   IngressState,
 } from "./population.js";
-import type { AssembledFor, ChainRegistration, DeploymentAnswer } from "./population-registration.js";
+import type { CutSignal } from "./cut-signals.js";
+import type { AssembledFor, ChainRegistration, DeploymentAnswer, WaitingRoom } from "./population-registration.js";
 import type { JsonValue, ReachOutcome, TimerVerdict, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
@@ -178,6 +179,8 @@ export interface IngressStanding {
   readonly standing: readonly string[];
   readonly stepSinceMs: number | null;
   readonly deploymentSinceMs: number | null;
+  readonly waiting: WaitingRoom;
+  readonly cutSignals: readonly CutSignal[];
 }
 
 /**

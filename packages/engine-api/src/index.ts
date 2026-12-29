@@ -260,6 +260,7 @@ export {
   submitEngineIncidentOperation,
   type EngineFailing,
   type EngineFailingInstance,
+  type EngineCutSignal,
   type EngineFailingPart,
   type EngineIngressReading,
   type EngineHoldReleaseRequest,
@@ -289,6 +290,7 @@ export {
 export {
   EnginePublicationStatus,
   EngineStop,
+  EngineStopReason,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   type EngineCommittedState,

@@ -77,7 +77,7 @@ import { MemoryPopulation, type PopulationChain, type PopulationChains } from ".
 import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
-import { registeredDeploymentIds } from "./population-registration.js";
+import { registeredDeploymentIds, waitingRoom } from "./population-registration.js";
 
 export { admittingPort } from "./admitting-port.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
@@ -342,8 +342,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       result: async (commandId): Promise<PopulationResult> => {
         return held().driver.result(commandId);
       },
-      // It waits for nothing: a step that fails here throws to its caller.
-      standing: async () => [],
+      // It waits for nothing: a step that fails here throws to its caller. Asking creates no population.
+      standing: async () => {
+        const ingress = this.#populations.get(name)?.driver.ingress ?? null;
+        return { stands: [], waiting: ingress === null ? null : waitingRoom(ingress), cutSignals: ingress?.cutSignals ?? [] };
+      },
       // Its population lives and ends with the process, so one name is enough, and nothing it could lose is told.
       sighting: async () => this.#populations.has(name)
         ? { kind: PopulationSightingKind.Running, firstRunId: `memory:${name}`, runStartedMs: 0, historyLength: 1 }
