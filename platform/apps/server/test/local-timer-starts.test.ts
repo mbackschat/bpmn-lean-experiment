@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
+import { DefinitionTimerRejectedError } from "@bpmn-lean/platform-definitions";
+
 import { startTimerRounds } from "../src/local-timer-starts.ts";
 
 /** Rounds over `count` timers of which each is due until it was read; `settle` may take time on the clock or fail. */
@@ -116,6 +118,70 @@ test("processes whose failure takes ten seconds each keep no other timer from it
       assert.ok(longestMs <= 330_000, `${slow} slow failures: ${longestMs}`);
     });
   }
+});
+
+test("1,500 timers are each read again within seven and a half minutes while many others fail and take ten seconds each", async () => {
+  const slow = 40;
+  const readAt = new Map<string, number>();
+  let longestMs = 0;
+  const settle = (processId: string, clock: { nowMs: number }): void => {
+    if (Number(processId) < slow) {
+      clock.nowMs += 10_000;
+      throw new Error("no answer");
+    }
+    clock.nowMs += 100;
+    longestMs = Math.max(longestMs, clock.nowMs - (readAt.get(processId) ?? clock.nowMs));
+    readAt.set(processId, clock.nowMs);
+  };
+  await withRounds(slow + 1_500, settle, async ({ pass, clock }) => {
+    const beganMs = clock.nowMs;
+    while (clock.nowMs < beganMs + 3_600_000) await pass(10_000);
+    // One round more than fifteen, since a timer becomes due while a round goes on.
+    assert.ok(readAt.size === 1_500 && longestMs <= 480_000, `${readAt.size} read, ${longestMs} ms`);
+  });
+});
+
+test("a hold that failed is tried again after its rests though every round is full with others", async () => {
+  for (const [others, answerMs] of [[1_600, 100], [400, 500]] as const) {
+    const triedMs: number[] = [];
+    let beganMs = 0;
+    const settle = (processId: string, clock: { nowMs: number }): void => {
+      beganMs ||= clock.nowMs;
+      clock.nowMs += answerMs;
+      if (processId !== "0") return;
+      triedMs.push(clock.nowMs - beganMs);
+      if (triedMs.length < 3) throw new Error("no answer");
+    };
+    await withRounds(others + 1, settle, async ({ clock, pass }) => {
+      while (clock.nowMs - beganMs < 1_800_000 && triedMs.length < 3) await pass(10_000);
+    });
+    assert.equal(triedMs.length, 3, `${others} others: tried after ${triedMs.join(", ")} ms`);
+    assert.ok(triedMs[1]! <= 90_000 && triedMs[2]! - triedMs[1]! <= 150_000, triedMs.join(", "));
+  }
+});
+
+test("a round takes up one failed process before the others, the one that rested longest", async () => {
+  const failing = (processId: string): void => { if (Number(processId) < 3) throw new Error(processId); };
+  await withRounds(500, failing, async ({ read, pass }) => {
+    await pass(60_000);
+    assert.deepEqual([read.slice(0, 3), read.slice(100, 102)], [["0", "1", "2"], ["0", "100"]]);
+    await pass(10_000);
+    assert.deepEqual(read.slice(201, 203), ["1", "200"]);
+  });
+});
+
+test("a lost version that was told already is no new line in the log", async () => {
+  let isKnown = false;
+  const lost = (): void => {
+    const error = new DefinitionTimerRejectedError({ processId: "0", version: 1 }, "unknown", isKnown);
+    isKnown = true;
+    throw error;
+  };
+  await withRounds(1, lost, async ({ read, failures, pass }) => {
+    for (let rounds = 0; rounds < 60; rounds += 1) await pass(10_000);
+    assert.ok(read.length > 2);
+    assert.equal(failures.length, 1);
+  });
 });
 
 test("closing begins no further process", async () => {
