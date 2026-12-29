@@ -24,7 +24,7 @@ test("a task is opened by its link and completed while no list can be read", asy
 test("an unclaimed task is claimed on its own page while no list can be read", async ({ page }) => {
   await installPublicApiFixtures(page, { work: FixtureWorkState.Error });
   await page.goto(workUrl(unclaimedTask));
-  await expect(page.getByRole("status")).toHaveText(`Nobody has claimed ${unclaimed.name}. Claim it to open its form.`);
+  await expect(page.getByRole("status")).toHaveText(`Nobody has claimed ${unclaimed.name}. Claim it to open it.`);
   await page.getByRole("button", { name: "Claim", exact: true }).click();
   await expect(page.getByRole("button", { name: "Complete task", exact: true })).toBeVisible();
 });

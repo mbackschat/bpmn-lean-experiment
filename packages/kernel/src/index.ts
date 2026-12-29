@@ -44,7 +44,7 @@ export {
 } from "./il/codec/stimulus.js";
 export { hooks } from "./registry.js";
 export { integerBound, publishedNameCharacters } from "./hooks.js";
-export { defaultBounds, OutputContext, type Bounds } from "./il/types/options.js";
+export { defaultBounds, MultiInstanceOutputs, OutputContext, type Bounds } from "./il/types/options.js";
 export { step } from "./step.js";
 export {
   definitionCapabilities, hostRequirements, hostView, nameWithinBound, publishedNames, publishedReferences, recorded, refusesSignalVariables, rootStarts,

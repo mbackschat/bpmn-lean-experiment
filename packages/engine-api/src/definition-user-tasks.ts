@@ -1,5 +1,5 @@
 /** What a definition says of its User Tasks and their open occurrences do not (`EngineUserTaskDetail`). */
-import { OutputContext, candidateSplit, elementActivity, elementHeader, valueSourceLiteral, workUser, type Program } from "@bpmn-lean/kernel";
+import { MultiInstanceOutputs, OutputContext, candidateSplit, elementActivity, elementHeader, valueSourceLiteral, workUser, type Program } from "@bpmn-lean/kernel";
 
 import type { EngineUserTaskDetail } from "./open-waits.js";
 
@@ -39,8 +39,9 @@ export function definitionUserTasks(program: Program): readonly EngineDefinition
     if (activity === null || user === null) continue;
     const { inputs, outputs, multiInstance } = activity[1].envelope;
     const elementId = elementHeader(element).origin.sourceId;
-    // An instance of a loop with an output data item submits exactly that one (`feature/work.ts`), whatever the scope holds.
-    const item = multiInstance?.outputDataItem ?? null;
+    // An instance of a loop with an output data item submits exactly that one, whatever the scope holds, but only where the
+    // profile reads it (`submittedItem` in the kernel's `feature/work.ts`, CIB-LIM-0001).
+    const item = program.options.multiInstanceOutputs === MultiInstanceOutputs.Aggregates ? multiInstance?.outputDataItem ?? null : null;
     const copies = outputs.flatMap(({ sources, target }) =>
       sources.map((from) => ({ from, to: target, isCovered: inputs.some((input) => input.target === target) })));
     const names = item === null ? [...new Set(copies.map(({ from }) => from))] : [item];
