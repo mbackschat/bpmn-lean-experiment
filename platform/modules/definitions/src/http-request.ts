@@ -7,6 +7,7 @@ const contentLength = /^[0-9]+$/u;
 export type DeploymentQuery = Readonly<{
   sourceId: string;
   semanticProfile: string;
+  asVersion: number | null;
 }>;
 
 export class HttpRequestFailure extends Error {
@@ -50,7 +51,7 @@ export function parseDeploymentQuery(url: URL): DeploymentQuery {
     const key = decodeQueryComponent(rawField.slice(0, separator));
     const value = decodeQueryComponent(rawField.slice(separator + 1));
     if (
-      (key !== "sourceId" && key !== "semanticProfile") ||
+      (key !== "sourceId" && key !== "semanticProfile" && key !== "asVersion") ||
       fields.has(key)
     ) {
       throw invalidRequest("The deployment query has unknown or duplicate fields.");
@@ -63,7 +64,8 @@ export function parseDeploymentQuery(url: URL): DeploymentQuery {
   if (sourceId === undefined || semanticProfile === undefined) {
     throw invalidRequest("sourceId and semanticProfile are required.");
   }
-  return { sourceId, semanticProfile };
+  const asVersion = fields.get("asVersion");
+  return { sourceId, semanticProfile, asVersion: asVersion === undefined ? null : parsePositiveVersion(asVersion) };
 }
 
 export function decodeProcessId(rawSegment: string): string {

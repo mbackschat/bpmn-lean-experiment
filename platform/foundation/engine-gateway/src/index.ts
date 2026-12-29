@@ -58,6 +58,7 @@ import {
   type ProfileRelations,
 } from "./gateway-context.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
+import { RegisteredVersions, type RegisteredDefinitionVersion, type RegisteredDefinitionVersions } from "./registered-versions.js";
 import { BpmnProcessOperationsGateway } from "./process-operations-gateway.js";
 import {
   BpmnProcessExecutionPublicationGateway,
@@ -79,7 +80,7 @@ export type DefinitionStartIntent = EngineIntent;
 export type DefinitionDeploymentScope = EngineDeploymentScope;
 export type DefinitionDiagnostic = EngineDiagnostic;
 export type DefinitionNotice = EngineDefinitionNotice;
-export type { DefinitionIdentity, EngineHostRuntime, HeldDefinition, ProfileRelations };
+export type { DefinitionIdentity, EngineHostRuntime, HeldDefinition, ProfileRelations, RegisteredDefinitionVersion, RegisteredDefinitionVersions };
 
 /** The refusal of a definition whose profile the deployment's catalog does not hold. */
 export const unknownProfileCode = "platform.profileUnknown";
@@ -171,6 +172,9 @@ export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 /** The code of a refused registration whose version the population holds with other DMN files. */
 export const definitionDecisionFilesDriftCode: string = EngineDeploymentIntegrityCode.DecisionFilesDrift;
 
+/** The code of a refused registration with a Message start whose name another process has. */
+export const definitionMessageNameTakenCode = "deployment.messageStartName";
+
 /** The code of an undecided registration whose population another version of the project made. */
 export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
 /**
@@ -202,6 +206,8 @@ export type DefinitionVersionRegistrationResult =
  */
 export interface DefinitionVersionRegistrar {
   registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult>;
+  /** What the engine registered so far, whether its caller knows of it or not; what gives no answer before `sendBeforeEpochMs` is thrown. */
+  registeredVersions(sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersions>;
 }
 
 export interface DefinitionCompiler {
@@ -223,9 +229,15 @@ export type BpmnEngineGatewayOptions = GatewayLimits & Readonly<{
 
 export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionRegistrar, DefinitionVersionStarter {
   readonly #context: GatewayContext;
+  readonly #registered: RegisteredVersions;
 
   constructor(options: BpmnEngineGatewayOptions) {
     this.#context = gatewayContext(options, options.host, options.profileRelations);
+    this.#registered = new RegisteredVersions(options.host);
+  }
+
+  registeredVersions(sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersions> {
+    return this.#registered.all(sendBeforeEpochMs);
   }
 
   async compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult> {

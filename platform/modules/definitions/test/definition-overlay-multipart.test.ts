@@ -10,7 +10,7 @@ const endpoint = "http://test/api/v1/definitions?sourceId=source&semanticProfile
 const source = new TextEncoder().encode("<bpmn/>");
 const overlay = new TextEncoder().encode("{}");
 const refuseServiceEntry = async (): Promise<never> => { assert.fail("transport refusal must precede service entry"); };
-const repository = { allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, decisionFiles: async () => [], engineRegistration: refuseServiceEntry, decisionsElsewhere: async () => [], listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
+const repository = { storedNumbers: refuseServiceEntry, allocateAt: refuseServiceEntry, allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, decisionFiles: async () => [], engineRegistration: refuseServiceEntry, decisionsElsewhere: async () => [], listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
 const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
 const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);

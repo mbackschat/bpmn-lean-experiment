@@ -20,6 +20,7 @@ import type {
   ConfirmedProcessInstanceRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistrationRepository,
+  DefinitionNumberRepository,
   DefinitionMetadata,
   DefinitionPresentationRepository,
   DefinitionRepository,
@@ -33,7 +34,7 @@ import type {
 import { judgedIn } from "./judged-row.ts";
 
 export type DefinitionsRepositoryContractFixture = Readonly<{
-  definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionDeploymentNumberRepository & HumanTaskCatalogRepository;
+  definitions: DefinitionRepository & DefinitionNumberRepository & DefinitionEngineRegistrationRepository & DefinitionDeploymentNumberRepository & HumanTaskCatalogRepository;
   presentations: DefinitionPresentationRepository;
   confirmed: ConfirmedProcessInstanceRepository & Readonly<{ recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> }>;
   schedules: DefinitionScheduleRepository;
@@ -98,6 +99,23 @@ export function registerDefinitionsRepositoryContract(
       for (const version of [1, 2, 3, 4]) answers.push(await definitions.engineRegistration({ processId, version }));
       assert.deepEqual(answers, [{ state: "registered" }, { state: "refused", code: "x" }, null, null]);
       assert.equal(await definitions.engineRegistration({ processId: "Other", version: 1 }), null);
+    });
+  });
+  test(`${label}: a number that only the engine used is passed over, and given back while it is free`, async () => {
+    await usingFixture(createFixture, async ({ definitions }) => {
+      const { processId } = await definitions.allocateNext(metadata("Lost_Numbers"), null, []);
+      assert.equal((await definitions.allocateNext(metadata(processId), null, [], 5)).version, 6);
+      assert.equal((await definitions.allocateNext(metadata(processId), null, [], 3)).version, 7, "a lower one changes nothing");
+      const back = await Promise.all([1, 2].map(async () => await definitions.allocateAt(metadata(processId), null, [], 4)));
+      assert.deepEqual(back.map((stored) => stored?.version ?? null).sort(), [4, null], "one of two at a time gets it");
+      assert.equal(await definitions.allocateAt(metadata(processId), null, [], 1), null);
+      await definitions.recordEngineRegistration({ processId, version: 6 }, { state: "refused", code: "x" });
+      assert.deepEqual(await definitions.storedNumbers(processId), new Set([1, 4, 6, 7]), "pending and refused ones too");
+      assert.deepEqual(await definitions.storedNumbers("Nobody"), new Set());
+      assert.equal((await definitions.allocateAt(metadata(processId), null, [], 9))?.version, 9);
+      assert.equal((await definitions.allocateNext(metadata(processId), null, [])).version, 10);
+      const first = await definitions.allocateAt(metadata("First_Is_Lost"), null, [], 3);
+      assert.deepEqual([first?.version, (await definitions.allocateNext(metadata("First_Is_Lost"), null, [])).version], [3, 4]);
     });
   });
   test(`${label}: nonnull overlay identities remain detached and distinct across exact versions and snapshots`, async () => {

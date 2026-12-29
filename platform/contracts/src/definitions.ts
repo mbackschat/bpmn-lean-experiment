@@ -126,6 +126,8 @@ export const PublicApiErrorCode = {
   CorrelationUnavailable: "correlationUnavailable",
   ListCeilingExceeded: "listCeilingExceeded",
   StartFailing: "startFailing",
+  VersionNotRestorable: "versionNotRestorable",
+  EngineVersionsUnavailable: "engineVersionsUnavailable",
 } as const;
 
 export type PublicApiErrorCode =
@@ -152,6 +154,16 @@ export const LegacyPublicApiErrorCodes = [
 export const DefinitionStartApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing] as const;
 
 export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[number];
+
+/**
+ * A deployment tells besides that the engine has no such version of this very file to bring back, and that the engine did not tell
+ * which versions it has. Neither stored anything.
+ */
+export const DefinitionDeployApiErrorCodes = [
+  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.VersionNotRestorable, PublicApiErrorCode.EngineVersionsUnavailable,
+] as const;
+
+export type DefinitionDeployApiErrorCode = typeof DefinitionDeployApiErrorCodes[number];
 
 /** Every code in the single public catalog, including route-specific Work codes. */
 export type PublicApiErrorCatalogCode =

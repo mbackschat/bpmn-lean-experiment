@@ -26,7 +26,7 @@ import type { PostgresqlDefinitionsRecoveryStepResult } from "./postgresql-defin
 export type PostgresqlEngineRegistrationRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
-  registrar: DefinitionVersionRegistrar;
+  registrar: Pick<DefinitionVersionRegistrar, "registerDefinitionVersion">;
 }>;
 
 /**

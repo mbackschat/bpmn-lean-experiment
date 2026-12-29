@@ -5,7 +5,7 @@ import {
   type DefinitionVersionRegistrationRequest,
 } from "@bpmn-lean/platform-engine-gateway";
 
-/** A registrar that registers every version, recording each request in `registered`. */
+/** A registrar that registers every version, recording each request in `registered`, and tells of none that the platform lost. */
 export function registeringEngine(): DefinitionVersionRegistrar & Readonly<{ registered: DefinitionVersionRegistrationRequest[] }> {
   const registered: DefinitionVersionRegistrationRequest[] = [];
   return {
@@ -14,5 +14,6 @@ export function registeringEngine(): DefinitionVersionRegistrar & Readonly<{ reg
       registered.push(request);
       return { status: DefinitionRegistrationStatus.Registered };
     },
+    registeredVersions: async () => ({ versions: [], unreadable: [] }),
   };
 }

@@ -12,15 +12,18 @@ import type {
   DefinitionVersionListResponse,
   DeploymentNotice,
   InternalFailureReporter,
+  LostDefinitionVersionsResponse,
   ProcessInstanceStartResult,
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
 
-import { definitionDecisionFilesDriftCode } from "@bpmn-lean/platform-engine-gateway";
+import { definitionDecisionFilesDriftCode, definitionMessageNameTakenCode } from "@bpmn-lean/platform-engine-gateway";
 
 import {
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
+  DefinitionEngineVersionsUntoldError,
+  DefinitionNotRestorableError,
   DefinitionStartFailingError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
@@ -56,6 +59,7 @@ import {
 } from "./http-request.js";
 
 const definitionsPath = "/api/v1/definitions";
+const lostVersionsPath = `${definitionsPath}/lost-versions`;
 const versionsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions$/u;
 const sourceRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/source$/u;
 const presentationRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/presentation$/u;
@@ -64,6 +68,7 @@ const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/starts\
 
 const DefinitionRouteKind = {
   Collection: "collection",
+  LostVersions: "lostVersions",
   Versions: "versions",
   Source: "source",
   Presentation: "presentation",
@@ -73,7 +78,7 @@ const DefinitionRouteKind = {
 } as const;
 
 type DefinitionRoute =
-  | Readonly<{ kind: typeof DefinitionRouteKind.Collection }>
+  | Readonly<{ kind: typeof DefinitionRouteKind.Collection | typeof DefinitionRouteKind.LostVersions }>
   | Readonly<{
       kind: typeof DefinitionRouteKind.Versions;
       rawProcessId: string;
@@ -173,6 +178,16 @@ export class DefinitionHttpRoutes {
       if (error instanceof DefinitionEngineRegistrationError && error.code === definitionDecisionFilesDriftCode) {
         return errorResponse(409, PublicApiErrorCode.Conflict, usedUpNumber(error.definition));
       }
+      if (error instanceof DefinitionEngineRegistrationError && error.code === definitionMessageNameTakenCode) {
+        return errorResponse(409, PublicApiErrorCode.Conflict, takenMessageName(error.definition));
+      }
+      if (error instanceof DefinitionNotRestorableError) {
+        return errorResponse(409, PublicApiErrorCode.VersionNotRestorable, notRestorable(error.definition));
+      }
+      if (error instanceof DefinitionEngineVersionsUntoldError) {
+        return errorResponse(503, PublicApiErrorCode.EngineVersionsUnavailable,
+          "The engine did not say in time which versions it already has, so no version number could be given. Nothing was stored. Try again; if it stays so, check that the engine runs.");
+      }
       return errorResponse(
         500,
         PublicApiErrorCode.InternalFailure,
@@ -193,6 +208,8 @@ export class DefinitionHttpRoutes {
           : request.method === "GET"
             ? await this.#list(request, url)
             : methodNotAllowed("GET, POST");
+      case DefinitionRouteKind.LostVersions:
+        return request.method === "GET" ? await this.#listLostVersions(request, url) : methodNotAllowed("GET");
       case DefinitionRouteKind.Versions:
         if (request.method !== "GET") {
           return methodNotAllowed("GET");
@@ -252,6 +269,7 @@ export class DefinitionHttpRoutes {
       sourceId: query.sourceId,
       semanticProfile: query.semanticProfile,
       expectedSha256: undefined,
+      asVersion: query.asVersion,
     });
     const publicResult = toPublicDeployment(result, query.semanticProfile);
     switch (publicResult.status) {
@@ -272,6 +290,17 @@ export class DefinitionHttpRoutes {
       ),
     } as const satisfies DefinitionListResponse;
     return jsonResponse(200, result);
+  }
+
+  async #listLostVersions(request: Request, url: URL): Promise<Response> {
+    requireNoQuery(request, url);
+    const { versions, unreadable } = await this.#deploymentService.listLostVersions();
+    return jsonResponse(200, {
+      versions: versions.map(({ processId, version, deploymentId, sourceSha256, semanticProfile, sourceOverlay, decisionFiles, current }) => ({
+        processId, version, deployment: deploymentId, sourceSha256, semanticProfile, sourceOverlayId: sourceOverlay?.id ?? null, decisionFiles, current,
+      })),
+      unreadableDeployments: unreadable,
+    } satisfies LostDefinitionVersionsResponse);
   }
 
   async #listVersions(
@@ -429,6 +458,9 @@ function matchRoute(pathname: string): DefinitionRoute | null {
   if (pathname === definitionsPath) {
     return { kind: DefinitionRouteKind.Collection };
   }
+  if (pathname === lostVersionsPath) {
+    return { kind: DefinitionRouteKind.LostVersions };
+  }
   const startMatch = startRoute.exec(pathname);
   if (startMatch !== null) {
     return {
@@ -471,11 +503,22 @@ function matchRoute(pathname: string): DefinitionRoute | null {
   return null;
 }
 
-/** Only a store that is older than the engine, as a restored one, gives a number again that the engine holds. */
+function takenMessageName({ processId }: DefinitionReference): string {
+  return `The engine refused ${processId}: another process already starts by a message of the same name, and each name can start only one process. ` +
+    "The version cannot be started and is not listed. If no process under Definitions has that message, one that the platform lost still has it: " +
+    "“Add BPMN definition” names the lost versions. Give the message another name, or bring that process back and deploy a version of it without the message.";
+}
+
+function notRestorable({ processId, version }: DefinitionReference): string {
+  return `The engine has no version ${version} of ${processId} that was deployed with exactly this BPMN file, semantic profile, source overlay and DMN files. ` +
+    "Nothing was stored. Choose the files that version was deployed with, or deploy these as a new version.";
+}
+
+/** Only the number of a deployment whose version nobody can read any more is given again, by a store that lost that version. */
 function usedUpNumber({ processId, version }: DefinitionReference): string {
   return `The engine already has version ${version} of ${processId} with other DMN files than the ones sent, probably because the platform's database was restored from a backup. ` +
     `Number ${version} is used up, and the platform can never show the instances that run it. ` +
-    "If the Incidents page names more versions that the platform does not have, deploy those first, each with the DMN files it had. Deploying again makes the next version.";
+    "Deploying again makes the next version.";
 }
 
 /** The name as RFC 8187 writes it in a header, where `encodeURIComponent` leaves four characters that it does not allow. */

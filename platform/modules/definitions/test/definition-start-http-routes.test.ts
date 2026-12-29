@@ -30,6 +30,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
+  DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
   ExactArtifactStore,
@@ -363,7 +364,9 @@ function createFixture(
   initialVariableCalls: unknown[];
 }> {
   let repositoryGets = 0;
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository = {
+    storedNumbers: async () => { throw new Error("deployment is outside this fixture"); },
+    allocateAt: async () => { throw new Error("deployment is outside this fixture"); },
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
       throw new Error("deployment is outside this fixture");
     },

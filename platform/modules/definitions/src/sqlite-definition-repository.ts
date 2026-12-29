@@ -18,6 +18,7 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
   HumanTaskCatalogRepository,
@@ -64,6 +65,7 @@ const listedDefinitionsSql = `
 /** Durable process-local definition-version allocation backed by one SQLite database. */
 export class SqliteDefinitionRepository implements
   DefinitionRepository,
+  DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionDeploymentNumberRepository,
   HumanTaskCatalogRepository
@@ -90,24 +92,51 @@ export class SqliteDefinitionRepository implements
     return this.#database.isOpen;
   }
 
-  /** Atomically allocates and inserts the next positive version within one process ID. */
   async allocateNext(
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    above = 0,
   ): Promise<DefinitionMetadata> {
+    return this.#insert(metadata, humanTaskCatalog, decisionFiles, () => requirePositiveSafeIntegerField(this.#database.prepare(
+      "SELECT MAX(COALESCE(MAX(version), 0), ?) + 1 AS next_version FROM definition_versions WHERE process_id = ?",
+    ).get(above, metadata.processId), "next_version"))!;
+  }
+
+  async allocateAt(
+    metadata: NewDefinitionMetadata,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    version: number,
+  ): Promise<DefinitionMetadata | null> {
+    return this.#insert(metadata, humanTaskCatalog, decisionFiles, () => this.#database.prepare(
+      "SELECT 1 FROM definition_versions WHERE process_id = ? AND version = ?",
+    ).get(metadata.processId, version) === undefined ? version : null);
+  }
+
+  async storedNumbers(processId: string): Promise<ReadonlySet<number>> {
+    return new Set(this.#database.prepare("SELECT version FROM definition_versions WHERE process_id = ?").all(processId)
+      .map(({ version }) => storedVersionNumber(version)).filter((version) => version !== null));
+  }
+
+  /** Inserts a version under the number that `place` finds in the same transaction, or nothing where it finds none. */
+  #insert(
+    metadata: NewDefinitionMetadata,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    place: () => number | null,
+  ): DefinitionMetadata | null {
     const files = decisionFiles.map(decisionFileSqlValues);
     const humanTaskCatalogJson = humanTaskCatalog === null
       ? null
       : encodeBoundCatalog(metadata, humanTaskCatalog);
     this.#database.exec("BEGIN IMMEDIATE");
     try {
-      const row = this.#database.prepare(`
-        SELECT COALESCE(MAX(version), 0) + 1 AS next_version
-        FROM definition_versions
-        WHERE process_id = ?
-      `).get(metadata.processId);
-      const version = requirePositiveSafeIntegerField(row, "next_version");
+      const version = place();
+      if (version === null) {
+        this.#database.exec("ROLLBACK");
+        return null;
+      }
       this.#database.prepare(`
         INSERT INTO definition_versions (
           process_id,

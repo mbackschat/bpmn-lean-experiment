@@ -10,6 +10,7 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
   HumanTaskCatalogRepository,
@@ -41,9 +42,10 @@ const listedDefinitionsSql = `
   )
 `;
 
-/** Process-local, gap-free definition-version allocation in shared PostgreSQL. */
+/** Definition versions in shared PostgreSQL; the numbers of a process rise one by one, except over those that only the engine still has. */
 export class PostgresqlDefinitionRepository implements
   DefinitionRepository,
+  DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionDeploymentNumberRepository,
   HumanTaskCatalogRepository
@@ -58,12 +60,41 @@ export class PostgresqlDefinitionRepository implements
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    above = 0,
   ): Promise<DefinitionMetadata> {
+    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, (session, processId) => allocateVersion(session, processId, above)))!;
+  }
+
+  async allocateAt(
+    metadata: NewDefinitionMetadata,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    version: number,
+  ): Promise<DefinitionMetadata | null> {
+    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, (session, processId) => freeVersion(session, processId, version));
+  }
+
+  async storedNumbers(processId: string): Promise<ReadonlySet<number>> {
+    const { rows } = await this.#runtime.query({
+      text: "SELECT version FROM bpmn_platform.definition_versions WHERE process_id = $1",
+      values: [encodePostgresqlText(processId)],
+    });
+    return new Set(rows.map(({ version }) => storedVersionNumber(version)).filter((version) => version !== null));
+  }
+
+  /** Inserts a version under the number that `place` finds in the same transaction, or nothing where it finds none. */
+  async #insert(
+    metadata: NewDefinitionMetadata,
+    humanTaskCatalog: HumanTaskCatalogV1 | null,
+    decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    place: (session: PostgresqlSession, processId: string) => Promise<number | null>,
+  ): Promise<DefinitionMetadata | null> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const exact = snapshotNewDefinitionMetadata(metadata);
     const catalogJson = encodeBoundHumanTaskCatalog(exact, humanTaskCatalog);
     return await this.#runtime.transaction(async (session) => {
-      const version = await allocateVersion(session, exact.processId);
+      const version = await place(session, exact.processId);
+      if (version === null) return null;
       const inserted = await session.query({
         text: `
           INSERT INTO bpmn_platform.definition_versions (
@@ -252,25 +283,43 @@ export class PostgresqlDefinitionRepository implements
   }
 }
 
+/** The number after the highest one given and after `above`; the head stays locked until the version is stored. */
 async function allocateVersion(
   session: PostgresqlSession,
   processId: string,
+  above: number,
 ): Promise<number> {
   const result = await session.query({
     text: `
       INSERT INTO bpmn_platform.definition_version_heads AS head (process_id, next_version)
-      VALUES ($1, 2)
+      VALUES ($1, $2::bigint + 2)
       ON CONFLICT (process_id) DO UPDATE
-      SET next_version = head.next_version + 1
+      SET next_version = GREATEST(head.next_version, $2::bigint + 1) + 1
       RETURNING next_version - 1 AS version
     `,
-    values: [encodePostgresqlText(processId)],
+    values: [encodePostgresqlText(processId), above],
   });
   const row = result.rows[0];
   if (row === undefined) {
     throw new TypeError("PostgreSQL definition allocation returned no version");
   }
   return requirePositiveSafeInteger(row, "version");
+}
+
+/** `version` where none is stored under it, else `null`. The head is locked first, as `allocateVersion` locks it, and stays above it. */
+async function freeVersion(session: PostgresqlSession, processId: string, version: number): Promise<number | null> {
+  const values = [encodePostgresqlText(processId), version];
+  await session.query({
+    text: `
+      INSERT INTO bpmn_platform.definition_version_heads AS head (process_id, next_version)
+      VALUES ($1, $2::bigint + 1)
+      ON CONFLICT (process_id) DO UPDATE
+      SET next_version = GREATEST(head.next_version, EXCLUDED.next_version)
+    `,
+    values,
+  });
+  const { rows } = await session.query({ text: "SELECT 1 FROM bpmn_platform.definition_versions WHERE process_id = $1 AND version = $2", values });
+  return rows.length === 0 ? version : null;
 }
 
 /** Records a version's engine registration answer in `session`; an answer once recorded is kept. */
