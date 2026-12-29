@@ -177,6 +177,12 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   answerLimitMs?: number;
 }>;
 
+/**
+ * How long one reading of the open tasks or incidents serves all who look. A page looks every 5 seconds, and checking 10,000 stored
+ * tasks takes the one thread about 0.7 s (measured on 2026-12-29), so without it seven open pages would keep it busy for good.
+ */
+const listReadingSharedForMs = 2_000;
+
 /** Creates one PostgreSQL-only API replica with no startup reconciliation or fleet query. */
 export async function createSharedPlatformServer(
   config: ValidatedPlatformServerConfig,
@@ -348,6 +354,7 @@ function composeSharedPlatformServer(
     maxAgeMs: projectionMaxAgeMs,
     maxIncidentsPerProcess: maximumIncidentsPerProcess,
     shownEntries: currentListSizes.shownEntries,
+    sharedForMs: listReadingSharedForMs,
     reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotService(incidentReader);
@@ -383,6 +390,7 @@ function composeSharedPlatformServer(
     reader: new PostgresqlWorkSnapshotReader({
       runtime: database,
       maxAgeMs: projectionMaxAgeMs,
+      sharedForMs: listReadingSharedForMs,
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     }),
     shownTasks: config.maxWorkTasks,

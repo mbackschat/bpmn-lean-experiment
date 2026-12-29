@@ -1,5 +1,6 @@
 import { decodeUnreadCause, DiagnosedFailure, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -31,6 +32,8 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
   maxAgeMs: number;
   /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on. */
   reportUnread(failure: DiagnosedFailure): void;
+  /** For how long after it ended one reading serves everybody who looks. Without it each look reads for itself. */
+  sharedForMs?: number;
 }>;
 
 /**
@@ -43,26 +46,41 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
  * no other from the list. Closed is final, so an open registration whose item says closed is such damage. Registrations that
  * are gone are counted, since the population head says how many there were. Only where rows of the generation itself are
  * gone there is no list until the next one is complete.
+ *
+ * Checking what is stored takes the server's one thread long where much is open, so looks can share a reading. Whoever gets
+ * one that began earlier gets it with the claims and the ended instances of now, by a statement of their own that brings
+ * only these: a claim that somebody just took or gave up is never missing from the next look, at whichever server.
+ * What is shared is the same for everybody. Who may see what of it is decided after it, for each look.
  */
 export class PostgresqlWorkSnapshotReader {
   readonly #options: PostgresqlWorkSnapshotReaderOptions;
   /** The instances whose damage has been reported and lasts, by their place in the population. */
   #reported: ReadonlySet<string> = new Set();
+  readonly #shared: SharedReading<DecodedRead> | null;
 
   constructor(options: PostgresqlWorkSnapshotReaderOptions) {
     requireMaximumAge(options.maxAgeMs);
     this.#options = options;
+    this.#shared = options.sharedForMs === undefined ? null : new SharedReading(async () => await this.#readAll(), options.sharedForMs);
   }
 
   async read(): Promise<ProjectionRead<SystemWorkSnapshot>> {
+    if (this.#shared === null) return (await this.#readAll()).read;
+    const { value, isEarlier } = await this.#shared.look();
+    if (!isEarlier) return value.read;
+    const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql });
+    return withChanges(value, rows) ?? (await this.#shared.renew()).read;
+  }
+
+  async #readAll(): Promise<DecodedRead> {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: workSnapshotReadSql,
     });
     try {
-      const { read, damaged } = decodeRead(result.rows, this.#options.maxAgeMs);
-      for (const [key, failure] of damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
-      this.#reported = new Set(damaged.keys());
-      return read;
+      const decoded = decodeRead(result.rows, this.#options.maxAgeMs);
+      for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
+      this.#reported = new Set(decoded.damaged.keys());
+      return decoded;
     } catch (error: unknown) {
       throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
     }
@@ -193,7 +211,93 @@ const workSnapshotReadSql = `
     task.activation ASC
 `;
 
-type DecodedRead = Readonly<{ read: ProjectionRead<SystemWorkSnapshot>; damaged: ReadonlyMap<string, DiagnosedFailure> }>;
+/**
+ * What can have changed in a reading without a new generation: which of its instances have ended, and who has claimed a task.
+ * There is a row without an instance where nothing did.
+ */
+const changesSql = `
+  WITH served AS MATERIALIZED (
+    SELECT COALESCE(completed_generation, building_generation) AS generation
+    FROM bpmn_platform.work_snapshot_control
+    WHERE singleton = true
+  )
+  SELECT served.generation AS served_generation, changed.*
+  FROM served
+  LEFT JOIN LATERAL (
+    SELECT item.process_instance_id, NULL::bytea AS task_process_instance_id, NULL::bytea AS element_id, NULL::bigint AS activation,
+      NULL::bigint AS claim_generation, NULL::bytea AS actor_id
+    FROM bpmn_platform.work_snapshot_generation_items AS item
+    JOIN bpmn_platform.work_processes AS process
+      ON process.process_instance_id = item.process_instance_id AND process.observation = 'closed'
+    WHERE item.generation = served.generation
+    UNION ALL
+    SELECT task.process_instance_id, task.task_process_instance_id, task.element_id, task.activation,
+      claim.claim_generation, claim.actor_id
+    FROM bpmn_platform.work_snapshot_tasks AS task
+    JOIN bpmn_platform.work_claims AS claim
+      ON claim.hosting_process_instance_id = task.process_instance_id
+        AND claim.task_process_instance_id = task.task_process_instance_id
+        AND claim.element_id = task.element_id
+        AND claim.activation = task.activation
+    WHERE task.generation = served.generation
+  ) AS changed ON true
+`;
+
+type ChangeRow = PostgresqlRow & Readonly<{
+  served_generation: unknown;
+  process_instance_id: unknown;
+  task_process_instance_id: unknown;
+  element_id: unknown;
+  activation: unknown;
+  claim_generation: unknown;
+  actor_id: unknown;
+}>;
+
+/**
+ * The reading with the claims and the ended instances of `rows`, or `null` where only a new reading can tell: they are of
+ * another generation, or a claim is damaged, which a reading tells of its instance.
+ */
+function withChanges({ read, generation }: DecodedRead, rows: readonly ChangeRow[]): ProjectionRead<SystemWorkSnapshot> | null {
+  if (String(rows[0]?.served_generation) !== generation) return null;
+  const ended = new Set<string>();
+  const claims = new Map<string, SystemWorkTask["claim"]>();
+  try {
+    for (const row of rows) {
+      if (row.process_instance_id === null) continue;
+      const hosting = decodePostgresqlWorkText(row.process_instance_id, "changed process_instance_id");
+      if (row.claim_generation === null) ended.add(hosting);
+      else {
+        claims.set(claimKey(hosting, {
+          processInstanceId: decodePostgresqlWorkText(row.task_process_instance_id, "claimed task process_instance_id"),
+          elementId: decodePostgresqlWorkText(row.element_id, "claimed task element_id"),
+          activation: positive(row.activation, "claimed task activation"),
+        }), decodePostgresqlClaim(row));
+      }
+    }
+  } catch {
+    return null;
+  }
+  const { value } = read;
+  const isOpen = (instance: PublicUnreadInstance["hostingInstance"]) => !ended.has(instance.processInstanceId);
+  return {
+    ...read,
+    value: {
+      ...value,
+      tasks: value.tasks.filter(({ registration }) => isOpen(registration.instance)).map((item) =>
+        ({ ...item, claim: claims.get(claimKey(item.registration.instance.processInstanceId, item.task.id)) ?? unclaimed })),
+      unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
+      unread: value.unread.filter(({ hostingInstance }) => isOpen(hostingInstance)),
+    },
+  };
+}
+
+function claimKey(hostingProcessInstanceId: string, { processInstanceId, elementId, activation }: SystemWorkTask["task"]["id"]): string {
+  return JSON.stringify([hostingProcessInstanceId, processInstanceId, elementId, activation]);
+}
+
+const unclaimed: SystemWorkTask["claim"] = { claimGeneration: 0, claim: null };
+
+type DecodedRead = Readonly<{ generation: string; read: ProjectionRead<SystemWorkSnapshot>; damaged: ReadonlyMap<string, DiagnosedFailure> }>;
 
 function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): DecodedRead {
   const first = rows[0];
@@ -259,13 +363,14 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
     nowEpochMs, maxAgeMs,
   });
   return {
+    generation: String(first.served_generation),
     read: {
-      value: structuredClone({
+      value: {
         tasks, unsupportedTasks, unread,
         ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamedSinceEpochMs }),
         ...(lostRecords === 0 ? {} : { lostRecords }),
         ...(aged === null ? {} : { aged }),
-      }),
+      },
       freshness: { observedAfterEpochMs, maxAgeMs },
     },
     damaged,
@@ -377,7 +482,7 @@ export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWor
     throw new TypeError("snapshot priority disagrees with structured task");
   }
   const claim = row.claim_generation === null
-    ? { claimGeneration: 0, claim: null }
+    ? unclaimed
     : decodePostgresqlClaim(row);
   return { registration, task, claim, structuredTask };
 }

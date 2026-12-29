@@ -14,6 +14,7 @@ import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { claimInput, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
 import { snapshotLists } from "./support/snapshot-lists.ts";
 import type { SnapshotList as List } from "./support/snapshot-lists.ts";
 
@@ -106,8 +107,40 @@ if (baseUrl === undefined) {
     assert.deepEqual((await runtime.query({ text: statement! })).rows, []);
   });
 
+  test("a shared reading of the tasks has the claims of now, also those another server took", async () => {
+    await start("first", "second");
+    const [, tasks] = lists({ sharedForMs: 60_000 });
+    await turn(tasks);
+    const claims = async () => (await tasks.read()).claims;
+    assert.deepEqual(await claims(), [[null, 0], [null, 0]]);
+    const repository = new PostgresqlWorkRepository(runtime);
+    const task = { hostingProcessInstanceId: "second", taskId: { processInstanceId: "second", elementId: "Review", activation: 1 } };
+    const own = <Event extends object>(event: Event) => ({ ...event, ...task });
+    const claim = claimInput("claim", "ada", 0, "claim");
+    await repository.claimTask({ ...claim, task, audit: { claimed: own(claim.audit.claimed), idempotent: own(claim.audit.idempotent), conflict: own(claim.audit.conflict) } });
+    assert.deepEqual(await claims(), [[null, 0], ["ada", 1]]);
+    const release = releaseInput("release", "ada", 1, "release");
+    await repository.releaseTask({ ...release, task, audit: { released: own(release.audit.released), idempotent: own(release.audit.idempotent), conflict: own(release.audit.conflict) } });
+    assert.deepEqual(await claims(), [[null, 0], [null, 2]]);
+  });
+
   for (const index of [0, 1] as const) {
     const list = lists()[index];
+
+    test(`${list.name}: a shared reading keeps its entries, lacks an instance that ended since, and ends with its generation`, async () => {
+      const shared = lists({ sharedForMs: 60_000 })[index];
+      await start("ends", "stays");
+      await turn(shared);
+      assert.deepEqual(await names(shared), [["ends", "stays"], 0]);
+      await start("later");
+      assert.deepEqual(await names(shared), [["ends", "stays"], 0], "it is the reading from before");
+      assert.deepEqual(await names(list), [["ends", "stays"], 1]);
+      await shared.end("ends");
+      assert.deepEqual(await names(shared), [["stays"], 0]);
+      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
+      await turn(shared, 1);
+      assert.deepEqual(await names(shared), [["later", "stays"], 0]);
+    });
 
     test(`${list.name}: whoever starts while the list is read or after it is counted until it is read, and one that ended by then is not`, async () => {
       await start("old");

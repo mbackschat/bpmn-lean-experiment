@@ -27,7 +27,7 @@ const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
  * Each list as its Workers and its reader have it. The engine answers with one incident and one task for every instance but the
  * ones named `silent…`.
  */
-function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository) {
+function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, sharing: Readonly<{ sharedForMs?: number }>) {
   const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
   const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
     runtime, maxIncidentsPerProcess: 10,
@@ -48,8 +48,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       },
     },
   });
-  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 1_000, reportUnread: () => undefined });
-  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined });
+  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 1_000, reportUnread: () => undefined, ...sharing });
+  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined, ...sharing });
   return [{
     name: "incidents", tables: incidentSnapshotTables, registrations: "bpmn_platform.operate_process_instances",
     list: async (refreshAfterMs = maxAgeMs) => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, refreshAfterMs),
@@ -68,7 +68,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await workReader.read();
-      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: publicUnreadInstances(value.unread)?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread)?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }] as const;
 }
@@ -88,7 +88,7 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
     }
   };
 
-  const lists = () => listsOver(runtime, operate, work);
+  const lists = (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing);
 
   /** Asks every candidate once, in a new round when the last one is older than `refreshAfterMs`. */
   async function turn({ list, prepare }: SnapshotList, refreshAfterMs = maxAgeMs): Promise<void> {
