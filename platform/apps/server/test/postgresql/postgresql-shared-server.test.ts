@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { after, afterEach, before, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -30,9 +29,6 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import {
   checkSharedPlatformServerReadiness,
-  createPlatformServer,
-  createSharedPlatformServer,
-  PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
 import {
   decodeWorkSnapshotCandidateKey,
@@ -44,7 +40,9 @@ import {
 import {
   createCrossReplicaEngineEvidence,
   createCrossReplicaEngineRuntime,
+  createSharedReplica,
   engineAnswering,
+  requestJson,
   sharedMessageStartCapability,
   sharedTimerOccurrence,
   sharedTimerStartCapability,
@@ -94,12 +92,10 @@ if (connectionString === undefined) {
   afterEach(() => { assert.deepEqual(failures.splice(0), [], "no server reported a failure"); });
 
   test("two shared API replicas read the same empty complete projections without Product 1 fan-out", async () => {
-    const firstPort = await allocatePort();
-    const secondPort = await allocatePort();
     const firstEngine = fakeEngine();
     const secondEngine = fakeEngine();
-    const first = await createReplica(firstPort, firstEngine);
-    const second = await createReplica(secondPort, secondEngine);
+    const first = await createReplica(firstEngine);
+    const second = await createReplica(secondEngine);
     try {
       const firstOrigin = await first.listen();
       const secondOrigin = await second.listen();
@@ -134,14 +130,10 @@ if (connectionString === undefined) {
       import.meta.url,
     )));
     const evidence = createCrossReplicaEngineEvidence(sourceBytes);
-    const firstPort = await allocatePort();
-    const secondPort = await allocatePort();
     const first = await createReplica(
-      firstPort,
       createCrossReplicaEngineRuntime(evidence, "first"),
     );
     const second = await createReplica(
-      secondPort,
       createCrossReplicaEngineRuntime(evidence, "second"),
     );
     try {
@@ -347,39 +339,8 @@ async function insertRetainedProcessPopulation(
   });
 }
 
-async function createReplica(port: number, engine: BpmnEngineGatewayRuntime) {
-  const config = {
-    storageMode: PlatformStorageMode.Shared,
-    postgresqlRuntimeUrl: connectionString!,
-    projectionMaxAgeMs: 30_000,
-    host: "127.0.0.1",
-    port,
-    publicOrigin: `http://127.0.0.1:${port}`,
-    dataDirectory: ".data/ignored-shared-test",
-    maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 1_000,
-    temporalAddress: "127.0.0.1:7233",
-    temporalTls: null,
-    temporalNamespace: "default",
-    temporalTaskQueue: "bpmn-semantic",
-    temporalConnectTimeoutMs: 5_000,
-    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
-    fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers", "operators"],
-    operationsGroupId: "operators",
-    maxWorkProcesses: 100,
-    maxWorkTasks: 1_000,
-  } as const;
-  return await createPlatformServer(config, {
-    createSharedServer: async (validated) => await createSharedPlatformServer(
-      validated,
-      {
-        createEngineRuntime: () => engine,
-        reportInternalFailure: (report) => { failures.push(report); },
-        reportServiceFailure: (family, error) => { failures.push([family, error]); },
-      },
-    ),
-  });
+async function createReplica(engine: BpmnEngineGatewayRuntime) {
+  return await createSharedReplica({ connectionString: connectionString!, engine, reports: failures });
 }
 
 async function expectJson(
@@ -489,42 +450,12 @@ async function completeStructuredWorkSnapshot(
   await runtime.transaction(prepared.apply);
 }
 
-async function requestJson(
-  origin: string,
-  path: string,
-  expectedStatus: number,
-  init: RequestInit = {},
-): Promise<unknown> {
-  const response = await fetch(`${origin}${path}`, {
-    ...init,
-    signal: AbortSignal.timeout(2_000),
-  });
-  assert.equal(response.status, expectedStatus);
-  return await response.json();
-}
-
 async function requestBytes(origin: string, path: string): Promise<Uint8Array> {
   const response = await fetch(`${origin}${path}`, {
     signal: AbortSignal.timeout(2_000),
   });
   assert.equal(response.status, 200);
   return new Uint8Array(await response.arrayBuffer());
-}
-
-async function allocatePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string") {
-    throw new Error("temporary server did not receive a TCP port");
-  }
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => error === undefined ? resolve() : reject(error));
-  });
-  return address.port;
 }
 
 function migrationDirectories(): readonly string[] {
