@@ -297,6 +297,9 @@ test("decodes every closed completion result without inventing engine success", 
       taskId,
       engineResult: { kind: "notTaken" },
     },
+    ...(["taskNotOpen", "valueTooLarge", "instanceTooLarge", "tooManyTimers"] as const).map((reason) => ({
+      state: "rejected", actionId: "complete-7", taskId, engineResult: { kind: "semantic", outcome: "unsupported", reason },
+    } as const)),
     { state: "indeterminate", actionId: "complete-4", taskId },
   ] as const;
 
@@ -312,6 +315,11 @@ test("decodes every closed completion result without inventing engine success", 
     }),
     /outcome is not public/u,
   );
+  for (const reason of ["value-outside-domain", "host.capacity.state", null, undefined]) {
+    assert.throws(() => decodeWorkCompletionResult({
+      state: "rejected", actionId: "complete-8", taskId, engineResult: { kind: "semantic", outcome: "rejected", reason },
+    }), /reason is not public/u, "an engine's own code is no public reason");
+  }
 });
 
 test("decodes exact audit events, actions, cursors, and canonical timestamps", () => {

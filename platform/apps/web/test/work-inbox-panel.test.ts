@@ -590,7 +590,7 @@ test("clears a committed operation and closes detail while rendering rejection h
     assert.equal(rejected.operation, null);
     assert.equal(rejected.closeDetail, false);
     const html = renderPage(rejected.view, detail);
-    assert.match(html, /Completion was rejected/u);
+    assert.match(html, /Completion was rejected|The task was not completed/u);
     assert.doesNotMatch(html, /Completion committed/u);
   }
 });

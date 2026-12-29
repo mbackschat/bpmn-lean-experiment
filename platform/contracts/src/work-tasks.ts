@@ -166,6 +166,21 @@ export type WorkCompletionRequest =
   | LegacyWorkCompletionRequest
   | StructuredWorkCompletionRequestV1;
 
+/**
+ * Why the engine refused a completion, where the person who sent it can act on it. It is the platform's own word: the
+ * engine's refusal codes are not part of this contract, and a refusal none of these fits carries its outcome alone.
+ */
+export enum CompletionRefusalReason {
+  /** The task is no longer open, and nothing was taken. */
+  TaskNotOpen = "taskNotOpen",
+  /** A submitted value, or all together, are more than the engine stores. */
+  ValueTooLarge = "valueTooLarge",
+  /** With these values the instance would hold or pass on more data at once than the engine takes. */
+  InstanceTooLarge = "instanceTooLarge",
+  /** After the completion the instance would wait for more Timers at once than the engine keeps. */
+  TooManyTimers = "tooManyTimers",
+}
+
 export type WorkCompletionResult =
   | DeepReadonly<{
       state: "committed";
@@ -180,6 +195,7 @@ export type WorkCompletionResult =
         | {
             kind: "semantic";
             outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
+            reason?: CompletionRefusalReason;
           }
         | { kind: "processClosed" }
         /** The instance had no room for the completion at that moment and took nothing: a new action may try again. */

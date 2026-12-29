@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type {
   PublicWorkTask,
   WorkAuditEvent,
@@ -382,6 +383,11 @@ test("semantic rejection and exact process-closed receipt remain distinct result
         { kind: "semantic", commandId: "complete-1", outcome },
         { kind: "semantic", outcome },
       ] as const),
+    [{ kind: "semantic", commandId: "complete-1", outcome: "rejected", reason: null }, { kind: "semantic", outcome: "rejected" }],
+    ...Object.values(CompletionRefusalReason).map((reason) => [
+      { kind: "semantic", commandId: "complete-1", outcome: "unsupported", reason },
+      { kind: "semantic", outcome: "unsupported", reason },
+    ] as const),
     [{
       kind: "processClosed",
       commandId: "complete-1",
@@ -402,6 +408,8 @@ test("semantic rejection and exact process-closed receipt remain distinct result
           engineResult: expected,
         },
       });
+      const repeated = await harness.service.completeTask("complete-1", completionRequest());
+      assert.deepEqual([repeated, harness.completionCalls], [result, 1], "a repeat is told the same reason from the store");
     } finally {
       await harness.close();
     }
@@ -575,7 +583,7 @@ test("two servers that send one completion agree on its first final outcome", as
 });
 
 type CompletionResult =
-  | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported" }>
+  | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: CompletionRefusalReason | null }>
   | Readonly<{ kind: "processClosed"; commandId: string; receipt: Readonly<{ processInstanceId: string }> }>
   | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
   | Readonly<{ kind: "notTaken"; commandId: string }>;

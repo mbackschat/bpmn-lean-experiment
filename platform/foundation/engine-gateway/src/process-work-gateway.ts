@@ -4,7 +4,11 @@
  */
 import {
   completeWork,
+  engineInstanceDataTooLargeCodes,
   engineProcessLocatorForCanonicalProcess,
+  engineTaskNotOpenCode,
+  engineTooManyTimersCode,
+  engineValueTooLargeCodes,
   observeOpenWork,
   parseEngineProcessLocator,
   readWorkDetail,
@@ -17,6 +21,7 @@ import {
   type EngineOccurrenceId,
   type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
 import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
@@ -76,6 +81,11 @@ export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Reado
     submittedValues: ReadonlyArray<Readonly<{ name: string; value: ProcessWorkCompletionValue }>>;
   }>;
 }>;
+
+/** The engine's verdict on a completion, its refusal code told as the contract's reason, or `null` where none fits it. */
+export type ProcessWorkCompletionResult =
+  | Exclude<ProcessCommandResult, { kind: "semantic" }>
+  | (Omit<Extract<ProcessCommandResult, { kind: "semantic" }>, "code"> & Readonly<{ reason: CompletionRefusalReason | null }>);
 
 /**
  * The Work task of one open User Task wait, or the notice of one whose assignment or form Work cannot present
@@ -143,8 +153,8 @@ export class BpmnProcessWorkGateway {
   }
 
   /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
-  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs: number): Promise<ProcessCommandResult> {
-    return processCommandResult(await completeWork({
+  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs: number): Promise<ProcessWorkCompletionResult> {
+    const result = processCommandResult(await completeWork({
       host: this.#host,
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
@@ -154,5 +164,16 @@ export class BpmnProcessWorkGateway {
         values: engineBindings(request.stimulus.submittedValues),
       },
     }, sendBeforeEpochMs));
+    return result.kind === "semantic"
+      ? { kind: result.kind, commandId: result.commandId, outcome: result.outcome, reason: refusalReason(result.code) }
+      : result;
   }
+}
+
+function refusalReason(code: string | null): CompletionRefusalReason | null {
+  if (code === null) return null;
+  if (code === engineTaskNotOpenCode) return CompletionRefusalReason.TaskNotOpen;
+  if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
+  if (engineInstanceDataTooLargeCodes.includes(code)) return CompletionRefusalReason.InstanceTooLarge;
+  return code === engineTooManyTimersCode ? CompletionRefusalReason.TooManyTimers : null;
 }

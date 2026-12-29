@@ -15,6 +15,7 @@ import type {
   RetainedCompletionOperation,
   WorkCompletionResolution,
 } from "../src/work-completion-operation.ts";
+import { rejectedCompletionMessage } from "../src/work-completion-refusal.ts";
 import { WorkApiClient } from "../src/work-tasks-api.ts";
 
 const taskId = { processInstanceId: "process-1", elementId: "Review", activation: 1 } as const;
@@ -45,6 +46,27 @@ const answers = {
   status: number;
   firstSubmission: "notAccepted" | "validationFailed" | "transportFailed";
 }>>;
+
+test("each refusal of the engine tells the person what became of the task and what to do, and never the engine's word for it", () => {
+  const told = (engineResult: object) =>
+    rejectedCompletionMessage({ state: "rejected", actionId: "a", taskId, engineResult } as Parameters<typeof rejectedCompletionMessage>[0]);
+  const semantic = (outcome: string, reason?: string) => told({ kind: "semantic", outcome, ...(reason === undefined ? {} : { reason }) });
+  const messages = [
+    [semantic("rejected", "taskNotOpen"), /^This task is no longer open: .* Nothing you entered was taken\. Go back to the tasks/u],
+    [semantic("rejected", "valueTooLarge"), /too long for the engine to store.*Shorten the longest texts/u],
+    [semantic("unsupported", "instanceTooLarge"), /more data at once than the engine can take.*Shorter texts can help/u],
+    [semantic("unsupported", "tooManyTimers"), /more Timers at once than the engine can keep/u],
+    [semantic("rolledBack"), /a later step cannot go on with these entries.*Check your entries/u],
+    [semantic("semanticFailure"), /a later step cannot go on with these entries.*Check your entries/u],
+    [semantic("unsupported"), /something that the engine cannot carry out.*maintains the process model/u],
+    [semantic("rejected"), /^The engine refused the completion\. Nothing was changed\./u],
+  ] as const;
+  for (const [message, expected] of messages) {
+    assert.match(message, expected);
+    assert.doesNotMatch(message, /semantic|rolledBack|unsupported|host\.|undefined/u);
+  }
+  assert.equal(new Set(messages.map(([message]) => message)).size, 7, "only a rolled back and a failed step read alike");
+});
 
 for (const code of WorkApiErrorCodes) {
   const { status, firstSubmission } = answers[code];

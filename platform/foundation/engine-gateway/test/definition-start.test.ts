@@ -12,7 +12,9 @@ import {
   ProcessWorkDetailStatus,
   ProcessWorkObservationStatus,
   type DefinitionVersionStartRequest,
+  type ProcessWorkCompletionRequest,
 } from "@bpmn-lean/platform-engine-gateway";
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 
 import { changedRelations, limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
@@ -101,8 +103,14 @@ test("the started process's Work shows its task, reads its detail and completes 
     assert.deepEqual(detail.detail.inputVariables, [{ name: "requester", value: { kind: "string", value: "ada" } }]);
   }
   const stimulus = { kind: "completeUserTaskInstance", commandId: "complete-1", taskId, submittedValues: [] } as const;
-  assert.deepEqual(await work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus }, Infinity),
-    { kind: "semantic", commandId: "complete-1", outcome: "committed", code: null });
+  const complete = (commandId: string, changed: Partial<ProcessWorkCompletionRequest["stimulus"]> = {}) =>
+    work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus: { ...stimulus, commandId, ...changed } }, Infinity);
+  const reason = { value: { kind: "string", value: "a".repeat(1_025) }, name: "reason" } as const;
+  assert.deepEqual(await complete("too-long", { submittedValues: [reason] }),
+    { kind: "semantic", commandId: "too-long", outcome: "rejected", reason: CompletionRefusalReason.ValueTooLarge });
+  assert.deepEqual(await complete("gone", { taskId: { ...taskId, activation: taskId.activation + 1 } }),
+    { kind: "semantic", commandId: "gone", outcome: "rejected", reason: CompletionRefusalReason.TaskNotOpen });
+  assert.deepEqual(await complete("complete-1"), { kind: "semantic", commandId: "complete-1", outcome: "committed", reason: null });
   assert.deepEqual(await work.observeOpenWork({ locator, hostingProcessInstanceId: processInstanceId }),
     { status: ProcessWorkObservationStatus.Closed });
 });

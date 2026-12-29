@@ -1,4 +1,5 @@
 import type {
+  CompletionRefusalReason,
   PublicWorkTaskId,
   WorkAuditEvent,
   WorkCompletionResult,
@@ -66,6 +67,8 @@ type EngineCompletionResult =
       kind: "semantic";
       commandId: string;
       outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
+      /** Why it was refused, `null` where no reason of the contract fits. */
+      reason?: CompletionRefusalReason | null;
     }>
   | Readonly<{
       kind: "processClosed";
@@ -301,7 +304,7 @@ function classifyEngineResult(
         case "rejected":
         case "semanticFailure":
         case "unsupported":
-          return { kind: "semanticRejected", outcome: result.outcome };
+          return { kind: "semanticRejected", outcome: result.outcome, ...(result.reason === undefined || result.reason === null ? {} : { reason: result.reason }) };
       }
     case "processClosed":
       return result.receipt.processInstanceId === binding.task.hostingProcessInstanceId

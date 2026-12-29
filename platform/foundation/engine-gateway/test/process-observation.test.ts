@@ -176,6 +176,21 @@ test("only the engine's own word that too much is open for one publication is to
     { kind: "semantic", commandId: "c", outcome: "rejected", code: "host.capacity.stimulus" });
 });
 
+test("a refused completion is told by a reason of the platform's own, and a code that names none is told as none", async () => {
+  const host = testHost();
+  const at = { locator: new BpmnProcessWorkGateway(host).canonicalLocator("I"), hostingProcessInstanceId: "I" };
+  const stimulus = { kind: "completeUserTaskInstance", commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, submittedValues: [] } as const;
+  for (const [code, reason] of [
+    ["host.capacity.stimulus", "valueTooLarge"], ["host.capacity.state", "instanceTooLarge"], ["host.capacity.publicationBatch", "instanceTooLarge"],
+    ["host.capacity.continuation", "instanceTooLarge"], ["host.capacity.effectRequest", "instanceTooLarge"], ["host.capacity.pendingTimers", "tooManyTimers"],
+    ["host.capacity.handlerKey", null], ["exclusive-gateway-no-outgoing-flow", null],
+  ] as const) {
+    const refusing = { ...host, processes: { command: async () => ({ outcome: "unsupported", code, revision: null }) } } as unknown as MemoryEngineHost;
+    assert.deepEqual(await new BpmnProcessWorkGateway(refusing).completeWork({ ...at, stimulus }, Infinity),
+      { kind: "semantic", commandId: "c", outcome: "unsupported", reason }, code);
+  }
+});
+
 test("a completion, an incident operation, a release and a cancellation hand the engine the moment from which nothing may be sent any more", async () => {
   const told: (number | undefined)[] = [];
   const host = testHost();

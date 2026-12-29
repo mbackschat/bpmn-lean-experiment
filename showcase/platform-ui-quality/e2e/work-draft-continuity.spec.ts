@@ -43,6 +43,25 @@ test("a text above what the engine stores is told at its field while one types, 
   await expect.poll(() => requests.length).toBe(1);
 });
 
+test("a completion the engine refuses tells the person why, and the task can be completed again @responsive", async ({ page }) => {
+  await installWorkFixtures(page, [legacyDetail("string", 1)]);
+  await page.route("**/api/v1/work-task-completions/**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      state: "rejected",
+      actionId: decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!),
+      taskId: (route.request().postDataJSON() as { taskId: unknown }).taskId,
+      engineResult: { kind: "semantic", outcome: "unsupported", reason: "instanceTooLarge" },
+    }),
+  }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  await page.getByRole("textbox", { name: "decision", exact: true }).fill("Keep my exact draft");
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Nothing was changed, and the task stays open. Shorter texts can help");
+  await expect(page.getByRole("button", { name: "Back to tasks" })).toBeEnabled();
+});
+
 test("structured resolution buttons stay content-sized in narrow containers @responsive", async ({ page }) => {
   await installWorkFixtures(page, [structuredDetail(1)]);
   await page.goto("/");

@@ -270,7 +270,7 @@ type WorkCompletionRequest = LegacyWorkCompletionRequest | StructuredWorkComplet
 
 type WorkCompletionResult =
   | DeepReadonly<{ state: "committed"; actionId: string; taskId: PublicWorkTask["task"]["id"] }>
-  | DeepReadonly<{ state: "rejected"; actionId: string; taskId: PublicWorkTask["task"]["id"]; engineResult: { kind: "semantic"; outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported" } | { kind: "processClosed" } | { kind: "notTaken" } }>
+  | DeepReadonly<{ state: "rejected"; actionId: string; taskId: PublicWorkTask["task"]["id"]; engineResult: { kind: "semantic"; outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: "taskNotOpen" | "valueTooLarge" | "instanceTooLarge" | "tooManyTimers" } | { kind: "processClosed" } | { kind: "notTaken" } }>
   | DeepReadonly<{ state: "indeterminate"; actionId: string; taskId: PublicWorkTask["task"]["id"] }>;
 
 type WorkAuditAction =
@@ -358,6 +358,8 @@ The existing engine result maps exactly:
 | `processClosed` with an exact matching retained receipt, at the first submission of the action | `rejected` preserving `processClosed` | close the registration, increment the generation, clear the claim, and retain the terminal action result |
 | `notTaken` at the first submission of the action | `rejected` preserving `notTaken` | retain the current claim, retain the terminal action result, clear its active-action slot, and permit a new action at once |
 | `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or, after an earlier submission whose answer was lost, `notTaken`, `processClosed` or a refusal without its task still open | `indeterminate` | retain the claim and active-action slot; permit only the same action to reconcile, which the recovery Worker no longer does once the instance was [released](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) |
+
+`reason` says why the engine refused, where the person who sent the completion can act on it: the task is no longer open, a value or all of them are more than the engine stores, the instance would hold or pass on more data at once than the engine takes, or it would wait for more Timers at once than the engine keeps. It is the platform's own closed vocabulary, translated once in the engine gateway from the codes the engine API names, and never the engine's refusal code. A refusal that none of them fits has no `reason`, and the page then tells the person by the outcome that nothing was changed, whether other entries can help and whom to tell. The reason is retained with the action, so a repeat is told the same.
 
 The `processClosed` receipt is checked against the exact hosting Process before classification and remains engine evidence rather than a new Work HTTP field. Its public engine discriminator is preserved as `processClosed`; success is never inferred from a closed Process.
 

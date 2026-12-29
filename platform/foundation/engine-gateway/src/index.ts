@@ -555,6 +555,7 @@ export {
   ProcessWorkObservationStatus,
   processWorkTask,
   type ProcessWorkCompletionRequest,
+  type ProcessWorkCompletionResult,
   type ProcessWorkCompletionValue,
   type ProcessWorkDetailRequest,
   type ProcessWorkDetailResult,
