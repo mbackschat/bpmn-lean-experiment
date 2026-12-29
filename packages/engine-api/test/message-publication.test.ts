@@ -207,10 +207,11 @@ const namedByItem = itemModel("paid-${item}", `<subProcess id="Each">${itemLoop}
 const calledPerItem = itemModel("paid", `<callActivity id="Each" calledElement="Payment"><extensionElements><camunda:in businessKey="\${item}"/></extensionElements>${itemLoop}</callActivity>`,
   `<process id="Payment" isExecutable="true">${between("Called", '<receiveTask id="Await" messageRef="Paid"/>', "Await")}</process>`);
 
-for (const [way, bytes, address] of [
+const itemAddresses: readonly (readonly [way: string, bytes: Uint8Array, address: (item: string) => Partial<EngineMessagePublicationRequest>])[] = [
   ["a Message name that contains it", namedByItem, (item: string) => ({ message: { kind: "name", name: `paid-${item}` } })],
   ["the business key of the process called for it", calledPerItem, (item: string) => ({ message: { kind: "name", name: "paid" }, businessKey: item })],
-] as const) {
+];
+for (const [way, bytes, address] of itemAddresses) {
   test(`one item of a parallel loop is reached by ${way}, once`, async () => {
     const host = testHost();
     const started = await startBpmnDefinitionVersion(await deployed({
