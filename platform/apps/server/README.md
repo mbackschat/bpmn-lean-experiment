@@ -40,9 +40,11 @@ Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the s
 
 ## A start whose outcome stays unknown
 
-A direct start can keep the answer 503 [`startUndecided`](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-whose-outcome-stays-open), and after a 500 its outcome can be open too. Check first that Temporal and an engine Worker run, and send the same request again: the same URL with the same body. That settles nearly every start. For one that stays open, find out what became of it before anybody uses a new start ID, since a new one always begins another instance. You need the process, the version and the start ID. The web page names the start ID in its message; for any other caller it is the last part of the URL, percent-decoded.
+A direct start can keep the answer 503 [`startUndecided`](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-whose-outcome-stays-open), and after a 500 its outcome can be open too. **When in doubt, no new start ID:** it always begins another instance.
 
-First make the ID of the instance from these three. This needs only Node and asks nothing. With Compose, put `docker compose exec platform-api` before it:
+1. Check that Temporal and an engine Worker run, and have the same request sent again: the same URL with the same body. That settles nearly every start. If nobody can repeat it, as after a reload of the web page, the recovery Worker asks the engine by itself, in local mode the next start of the server.
+2. Ask the caller for the process, the version, the start ID and **when the first request with this start ID was sent**, which the platform does not store. The web page names the start ID in its message; otherwise it is the last part of the URL, percent-decoded.
+3. Make the ID of the instance from the first three. With Compose, put `docker compose exec platform-api` before the command:
 
 ```sh
 node -e '
@@ -55,7 +57,7 @@ node -e '
 ' -- 'PROCESS' 'VERSION' 'START ID'
 ```
 
-Then ask the platform's database with `psql`. The query only reads:
+4. Ask the platform's database with `psql`, with Compose `docker compose exec postgresql psql -U bpmn_admin -d bpmn_platform`. The query only reads:
 
 ```sql
 SELECT state, replace(replace(convert_from(work_locator, 'UTF8'), 'bpmn-process:', ''), '%3A', ':') AS workflow_id
@@ -63,23 +65,40 @@ FROM bpmn_platform.confirmed_process_instances
 WHERE process_instance_id = convert_to('INSTANCE ID', 'UTF8');
 ```
 
-In local mode, stop the server, ask a copy of the file `definitions.sqlite` without `bpmn_platform.`, `convert_from` and `convert_to`, and start the server again.
+In local mode, stop the server, copy the file `definitions.sqlite` of its data directory, start the server again and ask the copy:
 
-Last, look for `workflow_id` in Temporal, in the Namespace of `PLATFORM_TEMPORAL_NAMESPACE`: `temporal workflow describe --namespace NAMESPACE --workflow-id 'WORKFLOW ID'`.
+```sql
+SELECT state, replace(replace(work_locator, 'bpmn-process:', ''), '%3A', ':') AS workflow_id
+FROM confirmed_process_instances
+WHERE process_instance_id = 'INSTANCE ID';
+```
 
-| What you find | What it means | What to do |
+5. Look for this Workflow in the Temporal of the platform, with the values of `PLATFORM_TEMPORAL_ADDRESS` and `PLATFORM_TEMPORAL_NAMESPACE`. With [TLS or an API key](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) add `--tls` and the options `--tls-ca-path`, `--tls-server-name`, `--tls-cert-path`, `--tls-key-path` and `--api-key` that belong to the settings:
+
+```sh
+temporal workflow describe --address ADDRESS --namespace NAMESPACE --workflow-id 'WORKFLOW ID'
+```
+
+With Compose, put `docker compose exec temporal` before it; the address is `127.0.0.1:7233` there and the Namespace `bpmn-evaluation`, unless `BPMN_EVALUATION_NAMESPACE` names another. For a completed Workflow, `temporal workflow result` with the same options prints its result.
+
+Only the answer that this Workflow was not found counts as not found. A failed connection, a missing right or an unknown Namespace says nothing. Check that you ask the right Temporal: the same command must find the Workflow of a `confirmed` start whose instance still runs.
+
+| `state` | Workflow in Temporal | What to do |
 |---|---|---|
-| no row | the platform stored no such start | Send the same request again. After [a restore of the database](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) read there first. |
-| `reserved` | nothing was sent yet, and the platform sends it by itself as soon as it can | Send the same request again. A new start ID gives a second instance. |
-| `confirmed` | the instance was started | Send the same request again: it answers with the instance. |
-| `addressTaken` | the start ID belongs to another start | Use a new start ID. |
-| another state, and the Workflow is there | the instance exists or its start is under way | Send the same request again. If the answer stays, see in Temporal why its Workflow does not go on. Do not end the Workflow there: the start could then stay open for good. |
-| another state, and Temporal has no such Workflow | the start was never sent, is still on its way, **or its instance ran and Temporal has deleted it since** | Rule out the last two as below. Only then use a new start ID; on the web page, reload and start again. |
+| no row | | Nothing is stored. Send the same request again, but after a restore of the database read [this](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) first. |
+| `reserved` | | It was not sent yet and will be, so never use a new start ID. The recovery Worker sends it, in local mode the next request or the next start of the server. Lines of the family `directStart` in the server's log say what keeps it back. |
+| `confirmed` | | The instance was started. The same request answers with it. |
+| `addressTaken` | | Send the same request again. Only 409 allows a new start ID, and after a restore of the database only once you have read [this](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored). With 503 the instance of this very start may be there: go on with the rows below. |
+| any other | runs | The start is under way or its instance runs. No new start ID. See in Temporal why the Workflow does not go on, and do not end it. |
+| any other | completed, with the result `ended` or `halted` | There was an instance. A new start ID gives another one. |
+| any other | completed, with the result `notStarted` or `refused` | There never was an instance, and the same request keeps failing. Remove the cause that `code` in the result names; then a new start ID is safe. |
+| any other | failed, terminated, cancelled or timed out | It never goes on, and 503 or 500 can stay for good. Nothing here tells for certain whether an instance began, so there is no safe new start ID: look in the history of the Workflow at what it did, and decide whether another instance may run beside that. |
+| any other | not found | It was never sent, is still on its way, or ran and was deleted. A new start ID is safe only after both checks below. |
 
-- **It may still be on its way.** A server or recovery Worker that sent a start while Temporal did not answer goes on trying. With Temporal running, restart the servers and the recovery Workers, and look again.
-- **The instance may have ended and been deleted.** Temporal deletes an instance when the retention period has passed after its end, and then the start looks exactly like one that was never sent: neither the database nor Temporal tells the two apart. It cannot be so if the first request with this start ID is younger than the retention period, nobody deleted the Workflow by hand, and Temporal was not put back from a backup since. Otherwise find out from what the process does elsewhere whether it ran. As long as you cannot rule it out, take it as an instance that ran.
+- **Is it still on its way?** A server or recovery Worker that could not reach Temporal goes on trying to send it. With Temporal running, restart **all** servers and **all** recovery Workers, then look again in the database and in Temporal.
+- **Did it run, and Temporal deleted it?** It then looks exactly like one that was never sent. You can rule this out only if all of this holds: the first request is younger than the shortest retention period that the Namespace has had since; nobody deleted the Workflow; and the platform has used this same Namespace of this same Temporal ever since, neither set up anew nor put back from a backup. `temporal operator namespace describe` tells the present period. If you cannot rule it out, take it that the instance ran; nothing here can tell.
 
-The row of the old start stays and does no harm. Never delete or change it.
+On the web page, a new start ID is a reload and a new start. The row of the old start stays and does no harm. Never delete or change it.
 
 ## Limits of long use
 
