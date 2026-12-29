@@ -36,7 +36,7 @@ import {
 } from "./il/codec.js";
 import {
   channelToJson, conditionChoicesToJson, decodeAnswers, decodeBindings, decodeSignalAddress, failureCode, failureName, firingStimulusFromJson, hostRequestToJson,
-  signalAddressToJson, type TimerFiring,
+  occurrenceFromJson, signalAddressToJson, type TimerFiring,
 } from "./il/codec/stimulus.js";
 import {
   CauseTag,
@@ -82,6 +82,7 @@ import {
   publishedReferences,
   publishedWrites,
   refusesSignalVariables,
+  taskValues,
   rootStarts,
   type Capabilities,
   type CorrelatedChannel,
@@ -342,6 +343,11 @@ function observationOf(program: Program, state: State, view: View): Result<JsonV
 
 export function observationJson(program: Program, state: State): Result<JsonValue> {
   return observationOf(program, state, hostView(program, state));
+}
+
+/** What the open User Task `task` sees under each of `names` (`taskValues`), `null` where no such task is open. */
+export function taskValuesJson(program: Program, state: State, task: OccurrenceRef, names: readonly string[]): JsonValue {
+  return nullable(taskValues(program, state, task, names), bindingsToJson);
 }
 
 /** `code` appears only on an input that did not commit. */
@@ -913,15 +919,19 @@ function natField(json: unknown, key: string): number {
   return value;
 }
 
+function stringsField(json: unknown, key: string): string[] {
+  return arrayField(json, key, "fixture").map((value) => {
+    if (typeof value !== "string") throw new Error(`fixture: ${key}: String expected`);
+    return value;
+  });
+}
+
 /** Each program's `timerOccurrences` for every start Event `startEvents` names, its summary deployed at `deployedAtMs`. */
 function occurrenceAnswers(programs: readonly Program[], input: unknown): JsonValue {
   const deployedAtMs = natField(input, "deployedAtMs");
   const fromMs = natField(input, "fromMs");
   const limit = natField(input, "limit");
-  const startEvents = arrayField(input, "startEvents", "fixture").map((startEvent) => {
-    if (typeof startEvent !== "string") throw new Error("fixture: startEvents: String expected");
-    return startEvent;
-  });
+  const startEvents = stringsField(input, "startEvents");
   return programs.map((program) => {
     const summary = { ...deploymentSummary(program), deployedAtMs };
     return startEvents.map((startEvent) => {
@@ -975,6 +985,12 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture"),
     nullableAt(input, "projected", boolFlag) ?? false),
   definitionCapabilities: (fixture) => capabilitiesJson(definitionCapabilities(onlyProgram(fixturePrograms(fixture)))),
+  taskValues: (fixture, input) => {
+    const program = onlyProgram(fixturePrograms(fixture));
+    const task = occurrenceFromJson(field(input, "task", "fixture"));
+    if (!task.ok) throw new Error(`fixture: ${task.refusal}`);
+    return taskValuesJson(program, committedState(program, arrayField(input, "stimuli", "fixture")), task.value, stringsField(input, "names"));
+  },
   timerOccurrences: (fixture, input) => occurrenceAnswers(fixturePrograms(fixture), input),
   timerStartCheck: (fixture, input) => timerChecks(fixturePrograms(fixture), input),
   signalReceivers: (fixture, input) => {

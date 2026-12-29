@@ -365,11 +365,25 @@ def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowI
 def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
   { view with job := view.job.map fun job => { job with phase := job.phase.mapFlows (publicFlow program element) } }
 
+/-- The published identity of the open item `item`. -/
+def waitRef (program : Program) (state : State) (item : OpenItem) : OccurrenceRef :=
+  publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
+                      activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+                      role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
+
+/-- What the open User Task `task` sees under each of `names` that has a value, in the order of `names`: the variable
+nearest to the task (`State.visible` from its own scope occurrence), which is the one a completion under CIB-EXT-0005
+replaces, as it writes outward from the same place (`Work.completeUserTask`). `none` where no such task is open. -/
+def taskValues (program : Program) (state : State) (task : OccurrenceRef) (names : List String) :
+    Option (List (String × Value)) :=
+  ((itemList state.openItems).find? fun item =>
+      item.kind.view.userTask.isSome && waitRef program state item == task).map fun item =>
+    let seen := state.visible program (state.ownScope item.id.occurrence item.scope)
+    names.filterMap fun name => seen.find? (·.1 == name)
+
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
-  { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
-                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
-                              role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
+  { id := waitRef program state item
     definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := publicJob program item.element (currentInputs state item item.kind.view) }
 

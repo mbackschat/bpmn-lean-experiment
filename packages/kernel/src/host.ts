@@ -67,6 +67,7 @@ import {
   ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
+  type Binding,
   type DecisionFact,
   mapDecisions,
   mapDropped,
@@ -89,12 +90,14 @@ import {
   type State,
   type Transition,
   type WaitView,
-  breadthUnitKey, issueNotAfter, itemsInOrder, ownVariables, type OccurrenceName,
+  breadthUnitKey, issueNotAfter, itemList, itemsInOrder, ownVariables, type OccurrenceName,
   issueNumber,
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedMapValues, type ScopeOccurrenceId,
   roleMember,
+  spelledRole,
   activationRolePublished,
   jobPhaseMapFlows,
+  visible,
 } from "./state.js";
 import { messageTriggerChannel, resolve, type Resolved } from "./hooks.js";
 
@@ -574,14 +577,36 @@ function publicJob(program: Program, element: ElementId, view: WaitView): WaitVi
   return { ...view, job: { ...view.job, phase: jobPhaseMapFlows((flow) => publicFlow(program, element, flow), view.job.phase) } };
 }
 
+/** Lean's `Host.waitRef`: the published identity of the open item `item`. */
+function waitRef(program: Program, state: State, item: OpenItem): OccurrenceRef {
+  return publicRef(program, {
+    processInstanceId: instanceText(instanceOf(state, item.scope)),
+    element: item.element,
+    activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
+    ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
+  });
+}
+
+/**
+ * Lean's `Host.taskValues`: what the open User Task `task` sees under each of `names` that has a value, in the order of
+ * `names`: the variable nearest to the task (`visible` from its own scope occurrence), which is the one a completion under
+ * CIB-EXT-0005 replaces, as it writes outward from the same place (`completeUserTask`). `null` where no such task is open.
+ */
+export function taskValues(program: Program, state: State, task: OccurrenceRef, names: readonly string[]): readonly Binding[] | null {
+  const item = itemList(state.openItems).find((open) => {
+    if (openKindView(open.kind).userTask === null) return false;
+    const ref = waitRef(program, state, open);
+    return ref.processInstanceId === task.processInstanceId && ref.element === task.element && ref.activation === task.activation &&
+      spelledRole(ref) === spelledRole(task);
+  });
+  if (item === undefined) return null;
+  const seen = visible(state, program, ownScope(state, item.id.occurrence, item.scope));
+  return names.map((name) => seen.find(([key]) => key === name)).filter((binding) => binding !== undefined);
+}
+
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
   return {
-    id: publicRef(program, {
-      processInstanceId: instanceText(instanceOf(state, item.scope)),
-      element: item.element,
-      activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
-      ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
-    }),
+    id: waitRef(program, state, item),
     definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
     view: publicJob(program, item.element, currentInputs(state, item, openKindView(item.kind))),
   };
