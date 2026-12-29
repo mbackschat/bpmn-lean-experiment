@@ -252,6 +252,28 @@ test("explicit String rows start empty, use keyboard focus and fit their owner @
   await page.screenshot({ path: testInfo.outputPath("string-start-rows.png"), fullPage: true });
 });
 
+test("a Start whose outcome is open says so while the page asks again, with the same start ID", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const starts: string[] = [];
+  await page.route("**/versions/7/starts/*", async (route) => {
+    starts.push(new URL(route.request().url()).pathname);
+    if (starts.length === 1) {
+      await route.fulfill({ status: 503, headers: { "retry-after": "5" }, json: { error: { code: "startUndecided", message: "It cannot be confirmed yet." } } });
+    } else {
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "decided-instance", definition } } });
+    }
+  });
+  await openDefinitions(page);
+  const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+  await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
+  const asking = panel.getByText("It is not known yet whether the instance was started. The page is asking again.", { exact: true });
+  await expect(asking).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Starting…", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("started-instance-id")).toHaveText("decided-instance", { timeout: 15_000 });
+  await expect(asking).toHaveCount(0);
+  expect(starts).toEqual([starts[0], starts[0]]);
+});
+
 test("String drafts survive permitted navigation and a failed Start without edits or duplicate submission pending", async ({ page }) => {
   await installPublicApiFixtures(page);
   const pending = Promise.withResolvers<void>();
