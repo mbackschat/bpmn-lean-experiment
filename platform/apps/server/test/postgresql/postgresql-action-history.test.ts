@@ -295,8 +295,21 @@ if (baseUrl === undefined || !Number.isSafeInteger(events) || (part !== "reads" 
     const before = looksOf(BeforePostgresqlAuditRepository, BeforePostgresqlIncidentAuditRepository);
     const now = looksOf(PostgresqlAuditRepository, PostgresqlIncidentAuditRepository);
     for (const [index, [what, read]] of now.entries()) {
-      test(`before: ${what}`, { timeout: 180_000 }, async (context) => { await measureRead(context, `before: ${what}`, before[index]![1]); });
-      test(`after: ${what}`, { timeout: 180_000 }, async (context) => { await measureRead(context, `after: ${what}`, read); });
+      if (index !== 0 && index !== 4) continue;
+      /** Every round takes both cold, and the next one in the other order, so that a disk that tires favours neither. */
+      test(`cold in turns: ${what}`, { timeout: 180_000 }, async (context) => {
+        const { database } = watched(patient);
+        const taken = { before: [] as number[], after: [] as number[] };
+        const contenders = [["before", before[index]![1]], ["after", read]] as const;
+        for (let round = 0; round < 6; round += 1) {
+          for (const [name, look] of round % 2 === 0 ? contenders : [...contenders].reverse()) {
+            await evict();
+            const [, ms] = await timed(async () => await look(database));
+            taken[name].push(rounded(ms));
+          }
+        }
+        told(context, `cold in turns: ${what}`, { ...taken, beforeMedian: middle(taken.before), afterMedian: middle(taken.after) });
+      });
     }
     /** The pass that was measured alone on 2026-12-29 at 1.95 s and 1.09 s, so that this machine can be compared with that one. */
     test("the pass measured alone", { timeout: 60_000 }, async (context) => {
