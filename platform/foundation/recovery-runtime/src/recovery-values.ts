@@ -22,7 +22,7 @@ export function snapshotCandidates(input: EnqueueCandidatesInput): EnqueueCandid
       `must contain at most ${recoveryBounds.candidateCount}`,
     );
   }
-  return { family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys") };
+  return { family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys"), sparesAbandoned: input.sparesAbandoned === true };
 }
 
 export function snapshotClaim(input: ClaimFirstInput): ClaimFirstInput {

@@ -1,3 +1,5 @@
+export { isReadingWanted, PostgresqlReadingWishes } from "./postgresql-reading-wishes.js";
+export type { InstanceOfRead, PostgresqlReadingWishesOptions } from "./postgresql-reading-wishes.js";
 export {
   ProcessInstanceIdentityIntegrityError,
   ProcessInstanceStoredValueError,
@@ -65,9 +67,9 @@ export type {
 } from "./flow-node-occurrence-projection.js";
 export { SqliteFlowNodeOccurrenceRepository } from "./sqlite-flow-node-occurrence-repository.js";
 export { SqliteStepStatisticsRepository } from "./sqlite-step-statistics-repository.js";
-export { replaceStepContribution, stepContribution } from "./step-contribution.js";
+export { encodeStepContribution, replaceStepContribution, stepContribution, stepCounts } from "./step-contribution.js";
 export type { StepContribution, StepStatisticsTables } from "./step-contribution.js";
-export { prepareStoredCount } from "./postgresql-step-statistics.js";
+export { countStoredSteps, postgresqlStepCountSql } from "./postgresql-step-statistics.js";
 export {
   FlowNodeOccurrenceReconciliationKind,
   FlowNodeOccurrenceReconciliationService,
@@ -105,7 +107,6 @@ export type {
   StoredProcessInstance,
 } from "./contracts.js";
 export {
-  incidentListLimits,
   IncidentSnapshotUnavailableError,
   OperateIncidentIntegrityError,
   OperateIncidentStoredValueError,

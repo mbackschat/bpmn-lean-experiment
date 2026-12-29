@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  incidentListLimits,
   IncidentSnapshotUnavailableError,
   IncidentHttpRoutes,
 } from "@bpmn-lean/platform-operate";
 import type {
   IncidentMutationResult,
 } from "@bpmn-lean/platform-operate";
+import { currentListCeilings } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentActionRequest,
   IncidentAuditPage,
@@ -356,8 +356,8 @@ test("maps incomplete list and detail aggregates to only the canonical 503 error
 
 test("answers a list above its ceiling with a code and words of its own to the list, the detail and a new action", async () => {
   for (const [ceiling, counted] of [
-    [{ counted: "openInstances", limit: incidentListLimits.openInstances }, "100 Process instances"],
-    [{ counted: "entries", limit: incidentListLimits.entries }, "1,000 entries"],
+    [{ counted: "openInstances", limit: currentListCeilings.openInstances }, "100 Process instances"],
+    [{ counted: "entries", limit: currentListCeilings.entries }, "1,000 entries"],
   ] as const) {
     const exceeded = new IncidentSnapshotUnavailableError(undefined, ceiling);
     const recorded = recordingInternalFailures();

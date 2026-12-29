@@ -27,6 +27,11 @@ export type RecoveryLease = Readonly<{
 export type EnqueueCandidatesInput = Readonly<{
   family: string;
   candidateKeys: readonly Uint8Array[];
+  /**
+   * Leaves the family's abandoned rows as they are. After a long outage the items of a batch under way look abandoned to whoever
+   * does not name them, and would lose their places and their counts of attempts.
+   */
+  sparesAbandoned?: boolean;
 }>;
 
 /** An item that is due, or will be `dueInMs` after it was read. `attempts` counts those since it last completed. */
@@ -165,6 +170,14 @@ export type RecoveryLoopOptions = Readonly<{
    * another; the item waiting longest comes first. One of each four claims is for their first attempts while others are due too.
    */
   listNeverRead?: () => Promise<RecoveryCandidatePage>;
+  /**
+   * Which items somebody asks to be read now, the one asked for first at the front, whether or not they are on the page of
+   * `listCandidateKeys`. One of each four claims is for them while others are due too. It is asked anew at each such claim, and
+   * the lease rows of all that it names are then looked up, so it must be cheap, short and leave out an item that was read since.
+   * One whose reading fails keeps its pause and then waits like the others, and one that is named again after its reading has its
+   * next turn after all others named.
+   */
+  listWished?: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
@@ -218,6 +231,22 @@ export class RecoveryItemGivenUpError extends Error {
  * written, and the same work, done anew, may well succeed at once.
  */
 export class RecoveryRaceLostError extends Error {}
+
+/**
+ * What an item's write throws where the store refused it for what the item's data say, so that no later attempt could store
+ * them either. Nothing was written, and the item is given up for good with this code and evidence.
+ */
+export class RecoveryItemRefusedError extends Error {
+  readonly failureCode: string;
+  readonly failureEvidence: Uint8Array;
+
+  constructor(failureCode: string, failureEvidence: Uint8Array, cause: unknown) {
+    super(`the store refused an item for good: ${failureCode}`, { cause });
+    this.name = "RecoveryItemRefusedError";
+    this.failureCode = failureCode;
+    this.failureEvidence = Uint8Array.from(failureEvidence);
+  }
+}
 
 export class InvalidRecoveryInputError extends Error {
   readonly field: string;

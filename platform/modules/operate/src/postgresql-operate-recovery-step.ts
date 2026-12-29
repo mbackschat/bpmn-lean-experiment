@@ -1,5 +1,5 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { RecoveryRaceLostError } from "@bpmn-lean/platform-recovery-runtime";
+import { RecoveryItemRefusedError, RecoveryRaceLostError } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
 export const PostgresqlOperateRecoveryStepKind = {
@@ -107,4 +107,13 @@ export function fail(
   cause: RecoveryCause,
 ): PostgresqlOperateRecoveryStepResult {
   return { kind: PostgresqlOperateRecoveryStepKind.Fail, code, evidence, cause };
+}
+
+/** The error of a write that the database refused for what its data say, with `fail`'s code and evidence as the stored failure has them. */
+export function refused(
+  code: PostgresqlOperateRecoveryFailureCode,
+  evidence: PostgresqlOperateRecoveryFailureEvidence,
+  cause: unknown,
+): RecoveryItemRefusedError {
+  return new RecoveryItemRefusedError(code, new TextEncoder().encode(JSON.stringify([code, evidence])), cause);
 }

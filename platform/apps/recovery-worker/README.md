@@ -16,9 +16,13 @@ The explicit PostgreSQL 18 witness is separate:
 
 The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which it proactively replaces completed projection generations. Set it below the API's `PLATFORM_PROJECTION_MAX_AGE_MS` so rebuilding starts before readers reach their fail-closed freshness boundary.
 
+The families `operate.incident-snapshot` and `work.snapshot` build the two lists. In each recovery Worker, each of them asks the engine about four open instances at a time, or more if `PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY` is higher. It takes its whole round as one batch, up to `PLATFORM_RECOVERY_CANDIDATE_LIMIT` instances; a longer round takes several. A list is as old as its last round took. An instance that does not answer holds up only one of the four questions, but the round ends only after its attempt, which takes ten seconds at most in the shipped setting.
+
+A second recovery Worker brings four questions of its own, so there are up to eight at a time for each list and sixteen in all. Eight in all already fill the one thread in which a Worker of the engine runs its Workflows (measured on 2026-12-29), so with only one such Worker a second recovery Worker makes people's commands wait longer and is not expected to make the lists newer. No setting limits the questions of all recovery Workers together.
+
 The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; [the summary line](#what-the-worker-writes) then counts what they completed. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
-The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
+The family `operate.step-statistics` counts the instances whose steps nobody has counted, which are those from before migration 0032 and those of which a later migration deleted the count, into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with an uncounted instance are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
 The family `operate.engine-population` looks every ten minutes whether Temporal still shows [the engine the store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
 
@@ -71,7 +75,7 @@ An item that cannot come right by trying again is given up: no Worker takes it a
 | `producerGap` | the stored history of the instance is marked as contradicting the engine's |
 | `impossibleAuthority` | the engine holds another instance, or another definition, under the id of a registered one |
 | `decoderDivergence` | what the engine published does not fit the definition of the instance |
-| `changedOverlap` | the engine published something else than before for the same place in the history |
+| `changedOverlap` | the engine published something else than before for the same place in the history, or a step that does not fit what is stored, such as one that starts again |
 | `work-completion-integrity` | the stored rows of a task completion contradict each other or cannot be read |
 | `unrecoverableKey` | the row's own identity cannot be read |
 | `unlisted` | a reason this list lacks |

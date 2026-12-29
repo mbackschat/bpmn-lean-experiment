@@ -235,6 +235,7 @@ function createDomainRecoveryLoops(
     bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
     sendingBefore,
     workerId: new TextEncoder().encode(config.workerId),
+    candidateLimit: config.candidateLimit,
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,
     itemDeadlineMs: config.itemDeadlineMs,
@@ -543,7 +544,7 @@ function createDomainRecoveryBindings(
         OperatePostgresqlRecoveryFamily.StepStatistics,
         config.candidateLimit,
       ),
-      handle: async (lease, context) => await handleStepStatistics(database, lease.itemKey, context),
+      handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
     },
     {
       family: RecoveryWorkerFamily.WorkAudit,
@@ -620,9 +621,9 @@ function operateBinding(
         ? config.projectionRefreshAfterMs
         : undefined,
     ),
-    // The step metrics leave an instance out until both of these have read it.
+    // The step metrics leave an instance out until both of these have read it, and the page of an instance needs both.
     ...(sourceFamily === OperatePostgresqlRecoveryFamily.CommittedExecution || sourceFamily === OperatePostgresqlRecoveryFamily.FlowNodeOccurrence
-      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily) }
+      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily), listWished: async () => await source.listWished(sourceFamily) }
       : {}),
     handle: async (lease, context) => mapOperateRecoveryStep(await prepare(lease.itemKey, context)),
   };

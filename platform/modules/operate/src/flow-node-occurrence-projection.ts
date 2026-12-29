@@ -5,6 +5,7 @@ import {
   samePublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  CommittedTransitionBatch,
   FlowNodeOccurrenceBatch,
   FlowNodeOccurrenceKey,
   FlowNodeOccurrencePage,
@@ -60,6 +61,29 @@ export type FlowNodeOccurrenceProjectionImage = Readonly<{
 
 /** As `ExecutionPublicationHead`: an occurrence ends only with a batch, so the head tells the occurrences too. */
 export type FlowNodeOccurrenceHead = Omit<FlowNodeOccurrenceProjectionImage, "batches" | "occurrences">;
+
+/** What stored occurrences go on from. It lacks those that ended, so it is never an image, which holds a whole history. */
+export type OpenFlowNodeOccurrences = Readonly<{
+  head: FlowNodeOccurrenceHead;
+  open: readonly ProjectedFlowNodeOccurrence[];
+}>;
+
+/** An execution of which only the batches are known that `following` holds: those after the head of the occurrences, as many as a page can have. */
+export type FollowingExecution = Readonly<{
+  head: ExecutionPublicationHead;
+  following: readonly CommittedTransitionBatch[];
+}>;
+
+/** What a page adds to stored occurrences. */
+export type FlowNodeOccurrenceAddition = Readonly<{
+  head: FlowNodeOccurrenceHead;
+  batches: readonly FlowNodeOccurrenceBatch[];
+  /** The occurrences that the page starts, those that it ends too among them. */
+  started: readonly ProjectedFlowNodeOccurrence[];
+  /** The occurrences that were open before and that the page ends. */
+  ended: readonly Readonly<{ before: ProjectedFlowNodeOccurrence; after: ProjectedFlowNodeOccurrence }>[];
+  anyOpen: boolean;
+}>;
 
 export interface FlowNodeOccurrenceRepository {
   get(processInstanceId: string): Promise<FlowNodeOccurrenceProjectionImage | null>;
@@ -187,7 +211,7 @@ export function reachesRetainedState<Occurrences extends FlowNodeOccurrenceHead>
 
 /** `isFinal` for occurrences: whether they are all of an instance that is over, as `execution` retains it (`areWholeAt`). */
 export function isFinalWith(
-  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationHead,
+  occurrences: FlowNodeOccurrenceHead | null, execution: ExecutionPublicationHead,
 ): boolean {
   return isFinal(execution) && reachesRetainedState(occurrences, execution);
 }
@@ -209,6 +233,29 @@ export function applyFlowNodeOccurrencePage(
   return foldPage(fold, page.headRevision > execution.headRevision ? upTo(page, execution.headRevision) : page, execution) ? imageOf(fold) : prior;
 }
 
+/**
+ * What `page` adds to stored occurrences, as `applyFlowNodeOccurrencePage` judges it over the whole history where the heads may differ.
+ * One thing it cannot see: that an occurrence starts under the key of one that ended before. The store refuses that. The whole history
+ * is needed too for what a page repeats, so one that does not begin at the head is refused.
+ */
+export function continueFlowNodeOccurrences(
+  { head, open }: OpenFlowNodeOccurrences, page: FlowNodeOccurrencePage, execution: FollowingExecution,
+): FlowNodeOccurrenceAddition {
+  requireAuthority(page, execution.head, "mayDiffer");
+  if (page.requestedAfterRevision !== head.headRevision) throw integrity("occurrence page does not begin at the stored head");
+  const fold = foldOf({ ...head, batches: [], occurrences: open });
+  const { identity, headRevision } = execution.head;
+  foldPage(fold, page.headRevision > headRevision ? upTo(page, headRevision) : page, { identity, headRevision, batches: execution.following });
+  const { batches, occurrences, ...next } = imageOf(fold);
+  return {
+    head: next,
+    batches,
+    started: occurrences.slice(open.length),
+    ended: open.flatMap((before, index) => occurrences[index] === before ? [] : [{ before, after: occurrences[index]! }]),
+    anyOpen: occurrences.some(({ terminal }) => terminal === null),
+  };
+}
+
 /** What `applyFlowNodeOccurrencePage` makes of `pages`, one after the other, from nothing. */
 export function applyFlowNodeOccurrencePages(
   identity: PublicationIdentity,
@@ -224,7 +271,7 @@ export function applyFlowNodeOccurrencePages(
 }
 
 function requireAuthority(
-  page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage, heads: "exact" | "mayDiffer",
+  page: FlowNodeOccurrencePage, execution: ExecutionPublicationHead, heads: "exact" | "mayDiffer",
 ): void {
   if (!isCompleteExecution(execution) || (heads === "exact" && execution.headRevision !== page.headRevision)) {
     throw new FlowNodeOccurrenceAuthorityNotReadyError();
@@ -261,6 +308,9 @@ export function replayStoredFlowNodeOccurrences(
   return imageOf(fold);
 }
 
+/** What a page of occurrences is judged against. */
+type AdmittingExecution = Pick<ExecutionPublicationProjectionImage, "identity" | "headRevision" | "batches">;
+
 /** As an execution's fold (`execution-publication-projection.ts`), with the place of each occurrence among `occurrences` by its key. */
 type OccurrenceFold = Omit<{ -readonly [Key in keyof FlowNodeOccurrenceProjectionImage]: FlowNodeOccurrenceProjectionImage[Key] }, "batches" | "occurrences"> & {
   batches: FlowNodeOccurrenceBatch[];
@@ -287,7 +337,7 @@ function imageOf({ places: _, ...image }: OccurrenceFold): FlowNodeOccurrencePro
 function foldPage(
   fold: OccurrenceFold,
   pageValue: FlowNodeOccurrencePage,
-  execution: ExecutionPublicationProjectionImage,
+  execution: AdmittingExecution,
 ): boolean {
   const { identity, batches, occurrences, places } = fold;
   const prior = { headRevision: fold.headRevision, producerHeadRevision: fold.producerHeadRevision };
@@ -364,7 +414,7 @@ function foldPage(
 /** Every committed input has one occurrence batch over the same command and revisions as its execution batch. */
 function requireAlignedBatch(
   occurrence: FlowNodeOccurrenceBatch,
-  execution: ExecutionPublicationProjectionImage,
+  execution: AdmittingExecution,
 ): void {
   const retained = retainedBatchFrom(execution.batches, occurrence.fromRevision);
   if (

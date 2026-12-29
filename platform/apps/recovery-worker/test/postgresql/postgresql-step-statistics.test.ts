@@ -4,12 +4,12 @@ import { randomUUID } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 
 import {
+  countStoredSteps,
   OperatePostgresqlRecoveryFamily,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
-  prepareStoredCount,
 } from "@bpmn-lean/platform-operate";
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
@@ -103,7 +103,7 @@ if (baseUrl === undefined) {
   const counter = () => new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
     family: OperatePostgresqlRecoveryFamily.StepStatistics, workerId: Uint8Array.of(1), batchSize: 100, leaseDurationMs: 30_000, itemDeadlineMs: 29_999,
     retryDelayMs: 0, concurrency: 4, pollingDelayMs: 1, createLeaseToken: randomUUID, listCandidateKeys: candidates,
-    handle: async (lease, context) => await handleStepStatistics(runtime, lease.itemKey, context),
+    handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
     reportFailure: (error) => { failures.push(error); },
   });
 
@@ -152,11 +152,14 @@ if (baseUrl === undefined) {
     assert.deepEqual([await held(), await read()], [2, [2, { StartEvent_1: 2, Task_1: 2 }]]);
   });
 
-  test("the family and the writer of the last page meet at one instance, which is counted once, and the family writes nothing after a page it did not read", async () => {
+  test("the family and the writer of the last page meet at one instance, which is counted once, and no page is written after a count it did not see", async () => {
     for (const order of ["the page first", "the family first"] as const) {
-      const page = await almostFinished(order);
-      const count = await prepareStoredCount(runtime, order);
+      await almostFinished(order);
       await runtime.query({ text: "DELETE FROM bpmn_platform.operate_step_contributions WHERE process_instance_id = convert_to($1, 'UTF8')", values: [order] });
+      const lastPage = async () => await prepareOccurrence(
+        runtime, { ...registration, instance: { ...registration.instance, processInstanceId: order } }, pageOf(occurrenceSecondPage(), order));
+      const page = await lastPage();
+      const count: PreparedApply = async (session) => { await countStoredSteps(session, order); };
       const [first, second] = order === "the page first" ? [page, count] : [count, page];
       let secondDone = false;
       let running: Promise<void> | undefined;
@@ -167,8 +170,11 @@ if (baseUrl === undefined) {
         await session.query({ text: "SELECT pg_sleep(0.3)" });
         assert.equal(secondDone, false, order);
       });
-      if (order === "the page first") await assert.rejects(running!, PostgresqlOperateRecoveryFenceError);
-      else await running;
+      if (order === "the page first") await running;
+      else {
+        await assert.rejects(running!, PostgresqlOperateRecoveryFenceError);
+        await runtime.transaction(await lastPage());
+      }
     }
     assert.deepEqual([await held(), await read()], [2, [2, { StartEvent_1: 2, Task_1: 2 }]]);
   });
@@ -194,12 +200,12 @@ if (baseUrl === undefined) {
       await earlier.migrate();
       assert.deepEqual((await earlier.runtime.query({ text: "SELECT registered_at_epoch_ms FROM bpmn_platform.operate_process_instances" })).rows,
         [{ registered_at_epoch_ms: null }], "nobody knows when it was started");
-      const answer = async () => {
-        const read = await new PostgresqlFlowNodeMetricsReader({ runtime: earlier.runtime, maxAgeMs: 600_000 }).read(definition);
+      const answer = async (over: PostgresqlFlowNodeMetricsReader) => {
+        const read = await over.read(definition);
         return read.kind === "available" && read.read.value.kind === "available" ? read.read.value.snapshot : read.kind;
       };
-      const before = await answer();
-      assert.ok(typeof before !== "string" && before.population.processInstances === 1);
+      const upgraded = new PostgresqlFlowNodeMetricsReader({ runtime: earlier.runtime, maxAgeMs: 600_000 });
+      assert.equal(await answer(upgraded), "unavailable");
       const stored = async () => (await earlier.runtime.query({ text: `
         SELECT counted, (SELECT count(*)::int FROM bpmn_platform.operate_step_population_totals) AS versions FROM bpmn_platform.operate_process_instances
       ` })).rows;
@@ -207,9 +213,11 @@ if (baseUrl === undefined) {
       const [key, ...others] = await new PostgresqlOperateRecoveryCandidateSource(earlier.runtime)
         .listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 10);
       assert.ok(key !== undefined && others.length === 0);
-      await earlier.runtime.transaction(await prepareStoredCount(earlier.runtime, new TextDecoder().decode(key)));
+      await earlier.runtime.transaction(async (session) => { await countStoredSteps(session, new TextDecoder().decode(key)); });
       assert.deepEqual(await stored(), [{ counted: true, versions: 1 }]);
-      assert.deepEqual(await answer(), before);
+      const counted = await answer(upgraded);
+      assert.ok(typeof counted !== "string" && counted.population.processInstances === 1);
+      assert.deepEqual(counted, await answer(reader));
     } finally {
       await earlier.drop();
     }
@@ -221,14 +229,14 @@ if (baseUrl === undefined) {
     const expected = [4, { StartEvent_1: 4, Task_1: 4 }];
     assert.deepEqual(await read(), expected);
     await forget();
-    assert.deepEqual(await read(), expected, "a reader counts them from their histories meanwhile");
+    assert.equal(await read(), "unavailable", "no reader counts them itself");
     assert.equal((await candidates()).length, 4);
     assert.deepEqual(await counter().runOnce(), { claimed: 4, completed: 4, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
     assert.deepEqual([await candidates(), await read()], [[], expected]);
 
     await forget();
     await runtime.query({
-      text: "UPDATE bpmn_platform.operate_flow_node_occurrences SET occurrence_json = '{}' WHERE hosting_process_instance_id = $1",
+      text: "UPDATE bpmn_platform.operate_flow_node_occurrences SET occurrence_json = left(occurrence_json, -1) WHERE hosting_process_instance_id = $1",
       values: [Buffer.from("plain")],
     });
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
@@ -240,7 +248,6 @@ if (baseUrl === undefined) {
   });
 
   test("many short instances finish at once, and what they wait for each other stays far below the time a lock may take", async (context) => {
-    // More than the 100 uncounted ones that an answer reads.
     const counts = { "one version": 120, "a version each": 60 } as const;
     for (const versions of ["one version", "a version each"] as const) {
       const count = counts[versions];
@@ -272,7 +279,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await read(), [count, { StartEvent_1: count, Task_1: count }]);
     assert.equal(await held(), all);
 
-    // Of instances from before the statistics an answer reads the histories of 100, and the family counts the rest.
+    // Instances from before the statistics are counted by the family, a hundred with each poll.
     await forget();
     assert.equal(await read(), "unavailable");
     for (let round = 0; round < 2; round += 1) await counter().runOnce();

@@ -79,11 +79,11 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
   /**
    * The items due longest come first, items due alike in the supplied order. A completed item that is supplied again is due anew
    * from then, so it waits behind every item that a batch left out; in the supplied order alone the first items would take every
-   * batch. One transaction adds the rows that are missing, reads the order and then deletes the family's abandoned rows. It
+   * batch. One transaction adds the rows that are missing, reads the order and then deletes the family's abandoned rows, unless they are to be spared. It
    * deletes last: another Worker's insert may wait for a row deleted here, and this transaction must then wait for nothing itself.
    */
   async enqueueCandidates(input: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
-    const { family, candidateKeys } = snapshotCandidates(input);
+    const { family, candidateKeys, sparesAbandoned } = snapshotCandidates(input);
     if (candidateKeys.length === 0) return [];
     const keys = candidateKeys.map((key) => Buffer.from(key));
     return await this.#runtime.transaction(async (session) => {
@@ -114,7 +114,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
         `,
         values: [family, keys],
       });
-      await session.query({ text: deleteAbandonedRows, values: [family, keys] });
+      if (!sparesAbandoned) await session.query({ text: deleteAbandonedRows, values: [family, keys] });
       return waiting.rows.map((row) => ({
         itemKey: Uint8Array.from(decodeBytes(row.item_key, "item_key")),
         dueInMs: decodeSafeInteger(row.due_in_ms, "due_in_ms"),

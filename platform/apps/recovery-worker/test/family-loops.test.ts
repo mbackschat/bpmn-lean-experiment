@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import {
   LeaseMutationResult,
@@ -216,14 +217,16 @@ test("replaced snapshots are deleted within the attempt, where a failure is only
 
 test("one instance is counted within the attempt, and only damage in what is stored of it fails it for good", async () => {
   const damage = new FlowNodeOccurrenceStoredValueError(new TypeError("unreadable"));
-  const nothingStored = { query: async () => ({ rows: [], rowCount: 0 }) };
-  const failed = await handleStepStatistics({ query: async () => { throw damage; } }, encoder.encode("one"), handlerContext(async () => assert.fail("read before the write")));
+  const failed = await handleStepStatistics(encoder.encode("one"), handlerContext(async (apply) => {
+    await apply({ query: async () => { throw damage; } });
+    return assert.fail("the damage ends the transaction");
+  }));
   assert.ok(failed.kind === RecoveryHandlerOutcomeKind.Fail);
   assert.deepEqual([failed.failureCode, failed.cause], ["storedCorruption", { error: damage }]);
-  const lost = await handleStepStatistics(nothingStored, encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
+  const lost = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
   const timeout = new Error("canceling statement due to lock timeout");
-  await assert.rejects(handleStepStatistics(nothingStored, encoder.encode("one"), handlerContext(async () => { throw timeout; })), (error) => error === timeout);
+  await assert.rejects(handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw timeout; })), (error) => error === timeout);
 });
 
 test("every outcome of a family's step reaches the loop as the same outcome with its apply and its cause", async () => {
@@ -337,35 +340,81 @@ test("every family tells each item it gives up for good in one line, with the re
     await loop.runUntilAborted(controller.signal, async () => { if ((rounds += 1) === 2) controller.abort(); });
     const told = lines.splice(0).map((line) => JSON.parse(line));
     const digest = (key: Uint8Array) => ({ itemKeySha256: createHash("sha256").update(key).digest("hex") });
-    assert.deepEqual(told.map(({ error: _error, ...facts }) => facts), [
+    // Where a family works on several items at once, the shortest work is told first.
+    const inOrder = (facts: readonly object[]) => facts.map((each) => JSON.stringify(each)).sort();
+    assert.deepEqual(inOrder(told.map(({ error: _error, ...facts }) => facts)), inOrder([
       ...items.map((key, index) => ({ event: "recoveryFailure", family, reason: "producerGap", ...(keyOf === undefined ? digest(key) : { processInstanceId: instances[index] }) })),
       { event: "recoveryFailure", family, reason: "unrecoverableKey", ...digest(damaged) },
-    ]);
+    ]));
     assert.ok(told.every(({ error }) => error.name === "RecoveryItemGivenUpError" && error.message === undefined));
   }
 });
 
-test("a family's items never read reach the claims of its loop", async () => {
+test("a family's items never read, and those asked for, reach the claims of its loop", async () => {
   const claims: unknown[] = [];
-  const family = RecoveryWorkerFamily.OperateCommittedExecution;
+  const { OperateCommittedExecution: executions, OperateFlowNodeOccurrence: steps } = RecoveryWorkerFamily;
   const [known, key] = [encoder.encode("known"), encoder.encode("new")];
   const options = loopOptions();
-  const loop = createRecoveryLoops({
+  const loops = createRecoveryLoops({
     ...options,
     batchSize: 2,
     store: {
       ...options.store,
-      enqueueCandidates: async () => [known, key].map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+      enqueueCandidates: async ({ candidateKeys }) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
       claimFirst: async (input) => { claims.push([input.family, input.itemKeys, input.firstAttempt]); return null; },
     },
     bindings: recoveryWorkerFamilies.map((each) => ({
-      ...binding(each), listCandidateKeys: async () => [key],
-      ...(each === family ? { listNeverRead: async () => [key] } : {}),
+      ...binding(each), listCandidateKeys: async () => [known, key],
+      ...(each === executions ? { listNeverRead: async () => [key] } : each === steps ? { listWished: async () => [key] } : {}),
     })),
-  }).find((each) => each.family === family)!;
-  const controller = new AbortController();
-  await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
-  assert.deepEqual(claims, [[family, [key], true], [family, [known], false]], "the first claim is for the item never read");
+  }).filter(({ family }) => family === executions || family === steps);
+  for (const loop of loops) {
+    const controller = new AbortController();
+    await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
+  }
+  assert.deepEqual(claims, [[executions, [key], true], [executions, [known], false], [steps, [key], true], [steps, [known, key], false]],
+    "the first claim is for the item never read, or for the one asked for");
+});
+
+test("each list asks about four instances at once and takes its whole round as one batch, and every other family keeps the settings", async () => {
+  const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
+  const options = loopOptions();
+  const lists: readonly string[] = [RecoveryWorkerFamily.OperateIncidentSnapshot, RecoveryWorkerFamily.WorkSnapshot];
+  const paces = new Map<string, readonly number[]>();
+  for (const family of recoveryWorkerFamilies) {
+    const waiting = [...keys];
+    const [silent, broken] = [waiting[0]!, waiting[1]!];
+    let answered = 0;
+    let [underWay, most, answeredBesideTheSilent] = [0, 0, 0];
+    const loop = createRecoveryLoops({
+      ...options, batchSize: 10,
+      store: {
+        ...options.store,
+        ...claimable(({ family: asking }) => asking === family ? waiting : []),
+        complete: async () => LeaseMutationResult.Applied,
+        retry: async () => LeaseMutationResult.Applied,
+      },
+      bindings: recoveryWorkerFamilies.map((each) => ({
+        ...binding(each), listCandidateKeys: async () => keys,
+        handle: async ({ itemKey }: { itemKey: Uint8Array }) => {
+          most = Math.max(most, underWay += 1);
+          const is = (key: Uint8Array) => Buffer.compare(itemKey, key) === 0;
+          await wait(is(silent) && lists.includes(family) ? 200 : 1);
+          underWay -= 1;
+          if (is(silent)) answeredBesideTheSilent = answered;
+          if (is(broken)) throw new Error("no answer");
+          answered += 1;
+          return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+        },
+      })),
+    }).find((each) => each.family === family)!;
+    const controller = new AbortController();
+    await loop.runUntilAborted(controller.signal, async ({ claimed, completed, retried }) => {
+      controller.abort();
+      paces.set(family, [most, claimed, completed, retried, answeredBesideTheSilent]);
+    });
+  }
+  assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, lists.includes(family) ? [4, 40, 39, 1, 38] : [1, 10, 9, 1, 0]]));
 });
 
 test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
@@ -437,6 +486,7 @@ function loopOptions() {
       fail: async () => LeaseMutationResult.LeaseLost,
     },
     workerId: encoder.encode("worker"),
+    candidateLimit: 1_000,
     batchSize: 1,
     leaseDurationMs: 30_000,
     itemDeadlineMs: 10_000,

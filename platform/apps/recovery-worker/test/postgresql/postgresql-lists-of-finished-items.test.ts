@@ -104,6 +104,10 @@ if (baseUrl === undefined) {
     const source = new PostgresqlOperateRecoveryCandidateSource(over);
     return async () => await source.listNeverRead(family);
   };
+  const wished = (family: Parameters<PostgresqlOperateRecoveryCandidateSource["listWished"]>[0]) => (over: PostgresqlRuntime) => {
+    const source = new PostgresqlOperateRecoveryCandidateSource(over);
+    return async () => await source.listWished(family);
+  };
   const work = (family: WorkPostgresqlRecoveryFamily) => (over: PostgresqlRuntime) => {
     const source = new PostgresqlWorkRecoveryCandidateSource(over);
     return async () => await source.listCandidateKeys(family, 1_000);
@@ -117,6 +121,7 @@ if (baseUrl === undefined) {
   const lists = {
     executions: [running + 1, operate(CommittedExecution)],
     "executions never read": [0, neverRead(CommittedExecution)],
+    "executions wished for": [1, wished(CommittedExecution)],
     steps: [running + 1, operate(FlowNodeOccurrence)],
     "steps never read": [0, neverRead(FlowNodeOccurrence)],
     "step statistics": [0, operate(StepStatistics)],
@@ -147,7 +152,14 @@ if (baseUrl === undefined) {
     await observeSources();
     await finish(3, few);
     await copyInstances("running", many + 1, many + running);
-    const read = async () => Object.fromEntries(await Promise.all(Object.entries(lists).map(async ([name, list]) => [name, await pagesRead(list)] as const)));
+    const read = async () => {
+      // Two pages are open, and the one of the instance that ended needs no reading.
+      await runtime.query({
+        text: `INSERT INTO ${p}.operate_reading_wishes SELECT ${bytes("id")}, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+          FROM unnest(ARRAY['ended', 'running']) AS id ON CONFLICT (process_instance_id) DO UPDATE SET asked_at_epoch_ms = excluded.asked_at_epoch_ms`,
+      });
+      return Object.fromEntries(await Promise.all(Object.entries(lists).map(async ([name, list]) => [name, await pagesRead(list)] as const)));
+    };
     // The running ones came after the statistics of the tables were taken.
     for (const table of operateTables) await runtime.query({ text: `VACUUM (ANALYZE) ${table}` });
     const before = await read();

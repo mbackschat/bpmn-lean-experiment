@@ -7,9 +7,16 @@ import { enginePopulationDueSql } from "./postgresql-engine-population-repositor
 import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js";
 import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import { incidentSnapshotTables, PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
-import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
+import { countingWishSql, readingWishesTable } from "./postgresql-reading-wishes.js";
+import { uncountedInstancesSql } from "./postgresql-step-statistics.js";
 
 const maximumCandidateLimit = 1_000;
+
+/**
+ * How many wishes one look names. The loop takes one of them and looks up the lease rows of all, so with more each claim would cost
+ * more the more pages are open. Who asks for one behind them waits until these are read or a minute old.
+ */
+const maximumWishes = 100;
 const auditStreamKey = new TextEncoder().encode("stream");
 const replacedSnapshotsKey = new TextEncoder().encode("replaced");
 const enginePopulationKey = new TextEncoder().encode("population");
@@ -33,8 +40,8 @@ export enum OperatePostgresqlRecoveryFamily {
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
  * exact `stream` singleton at cardinality zero or one, the clean-up of replaced snapshots likewise `replaced`, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, and incident snapshots additionally require an
- * explicit positive freshness threshold. The step statistics list the instances that could be counted and are not, which only
- * those stored before the statistics are. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
+ * explicit positive freshness threshold. The step statistics list the instances whose steps are not counted up to their head, which are
+ * those stored before the statistics were and those of which a migration deleted the count. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
 export class PostgresqlOperateRecoveryCandidateSource {
@@ -82,18 +89,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
       case OperatePostgresqlRecoveryFamily.StepStatistics:
         return await this.#pager.page(this.runtime, {
           family,
-          text: `
-            SELECT process.process_instance_id AS candidate_key
-            FROM bpmn_platform.operate_process_instances AS process
-            INNER JOIN bpmn_platform.operate_execution_publications AS execution
-              ON execution.process_instance_id = process.process_instance_id
-            LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-              ON occurrence.process_instance_id = process.process_instance_id
-            WHERE NOT process.counted AND NOT EXISTS (
-              SELECT 1 FROM ${postgresqlStepStatisticsTables.contributions} AS contribution
-              WHERE contribution.process_instance_id = process.process_instance_id
-            ) AND ${countableHeadersSql}
-          `,
+          text: uncountedInstancesSql,
           key: columnKey("candidate_key"),
         }, limit);
       case OperatePostgresqlRecoveryFamily.EnginePopulation:
@@ -116,10 +112,31 @@ export class PostgresqlOperateRecoveryCandidateSource {
     const unread = family === OperatePostgresqlRecoveryFamily.CommittedExecution
       ? executionCandidates(newestWithout("operate_execution_publications"))
       : occurrenceCandidates(newestWithout("operate_flow_node_occurrence_publications"));
-    return await this.#pager.neverRead(this.runtime, {
+    return await this.#pager.inOrder(this.runtime, {
       text: `SELECT candidate_key FROM (${unread}) AS unread ORDER BY population_ordinal LIMIT $1`,
       key: columnKey("candidate_key"),
     }, newestInstances);
+  }
+
+  /**
+   * The instances that somebody looks at and that the family has not read since (`PostgresqlReadingWishes`), the one wished for
+   * first at the front. The steps of one follow once its execution was read for the wish: read before, they would have to wait for it.
+   */
+  async listWished(
+    family: OperatePostgresqlRecoveryFamily.CommittedExecution | OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
+  ): Promise<RecoveryCandidatePage> {
+    const candidates = family === OperatePostgresqlRecoveryFamily.CommittedExecution
+      ? executionCandidates(wishedInstances(`${isReadSince("operate_execution_publications")} IS NOT TRUE`))
+      : occurrenceCandidates(wishedInstances(`${isReadSince("operate_execution_publications")}
+          AND ${isReadSince("operate_flow_node_occurrence_publications")} IS NOT TRUE`));
+    return await this.#pager.inOrder(this.runtime, {
+      text: `
+        SELECT wished.candidate_key FROM (${candidates}) AS wished
+        INNER JOIN ${readingWishesTable} AS wish ON wish.process_instance_id = wished.candidate_key
+        ORDER BY wish.asked_at_epoch_ms, wished.candidate_key LIMIT $1
+      `,
+      key: columnKey("candidate_key"),
+    }, maximumWishes);
   }
 }
 
@@ -140,10 +157,30 @@ function unsettled(table: "operate_execution_publications" | "operate_flow_node_
       UNION SELECT process_instance_id FROM ${allInstances} WHERE NOT counted
       UNION SELECT process_instance_id FROM bpmn_platform.${table} WHERE status NOT IN (${settledStatuses})
     ) AS unsettled
-    CROSS JOIN LATERAL (
-      SELECT * FROM ${allInstances} AS instance WHERE instance.process_instance_id = unsettled.process_instance_id OFFSET 0
-    ) AS stored
+    CROSS JOIN ${instanceOf("unsettled")} AS stored
   )`;
+}
+
+/** The registration that `row` names, looked up by its key as `unsettled` explains. */
+function instanceOf(row: string): string {
+  return `LATERAL (SELECT * FROM ${allInstances} AS instance WHERE instance.process_instance_id = ${row}.process_instance_id OFFSET 0)`;
+}
+
+/** The instances with a wish that counts and meets `condition`, which names it `wish`. */
+function wishedInstances(condition: string): string {
+  return `(
+    SELECT wish.process_instance_id, stored.observation, stored.population_ordinal, stored.unknown_to_engine_since_epoch_ms
+    FROM ${readingWishesTable} AS wish CROSS JOIN ${instanceOf("wish")} AS stored
+    WHERE ${countingWishSql("wish")} AND ${condition}
+  )`;
+}
+
+/** Whether `table` holds a whole reading of the instance of `wish` that began after the wish; `null` where it has none at all. */
+function isReadSince(table: "operate_execution_publications" | "operate_flow_node_occurrence_publications"): string {
+  return `((
+    SELECT publication.last_complete_observed_at_epoch_ms FROM bpmn_platform.${table} AS publication
+    WHERE publication.process_instance_id = wish.process_instance_id
+  ) >= wish.asked_at_epoch_ms)`;
 }
 
 const unsettledExecutions = unsettled("operate_execution_publications", "'healthy', 'released'");

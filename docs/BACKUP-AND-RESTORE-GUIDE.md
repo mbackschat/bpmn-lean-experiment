@@ -18,12 +18,13 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 
 | What runs | Space it takes, derived from the size of the rows (2026-12-29) |
 |---|---|
-| one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.3 KB; more with more steps or large variables |
-| 200 instances a day with 10 such inputs each | about 4.6 MB a day, 1.7 GB a year |
-| one instance with a Timer every minute | about 1.2 GB a year |
+| one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.5 KB; more with more steps or large variables |
+| 200 instances a day with 10 such inputs each | about 5 MB a day, 1.8 GB a year |
+| one instance with a Timer every minute | about 1.3 GB a year |
 
 - **Watch the size and plan the disk for years.** `SELECT pg_size_pretty(pg_database_size(current_database()));` tells it. Measure your own growth over a few weeks, since the numbers above are only a guide. Each backup and each restore takes longer with it.
 - **Never delete rows by hand,** not even those of instances that ended long ago. Rows of several tables belong together, and sums of them are stored beside them. A missing one makes the pages of the instance or the numbers of its version unavailable or wrong, and can let a repeated start begin a second instance.
+- **The write-ahead log of PostgreSQL grows faster than the database,** by 5 to 9 KB for each step (measured on 2026-12-29). Plan for it where you archive it.
 - **A Timer or loop that runs often in one instance** costs the most. A longer interval saves the space.
 
 ## What may be put back
@@ -79,6 +80,15 @@ Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-
 - **An instance that went on after that backup** has a history here that the engine no longer knows. It can stay wrong, and Product 2 can give it up.
 - **A version that was deployed after that backup** stands here and is not known to the engine. Deploy its files again; they get a new number. Until then nothing starts this process by a timer. A timer with a fixed date that has passed starts at once then, so read [this](#before-the-users-come-back) first.
 - **A timer** goes on from its state in that backup until Product 2 has read it, also one that was held since. [Below](#when-temporal-alone-was-put-back) is what follows.
+
+## If a stored history is damaged
+
+A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes.
+
+The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
+
+- **Accept it as it is.** Only the history of this instance and its export are missing.
+- **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
 ## Timer starts
 

@@ -6,6 +6,7 @@ import { failedItemsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
+import { readStoredContribution } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
@@ -171,7 +172,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
       values: [id, new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(projectionIdentityFromRegistration(registration))), ExecutionPublicationProjectionStatus.Released],
     });
     await loseFlowNodeOccurrences(session, registration);
-    await settleStepContribution(session, instance, releasedContribution(headRevision));
+    await settleStepContribution(session, instance, await readStoredContribution(session, instance.processInstanceId), releasedContribution(headRevision));
   }
 
   async audit(processInstanceId: string): Promise<InstanceReleaseAudit | null> {

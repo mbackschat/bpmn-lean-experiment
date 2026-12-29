@@ -4,6 +4,7 @@ import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
+  RecoveryItemRefusedError,
   RecoveryRaceLostError,
   recoveryBounds,
 } from "./recovery-contracts.js";
@@ -31,6 +32,7 @@ import {
   validateNonnegativeBoundedInteger,
 } from "./recovery-values.js";
 import { RecoveryQueue } from "./recovery-queue.js";
+import type { ClaimedCandidate } from "./recovery-queue.js";
 import type { RecoveryQueueCandidates } from "./recovery-queue.js";
 import { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";
 
@@ -50,6 +52,9 @@ type Batch = { readonly run: MutableRun; familyFailure: RecoveryCause; storeFail
 
 /** While both are due, one of this many claims takes an item for its first attempt that was never read. */
 const claimsPerNeverRead = 4;
+
+/** Likewise one of this many takes an item that somebody asks for, so that half of the claims stay with the round. */
+const claimsPerWished = 4;
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
@@ -71,6 +76,14 @@ export class RecoveryLoop {
   readonly #options: RecoveryLoopOptions;
   /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for a new item. */
   #claimsOfOthers = claimsPerNeverRead - 1;
+  /** Likewise for the items asked for. */
+  #claimsOfUnasked = claimsPerWished - 1;
+  /** The items still asked for after a reading, as text, the one read last at the end. */
+  #askedAgain: readonly string[] = [];
+  /** How often in a row the look for the items asked for failed, and until when there is no other. */
+  #failedLooks = { inARow: 0, againAtEpochMs: 0 };
+  /** What stops `runUntilAborted`, once that was called. */
+  #stop: AbortSignal | null = null;
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
     validateFamily(options.family);
@@ -127,24 +140,26 @@ export class RecoveryLoop {
   /**
    * Leases the next due item of `queue` at each call, `null` once none is due or the batch is full. The claims
    * follow one another, so that a family with nothing to do costs no claim, however many attempts it may make at once.
-   * An item is taken once in a batch, though its retry may be due before the batch ends.
+   * An item is taken once in a batch, though its retry may be due before the batch ends; only one that is asked for may come again.
+   * Once the loop is stopped none is taken any more, so that the stop waits for the attempts under way and not for the batch.
    *
    * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
-   * before would otherwise grow older without a limit.
+   * before would otherwise grow older without a limit. So do the items asked for.
    */
   #claims(queue: RecoveryQueue, batch: Batch): () => Promise<Leased | null> {
+    const taken: string[] = [];
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
-      if (over || batch.run.claimed === this.#options.batchSize) return null;
+      if (over || this.#stop?.aborted === true || batch.run.claimed === this.#options.batchSize) return null;
       over = true;
       // Read before the lease is asked for, which begins later by the database's clock.
       const endsEpochMs = Date.now() + this.#options.leaseDurationMs;
-      const claimed = await queue.claim(this.#claimsOfOthers >= claimsPerNeverRead - 1);
+      const claimed = await this.#claimNext(queue, taken);
       if (claimed === null) return null;
+      taken.push(keyText(claimed.lease.itemKey));
       over = false;
       batch.run.claimed += 1;
-      this.#claimsOfOthers = claimed.firstReading ? 0 : this.#claimsOfOthers + 1;
       return { lease: claimed.lease, endsEpochMs };
     };
     return () => {
@@ -154,11 +169,73 @@ export class RecoveryLoop {
     };
   }
 
+  /**
+   * A kind whose turn it is comes before the round and otherwise after it, so that no claim is lost while anything is due.
+   *
+   * One reading may not be all that an item asked for needs, as a long history is read in parts. So it may have several turns in a
+   * batch, which takes seconds, but never two in a row. Out of its turn it comes only if the batch has not taken it yet. So where
+   * nothing else is due the batch ends and the pause follows: an instance that moves on faster than it is read would otherwise be
+   * asked without one.
+   */
+  async #claimNext(queue: RecoveryQueue, taken: readonly string[]): Promise<ClaimedCandidate | null> {
+    const unreadTurn = this.#claimsOfOthers >= claimsPerNeverRead - 1;
+    const askedTurn = this.#claimsOfUnasked >= claimsPerWished - 1;
+    const unread = async () => this.#count(await queue.claimUntried(), { asked: false });
+    const asked = async () => this.#count(await this.#claimAsked((key) => askedTurn ? key !== taken.at(-1) : !taken.includes(key)), { asked: true });
+    return (unreadTurn ? await unread() : null)
+      ?? (askedTurn ? await asked() : null)
+      ?? this.#count(await queue.claimOther(), { asked: false })
+      ?? (unreadTurn ? null : await unread())
+      ?? (askedTurn ? null : await asked());
+  }
+
+  #count(claimed: ClaimedCandidate | null, { asked }: Readonly<{ asked: boolean }>): ClaimedCandidate | null {
+    if (claimed === null) return null;
+    this.#claimsOfOthers = claimed.firstReading && !asked ? 0 : this.#claimsOfOthers + 1;
+    this.#claimsOfUnasked = asked ? 0 : this.#claimsOfUnasked + 1;
+    return claimed;
+  }
+
+  /**
+   * Leases an item that is asked for now, as whoever asks waits for the answer and a batch may take seconds. A look that fails is
+   * reported and keeps no other item from its claim: the next one follows after a pause, which grows while the looks fail. The
+   * claim itself tells whether the store is at fault.
+   *
+   * A reading that was not enough leaves no trace in the lease, so the loop itself remembers whose turn it was. Otherwise the item
+   * asked for first would take every turn for as long as it is asked for.
+   */
+  async #claimAsked(mayCome: (key: string) => boolean): Promise<ClaimedCandidate | null> {
+    const { listWished, retryDelayMs } = this.#options;
+    if (listWished === undefined || Date.now() < this.#failedLooks.againAtEpochMs) return null;
+    let keys: readonly Uint8Array[];
+    try {
+      keys = await listWished();
+      this.#failedLooks = { inARow: 0, againAtEpochMs: 0 };
+    } catch (error: unknown) {
+      this.#options.reportFailure(error);
+      const inARow = this.#failedLooks.inARow + 1;
+      this.#failedLooks = { inARow, againAtEpochMs: Date.now() + recoveryBackoffMs(retryDelayMs, inARow) };
+      return null;
+    }
+    const asked = new Set(keys.map(keyText));
+    this.#askedAgain = this.#askedAgain.filter((key) => asked.has(key));
+    const turn = (key: Uint8Array) => this.#askedAgain.indexOf(keyText(key));
+    const next = keys.filter((key) => mayCome(keyText(key))).toSorted((left, right) => turn(left) - turn(right));
+    if (next.length === 0) return null;
+    const claimed = await (await RecoveryQueue.openAsked(this.#store, this.#options, next)).claimUntried();
+    if (claimed !== null) {
+      const key = keyText(claimed.lease.itemKey);
+      this.#askedAgain = [...this.#askedAgain.filter((other) => other !== key), key];
+    }
+    return claimed;
+  }
+
   /** Reports each bounded result before polling again, until the caller aborts. */
   async runUntilAborted(
     signal: AbortSignal,
     observeRun: RecoveryLoopObserver,
   ): Promise<void> {
+    this.#stop = signal;
     if (typeof observeRun !== "function") {
       throw new TypeError("recovery observeRun must be a function");
     }
@@ -280,7 +357,7 @@ export class RecoveryLoop {
    * given back and tried again. Only where the connection was cut during the commit may it have been stored all the same; the
    * lease is gone then, and giving the item back changes nothing. After a wait or a race lost to another transaction the same
    * work may well succeed soon; any other failure may last as long as the item's data stay as they are, so its next attempts
-   * come ever later. Says whether `write` is known to be stored.
+   * come ever later. An item that the store refused for good is given up instead. Says whether `write` is known to be stored.
    */
   async #settle(
     lease: RecoveryLease,
@@ -294,6 +371,10 @@ export class RecoveryLoop {
       recordMutation(result, batch.run, settledField);
       return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
+      if (error instanceof RecoveryItemRefusedError) {
+        await this.#fail(lease, error, { error }, batch);
+        return false;
+      }
       this.#options.reportFailure(error);
       lostToAnother = error instanceof RecoveryRaceLostError || isLostWait(error);
     }

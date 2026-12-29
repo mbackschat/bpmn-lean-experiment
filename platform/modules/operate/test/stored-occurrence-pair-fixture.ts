@@ -30,10 +30,14 @@ export function storedGaps(gaps: readonly ExecutionHistoryGap[] = []): readonly 
   }));
 }
 
-/** The row in which one statement reads an instance's registration, execution and occurrences, with the columns of a statement that reads the head alone. */
+/**
+ * The row in which one statement reads an instance's registration, execution and occurrences, with the columns of the statements that read
+ * the heads alone or the ends. Nobody has counted the steps where `contribution` does not say so.
+ */
 export function storedPairRow(
   execution: ExecutionPublicationProjectionImage | null,
   occurrence: FlowNodeOccurrenceProjectionImage | null,
+  contribution: string | null = null,
 ): Readonly<Record<string, unknown>> {
   const stored = (batch: Readonly<{ fromRevision: number; throughRevision: number; commandId: string }>) => ({
     from_revision: String(batch.fromRevision),
@@ -69,7 +73,22 @@ export function storedPairRow(
       start_index: String(value.startIndex),
       occurrence_json: JSON.stringify(value),
     })),
+    last_occurrence_revision: revision(occurrence?.batches.at(-1)?.throughRevision),
+    open_occurrence_rows: (occurrence?.occurrences ?? []).filter(({ terminal }) => terminal === null).map((value) => ({
+      start_revision: String(value.startRevision), start_index: String(value.startIndex), occurrence_json: JSON.stringify(value),
+    })),
+    contribution_json: contribution,
   };
+}
+
+/** The same row as the statement of the occurrences' step reads it: of the execution only what follows the occurrences. */
+export function storedEndRow(...[execution, occurrence, contribution]: Parameters<typeof storedPairRow>): Readonly<Record<string, unknown>> {
+  const from = occurrence?.headRevision ?? 0;
+  const following = (execution?.batches ?? []).filter(({ fromRevision }) => fromRevision >= from).slice(0, 100);
+  const { execution_batches: batches } = storedPairRow(execution === null ? null : { ...execution, batches: following }, null);
+  const { execution_records: records } = storedPairRow(execution === null ? null : { ...execution, batches: following.filter(({ fromRevision }) => fromRevision === from) }, null);
+  const { occurrence_batches: _batches, occurrence_rows: _rows, ...row } = storedPairRow(execution, occurrence, contribution);
+  return { ...row, execution_batches: batches, execution_records: records };
 }
 
 /** The row in which a statement reads the registration, the head of `image` and where its history ends. */
