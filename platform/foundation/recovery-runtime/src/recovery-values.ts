@@ -17,6 +17,7 @@ export type ClaimCandidatesSnapshot = Readonly<{
   family: string;
   candidateKeys: readonly Uint8Array[];
   neverRead: Readonly<{ keys: readonly Uint8Array[]; turn: boolean }>;
+  first: readonly Uint8Array[];
   batchSize: number;
   leaseDurationMs: number;
   workerId: Uint8Array;
@@ -49,8 +50,9 @@ export function snapshotClaimCandidates(
     throw new InvalidRecoveryInputError("candidateKeys", "must not contain duplicates");
   }
   const neverRead = { keys: (input.neverRead?.keys ?? []).map((key) => Uint8Array.from(key)), turn: input.neverRead?.turn ?? false };
-  if (neverRead.keys.some((key) => !identities.has(Buffer.from(key).toString("hex")))) {
-    throw new InvalidRecoveryInputError("neverRead", "must be candidates");
+  const first = (input.first ?? []).map((key) => Uint8Array.from(key));
+  for (const [name, keys] of [["neverRead", neverRead.keys], ["first", first]] as const) {
+    if (keys.some((key) => !identities.has(Buffer.from(key).toString("hex")))) throw new InvalidRecoveryInputError(name, "must be candidates");
   }
   if (typeof input.createLeaseToken !== "function") {
     throw new InvalidRecoveryInputError("createLeaseToken", "must be a function");
@@ -59,6 +61,7 @@ export function snapshotClaimCandidates(
     family: input.family,
     candidateKeys,
     neverRead,
+    first,
     batchSize: input.batchSize,
     leaseDurationMs: input.leaseDurationMs,
     workerId: Uint8Array.from(input.workerId),

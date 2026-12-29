@@ -1,3 +1,5 @@
+export { isReadingWanted, PostgresqlReadingWishes } from "./postgresql-reading-wishes.js";
+export type { InstanceOfRead, PostgresqlReadingWishesOptions } from "./postgresql-reading-wishes.js";
 export {
   ProcessInstanceIdentityIntegrityError,
   ProcessInstanceStoredValueError,

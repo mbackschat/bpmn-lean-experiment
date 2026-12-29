@@ -359,6 +359,23 @@ if (baseUrl === undefined) {
     await assert.rejects(store.claimCandidates({ ...claim("turns", others, "worker", 1), neverRead: { keys: unread, turn: true } }), /must be candidates/u);
   });
 
+  test("a claim takes the items it is to take first in their order, only for their first attempt, and only after an item never read on its turn", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const [others, unread, asked] = [[1, 2, 3, 4], [8], [9, 7, 4, 6]].map((ids) => ids.map((id) => Uint8Array.of(id))) as [Uint8Array[], Uint8Array[], Uint8Array[]];
+    const all = [...others, ...unread, ...[9, 7, 6].map((id) => Uint8Array.of(id))];
+    for (const lease of await store.claimCandidates(claim("first", others.slice(0, 3), "seed"))) await store.retry(lease, { retryDelayMs: 0 });
+    const next = async (turn: boolean, retryDelayMs?: number) => {
+      const [lease] = await store.claimCandidates({ ...claim("first", all, "worker", 1), leaseDurationMs: 30_000, neverRead: { keys: unread, turn }, first: asked });
+      if (lease !== undefined && retryDelayMs !== undefined) await store.retry(lease, { retryDelayMs });
+      return lease?.itemKey[0];
+    };
+    assert.deepEqual([await next(false, 0), await next(true), await next(false, 60_000), await next(false), await next(false)], [9, 8, 7, 4, 6]);
+    assert.deepEqual([await next(false), await next(false), await next(false), await next(false), await next(false)], [1, 2, 3, 9, undefined],
+      "9 waits behind the others after its attempt, and 7 for its pause");
+    await assert.rejects(store.claimCandidates({ ...claim("first", others, "worker", 1), first: unread }), /must be candidates/u);
+  });
+
   test("a claim deletes the rows nobody asked for in a day, and no other", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);

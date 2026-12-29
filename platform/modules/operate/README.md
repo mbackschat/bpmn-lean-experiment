@@ -34,6 +34,8 @@ The ordinal-0040 migration lets the search record [what the engine began by itse
 
 The ordinal-0041 migration stores the [releases](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) of instances that the engine does not know: one row for each release with who gave it and against which engine, one row for each instance with what was known of it, and one that says when the engine is asked for it again. The first two are never changed or removed. It adds the execution status `released` and counts the released instances in the stored sums. Local databases take the same with their epoch 15; those of epoch 14 are opened in place and keep every row. That epoch also notes when each history was last read whole and since when the engine does not know an instance, which the shared store has since migration 0034.
 
+The ordinal-0045 migration adds the [wishes for a new reading](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-somebody-looks-at) of an instance that somebody looks at: one row for each instance with the time of the wish, which `PostgresqlReadingWishes` writes and deletes and the candidate source of recovery reads.
+
 ## Quick start
 
 ```sh

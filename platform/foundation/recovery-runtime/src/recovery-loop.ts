@@ -45,6 +45,9 @@ type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
 /** While both are due, one of this many claims takes an item for its first attempt that was never read. */
 const claimsPerNeverRead = 4;
 
+/** Likewise one of this many takes an item that somebody asks for, so that half of the claims stay with the round. */
+const claimsPerWished = 4;
+
 /** What one batch chooses from: the items never read, by their keys as text, stand first among the keys. */
 type Candidates = Readonly<{ keys: readonly Uint8Array[]; neverRead: ReadonlySet<string> }>;
 
@@ -64,6 +67,10 @@ export class RecoveryLoop {
   readonly #options: RecoveryLoopOptions;
   /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for a new item. */
   #claimsOfOthers = claimsPerNeverRead - 1;
+  /** Likewise for the items asked for. */
+  #claimsOfUnasked = claimsPerWished - 1;
+  /** How often in a row the look for the items asked for failed, and until when there is no other. */
+  #failedLooks = { inARow: 0, againAtEpochMs: 0 };
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
     const validatedClaim = snapshotClaimCandidates({
@@ -117,23 +124,31 @@ export class RecoveryLoop {
    * An item is taken once in a batch, though its retry may be due before the batch ends.
    *
    * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
-   * before would otherwise grow older without a limit.
+   * before would otherwise grow older without a limit. So do the items asked for. They are looked for at each claim that
+   * could take one, as whoever asks waits for the answer and a batch may take seconds.
    */
   #claims({ keys, neverRead }: Candidates, batch: Batch): () => Promise<Leased | null> {
     let waiting = keys;
+    const taken = new Set<string>();
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
       if (over || batch.run.claimed === this.#options.batchSize) return null;
       over = true;
+      const wished = (await this.#wished()).filter((key) => !taken.has(keyText(key)));
+      const asked = new Set(wished.map(keyText));
+      const known = new Set(wished.length === 0 ? [] : waiting.map(keyText));
+      const turn = this.#claimsOfOthers >= claimsPerNeverRead - 1;
       // Read before the lease is asked for, which begins later by the database's clock.
       const endsEpochMs = Date.now() + this.#options.leaseDurationMs;
       const [lease] = await this.#store.claimCandidates({
         family: this.#options.family,
-        candidateKeys: waiting,
+        candidateKeys: wished.length === 0 ? waiting : [...waiting, ...wished.filter((key) => !known.has(keyText(key)))],
         ...(neverRead.size === 0 ? {} : {
-          neverRead: { keys: waiting.filter((key) => neverRead.has(keyText(key))), turn: this.#claimsOfOthers >= claimsPerNeverRead - 1 },
+          // Where it is not their turn they stand behind all others, but not one that is asked for.
+          neverRead: { keys: waiting.filter((key) => neverRead.has(keyText(key)) && (turn || !asked.has(keyText(key)))), turn },
         }),
+        ...(wished.length === 0 ? {} : { first: wished }),
         batchSize: 1,
         leaseDurationMs: this.#options.leaseDurationMs,
         workerId: this.#options.workerId,
@@ -142,9 +157,12 @@ export class RecoveryLoop {
       if (lease === undefined) return null;
       over = false;
       batch.run.claimed += 1;
-      this.#claimsOfOthers = lease.attempt === 1 && neverRead.has(keyText(lease.itemKey)) ? 0 : this.#claimsOfOthers + 1;
-      const taken = Buffer.from(lease.itemKey);
-      waiting = waiting.filter((key) => !taken.equals(key));
+      const claimedKey = keyText(lease.itemKey);
+      const wasUnread = lease.attempt === 1 && neverRead.has(claimedKey) && (turn || !asked.has(claimedKey));
+      this.#claimsOfOthers = wasUnread ? 0 : this.#claimsOfOthers + 1;
+      this.#claimsOfUnasked = lease.attempt === 1 && asked.has(claimedKey) && !wasUnread ? 0 : this.#claimsOfUnasked + 1;
+      taken.add(claimedKey);
+      waiting = waiting.filter((key) => keyText(key) !== claimedKey);
       return { lease, endsEpochMs };
     };
     return () => {
@@ -152,6 +170,25 @@ export class RecoveryLoop {
       earlier = claimed.catch(() => undefined);
       return claimed;
     };
+  }
+
+  /**
+   * The items asked for, where this claim may take one. A look that fails is reported and keeps no other item from its claim:
+   * the next one follows after a pause, which grows while the looks fail. The claim itself tells whether the store is at fault.
+   */
+  async #wished(): Promise<readonly Uint8Array[]> {
+    const { listWished, retryDelayMs } = this.#options;
+    if (listWished === undefined || this.#claimsOfUnasked < claimsPerWished - 1 || Date.now() < this.#failedLooks.againAtEpochMs) return [];
+    try {
+      const wished = await listWished();
+      this.#failedLooks = { inARow: 0, againAtEpochMs: 0 };
+      return wished;
+    } catch (error: unknown) {
+      this.#options.reportFailure(error);
+      const inARow = this.#failedLooks.inARow + 1;
+      this.#failedLooks = { inARow, againAtEpochMs: Date.now() + recoveryBackoffMs(retryDelayMs, inARow) };
+      return [];
+    }
   }
 
   /** Reports each bounded result before polling again, until the caller aborts. */

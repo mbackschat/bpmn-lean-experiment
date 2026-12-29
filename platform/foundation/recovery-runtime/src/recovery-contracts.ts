@@ -31,6 +31,11 @@ export type ClaimCandidatesInput = Readonly<{
    * attempt yet before the others where it is their `turn`, and after them where it is not.
    */
   neverRead?: Readonly<{ keys: readonly Uint8Array[]; turn: boolean }>;
+  /**
+   * The candidates that this claim takes before the others, in this order, if they had no attempt yet since they were last
+   * completed. Only an item never read comes before them, where it is the `turn` of those.
+   */
+  first?: readonly Uint8Array[];
   batchSize: number;
   leaseDurationMs: number;
   workerId: Uint8Array;
@@ -156,6 +161,12 @@ export type RecoveryLoopOptions = Readonly<{
    * another; the item waiting longest comes first. One of each four claims is for their first attempts while others are due too.
    */
   listNeverRead?: () => Promise<RecoveryCandidatePage>;
+  /**
+   * Which items somebody asks to be read now, the one asked for first at the front, whether or not they are on the page of
+   * `listCandidateKeys`. One of each four claims is for them. It is asked anew at each such claim, so it must be cheap and
+   * leave out an item that was read since. One whose reading fails keeps its pause and then waits like the others.
+   */
+  listWished?: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,

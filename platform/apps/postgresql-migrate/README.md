@@ -86,6 +86,8 @@ Migration 0043 adds five small indexes, so that the recovery Workers find what i
 
 Migration 0044 marks the Message starts whose instance is confirmed, for the same reason, and adds a column for the mark. No answer changes. A recovery Worker of the version before goes on finding what it looks for, but nothing marks the starts it handles, so the new one looks at them once more. The migration reads all Message starts and confirmed instances once and meanwhile holds up everyone who reads or writes the Message starts. It writes no row of a start whose instance is confirmed: the comparison itself took 0.1 s for 73,000 starts, and 0.9 s from the disk (GitHub computer, 2026-12-29), so ten times as many are expected to take some ten seconds at most. The migration command allows five minutes for a statement.
 
+Migration 0045 adds the empty table of the [instances somebody looks at](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-somebody-looks-at) and reads no other. In an installation with many running instances the execution page of one of them is available again after a few seconds where it was not for most of the time. A page that stays unavailable is read again every eight seconds and no longer only once a minute, so that a damaged instance whose page is left open causes more `internalFailure` lines.
+
 ### Versions that come back
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.

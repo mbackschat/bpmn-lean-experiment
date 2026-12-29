@@ -1,7 +1,8 @@
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 
-/** What answers a request although the engine failed it, so that no HTTP boundary tells why: the services, and the engine's own reads. */
+/** What answers a request although the engine failed it, so that no HTTP boundary tells why: the services, and the engine's own reads.
+ * A wish for a new reading fails beside a request, whose answer it does not change. */
 export const ServiceFailureFamily = Object.freeze({
   DirectStart: "directStart",
   MessageStart: "messageStart",
@@ -9,6 +10,7 @@ export const ServiceFailureFamily = Object.freeze({
   TimerStart: "timerStart",
   IncidentAction: "incidentAction",
   WorkCompletion: "workCompletion",
+  ReadingWish: "readingWish",
   Engine: "engine",
 } as const);
 

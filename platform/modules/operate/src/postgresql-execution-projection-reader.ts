@@ -41,6 +41,8 @@ import {
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
 import type { PostgresqlProjectionRead } from "./postgresql-projection-read.js";
+import { isReadingWanted, readingWishesTable } from "./postgresql-reading-wishes.js";
+import type { PostgresqlReadingWishes } from "./postgresql-reading-wishes.js";
 
 /** The batches of a page whose caller names no limit, which `decodeExecutionPublicationPage` applies as well. */
 const defaultPageLimit = 50;
@@ -51,6 +53,8 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
   runtime: PostgresqlRuntime;
   /** Required positive safe-integer age bound for nonterminal aligned projection watermarks. */
   maxAgeMs: number;
+  /** Is asked for a new reading of an instance that is not current, or soon will not be. It does not change the answer. */
+  wishes?: Pick<PostgresqlReadingWishes, "ask">;
 }>;
 
 /**
@@ -70,9 +74,11 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
 export class PostgresqlExecutionProjectionReader {
   readonly #runtime: PostgresqlRuntime;
   readonly #maxAgeMs: number;
+  readonly #wishes: PostgresqlExecutionProjectionReaderOptions["wishes"];
 
   constructor(options: PostgresqlExecutionProjectionReaderOptions) {
     this.#runtime = options.runtime;
+    this.#wishes = options.wishes;
     this.#maxAgeMs = requireProjectionMaximumAge(options.maxAgeMs);
   }
 
@@ -110,12 +116,33 @@ export class PostgresqlExecutionProjectionReader {
         exported,
       ],
     });
+    let read;
     try {
-      return decodeRead(result.rows, request, exported, this.#maxAgeMs);
+      read = decodeRead(result.rows, request, exported, this.#maxAgeMs);
     } catch (error: unknown) {
       if (error instanceof ExecutionPublicationCursorError) throw error;
-      return unavailableProjectionRead(error);
+      read = unavailableProjectionRead(error);
     }
+    // No new reading mends what is damaged.
+    const isAnswered = read.kind === PostgresqlProjectionReadKind.Available;
+    if (isAnswered || (read.kind === PostgresqlProjectionReadKind.Unavailable && read.cause === undefined)) {
+      this.#wishForReading(processInstanceId, result.rows[0], isAnswered);
+    }
+    return read;
+  }
+
+  #wishForReading(processInstanceId: string, row: ExecutionReadRow | undefined, isAnswered: boolean): void {
+    if (this.#wishes === undefined || row === undefined) return;
+    const time = (value: unknown) => value === null || value === undefined ? null : Number(value);
+    const stamps = [time(row.last_complete_observed_at_epoch_ms),
+      ...(row.occurrence_status === FlowNodeOccurrenceProjectionStatus.Lost ? [] : [time(row.occurrence_observed_at_epoch_ms)])];
+    const known = stamps.filter((stamp) => stamp !== null);
+    const nowEpochMs = Number(row.now_epoch_ms);
+    const instance = {
+      observation: row.observation, status: row.status, isUnknownToEngine: row.is_unknown_to_engine === true,
+      observedAtEpochMs: known.length < stamps.length ? null : Math.min(...known), wishedAtEpochMs: time(row.wished_at_epoch_ms), nowEpochMs,
+    };
+    if (isReadingWanted(instance, isAnswered, this.#maxAgeMs)) this.#wishes.ask(processInstanceId, nowEpochMs);
   }
 }
 
@@ -176,6 +203,8 @@ const executionReadSql = `
     p.public_identity_json,
     p.process_locator,
     p.observation,
+    p.unknown_to_engine_since_epoch_ms IS NOT NULL AS is_unknown_to_engine,
+    (SELECT wish.asked_at_epoch_ms::text FROM ${readingWishesTable} AS wish WHERE wish.process_instance_id = p.process_instance_id) AS wished_at_epoch_ms,
     e.identity_json,
     e.status,
     e.head_revision::text,
@@ -538,6 +567,8 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   public_identity_json: unknown;
   process_locator: unknown;
   observation: unknown;
+  is_unknown_to_engine: unknown;
+  wished_at_epoch_ms: unknown;
   identity_json: unknown;
   status: unknown;
   head_revision: unknown;

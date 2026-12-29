@@ -77,6 +77,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
    * every item the batch size left out; in the supplied order alone the first items would take every batch. Items that were
    * never read are the exception until their first attempt: `neverRead` says whether this claim takes them before all others
    * or after them. One whose first attempt failed may take the whole deadline each time, so it waits like the others.
+   * The same holds for the items that the claim is to take `first`.
    *
    * A claim is what adds rows, so it also deletes the family's abandoned ones. It does so last: another claim's insert may
    * wait for a row deleted here, and this transaction must then wait for nothing itself.
@@ -118,11 +119,13 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
             OR (lease.state = 'leased' AND lease.lease_expires_at <= clock_timestamp())
           ORDER BY
             (candidates.item_key = ANY($4::bytea[]) AND lease.attempt_count = 0) = $5::boolean DESC,
+            CASE WHEN lease.attempt_count = 0 THEN array_position($6::bytea[], candidates.item_key) END,
             coalesce(lease.next_attempt_at, lease.lease_expires_at), candidates.supplied_order
           LIMIT $3
           FOR UPDATE OF lease SKIP LOCKED
         `,
-        values: [snapshot.family, candidateBuffers, snapshot.batchSize, snapshot.neverRead.keys.map((key) => Buffer.from(key)), snapshot.neverRead.turn],
+        values: [snapshot.family, candidateBuffers, snapshot.batchSize, snapshot.neverRead.keys.map((key) => Buffer.from(key)), snapshot.neverRead.turn,
+          snapshot.first.map((key) => Buffer.from(key))],
       });
       const usedTokens = new Set<string>();
       const leases: RecoveryLease[] = [];
