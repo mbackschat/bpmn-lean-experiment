@@ -127,10 +127,19 @@ export function answered(
       // Temporal forgets a timer some time after its end.
       return hasEnded(timer) ? { ...read, confirmed: true } : { ...read, confirmed: false, engine: null, marks: [] };
     case "known":
-      return order === null ? told(read, answer.timer, nowEpochMs) : standingOn(read, answer.timer);
+      return order === null ? toldOf(read, answer.timer, nowEpochMs, isSuperseded) : standingOn(read, answer.timer);
     case "conflict":
-      return told(read, answer.timer, nowEpochMs);
+      return toldOf(read, answer.timer, nowEpochMs, isSuperseded);
   }
+}
+
+/**
+ * The engine's timer as an answer tells it. The end of the running version's timer by an order shows that the platform lost the version
+ * that took its place. Its wish is held from then on, since the next version may take it over and this end is seen as unknown only once.
+ */
+function toldOf(timer: StoredTimerStart, engine: DefinitionTimer, nowEpochMs: number, isSuperseded: boolean): StoredTimerStart {
+  const isAfterLoss = !isSuperseded && timer.wanted === TimerStartWish.Active && wasReplacedByOrder(engine, timer);
+  return told(isAfterLoss ? heldAfterLoss(timer, nowEpochMs) : timer, engine, nowEpochMs);
 }
 
 /**
@@ -194,13 +203,15 @@ export function isHeldIn(engine: DefinitionTimer, timer: StoredTimerStart, nowEp
 
 /**
  * Whether the platform ordered the end of a timer without these records knowing it, as after it lost the version that took the place.
- * The engine also ends one by itself when its next date comes after a later registration, but only an order raises the revision.
+ * The engine also ends one by itself when its next date comes after a later registration, which raises no revision. One such end is taken
+ * for an ordered one: where the answer to a release was lost and the timer ended before it was read again. The next version is held then,
+ * which its page shows.
  */
 export function wasReplacedByOrder({ state, revision }: DefinitionTimer, { engine }: StoredTimerStart): boolean {
   return state === TimerStartState.Replaced && revision > (engine?.revision ?? 1);
 }
 
-/** The timer of a new version that took over `active` from one that a lost version had replaced, whose own state nobody knows. */
+/** A timer wanted `active` from before the platform lost a version, whose own state nobody knows. */
 export function heldAfterLoss(timer: StoredTimerStart, nowEpochMs: number): StoredTimerStart {
   return wishing(timer, TimerStartWish.Held, TimerStartSetter.Recovered, null, nowEpochMs);
 }

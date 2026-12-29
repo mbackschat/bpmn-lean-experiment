@@ -204,3 +204,18 @@ test("a lost version is told as a failure once, and once more after the engine h
   await begun.platform.service.settle(processId);
   assert.deepEqual([await isKnown(), await isKnown()], [false, true]);
 });
+
+test("a lost version is told as a failure also where the engine does not answer for the one that runs in its place", async (context) => {
+  const begun = await begin(context);
+  await begun.platform.deploy(nightly("one"));
+  await begun.platform.deploy(nightly("two"));
+  const { older, platform } = await onOlderEngine(begun);
+  const { read } = older.timers;
+  older.timers.read = async (definition, startEventId) => {
+    if (definition.ref.version === 1) throw new Error("the engine is silent");
+    return await read(definition, startEventId);
+  };
+  for (let readings = 0; readings < 2; readings += 1) await assert.rejects(platform.service.settle(processId), /the engine is silent/u);
+  assert.equal(platform.failures.length, 1);
+  assert.match(platform.failures[0]!, /took no order.*Nightly\/2/u);
+});

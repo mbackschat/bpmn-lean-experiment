@@ -127,20 +127,31 @@ test("a version that comes back below the running one ends its timer and leaves 
 });
 
 test("a version deployed after a lost one that nobody can read is held, since only the engine shows that the version before was replaced", async (context) => {
-  const clock = { nowMs: beganMs };
-  const engine = timerEngine(clock);
-  const installation = await timerInstallation(context, clock);
-  const before = installation.open(installation.file, engine);
-  await before.deploy(nightly("one"));
-  const backup = installation.backup(installation.file);
-  await before.deploy(nightly("two"), "held");
-  const { labelled } = engine.host.population;
-  engine.host.population.labelled = async (deploymentId) => deploymentId === 2 ? null : await labelled.call(engine.host.population, deploymentId);
-  const restored = installation.open(backup, engine);
-  const { state, setBy, pending } = (await restored.deploy(nightly("three")))!;
-  assert.deepEqual([state, setBy.by, pending], ["held", "recovered", false]);
-  clock.nowMs += 2 * hourMs;
-  assert.equal(await engine.run(), 0);
+  for (const isReadBefore of [false, true]) {
+    const clock = { nowMs: beganMs };
+    const engine = timerEngine(clock);
+    const installation = await timerInstallation(context, clock);
+    const before = installation.open(installation.file, engine);
+    await before.deploy(nightly("one"));
+    const backup = installation.backup(installation.file);
+    await before.deploy(nightly("two"), "held");
+    const { labelled } = engine.host.population;
+    engine.host.population.labelled = async (deploymentId) => deploymentId === 2 ? null : await labelled.call(engine.host.population, deploymentId);
+    const restored = installation.open(backup, engine);
+    if (isReadBefore) {
+      for (let readings = 0; readings < 2; readings += 1) await restored.service.settle(processId);
+      const { state, setBy, pending, revision } = await restored.timer(1);
+      assert.deepEqual([state, setBy.by, pending, revision], ["replaced", "recovered", false, 2], "the first reading alone finds the loss");
+      assert.deepEqual(await restored.change(1, "active", revision), { kind: "ended" }, "it cannot be released");
+    }
+    const { state, setBy, pending, version, revision } = (await restored.deploy(nightly("three")))!;
+    assert.deepEqual([state, setBy.by, pending], ["held", isReadBefore ? "inherited" : "recovered", false]);
+    clock.nowMs += 2 * hourMs;
+    assert.equal(await engine.run(), 0);
+    await restored.change(version, "active", revision);
+    clock.nowMs += hourMs;
+    assert.equal(await engine.run(), 1, "the new version can be released");
+  }
 });
 
 test("no ordinary deployment is taken for one after a loss", async (context) => {

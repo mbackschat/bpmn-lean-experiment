@@ -107,6 +107,19 @@ test("a hold the engine did not answer stays pending, cannot be released yet and
   assert.equal((await platform.change(1, Active, 2)).kind, "changed");
 });
 
+test("a hold that waits for the engine is asked for again at once by the same wish, whoever sends it", async (context) => {
+  const { engine, platform } = await begin(context);
+  await platform.deploy(nightly("one"));
+  engine.silent = true;
+  await platform.change(1, Held, 1);
+  engine.silent = false;
+  const { revision, setBy: { at } } = await platform.timer(1);
+  const again = await platform.change(1, Held, revision, "otto");
+  assert.ok(again.kind === "changed");
+  const { state, pending, setBy } = again.timer;
+  assert.deepEqual([state, pending, again.timer.revision, setBy.actorId, setBy.at], ["held", false, revision, "olga", at], "it is no change of its own");
+});
+
 test("an order whose answer was lost is made again without a second effect", async (context) => {
   const { engine, platform } = await begin(context);
   engine.lost = true;

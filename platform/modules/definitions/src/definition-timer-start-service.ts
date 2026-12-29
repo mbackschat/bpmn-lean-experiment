@@ -127,7 +127,15 @@ export class DefinitionTimerStartService {
         const timer = await this.#asBefore(running, stored);
         if (timer !== null) await this.#carry(timer, false);
       } catch (error: unknown) {
-        if (error instanceof DefinitionTimerRejectedError) await this.#holdNewest(earlier);
+        if (error instanceof DefinitionTimerRejectedError) {
+          try {
+            await this.#holdNewest(earlier);
+          } catch (standInError: unknown) {
+            // The caller is told this one, and the loss counts as known from now on.
+            if (!isKnownLoss(error)) this.options.reportFailure(error);
+            throw standInError;
+          }
+        }
         throw error;
       }
     }
