@@ -90,6 +90,7 @@ import {
   PostgresqlIncidentSnapshotReader,
   PostgresqlIncidentSnapshotService,
   PostgresqlProcessInstanceRepository,
+  PostgresqlReadingWishes,
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
 } from "@bpmn-lean/platform-operate";
@@ -234,6 +235,10 @@ function composeSharedPlatformServer(
   const workRepository = new PostgresqlWorkRepository(database);
   const workAuditRepository = new PostgresqlAuditRepository(database);
   const incidentAuditRepository = new PostgresqlIncidentAuditRepository(database);
+  const readingWishes = new PostgresqlReadingWishes({
+    runtime: database,
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.ReadingWish, error),
+  });
   const actors = new FakeActorResolver({
     id: config.fakeActorId,
     groups: [...config.fakeActorGroups],
@@ -425,6 +430,7 @@ function composeSharedPlatformServer(
     workSnapshot,
     workDetails,
     workMutations,
+    readingWishes,
     reportInternalFailure,
   });
   const server = createPlatformHttpServerFromValidatedOrigin({
@@ -433,7 +439,7 @@ function composeSharedPlatformServer(
     reportInternalFailure,
     answerLimitMs,
   });
-  const resources: CloseableResource[] = [database, engine];
+  const resources: CloseableResource[] = [database, engine, readingWishes];
   return new NodePlatformServerRuntime(server, resources, config);
 }
 
@@ -465,6 +471,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   workSnapshot: PostgresqlWorkSnapshotService;
   workDetails: WorkTaskDetailService;
   workMutations: WorkMutationService;
+  readingWishes: PostgresqlReadingWishes;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
@@ -521,6 +528,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     projectedReads: new PostgresqlExecutionProjectionReader({
       runtime: database,
       maxAgeMs: projectionMaxAgeMs,
+      wishes: dependencies.readingWishes,
     }),
     reportInternalFailure,
   });

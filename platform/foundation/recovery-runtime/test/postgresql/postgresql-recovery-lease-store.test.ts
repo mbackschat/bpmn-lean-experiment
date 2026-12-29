@@ -353,6 +353,21 @@ if (baseUrl === undefined) {
     assert.deepEqual([await next(false), await next(false), await next(false), await next(false), await next(false)], [1, 2, 3, 8, 9], "without others due they need no turn");
   });
 
+  test("items asked for are taken in the order of the asking and only for their first attempt, also one that has no row yet", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const [round, asked] = [[1, 2, 3], [9, 7, 3, 6]].map((ids) => ids.map((id) => Uint8Array.of(id))) as [Uint8Array[], Uint8Array[]];
+    for (const lease of await claimDue(store, claim("asked", round, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
+    const next = async (retryDelayMs?: number) => {
+      const claimed = await (await RecoveryQueue.openAsked(store, { ...claim("asked", asked, "worker"), leaseDurationMs: 30_000 }, asked)).claimUntried();
+      if (claimed !== null && retryDelayMs !== undefined) await store.retry(claimed.lease, { retryDelayMs });
+      return claimed?.lease.itemKey[0];
+    };
+    assert.deepEqual([await next(0), await next(60_000), await next(), await next()], [9, 7, 6, undefined], "6 is under way, and 3 had an attempt");
+    const rest = await claimDue(store, claim("asked", [...round, ...asked.filter(([id]) => id !== 3)], "worker"));
+    assert.deepEqual(rest.map(({ itemKey }) => itemKey[0]), [1, 2, 3, 9], "9 waits behind the others after its attempt, and 7 for its pause");
+  });
+
   test("two Workers with the same order share its items, and what one held when it died is taken after its lease", async () => {
     await reset(firstRuntime);
     const keys = Array.from({ length: 60 }, (_, index) => Uint8Array.of(index));

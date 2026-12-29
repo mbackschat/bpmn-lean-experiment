@@ -621,9 +621,9 @@ function operateBinding(
         ? config.projectionRefreshAfterMs
         : undefined,
     ),
-    // The step metrics leave an instance out until both of these have read it.
+    // The step metrics leave an instance out until both of these have read it, and the page of an instance needs both.
     ...(sourceFamily === OperatePostgresqlRecoveryFamily.CommittedExecution || sourceFamily === OperatePostgresqlRecoveryFamily.FlowNodeOccurrence
-      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily) }
+      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily), listWished: async () => await source.listWished(sourceFamily) }
       : {}),
     handle: async (lease, context) => mapOperateRecoveryStep(await prepare(lease.itemKey, context)),
   };

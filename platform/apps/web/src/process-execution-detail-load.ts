@@ -29,7 +29,8 @@ export type ProcessExecutionDetailLoadState =
       asked: boolean;
       /**
        * Set where the server had no complete publication at that moment, as while the instance commits faster than it is
-       * read. It says the same of a publication that will never be complete, so the page reads again ever less often.
+       * read. It says the same of a publication that will never be complete, so the page reads again ever less often, but often
+       * enough to meet a new reading while it is current: the server asks for one when the page reads.
        */
       again: Readonly<{ failures: number; seenRevision: number }> | null;
     }>;
@@ -54,11 +55,14 @@ export function failedLoad(
   };
 }
 
+/** A reading stays current for 30 seconds in the shipped setting. */
+const longestRereadDelayMs = 8_000;
+
 /** In how many milliseconds the page reads the shown instance again by itself, `null` when only the reader asks. */
 export function rereadDelay(detail: ProcessExecutionDetailSelection, polled: boolean): number | null {
   switch (detail?.kind) {
     case ProcessExecutionDetailLoadKind.Failed:
-      return detail.again === null ? null : Math.min(1_000 * 2 ** detail.again.failures, 60_000);
+      return detail.again === null ? null : Math.min(1_000 * 2 ** detail.again.failures, longestRereadDelayMs);
     case ProcessExecutionDetailLoadKind.Current: {
       const { current } = detail.publication;
       return polled && current.state.status === "running" && !isLeft(current) ? 500 : null;

@@ -348,27 +348,30 @@ test("every family tells each item it gives up for good in one line, with the re
   }
 });
 
-test("a family's items never read reach the claims of its loop", async () => {
+test("a family's items never read, and those asked for, reach the claims of its loop", async () => {
   const claims: unknown[] = [];
-  const family = RecoveryWorkerFamily.OperateCommittedExecution;
+  const { OperateCommittedExecution: executions, OperateFlowNodeOccurrence: steps } = RecoveryWorkerFamily;
   const [known, key] = [encoder.encode("known"), encoder.encode("new")];
   const options = loopOptions();
-  const loop = createRecoveryLoops({
+  const loops = createRecoveryLoops({
     ...options,
     batchSize: 2,
     store: {
       ...options.store,
-      enqueueCandidates: async () => [known, key].map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+      enqueueCandidates: async ({ candidateKeys }) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
       claimFirst: async (input) => { claims.push([input.family, input.itemKeys, input.firstAttempt]); return null; },
     },
     bindings: recoveryWorkerFamilies.map((each) => ({
-      ...binding(each), listCandidateKeys: async () => [key],
-      ...(each === family ? { listNeverRead: async () => [key] } : {}),
+      ...binding(each), listCandidateKeys: async () => [known, key],
+      ...(each === executions ? { listNeverRead: async () => [key] } : each === steps ? { listWished: async () => [key] } : {}),
     })),
-  }).find((each) => each.family === family)!;
-  const controller = new AbortController();
-  await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
-  assert.deepEqual(claims, [[family, [key], true], [family, [known], false]], "the first claim is for the item never read");
+  }).filter(({ family }) => family === executions || family === steps);
+  for (const loop of loops) {
+    const controller = new AbortController();
+    await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
+  }
+  assert.deepEqual(claims, [[executions, [key], true], [executions, [known], false], [steps, [key], true], [steps, [known, key], false]],
+    "the first claim is for the item never read, or for the one asked for");
 });
 
 test("each list asks about four instances at once and takes its whole round as one batch, and every other family keeps the settings", async () => {

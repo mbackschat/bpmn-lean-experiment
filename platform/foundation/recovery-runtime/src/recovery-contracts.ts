@@ -165,6 +165,13 @@ export type RecoveryLoopOptions = Readonly<{
    * another; the item waiting longest comes first. One of each four claims is for their first attempts while others are due too.
    */
   listNeverRead?: () => Promise<RecoveryCandidatePage>;
+  /**
+   * Which items somebody asks to be read now, the one asked for first at the front, whether or not they are on the page of
+   * `listCandidateKeys`. One of each four claims is for them while others are due too. It is asked anew at each such claim, and
+   * the lease rows of all that it names are then looked up, so it must be cheap, short and leave out an item that was read since.
+   * One whose reading fails keeps its pause and then waits like the others.
+   */
+  listWished?: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
