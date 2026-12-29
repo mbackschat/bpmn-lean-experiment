@@ -137,6 +137,18 @@ test("an item that becomes due during a batch is taken behind the ones due befor
   assert.deepEqual(offered, [[1, 2], [2], [3]]);
 });
 
+// The database rounds each time up by a clock that runs on, so of two rows due at once the first can be told a little later.
+test("an item told as due later than one behind it keeps its turn, and the one behind it is taken once", async () => {
+  const queue = await RecoveryQueue.open({
+    ...new QueueStore(), enqueueCandidates: async () => [[1, 40], [2, 0], [3, 0]].map(([id, dueInMs]) => ({ itemKey: Uint8Array.of(id!), dueInMs: dueInMs!, attempts: 1 })),
+    claimFirst: async ({ itemKeys }: ClaimFirstInput) => lease(itemKeys[0]![0]!),
+  } as RecoveryLeaseStore, loopOptions(), { keys: [] });
+  const next = async () => (await queue.claim(false))?.lease.itemKey[0];
+  assert.deepEqual([await next(), await next(), await next()], [2, 3, undefined]);
+  await wait(45);
+  assert.deepEqual([await next(), await next()], [1, undefined]);
+});
+
 test("bounds independent work concurrency", async () => {
   const leases = [lease(1), lease(2), lease(3)];
   const store = new FakeLeaseStore(leases);

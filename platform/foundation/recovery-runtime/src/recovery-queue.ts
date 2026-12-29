@@ -70,13 +70,14 @@ export class RecoveryQueue {
   async #claimFrom(waiting: WaitingCandidate[], firstAttempt: boolean): Promise<RecoveryLease | null> {
     for (;;) {
       const sinceReadMs = performance.now() - this.#readAtMs;
-      const offered = waiting.slice(0, offeredPerClaim).filter(({ dueInMs }) => dueInMs <= sinceReadMs).map(({ itemKey }) => itemKey);
+      const first = waiting.slice(0, offeredPerClaim);
+      const offered = first.filter(({ dueInMs }) => dueInMs <= sinceReadMs).map(({ itemKey }) => itemKey);
       if (offered.length === 0) return null;
       const { family, workerId, leaseDurationMs, createLeaseToken } = this.#options;
       const lease = await this.#store.claimFirst({ family, itemKeys: offered, firstAttempt, workerId, leaseDurationMs, leaseToken: createLeaseToken() });
-      const taken = lease === null ? "" : keyText(lease.itemKey);
-      const place = offered.findIndex((key) => keyText(key) === taken);
-      waiting.splice(0, place < 0 ? offered.length : place + 1);
+      const offeredKeys = offered.map(keyText);
+      const tried = new Set(lease === null ? offeredKeys : offeredKeys.slice(0, offeredKeys.indexOf(keyText(lease.itemKey)) + 1));
+      waiting.splice(0, first.length, ...first.filter(({ itemKey }) => !tried.has(keyText(itemKey))));
       if (lease !== null) return lease;
     }
   }
