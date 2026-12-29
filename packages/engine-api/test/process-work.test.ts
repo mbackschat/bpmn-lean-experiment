@@ -332,16 +332,16 @@ test("sending back what a form showed changes no variable, wherever each stands"
   const { open, shown, complete, values } = await working(processOf("Main", sequence("m",
     inner(sequence("i", confirm(inputs(parameter("note", "the task's"))), last), own("the Sub-Process's")))),
   [...top, { name: "limit", value: { kind: "integer", value: 7 } }, { name: "note", value: text("the top's note") }]);
-  const names = ["note", "absent", "amount", "limit"];
+  const names = ["absent", "amount", "limit", "note"];
   const [task] = await open("Confirm");
   const read = await shown(task!, names);
   assert.deepEqual(read, [
-    { name: "note", value: text("the task's") }, ...amounts(text("the Sub-Process's")), { name: "limit", value: { kind: "integer", value: 7 } }]);
+    ...amounts(text("the Sub-Process's")), { name: "limit", value: { kind: "integer", value: 7 } }, { name: "note", value: text("the task's") }]);
   const before = await values();
   await complete(task!, read);
   assert.deepEqual(await values(), before);
   const [behind] = await open("Last");
-  assert.deepEqual(await shown(behind!, names), [{ name: "note", value: text("the top's note") }, ...read.slice(1)]);
+  assert.deepEqual(await shown(behind!, names), [...read.slice(0, 2), { name: "note", value: text("the top's note") }]);
 });
 
 test("a finished instance has no form to show, and a Worker that does not know the question is told as unavailable, not as a form without values", async () => {

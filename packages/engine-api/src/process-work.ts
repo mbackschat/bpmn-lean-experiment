@@ -59,6 +59,10 @@ export type EngineWorkDetailRequest = EngineOpenWorkRequest & Readonly<{
   inputVariableNames: readonly string[];
 }>;
 
+/**
+ * `values` are in ascending order of their names, each once, as the kernel reads every list of values (`malformed-stimulus`
+ * otherwise). `readWorkDetail` answers in the order of the names asked, so who sends its answer back asks in that order.
+ */
 export type EngineWorkCompletion = Readonly<{
   commandId: string;
   taskId: EngineOccurrenceId;
