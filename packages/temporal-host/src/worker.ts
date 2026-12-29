@@ -141,7 +141,11 @@ export const waitingPlaces = 6;
  * fewer are left to the instances in memory, whose steps run in one thread anyway. All 16 are requests on the one connection. A
  * server takes 1,200 of them per Namespace at each of its frontends (`frontend.namespaceCount`), enough for 75 Workers.
  */
-export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5 } as const;
+/** Trial, never to land: `TRIAL_POLLS` names another setting, `{}` the SDK's own. */
+const trialPolls = process.env["TRIAL_POLLS"];
+const shippedPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5 } as const;
+export const workflowPolls = trialPolls === undefined ? shippedPolls : JSON.parse(trialPolls) as Partial<Record<keyof typeof shippedPolls, number>>;
+if (trialPolls !== undefined) console.error(`the Worker's polls: ${JSON.stringify(workflowPolls)}`);
 
 export interface WorkerParts {
   /** The engine's own Worker, which also runs the Workflows. */

@@ -1,0 +1,51 @@
+# Trial, never to land: what the polls of the engine's Worker do for instances whose Worker was replaced and for commands.
+name: Trial Worker polls
+
+on:
+  push:
+    branches:
+      - trial/list-answers-2
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the gateway and the engine under it
+        run: ./scripts/pnpm.sh run build:platform-engine-gateway
+
+      - name: The shipped setting
+        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/temporal-host/test/worker-parts.test.ts
+
+      - name: The settings and their table
+        if: ${{ !cancelled() }}
+        run: node packages/engine-api/test/list-answers.trial.ts
