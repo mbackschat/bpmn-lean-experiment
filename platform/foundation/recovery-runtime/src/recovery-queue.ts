@@ -57,7 +57,7 @@ export class RecoveryQueue {
 
   /** The items that somebody asks for, for `claimUntried`, in the order of `keys` and not in the one in which they became due. */
   static async openAsked(store: RecoveryLeaseStore, options: RecoveryQueueOptions, keys: readonly Uint8Array[]): Promise<RecoveryQueue> {
-    const waiting = new Map((await store.enqueueCandidates({ family: options.family, candidateKeys: keys })).map((each) => [keyText(each.itemKey), each]));
+    const waiting = new Map((await store.enqueueCandidates({ family: options.family, candidateKeys: keys, sparesAbandoned: true })).map((each) => [keyText(each.itemKey), each]));
     return new RecoveryQueue(store, options, keys.flatMap((key) => waiting.get(keyText(key)) ?? []), keys);
   }
 

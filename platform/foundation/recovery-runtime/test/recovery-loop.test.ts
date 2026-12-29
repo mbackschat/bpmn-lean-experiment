@@ -89,6 +89,10 @@ test("abandoned rows are deleted last, so that this transaction waits for no oth
   assert.deepEqual(await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [key] }), [{ itemKey: key, attempts: 2, dueInMs: 30 }]);
   assert.deepEqual(statements.map(({ text }) => /INSERT INTO|waiting-candidates|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "waiting-candidates", "DELETE FROM"]);
   assert.deepEqual(statements.at(-1)?.values, ["ordinary-test", [Buffer.from(key)]], "the supplied candidates keep their rows");
+  statements.length = 0;
+  await RecoveryQueue.openAsked(store, loopOptions(), [key]);
+  assert.deepEqual(statements.map(({ text }) => /INSERT INTO|waiting-candidates|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "waiting-candidates"],
+    "who names only the items asked for spares the rows of the batch under way");
 });
 
 test("a batch orders its items once and offers each claim a few of them, however many wait", async () => {

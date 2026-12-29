@@ -27,6 +27,11 @@ export type RecoveryLease = Readonly<{
 export type EnqueueCandidatesInput = Readonly<{
   family: string;
   candidateKeys: readonly Uint8Array[];
+  /**
+   * Leaves the family's abandoned rows as they are. After a long outage the items of a batch under way look abandoned to whoever
+   * does not name them, and would lose their places and their counts of attempts.
+   */
+  sparesAbandoned?: boolean;
 }>;
 
 /** An item that is due, or will be `dueInMs` after it was read. `attempts` counts those since it last completed. */
