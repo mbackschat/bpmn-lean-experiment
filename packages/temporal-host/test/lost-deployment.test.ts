@@ -221,7 +221,10 @@ test("a client reads the deployments that Temporal still holds, and of a lost on
   assert.deepEqual(await answer(calling(() => population.registered(2))), { deploymentId: 2, program: receiver });
   assert.equal(await answer(calling(() => population.registered(1))), null);
   assert.deepEqual(await answer(calling(() => population.deploymentIds())), [1, 2, 3, 4], "the ordinals tell the lost one too");
-  assert.deepEqual(await answer(calling(() => population.labelled(4))), { deploymentId: 4, label: { of: "again" } });
+  const labelled = async (deploymentId: number) => (await answer(calling(() => population.labelled(deploymentId))))!;
+  const last = await labelled(4);
+  assert.deepEqual(last, { deploymentId: 4, runId: last.runId, label: { of: "again" } });
+  assert.deepEqual([(await labelled(4)).runId === last.runId, (await labelled(3)).runId === last.runId], [true, false], "each has a Run of its own");
   assert.equal(await answer(calling(() => population.labelled(1))), null);
 });
 

@@ -82,6 +82,31 @@ test("a number is given back for the very files the engine has under it alone, a
   await assert.rejects(send(platform, file("four"), 4), refused, "nor is one that the platform holds");
 });
 
+/** The engine of `platform` at the time that `at` names, for a server that keeps running while Temporal is put back to an older state. */
+function overEngine(at: { platform: Platform }): Platform["host"] {
+  const population = new Proxy(at.platform.host.population, { get: (_, key) => {
+    const current = at.platform.host.population;
+    const held: unknown = Reflect.get(current, key);
+    return typeof held === "function" ? held.bind(current) as unknown : held;
+  } });
+  return { ...at.platform.host, population };
+}
+
+test("a number that a Temporal put back to an older state gave out again names its new version, also for a server that knew the former one", async () => {
+  const [before, after] = [decisionPlatform(), decisionPlatform()];
+  for (const name of ["one", "two", "three"]) await send(before, file(name));
+  // Put back to the state with `one` alone, and then deployed to by somebody else; the last number even went to the very file it had.
+  for (const name of ["one", "other", "three"]) await send(after, file(name));
+  const at = { platform: before };
+  const running = decisionPlatform(overEngine(at));
+  assert.deepEqual((await running.deployment.listLostVersions()).versions.map(({ sourceSha256 }) => sourceSha256), ["one", "two", "three"].map((name) => sha256(file(name))));
+  at.platform = after;
+  assert.deepEqual((await running.deployment.listLostVersions()).versions.map(({ sourceSha256 }) => sourceSha256), ["one", "other", "three"].map((name) => sha256(file(name))));
+  await assert.rejects(send(running, file("two"), 2), DefinitionNotRestorableError);
+  assert.deepEqual(await send(running, file("other"), 2), [2, "platform.versionRestoredNotCurrent 3"]);
+  assert.deepEqual(await send(running, file("two")), [4, "platform.lostVersionReplaced 3"]);
+});
+
 /** Two servers over one store; with `together` both read the store before either writes, else the second begins once the first ended. */
 async function atOnce(platform: Platform, sent: readonly [Uint8Array, Uint8Array], together: boolean) {
   const servers = [platform, { ...platform, deployment: new DefinitionDeploymentService(platform.engine, platform.artifacts, platform.definitions) }] as const;

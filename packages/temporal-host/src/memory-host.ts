@@ -27,6 +27,8 @@
  * program itself, as it starts or registers it, and keeps a registration that admission refuses, where the ingress takes any
  * program it can decode and leaves its admission to the sender and the Worker (`run-verdict.ts`).
  */
+import { randomUUID } from "node:crypto";
+
 import { admittingPort, type AdmittingPort } from "./admitting-port.js";
 import { canonicalJson } from "./canonical-json.js";
 import type { FailingChains } from "./failing-step.js";
@@ -103,11 +105,11 @@ interface Chain<P, S> {
   carry: HeldCarry;
 }
 
-/** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program and label. */
+/** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program, label and Run. */
 interface HeldPopulation<P, S, M> {
   readonly config: HostConfig;
   readonly driver: MemoryPopulation<P, S, M>;
-  readonly programs: Map<number, { readonly wire: JsonValue; readonly bytes: number; readonly label: JsonValue }>;
+  readonly programs: Map<number, { readonly wire: JsonValue; readonly bytes: number; readonly label: JsonValue; readonly runId: string }>;
 }
 
 export interface MemoryProcessHostOptions {
@@ -293,7 +295,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const refusal = this.port.admit(program);
         const answer = driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now(),
-          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label }); });
+          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label, runId: randomUUID() }); });
         if (!("refused" in answer)) return answer;
         const known = recorded();
         return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, { ...answer, ...(known === null ? {} : { earlier: known }) });
@@ -313,7 +315,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       deploymentIds: async (): Promise<readonly number[]> => registeredDeploymentIds(held().driver.ingress),
       labelled: async (deploymentId): Promise<LabelledDeployment | null> => {
         const deployment = this.#populations.get(name)?.programs.get(deploymentId);
-        return deployment === undefined ? null : { deploymentId, runId: `memory:${name}:${String(deploymentId)}`, label: deployment.label };
+        return deployment === undefined ? null : { deploymentId, runId: deployment.runId, label: deployment.label };
       },
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
         const { driver } = held();

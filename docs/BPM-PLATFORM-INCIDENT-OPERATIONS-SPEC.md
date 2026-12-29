@@ -449,7 +449,7 @@ A database restored from a backup lacks the versions deployed since, while the e
 
 | What is sent | What it becomes |
 |---|---|
-| the very files of the lost version that has the highest number of its process, here and in the engine | That version, under its number. The engine is given nothing new. |
+| the very files of the lost version that has the highest number of its process, here and in the engine | That version, under its number. The engine is given nothing new. Sent once more without `asVersion`, they are a new version, as where nothing was lost. |
 | the files of an older lost version, with `asVersion` and its number | That version, under its number, however often the request is sent. The engine's current version stays the current one. |
 | the same files without `asVersion` | A new version, which becomes the current one, as a return to earlier rules does. |
 | anything else | A new version, with a number above every one that the engine or Product 2 used. Numbers can have gaps. |
@@ -457,7 +457,8 @@ A database restored from a backup lacks the versions deployed since, while the e
 - **The same files** means the BPMN file, the semantic profile, the source overlay and the DMN files, by their checksums. The engine keeps them with each deployment. Where they differ from those of the version named in `asVersion`, or the engine has no such version, the answer is 409 `versionNotRestorable`, and nothing is stored.
 - **A new version replaces the current one, lost or not.** What the replaced one had scheduled by a Timer start ends in the engine and does not come back, not even when that version is restored. The answer to the deployment says so where the replaced version is a lost one (`platform.lostVersionReplaced`).
 - **`GET /api/v1/definitions/lost-versions`** names every lost version with its number, its checksums and whether it is the current one. The form “Add BPMN definition” shows them before the button and offers to restore one.
-- **A deployment nobody can read** is one whose Workflow Temporal no longer holds, or that was registered by a release before this one. Its process and number are unknown, so a new version can get its number. The list, the form and the answer to every deployment name it by the engine's own number (`platform.deploymentUnreadable`).
+- **Two deployments at once** never give one number to two files, and the current version is the one that sending them one after the other leaves. If both send the files of a lost version, that version comes back once, or the later one becomes a new version of the same files.
+- **A limit: a deployment nobody can read** is one whose Workflow Temporal no longer holds, or that was registered by a release before this one. Its process and number are unknown, so a new version can get its number. The platform then never shows the instances of the lost one. Only the same BPMN file with other DMN files is refused there, with 409 `conflict`. The list, the form and the answer to every deployment name it by the engine's own number (`platform.deploymentUnreadable`).
 - **No answer, no deployment.** The engine has 5 seconds to tell its versions, and no longer than until 27 seconds after the request came in. Otherwise the answer is 503 `engineVersionsUnavailable`, and nothing is stored.
 - **A lost process keeps the names of its Message starts,** and each name can start only one process. A deployment of another process with such a name is refused with 409 `conflict`, which says so; its version is stored as refused and not listed.
 
