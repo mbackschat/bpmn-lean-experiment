@@ -324,7 +324,8 @@ export function useVersionNotices({ api, definition, deployment }: VersionNotice
     );
     return () => { current = false; };
   }, [api, attempt, definition, told]);
-  return { reading, readAgain: () => setAttempt((count) => count + 1) };
+  // An answer that came before the deployment's stands in the state until the effect above has run.
+  return { reading: told ? null : reading, readAgain: () => setAttempt((count) => count + 1) };
 }
 
 /** The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */

@@ -262,6 +262,28 @@ test("the notices of the version just deployed stand once on the page, and those
   assert.deepEqual(await asked({ ...review, version: 2 }), [2]);
 });
 
+test("whichever comes first, the version's own answer or its deployment's, no drawing of the page shows the notices twice", async () => {
+  const notices = [{ code: "platform.taskWithoutGroup", element: "Check", detail: "candidateGroups" }];
+  const api = { getNotices: async ({ processId, version }: DeployedDefinitionVersion) => ({ processId, version, notices }) };
+  const deployed = { status: "deployed", definition: review, notices, timerStart: null } as const;
+  for (const steps of [[null, deployed], [deployed, deployed], [null, deployed, null, deployed]]) {
+    let deployment: DefinitionDeployResult | null = steps[0]!;
+    const drawn: number[] = [];
+    const page = pageOf(() => {
+      const { reading } = useVersionNotices({ api, definition: review, deployment });
+      drawn.push((deployment === null ? 0 : 1) + (reading === null ? 0 : 1));
+    });
+    for (const step of steps) {
+      deployment = step;
+      page.draw();
+      await page.settle();
+      assert.equal(drawn.at(-1), 1);
+    }
+    page.leave();
+    assert.ok(Math.max(...drawn) === 1, `drawn ${drawn.join(", ")} times`);
+  }
+});
+
 test("the page asks once for the notices of a version, tells that they could not be read, and shows what the next try brings", async () => {
   const requests: PromiseWithResolvers<DefinitionNoticesResponse>[] = [];
   const api = { getNotices: async () => {
