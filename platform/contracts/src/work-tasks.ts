@@ -90,7 +90,8 @@ export type PublicWorkTask = DeepReadonly<{
  * `unrecordedInstances` is present exactly when the platform found instances in the engine that it has not taken up, whose
  * tasks are missing here too; the instance search tells the operations group more of them. `aged` is present exactly when an
  * instance was read longer ago than the permitted age, and `omittedTasks` exactly when the reader may see so many more tasks
- * than are shown; the ones the reader has claimed are shown first.
+ * than are shown. The tasks come in the order in which they are to be worked on: the ones the reader has claimed, then by
+ * priority, then those of the instance registered first.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: PublicWorkTask[];

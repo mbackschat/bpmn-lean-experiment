@@ -160,7 +160,7 @@ export function IncidentsPanel({
     };
   }, [isActive, loadCollection, openIncident, routed]);
 
-  // The page reads its list when it is opened. Only while the list lacks new instances is it read again, so that they appear by themselves.
+  // The page reads its list when it is opened. Only while the list lacks new instances is it read again, so that what they have is added by itself.
   useEffect(() => {
     if (!isActive || loading || detailSelection !== null || (routed && routeIncident !== undefined) || !awaitsNewInstances(unread)) return;
     const timer = window.setTimeout(() => {
@@ -352,7 +352,7 @@ export function IncidentsOverview({
         { name: "incidents", shown: incidents.length, omitted: omitted.incidents },
         { name: "held steps", shown: held.length, omitted: omitted.heldSteps },
       ]}>
-        The others follow as these are dealt with, or by their link.
+        They are those of the Process instances that the platform has known longest. The others appear as these are dealt with.
       </OmittedEntries>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
       {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)

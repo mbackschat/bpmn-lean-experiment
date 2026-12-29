@@ -12,6 +12,7 @@ import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpm
 import {
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 
@@ -176,9 +177,9 @@ test("projects actor-visible tasks only after exact system aggregation", async (
     hostingInstance.processInstanceId,
     task.id.elementId,
   ]), [
-    ["host-a", "eligible"],
     ["host-b", "first"],
-  ]);
+    ["host-a", "eligible"],
+  ], "the instance registered first comes first");
   assert.equal("locator" in snapshot.tasks[0]!, false);
 });
 
@@ -289,10 +290,23 @@ test("shows as many tasks as the list may, the actor's own ones among them, and 
     return [shown.map(({ task }) => task.id.elementId), omittedTasks];
   };
   assert.deepEqual(await listed({}), [["a", "b"], 2]);
-  assert.deepEqual(await listed({ claimedElement: "d" }), [["a", "d"], 2]);
+  assert.deepEqual(await listed({ claimedElement: "d" }), [["d", "a"], 2]);
   const exact = createService({ "host-a": { status: "open", openUserTasks: [openTask("a", "reviewers", 1)] } }, { registrations: [registration("host-a")], limits: { maxProcesses: 1, maxTasks: 1 } });
   assert.equal("omittedTasks" in await exact.listTasks(), false);
   for (const limits of [{ maxProcesses: 0, maxTasks: 1 }, { maxProcesses: 1, maxTasks: 0 }]) assert.throws(() => createService({}, { limits }), /positive safe integer/u);
+});
+
+test("a new instance's task takes the place of none that waits with the same priority", async () => {
+  const observe = async (id: string): Promise<WorkObservation> => ({
+    status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }],
+  });
+  const listed = async (...ids: readonly string[]) => {
+    const { tasks, omittedTasks } = await createService({}, { observe, registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 10, maxTasks: 2 } }).listTasks();
+    return [tasks.map(({ task }) => task.id.processInstanceId), omittedTasks];
+  };
+  assert.deepEqual(await listed("m", "z"), [["m", "z"], undefined]);
+  assert.deepEqual(await listed("m", "z", "a", "n"), [["m", "z"], 2]);
+  assert.deepEqual(await listed("z", "a", "n"), [["z", "a"], 1], "the one that waited longest follows the one that is done");
 });
 
 test("an engine that falls silent leaves the last list, which says how old it is, and none where nobody was ever read", async (t) => {
@@ -311,7 +325,7 @@ test("an engine that falls silent leaves the last list, which says how old it is
   assert.equal(old.tasks.length, 1);
   assert.deepEqual(old.aged, { processInstances: 1, ofProcessInstances: 1, oldestEpochMs: 1_000_000, nothingReadSinceEpochMs: 1_000_000 });
   assert.equal(old.unread, undefined);
-  await assert.rejects(service.findVisibleTask({ ...old.tasks[0]!.task.id, activation: 9 }), WorkTaskNotKnownError, "an old list proves no task gone");
+  await assert.rejects(service.findVisibleTask({ ...old.tasks[0]!.task.id, activation: 9 }), WorkTaskNotFoundError, "an old list proves no task gone");
   await assert.rejects(createService({ "host-a": { status: "unavailable" } }, { registrations: [registration("host-a")] }).listTasks(), WorkSnapshotUnavailableError);
 });
 

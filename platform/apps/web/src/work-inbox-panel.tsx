@@ -350,7 +350,7 @@ export function WorkInboxPanel({
       {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
       <AgedReadings aged={tasks.data?.aged} />
       <OmittedEntries entries={[{ name: "tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
-        Those you have claimed are always among them. The others follow by priority, as those before them are done.
+        Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. The others appear as those before them are done.
       </OmittedEntries>
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}

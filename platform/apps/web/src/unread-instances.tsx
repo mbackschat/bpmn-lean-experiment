@@ -85,7 +85,7 @@ export function NewInstances({ unread, entries }: Readonly<{ unread: PublicUnrea
   if (count === 0) return null;
   return (
     <div className={styles.notices} data-ui="new-instances">
-      <p>{count === 1 ? "1 Process instance has" : `${count} Process instances have`} not been read yet. If {count === 1 ? "it has" : "they have"} {entries}, {count === 1 ? "they" : "these"} appear here by themselves.</p>
+      <p>{count === 1 ? "1 Process instance has" : `${count} Process instances have`} not been read yet. If {count === 1 ? "it has" : "they have"} {entries}, {count === 1 ? "they" : "these"} are added here by themselves.</p>
     </div>
   );
 }

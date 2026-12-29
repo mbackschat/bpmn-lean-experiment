@@ -39,27 +39,34 @@ export type WorkTaskPolicies = Readonly<{
 /**
  * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the
  * operations group gets it. That instances are missing concerns everybody who relies on the list; which ones, only that group.
- * Of more tasks than `shownTasks` the rest is counted. The actor's own ones are shown before any other, so that whoever claimed
- * a task finds it again; the others follow by priority, and take the place of those that are done.
+ * Of more tasks than `shownTasks` the rest is counted. The actor's own ones come before any other, so that whoever claimed a
+ * task finds it again. The others follow by priority and then by the place of their instance in `system`, which has the
+ * instances as they were registered. A new instance's task therefore takes the place of none that waits with the same
+ * priority; by an identity, which is random, it would push shown tasks out of the list that nobody has worked on.
  */
 export function projectWorkTaskSnapshot(
   system: SystemWorkSnapshot,
   { actors, authorization, operationsAuthorization }: WorkTaskPolicies,
   shownTasks: number,
 ): WorkTaskSnapshot {
+  const { id: actorId } = actors.resolveActor();
+  const isOwn = ({ claim }: PublicWorkTask) => claim?.actorId === actorId;
+  const places = new Map<string, number>();
+  for (const { registration: { instance } } of system.tasks) {
+    if (!places.has(instance.processInstanceId)) places.set(instance.processInstanceId, places.size);
+  }
+  const placeOf = ({ hostingInstance }: PublicWorkTask) => places.get(hostingInstance.processInstanceId) ?? places.size;
   const tasks = system.tasks
     .map((item) => projectVisibleSystemWorkTask(item, actors, authorization)?.publicTask)
-    .filter((task) => task !== undefined);
-  sortPublicWorkTasks(tasks);
+    .filter((task) => task !== undefined)
+    .toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) ||
+      priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right));
   const operations = operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks);
   const permitted = operations === OperationsAuthorizationDecision.Permitted;
   const unsupportedTasks = permitted ? publicUnsupportedEntries(system.unsupportedTasks) : null;
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
-  const { id: actorId } = actors.resolveActor();
-  const isOwn = ({ claim }: PublicWorkTask) => claim?.actorId === actorId;
-  const shown = new Set([...tasks.filter(isOwn), ...tasks.filter((task) => !isOwn(task))].slice(0, shownTasks));
   return {
-    tasks: tasks.filter((task) => shown.has(task)),
+    tasks: tasks.slice(0, shownTasks),
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
     ...(system.aged === undefined ? {} : { aged: system.aged }),
     ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
@@ -98,11 +105,7 @@ export function projectVisibleSystemWorkTask(
   };
 }
 
-export function sortPublicWorkTasks(tasks: PublicWorkTask[]): void {
-  tasks.sort(compareWorkTasks);
-}
-
-export function compareUnicodeScalarStrings(left: string, right: string): number {
+function compareUnicodeScalarStrings(left: string, right: string): number {
   const leftScalars = [...left];
   const rightScalars = [...right];
   const length = Math.min(leftScalars.length, rightScalars.length);
@@ -220,17 +223,13 @@ export function decodeStoredStructuredTask(
   };
 }
 
-function compareWorkTasks(left: PublicWorkTask, right: PublicWorkTask): number {
-  return (right.catalogPresentation?.worklistPriority ?? 50) -
-      (left.catalogPresentation?.worklistPriority ?? 50) ||
-    compareUnicodeScalarStrings(
-      left.hostingInstance.processInstanceId,
-      right.hostingInstance.processInstanceId,
-    ) ||
-    compareUnicodeScalarStrings(
-      left.task.id.processInstanceId,
-      right.task.id.processInstanceId,
-    ) ||
+function priorityOf({ catalogPresentation }: PublicWorkTask): number {
+  return catalogPresentation?.worklistPriority ?? 50;
+}
+
+/** The later of two tasks of one element comes behind the earlier one. */
+function compareWithinInstance(left: PublicWorkTask, right: PublicWorkTask): number {
+  return compareUnicodeScalarStrings(left.task.id.processInstanceId, right.task.id.processInstanceId) ||
     compareUnicodeScalarStrings(left.task.id.elementId, right.task.id.elementId) ||
     left.task.id.activation - right.task.id.activation;
 }

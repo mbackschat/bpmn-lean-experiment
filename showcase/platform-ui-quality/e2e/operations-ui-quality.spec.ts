@@ -101,7 +101,7 @@ test("an incomplete incident list names the instance it could not read and is no
 
 test("a new instance is told in a line that goes by itself once its incident is there @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.NewInstance });
-  const line = page.getByText("1 Process instance has not been read yet. If it has incidents, held steps or untaken steps, they appear here by themselves.");
+  const line = page.getByText("1 Process instance has not been read yet. If it has incidents, held steps or untaken steps, they are added here by themselves.");
   await expect(line).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("Loading current incidents…")).toHaveCount(0);

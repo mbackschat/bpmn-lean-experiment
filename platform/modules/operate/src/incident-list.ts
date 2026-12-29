@@ -10,7 +10,7 @@ import type {
   UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
-/** What one open instance has for the list. */
+/** What one open instance has for the list. `read` holds the instances as they were registered. */
 export type ReadInstance = Readonly<{
   hostingInstance: PublicProcessInstanceIdentity;
   incidents: readonly PublicIncident[];
@@ -28,23 +28,24 @@ export type IncidentListParts = Readonly<{
 }>;
 
 /**
- * The public list, of both storage modes. It shows the first `shownEntries` incidents and as many held steps, and counts the
- * rest: as those shown are dealt with, the next ones follow. The untaken steps are told by handler, in a bounded number of lines.
+ * The public list, of both storage modes. It shows `shownEntries` incidents and as many held steps, those of the instances
+ * registered first, and counts the rest. As those shown are dealt with, the next ones follow, and what a new instance adds
+ * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines.
  */
 export function currentIncidentList({ read, unread, unnamedSinceEpochMs, aged }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
-  const incidents = read.flatMap((instance) => instance.incidents).toSorted(comparePublicIncidents);
+  const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents));
   const unsupportedIncidents = publicUnsupportedEntries(read.flatMap(({ hostingInstance, unsupportedIncidents: entries }) =>
     entries.map((entry) => ({ hostingInstance, entry }))));
-  const heldSteps = publicHeldSteps(read.flatMap(({ hostingInstance, heldSteps: held }) => held.map((heldStep) => ({ hostingInstance, heldStep }))));
-  const [firstHeldStep, ...otherHeldSteps] = heldSteps ?? [];
+  const heldSteps = read.flatMap(({ hostingInstance, heldSteps: held }) => held.map((heldStep) => ({ hostingInstance, heldStep })));
+  const shownHeldSteps = publicHeldSteps(heldSteps.slice(0, shownEntries));
   const untakenSteps = publicUntakenSteps(read.map(({ hostingInstance, untakenSteps: reading }) => ({ hostingInstance, reading })));
   const missing = publicUnreadInstances(unread, unnamedSinceEpochMs);
   return {
-    incidents: incidents.slice(0, shownEntries),
+    incidents: incidents.slice(0, shownEntries).toSorted(comparePublicIncidents),
     ...(incidents.length > shownEntries ? { omittedIncidents: incidents.length - shownEntries } : {}),
     ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
-    ...(firstHeldStep === undefined ? {} : { heldSteps: [firstHeldStep, ...otherHeldSteps.slice(0, shownEntries - 1)] }),
-    ...(otherHeldSteps.length >= shownEntries ? { omittedHeldSteps: otherHeldSteps.length + 1 - shownEntries } : {}),
+    ...(shownHeldSteps === null ? {} : { heldSteps: shownHeldSteps }),
+    ...(heldSteps.length > shownEntries ? { omittedHeldSteps: heldSteps.length - shownEntries } : {}),
     ...(untakenSteps === null ? {} : { untakenSteps }),
     ...(missing === null ? {} : { unread: missing }),
     ...(aged === null ? {} : { aged }),

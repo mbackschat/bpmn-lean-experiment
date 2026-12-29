@@ -127,7 +127,8 @@ test("sorts by exact scalar identity, shows as many as the list may and counts t
       },
     });
     const { incidents, omittedIncidents } = await two.currentSnapshot();
-    assert.deepEqual([incidents.map(({ incident }) => incident.id.effectId.elementId), omittedIncidents], [["A", "B", "A"], 1]);
+    assert.deepEqual([incidents.map(({ hostingInstance, incident }) => [hostingInstance.processInstanceId, incident.id.effectId.elementId]), omittedIncidents],
+      [[["\ue000", "A"], ["\u{1f300}", "A"], ["\u{1f300}", "B"]], 1], "the instance registered first is told whole");
   });
   assert.throws(
     () => aggregation({
@@ -277,7 +278,8 @@ test("lists the held steps of every instance by instance and number, shows as ma
     ]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
     const { heldSteps, omittedHeldSteps, omittedIncidents, incidents } = await aggregation({ repository, gateway, shownEntries: 2 }).currentSnapshot();
-    assert.deepEqual([heldSteps, omittedHeldSteps, incidents.length, omittedIncidents], [snapshot.heldSteps?.slice(0, 2), 1, 2, undefined]);
+    // "second" was registered before "first", so its step is shown before the later one of "first".
+    assert.deepEqual([heldSteps, omittedHeldSteps, incidents.length, omittedIncidents], [[snapshot.heldSteps?.[0], snapshot.heldSteps?.[2]], 1, 2, undefined]);
     numbers = [10, 2];
     const disordered = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(disordered.unread?.instances?.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["first", "unreadable"]]);

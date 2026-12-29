@@ -292,7 +292,7 @@ test("an incomplete inbox says so above its tasks without naming the instance @r
 
 test("a new instance is told in a line behind the tasks, which goes by itself once its task is there @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.NewInstance });
-  const line = page.getByText("1 Process instance has not been read yet. If it has open tasks, they appear here by themselves.");
+  const line = page.getByText("1 Process instance has not been read yet. If it has open tasks, they are added here by themselves.");
   const tasks = page.getByRole("table", { name: "Current tasks" });
   await expect(line).toBeVisible();
   await expect(tasks).not.toContainText(fixtureLabels.task);

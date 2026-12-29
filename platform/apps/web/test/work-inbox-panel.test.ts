@@ -448,8 +448,8 @@ test("new instances that were not read yet are told in a line behind the tasks, 
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
   };
   const yet = (processInstances: number) => ({ cause: "notReadYet", processInstances, sinceEpochMs });
-  const one = "1 Process instance has not been read yet. If it has open tasks, they appear here by themselves.";
-  const some = "2 Process instances have not been read yet. If they have open tasks, these appear here by themselves.";
+  const one = "1 Process instance has not been read yet. If it has open tasks, they are added here by themselves.";
+  const some = "2 Process instances have not been read yet. If they have open tasks, these are added here by themselves.";
   const empty = render({ tasks: [], unread: { causes: [yet(1)] } });
   assert.ok(empty.includes(one));
   assert.doesNotMatch(empty, /No current tasks|incomplete|role="(?:status|alert)"|<time/u);
@@ -699,7 +699,7 @@ test("the inbox says how old it is and how much of it is shown", () => {
   };
   const listed = render({ tasks: [task], aged, omittedTasks: 511 });
   assert.match(listed, /1 of 512 open Process instances was read some time ago, the oldest at <time/u);
-  assert.match(listed, /1 of 512 tasks are shown\./u);
+  assert.match(listed, /1 of 512 tasks are shown\. Those you have claimed come first, then the highest priority,/u);
   assert.match(listed, /<table/u);
   const empty = render({ tasks: [], aged });
   assert.match(empty, /There were no open tasks then\./u);

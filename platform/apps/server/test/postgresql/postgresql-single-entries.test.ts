@@ -118,7 +118,7 @@ if (baseUrl === undefined) {
       await requestJson(ann!, workTaskClaimPath(last), 201, put({ actionId: "claim-last", expectedGeneration: 0 }));
       const [listed, failed] = await bothLists(ann!, otto!);
       assert.deepEqual([listed.tasks.length, listed.omittedTasks], [500, 1]);
-      assert.ok(listed.tasks.some(({ task }) => task.id.processInstanceId === last.processInstanceId), "what Ann works on is always shown");
+      assert.deepEqual(listed.tasks.slice(0, 2).map(({ task }) => task.id.processInstanceId), ["many-501", "many-000"], "what Ann works on comes first, then what waits longest");
       assert.deepEqual([failed.incidents.length, failed.omittedIncidents], [500, 1]);
       for (const { unread } of [listed, failed]) assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
       await requestJson(otto!, incidentDetailPath(incidents.get("many-501")!.incident.id), 200);

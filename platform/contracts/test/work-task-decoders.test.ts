@@ -64,7 +64,7 @@ test("rejects private host addressing recursively from a Work snapshot", () => {
   );
 });
 
-test("decodes a complete Work snapshot and enforces canonical occurrence order", () => {
+test("decodes a complete Work snapshot in the order the server gives, with each task once", () => {
   const laterTask = {
     ...workTask,
     task: {
@@ -75,10 +75,8 @@ test("decodes a complete Work snapshot and enforces canonical occurrence order",
   const input = { tasks: [workTask, laterTask] };
 
   assert.deepEqual(decodeWorkTaskSnapshot(input), input);
-  assert.throws(
-    () => decodeWorkTaskSnapshot({ tasks: [laterTask, workTask] }),
-    /canonical strict ascending order/u,
-  );
+  assert.deepEqual(decodeWorkTaskSnapshot({ tasks: [laterTask, workTask] }).tasks, [laterTask, workTask]);
+  assert.throws(() => decodeWorkTaskSnapshot({ tasks: [workTask, laterTask, workTask] }), /each task once/u);
   assert.throws(
     () => decodeWorkTaskSnapshot({
       tasks: [{
