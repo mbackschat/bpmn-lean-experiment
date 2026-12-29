@@ -8,7 +8,8 @@ import { test } from "node:test";
 
 import { fixture } from "./lean-paired.ts";
 import {
-  activity, base, end, flow, literalValue, loop, mapping, model, start, userWork, wired, withOptions, type Json,
+  activity, base, end, eventSubProcess, flow, literalValue, loop, mapping, message, model, scope, start, text as named, userWork, wired, withOptions,
+  type Json,
 } from "./admission-refusal-support.ts";
 
 const cib = {
@@ -52,6 +53,35 @@ test("each instance of a repeated task sees its own item", () => {
   for (const activation of [1, 2]) assert.deepEqual(seen("parallel", [], at("T", activation), names), sees(["one", "two"][activation - 1]!));
   assert.deepEqual(seen("sequential", [], at("T"), names), sees("one"));
   assert.deepEqual(seen("sequential", [completing(at("T"))], at("T", 2), names), sees("two"));
+});
+
+/** What `task` of `program` sees under `names`, after `commands`. */
+const seenIn = (shape: Json, commands: readonly Json[], task: Json, names: readonly string[]): unknown =>
+  fixture("taskValues", [wired(withOptions(shape, cib))], { stimuli: [starting, ...commands], task, names });
+
+test("a task in an Event Sub-Process sees the variable of the Sub-Process around it, and its completion replaces that one", () => {
+  const reply = message({ messageRef: "M", name: named("M") });
+  const shape = model(
+    [start("S"), scope("P", "embedded", {}, { inputs: [mapping("note", literalValue(text("the Sub-Process's")))] }), end("E"),
+      start("PS", null, [], "P"), activity("T", userWork(), {}, "P"), end("PE", "none", "P"),
+      scope("H", eventSubProcess(reply, false), {}, {}, "P"), start("HS", reply, [], "H"), activity("C", userWork(), {}, "H"), end("HE", "none", "H")],
+    [flow("s", "S", "P"), flow("p", "P", "E"), flow("ps", "PS", "T"), flow("t", "T", "PE"), flow("hs", "HS", "C"), flow("c", "C", "HE")])(base());
+  const arrived: Json = { kind: "deliver", commandId: "arrive", occurrence: at("HS"),
+    trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } } };
+  const names = ["item", "note"];
+  const both = [bound("item", text("the top's")), bound("note", text("the Sub-Process's"))];
+  assert.deepEqual(seenIn(shape, [arrived], at("C"), names), both);
+  assert.deepEqual(seenIn(shape, [arrived, completing(at("C"), [bound("note", text("typed"))])], at("T"), names), [both[0], bound("note", text("typed"))]);
+});
+
+test("each instance of a repeated task in a repeated Sub-Process sees its own item and that of the repetition around it", () => {
+  const over = (elementVariable: string): Json => ({ multiInstance: loop({ inputDataItem: null, outputDataItem: null, elementVariable, completionCondition: null }) });
+  const shape = model(
+    [start("S"), scope("P", "embedded", {}, over("outer")), end("E"), start("PS", null, [], "P"), activity("T", userWork(), over("item"), "P"), end("PE", "none", "P")],
+    [flow("s", "S", "P"), flow("p", "P", "E"), flow("ps", "PS", "T"), flow("t", "T", "PE")])(base());
+  const pairs = [1, 2, 3, 4].map((activation) => seenIn(shape, [], at("T", activation), ["outer", "item"]));
+  assert.deepEqual(pairs, [["one", "one"], ["one", "two"], ["two", "one"], ["two", "two"]]
+    .map(([outer, item]) => [bound("outer", text(outer!)), bound("item", text(item!))]));
 });
 
 test("a task that is not open sees nothing, which is no empty answer", () => {
