@@ -221,6 +221,8 @@ export type UnservedDefinitionScheduleHostResult = Readonly<{
 export type UnknownDefinitionScheduleHostResult = Readonly<{
   phase: typeof DefinitionScheduleHostPhase.OutcomeUnknown;
   evidence: string;
+  /** The engine still has the firing, which ended without an answer; otherwise nothing of it is left. */
+  firingFailed: boolean;
 }>;
 
 export type DefinitionScheduleHostResult =

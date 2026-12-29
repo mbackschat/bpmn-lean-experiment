@@ -66,7 +66,7 @@ An item that cannot come right by trying again is given up: no Worker takes it a
 |---|---|
 | `storedCorruption` | a stored row contradicts itself or cannot be read |
 | `missingArtifact` | the stored files of a definition are missing or are not the ones registered |
-| `hostIntegrityFailure` | the engine holds another schedule than the stored one, or contradicts itself about it |
+| `hostIntegrityFailure` | the engine holds another schedule than the stored one, contradicts itself about it, or cannot tell any more whether it fired; then the `cause` says why |
 | `startIntegrityFailure` | the engine refused a start that was already accepted here, and the start's own row says `integrityFailure`; or it holds another one in its place, and the row says `addressTaken` |
 | `producerGap` | the stored history of the instance is marked as contradicting the engine's |
 | `impossibleAuthority` | the engine holds another instance, or another definition, under the id of a registered one |

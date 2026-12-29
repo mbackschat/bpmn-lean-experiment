@@ -383,7 +383,7 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
         case "running":
           return { status: EngineDefinitionScheduleStatus.Firing, paused };
         case "failed":
-          return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringUnanswered, outcome.evidence);
+          return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringFailed, outcome.evidence);
         case "answered":
           return fired(host.population.population, outcome.answer, paused);
       }

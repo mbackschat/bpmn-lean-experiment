@@ -363,7 +363,7 @@ for (const began of [true, false]) {
     for (const operation of [inspectBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule, pauseBpmnDefinitionSchedule, holdBpmnDefinitionSchedule]) {
       const told = await operation(selected);
       if (began) assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, selected.processInstanceId);
-      else assert.equal(told.status === EngineDefinitionScheduleStatus.OutcomeUnknown && told.failure.code, EngineDefinitionScheduleIntegrityCode.FiringUnanswered);
+      else assert.equal(told.status === EngineDefinitionScheduleStatus.OutcomeUnknown && told.failure.code, EngineDefinitionScheduleIntegrityCode.FiringFailed);
     }
     assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId: selected.scheduleId }), true, "Temporal keeps a paused Schedule for good");
   });

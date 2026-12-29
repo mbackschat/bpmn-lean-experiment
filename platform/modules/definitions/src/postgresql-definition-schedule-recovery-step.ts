@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import { readRetainedDefinitionSource } from "./definition-artifacts.js";
 import type { RetainedDefinitionSource } from "./definition-artifacts.js";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
@@ -204,7 +205,14 @@ function applyHostResult(
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
       return retryHostUnavailable(null);
-    case DefinitionScheduleHostPhase.OutcomeUnknown:
+    case DefinitionScheduleHostPhase.OutcomeUnknown: {
+      const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
+      return failRecovery(
+        PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
+        PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+        { error: new DiagnosedFailure(diagnosis, { processInstanceId: record.identity.processInstanceId }) },
+      );
+    }
     case DefinitionScheduleHostPhase.IntegrityFailure:
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,

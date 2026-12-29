@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   ConfirmedProcessInstanceIntegrityError,
@@ -406,6 +407,27 @@ test("a Schedule rewritten while the host answered for it is asked about anew", 
   });
   assert.equal((await service.get(scheduleReference("a")))?.status, "scheduled");
   assert.deepEqual(asked, ["host:a", "host:other"]);
+});
+
+test("the worker gives up a Schedule of unknown outcome with its reason", async () => {
+  for (const [firingFailed, diagnosis] of [[true, FailureDiagnosis.PlannedStartFailed], [false, FailureDiagnosis.PlannedStartForgotten]] as const) {
+    const stored = new ByteKeyedPostgresql();
+    const { schedules } = overPostgresql(stored.runtime);
+    await schedules.reserve(schedule("a"));
+    await schedules.compareAndSet(await judgedIn("creating", schedules.get(scheduleReference("a"))), { state: "creatingHost" });
+    const unused = async () => assert.fail("only a creation is under way");
+    const step = await new PostgresqlDefinitionScheduleRecoveryStep({
+      runtime: stored.runtime, artifacts: readerDependencies([]).artifacts,
+      host: {
+        createOrCompare: async () => ({ phase: "outcomeUnknown", evidence: "nothing is retained", firingFailed }),
+        inspect: unused, pause: unused, hold: unused, delete: unused,
+      },
+    }).prepare(encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a") }));
+    assert(step.kind === PostgresqlDefinitionsRecoveryStepKind.Fail);
+    const error = step.cause?.error;
+    assert(error instanceof DiagnosedFailure);
+    assert.deepEqual([error.diagnosis, error.processInstanceId], [diagnosis, schedule("a").identity.processInstanceId]);
+  }
 });
 
 test("a schedule taken away takes its recovery lease along, and one that stays keeps it", async () => {

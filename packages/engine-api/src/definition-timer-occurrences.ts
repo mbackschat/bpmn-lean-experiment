@@ -38,8 +38,10 @@ export enum EngineDefinitionScheduleIntegrityCode {
   ScheduleDrift = "temporalScheduleDrift",
   InvalidSchedulePhase = "temporalSchedulePhaseInvalid",
   ScheduleMissing = "temporalScheduleMissing",
-  /** A started action's firing Workflow is not retained, or closed without the population's answer. */
+  /** A started action's firing Workflow is not retained. */
   FiringUnanswered = "timerFiringUnanswered",
+  /** A started action's firing Workflow closed without the population's answer. */
+  FiringFailed = "timerFiringFailed",
   /** The Schedule is too young to tell whether an earlier one of its identifier fired, and no started instance is retained. */
   FiringUnwitnessed = "timerFiringUnwitnessed",
   /** The population answered the firing with a resolution no `timerStart` produces. */

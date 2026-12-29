@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -56,11 +57,11 @@ import type {
 type LoadedDefinition = RetainedDefinitionArtifacts & Readonly<{ definition: DefinitionMetadata }>;
 
 /** The row's instant has passed, and the engine cannot tell any more whether it fired. */
-class OutcomeUnknownError extends DefinitionScheduleIntegrityError {
+class OutcomeUnknownError extends DiagnosedFailure {
   readonly record: DefinitionScheduleRecord;
 
-  constructor(record: DefinitionScheduleRecord, evidence: string) {
-    super(evidence);
+  constructor(record: DefinitionScheduleRecord, diagnosis: FailureDiagnosis) {
+    super(diagnosis, { processInstanceId: record.identity.processInstanceId });
     this.name = "DefinitionScheduleOutcomeUnknownError";
     this.record = record;
   }
@@ -161,8 +162,9 @@ export class DefinitionScheduleService {
     try {
       return projectDefinitionSchedule(await this.#reconcile(record, knownBytes));
     } catch (error: unknown) {
-      if (error instanceof OutcomeUnknownError) return projectUnknownDefinitionSchedule(error.record);
-      throw error;
+      if (!(error instanceof OutcomeUnknownError)) throw error;
+      this.#reportFailure(error);
+      return projectUnknownDefinitionSchedule(error.record);
     }
   }
 
@@ -198,6 +200,7 @@ export class DefinitionScheduleService {
       record = await unlessRemoved(this.#reconcile(requested));
     } catch (error: unknown) {
       if (!(error instanceof OutcomeUnknownError)) throw error;
+      this.#reportFailure(error);
       return await this.#takeAway(error.record) ? projectUnknownDefinitionSchedule(error.record) : await this.delete(selected);
     }
     if (record === null) return null;
@@ -503,9 +506,11 @@ export class DefinitionScheduleService {
     switch (result.phase) {
       case DefinitionScheduleHostPhase.OutcomeUnknown:
         // Temporal forgets a Schedule only after its instant, so one missing before that was lost otherwise.
-        throw Date.parse(record.dueAt) <= this.#dependencies.now()
-          ? new OutcomeUnknownError(record, result.evidence)
-          : new DefinitionScheduleIntegrityError(result.evidence);
+        if (Date.parse(record.dueAt) > this.#dependencies.now()) throw new DefinitionScheduleIntegrityError(result.evidence);
+        // Two places, since the operator log takes failures from one place for the same and holds the later ones back.
+        throw result.firingFailed
+          ? new OutcomeUnknownError(record, FailureDiagnosis.PlannedStartFailed)
+          : new OutcomeUnknownError(record, FailureDiagnosis.PlannedStartForgotten);
       case DefinitionScheduleHostPhase.Unserved:
       case DefinitionScheduleHostPhase.IntegrityFailure:
         throw new DefinitionScheduleIntegrityError(result.evidence);

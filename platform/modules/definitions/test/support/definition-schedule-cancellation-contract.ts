@@ -14,6 +14,7 @@ import {
   DefinitionRegistrationStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
@@ -174,6 +175,7 @@ export function registerScheduleCancellationContract(
       await fixture.host.schedules.delete(hostScheduleId);
       const unknown = await fixture.service().get(fixture.reference);
       assert.deepEqual([unknown?.status, unknown?.instance], [definitionScheduleOutcomeUnknown, null]);
+      assert.deepEqual(fixture.diagnoses(), [[FailureDiagnosis.PlannedStartForgotten, await fixture.instanceId()]]);
       assert.deepEqual(await fixture.service().list(fixture.reference), [unknown]);
       assert.deepEqual(await fixture.service().put({ ...fixture.reference, dueAt }), { created: false, schedule: unknown });
       assert.deepEqual(await fixture.service().delete(fixture.reference), unknown);
@@ -197,6 +199,7 @@ export function registerScheduleCancellationContract(
       await assert.rejects(fixture.host.schedules.fire(hostScheduleId), /the answer was lost/u);
       const [told, ...others] = await fixture.service().list(fixture.reference);
       assert.deepEqual([told?.status, others], [began ? DefinitionScheduleState.Started : definitionScheduleOutcomeUnknown, []]);
+      assert.deepEqual(fixture.diagnoses(), began ? [] : [[FailureDiagnosis.PlannedStartFailed, await fixture.instanceId()]]);
       if (!began) assert.deepEqual(await fixture.service().delete(fixture.reference), told);
       assert.deepEqual(await fixture.observed(), [began ? DefinitionScheduleState.Started : undefined, "absent"]);
     });
@@ -309,6 +312,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
     },
   };
   let served = host.served;
+  const failures: unknown[] = [];
   const observedHost = { ...host, schedules, get served() { return served; } };
   const options = { maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000, host: observedHost, profileRelations: () => [] };
   const definitions = new BpmnEngineGateway(options);
@@ -334,7 +338,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
       get: async (sha256) => { await beforeArtifacts?.(); return await store.artifacts.get(sha256); },
     };
     return new DefinitionScheduleService({
-      reportFailure: () => undefined,
+      reportFailure: (error) => { failures.push(error); },
       artifacts,
       definitions: store.definitions,
       schedules: store.schedules,
@@ -362,6 +366,10 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   const reference = { processId: definition.processId, version: definition.version, scheduleId: contractScheduleId };
   return {
     reference, gateway, service,
+    /** The instance that the reserved occurrence starts. */
+    instanceId: async () => (await store.schedules.get(reference))?.identity.processInstanceId,
+    /** What the operator log was told, each with the instance it concerns. */
+    diagnoses: () => failures.map((error) => error instanceof DiagnosedFailure ? [error.diagnosis, error.processInstanceId] : error),
     host,
     schedules: store.schedules,
     at: (epochMs: number) => { now = epochMs; },

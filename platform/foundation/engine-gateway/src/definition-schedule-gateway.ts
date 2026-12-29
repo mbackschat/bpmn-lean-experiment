@@ -7,6 +7,7 @@
  */
 import {
   EngineDefinitionCompilationStatus,
+  EngineDefinitionScheduleIntegrityCode,
   EngineDefinitionScheduleStatus,
   EngineTimerStartOccurrencesStatus,
   compileStoredBpmnDefinition,
@@ -111,9 +112,10 @@ export type DefinitionScheduleHostResult =
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Started; processInstanceId: string; processLocator: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Refused; code: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed }>
+  /** `firingFailed`: Temporal still has the firing, which ended without an answer; otherwise nothing of it is left. */
+  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.OutcomeUnknown; evidence: string; firingFailed: boolean }>
   | Readonly<{
-      phase: typeof DefinitionScheduleHostPhase.Unserved | typeof DefinitionScheduleHostPhase.OutcomeUnknown |
-        typeof DefinitionScheduleHostPhase.IntegrityFailure;
+      phase: typeof DefinitionScheduleHostPhase.Unserved | typeof DefinitionScheduleHostPhase.IntegrityFailure;
       evidence: string;
     }>;
 
@@ -285,7 +287,11 @@ function mapHostResult(result: EngineDefinitionScheduleResult): DefinitionSchedu
     case EngineDefinitionScheduleStatus.Unserved:
       return { phase: DefinitionScheduleHostPhase.Unserved, evidence: result.failure.evidence };
     case EngineDefinitionScheduleStatus.OutcomeUnknown:
-      return { phase: DefinitionScheduleHostPhase.OutcomeUnknown, evidence: result.failure.evidence };
+      return {
+        phase: DefinitionScheduleHostPhase.OutcomeUnknown,
+        evidence: result.failure.evidence,
+        firingFailed: result.failure.code === EngineDefinitionScheduleIntegrityCode.FiringFailed,
+      };
     case EngineDefinitionScheduleStatus.Rejected:
     case EngineDefinitionScheduleStatus.IntegrityFailure:
       return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: result.failure.evidence };
