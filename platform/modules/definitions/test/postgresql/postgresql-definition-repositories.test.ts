@@ -108,7 +108,7 @@ if (baseUrl === undefined) {
       assert.ok(candidate.family === DefinitionsRecoveryFamily.TimerStart);
       return candidate.processId;
     });
-    return { definitions, timers: new PostgresqlDefinitionTimerStartRepository(runtime), due, dispose };
+    return { definitions, timers: new PostgresqlDefinitionTimerStartRepository(runtime), instances: new PostgresqlConfirmedProcessInstanceRepository(runtime), due, dispose };
   });
 
   test("PostgreSQL refuses definition metadata before its exact artifact", async () => {

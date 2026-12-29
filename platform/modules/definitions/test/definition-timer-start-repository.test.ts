@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository } from "@bpmn-lean/platform-definitions";
+import { SqliteConfirmedProcessInstanceRepository, SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository } from "@bpmn-lean/platform-definitions";
 
 import { registerDefinitionTimerStartRepositoryContract } from "./support/definition-timer-start-repository-contract.ts";
 import { timerMetadata } from "./support/definitions-repository-contract.ts";
@@ -13,7 +13,9 @@ async function repositories() {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-timer-start-rows-"));
   const definitions = new SqliteDefinitionRepository(join(root, "store.sqlite"));
   const timers = new SqliteDefinitionTimerStartRepository(join(root, "store.sqlite"));
-  return { definitions, timers, due: async () => await timers.listDue(Date.now(), 100), dispose: async () => {
+  const instances = new SqliteConfirmedProcessInstanceRepository(join(root, "store.sqlite"));
+  return { definitions, timers, instances, due: async () => await timers.listDue(Date.now(), 100), dispose: async () => {
+    instances.close();
     timers.close();
     definitions.close();
     await rm(root, { recursive: true, force: true });

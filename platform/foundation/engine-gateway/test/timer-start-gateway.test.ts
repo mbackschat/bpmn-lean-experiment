@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BpmnEngineGateway, BpmnTimerStartGateway, DefinitionCompilationStatus, DefinitionRegistrationStatus } from "@bpmn-lean/platform-engine-gateway";
+import { BpmnEngineGateway, BpmnTimerStartGateway, DefinitionCompilationStatus, DefinitionRegistrationStatus, DefinitionStartReadinessStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
 import { limits, profileRelations, sha256, standardProfile } from "./support.ts";
@@ -60,4 +60,19 @@ test("a timer is ordered on its revision and told with its dates and its last st
   assert.deepEqual([conflict.kind, conflict.kind === "conflict" && conflict.timer.state], ["conflict", "active"]);
   const replaced = await timers.order(identity, "S", { state: "replaced", revision: 1 });
   assert.equal(replaced.kind === "known" && replaced.timer.state, "replaced");
+});
+
+test("a start by hand of a version that only a timer starts names that start, and is sent as it was prepared", async () => {
+  const { gateway } = engine();
+  const bytes = timed("<timeCycle>R/PT1H</timeCycle>");
+  const stored = { bytes, resources: [], sourceId: "s", semanticProfile: standardProfile, expectedSha256: await sha256(bytes), expectedProcessId: "Timed", version: 1 };
+  assert.equal((await gateway.registerDefinitionVersion(stored)).status, DefinitionRegistrationStatus.Registered);
+  const start = { ...stored, processInstanceId: "by-hand", initialVariables: [] };
+  const unnamed = await gateway.prepareDefinitionVersion(start);
+  assert.equal(unnamed.status === DefinitionStartStatus.Rejected && unnamed.failure.code, "no-start-event");
+  const named = await gateway.prepareDefinitionVersion({ ...start, startEventId: "S" });
+  assert.ok(named.status === DefinitionStartStatus.Admitted);
+  const ready = await gateway.readyDefinitionVersionStart({ ...start, startEventId: "S", expectedIntent: named.intent, deployment: null });
+  assert.ok(ready.status === DefinitionStartReadinessStatus.Ready);
+  assert.equal((await ready.send()).status, DefinitionStartStatus.Started);
 });

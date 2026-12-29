@@ -75,6 +75,28 @@ export type TimerStartNotMade = DeepReadonly<{
   lastDueAt: string;
 }>;
 
+/** That somebody looked at the first `count` of these dates and is done with them. */
+export type TimerStartDone = Readonly<{ count: number; actorId: string; at: string }>;
+
+/** `done` is `null` while nobody marked any of these dates; every further one opens the entry again. */
+export type PublicTimerStartNotMade = TimerStartNotMade & DeepReadonly<{ done: TimerStartDone | null }>;
+
+export const StartByHandState = {
+  /** The engine was asked for the instance and has not confirmed it yet. */
+  Requested: "requested",
+  Started: "started",
+} as const;
+
+export type StartByHandState = typeof StartByHandState[keyof typeof StartByHandState];
+
+/** The last start by hand of a version that a timer starts as well. */
+export type PublicStartByHand = Readonly<{ state: StartByHandState; processInstanceId: string; actorId: string; at: string }>;
+
+/** How many dates of an entry nobody is done with yet. */
+export function openNotMade({ count, done }: Pick<PublicTimerStartNotMade, "count" | "done">): number {
+  return Math.max(0, count - (done?.count ?? 0));
+}
+
 /** The timer of a definition version. Its version can be the one that starts instances or one that still waits for the engine. */
 export type PublicTimerStart = DeepReadonly<{
   processId: string;
@@ -94,9 +116,12 @@ export type PublicTimerStart = DeepReadonly<{
   /** The date whose start the engine is asked for now, and whose instance may still begin after a hold; `lastStart` tells it once it began. */
   startingDueAt: string | null;
   lastStart: { dueAt: string; processInstanceId: string } | null;
-  notMade: TimerStartNotMade[];
+  /** `null` for none since the platform keeps who asked. */
+  lastStartByHand: PublicStartByHand | null;
+  notMade: PublicTimerStartNotMade[];
 }>;
 
+const handStates: readonly StartByHandState[] = Object.values(StartByHandState);
 const wishes: readonly TimerStartWish[] = Object.values(TimerStartWish);
 const states: readonly TimerStartState[] = Object.values(TimerStartState);
 const setters: readonly TimerStartSetter[] = Object.values(TimerStartSetter);
@@ -109,12 +134,13 @@ export function decodeTimerStartWish(value: unknown, label: string): TimerStartW
 export function decodePublicTimerStart(value: unknown, label = "timer start"): PublicTimerStart {
   requireObject(value, label);
   requireExactKeys(value, label, [
-    "lastStart", "nextDueAt", "notMade", "pending", "processId", "revision", "schedule", "setBy", "startEventId", "startingDueAt", "state", "version",
+    "lastStart", "lastStartByHand", "nextDueAt", "notMade", "pending", "processId", "revision", "schedule", "setBy", "startEventId", "startingDueAt", "state", "version",
   ]);
   const schedule = readOwn(value, "schedule");
   const nextDueAt = readOwn(value, "nextDueAt");
   const startingDueAt = readOwn(value, "startingDueAt");
   const lastStart = readOwn(value, "lastStart");
+  const lastStartByHand = readOwn(value, "lastStartByHand");
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
     version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
@@ -127,7 +153,8 @@ export function decodePublicTimerStart(value: unknown, label = "timer start"): P
     nextDueAt: nextDueAt === null ? null : decodeCanonicalUtcInstant(nextDueAt, `${label}.nextDueAt`),
     startingDueAt: startingDueAt === null ? null : decodeCanonicalUtcInstant(startingDueAt, `${label}.startingDueAt`),
     lastStart: lastStart === null ? null : decodeTimerLastStart(lastStart, `${label}.lastStart`),
-    notMade: decodeTimerStartsNotMade(readOwn(value, "notMade"), `${label}.notMade`),
+    lastStartByHand: lastStartByHand === null ? null : decodeStartByHand(lastStartByHand, `${label}.lastStartByHand`),
+    notMade: requireArray(readOwn(value, "notMade"), `${label}.notMade`).map((entry, index) => decodePublicNotMade(entry, `${label}.notMade[${index}]`)),
   };
 }
 
@@ -172,16 +199,48 @@ export function decodeTimerStartsNotMade(value: unknown, label: string): readonl
 function decodeNotMade(value: unknown, label: string): TimerStartNotMade {
   requireObject(value, label);
   requireExactKeys(value, label, ["atLeast", "count", "firstDueAt", "lastDueAt", "reason", "refusal"]);
-  const reason = requireOneOf(reasons, readOwn(value, "reason"), `${label}.reason`);
-  const refusal = readOwn(value, "refusal");
-  if ((refusal !== null) !== (reason === TimerStartNotMadeReason.Refused)) throw new TypeError(`${label}.refusal contradicts its reason`);
   return {
-    reason,
-    refusal: refusal === null ? null : requireNonemptyString(refusal, `${label}.refusal`),
+    ...decodeTimerStartReason(value, label),
     count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`),
     atLeast: requireBoolean(readOwn(value, "atLeast"), `${label}.atLeast`),
     firstDueAt: decodeCanonicalUtcInstant(readOwn(value, "firstDueAt"), `${label}.firstDueAt`),
     lastDueAt: decodeCanonicalUtcInstant(readOwn(value, "lastDueAt"), `${label}.lastDueAt`),
+  };
+}
+
+/** The reason of a date without an instance, with the engine's code where the engine refused it. */
+export function decodeTimerStartReason(value: object, label: string): Pick<TimerStartNotMade, "reason" | "refusal"> {
+  const reason = requireOneOf(reasons, readOwn(value, "reason"), `${label}.reason`);
+  const refusal = readOwn(value, "refusal");
+  if ((refusal !== null) !== (reason === TimerStartNotMadeReason.Refused)) throw new TypeError(`${label}.refusal contradicts its reason`);
+  return { reason, refusal: refusal === null ? null : requireNonemptyString(refusal, `${label}.refusal`) };
+}
+
+function decodePublicNotMade(value: unknown, label: string): PublicTimerStartNotMade {
+  requireObject(value, label);
+  const { done, ...counted } = value as Readonly<Record<string, unknown>>;
+  if (done === undefined) throw new TypeError(`${label}.done is missing`);
+  return { ...decodeNotMade(counted, label), done: done === null ? null : decodeDone(done, `${label}.done`) };
+}
+
+function decodeDone(value: unknown, label: string): TimerStartDone {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["actorId", "at", "count"]);
+  return {
+    count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`),
+    actorId: requireNonemptyString(readOwn(value, "actorId"), `${label}.actorId`),
+    at: decodeCanonicalUtcInstant(readOwn(value, "at"), `${label}.at`),
+  };
+}
+
+function decodeStartByHand(value: unknown, label: string): PublicStartByHand {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["actorId", "at", "processInstanceId", "state"]);
+  return {
+    state: requireOneOf(handStates, readOwn(value, "state"), `${label}.state`),
+    processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
+    actorId: requireNonemptyString(readOwn(value, "actorId"), `${label}.actorId`),
+    at: decodeCanonicalUtcInstant(readOwn(value, "at"), `${label}.at`),
   };
 }
 

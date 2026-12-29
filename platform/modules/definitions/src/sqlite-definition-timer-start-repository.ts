@@ -4,15 +4,15 @@ import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 
 import type { NewDefinitionMetadata } from "./contracts.js";
-import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
+import { confirmedProcessInstancesTableSql, requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
 import type {
-  DefinitionTimerStartRepository, DueTimerProcesses, NewTimerStart, ProcessTimerStarts, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome,
+  DefinitionTimerStartRepository, DueTimerProcesses, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome,
 } from "./definition-timer-start-contracts.js";
 import { changedTimers, heldTimerStart, newTimerStart } from "./definition-timer-start-rules.js";
 import type { TimerWishBefore } from "./definition-timer-start-rules.js";
 import { decodeTimerStart, timerStartSqlColumnNames, timerStartSqlColumns, timerStartSqlValues } from "./definition-timer-start-values.js";
-import { definitionTimerStartsTableSql, runningVersionsSql } from "./definition-timer-start-sqlite-table.js";
+import { definitionTimerStartNotesTablesSql, definitionTimerStartsTableSql, runningVersionsSql, timerStartNotesSql } from "./definition-timer-start-sqlite-table.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -48,6 +48,8 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
       this.#database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
       requireDefinitionDatabaseSchemaEpoch(this.#database);
       this.#database.exec(definitionTimerStartsTableSql);
+      this.#database.exec(definitionTimerStartNotesTablesSql);
+      this.#database.exec(confirmedProcessInstancesTableSql.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     } catch (error: unknown) {
       this.#database.close();
       throw error;
@@ -67,12 +69,19 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
   }
 
   async replace(read: StoredTimerStart, next: StoredTimerStart): Promise<boolean> {
-    return this.#replace(read, next);
+    return immediately(this.#database, () => this.#replace(read, next));
+  }
+
+  async recordStartByHand({ reference, processInstanceId, actorId, atEpochMs }: StartByHand): Promise<void> {
+    this.#database.prepare(`
+      INSERT INTO definition_starts_by_hand (process_instance_id, process_id, version, actor_id, at_epoch_ms) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (process_instance_id) DO NOTHING
+    `).run(processInstanceId, reference.processId, reference.version, actorId, atEpochMs);
   }
 
   async list(limit: number): Promise<readonly StoredTimerStart[]> {
     return this.#database.prepare(`
-      SELECT timer.*, CAST(timer.process_id AS BLOB) AS exact_process_id FROM definition_timer_starts AS timer
+      SELECT timer.*, CAST(timer.process_id AS BLOB) AS exact_process_id, ${timerStartNotesSql} FROM definition_timer_starts AS timer
       LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       LEFT JOIN (${runningVersionsSql}) AS running USING (process_id)
       WHERE registration.state IS NOT 'refused' AND timer.version >= COALESCE(running.version, 0)
@@ -107,17 +116,28 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
       WHERE definition.process_id = ? AND registration.state IS NOT 'refused'
     `).get(processId);
     const timers = this.#database.prepare(`
-      SELECT timer.* FROM definition_timer_starts AS timer LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
+      SELECT timer.*, ${timerStartNotesSql} FROM definition_timer_starts AS timer LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       WHERE timer.process_id = ? AND registration.state IS NOT 'refused' ORDER BY timer.version
     `).all(processId).map((row) => decodeTimerStart(row, processId));
     return { running: versionOrNull(versions?.running), newest: versionOrNull(versions?.newest), timers };
   }
 
-  #replace({ reference, writes }: StoredTimerStart, next: StoredTimerStart): boolean {
+  #replace({ reference, writes, marks }: StoredTimerStart, next: StoredTimerStart): boolean {
     const assignments = timerStartSqlColumnNames.reduce((sql, name) => sql === "" ? `${name} = ?` : `${sql}, ${name} = ?`, "");
     const { changes } = this.#database.prepare(`UPDATE definition_timer_starts SET ${assignments} WHERE process_id = ? AND version = ? AND writes = ?`)
       .run(...timerStartSqlValues({ ...next, writes: writes + 1 }, sqlTruth), reference.processId, reference.version, writes);
-    return Number(changes) === 1;
+    if (Number(changes) !== 1) return false;
+    if (next.marks !== marks) this.#replaceMarks(next);
+    return true;
+  }
+
+  #replaceMarks({ reference, marks }: StoredTimerStart): void {
+    this.#database.prepare("DELETE FROM definition_timer_start_marks WHERE process_id = ? AND version = ?").run(reference.processId, reference.version);
+    for (const { reason, refusal, count, actorId, atEpochMs } of marks) {
+      this.#database.prepare(`
+        INSERT INTO definition_timer_start_marks (process_id, version, reason, refusal, count, actor_id, at_epoch_ms) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(reference.processId, reference.version, reason, refusal ?? "", count, actorId, atEpochMs);
+    }
   }
 }
 

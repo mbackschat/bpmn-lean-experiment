@@ -239,18 +239,39 @@ A version that inherits `active` is not begun before the engine told the timer i
 |---|---|
 | `GET /api/v1/timer-starts` | the timers of the running and the waiting versions, at most 100, those with something that did not happen first; `more` says that there are others |
 | `PUT /api/v1/definitions/{processId}/versions/{version}/timer-start` with `{"state": "active" or "held", "revision": n}` | the timer as it stands now, and in `alsoHeld` the later versions that were held with it |
+| `POST /api/v1/definitions/{processId}/versions/{version}/timer-start/done` with `{"reason": …, "refusal": code or null, "count": n}` | the timer with the mark ([dates without an instance](#dates-without-an-instance)) |
 
-Both are for the operations group only. `revision` is the one the caller read, so a change made on an older state is refused with 409 `conflict`; the same change sent again is answered as before.
+All are for the operations group only. `revision` is the one the caller read, so a change made on an older state is refused with 409 `conflict`; the same change sent again is answered as before.
 
 `pending` means that the engine has not confirmed the state yet, so a held timer may still start an instance. The change is stored first and ordered from the engine then, at once and again until it answers. A hold on the running version also holds the later versions that wait for the engine, also one deployed with an explicit `active`, because the hold is the later word. A timer is released only once its hold is confirmed; before that the answer is 409 and says what to wait for: the engine's answer, or the registration of the version.
 
-`startingDueAt` is the date whose start the engine is asked for now, and `lastStart` the last one that began its instance. `notMade` counts the dates for which no instance is known, by reason: `refused` by the engine with its code, `skipped`, or `answerLost`, where an instance may have begun.
+`startingDueAt` is the date whose start the engine is asked for now, and `lastStart` the last one that began its instance.
+
+### Dates without an instance
+
+`notMade` counts the dates for which no instance is known, by reason: `refused` by the engine with its code, `skipped`, or `answerLost`, where an instance may have begun. Dates that pass during a hold are not counted.
+
+Somebody of the operations group can mark the first `count` dates of a reason as done, which starts nothing. `done` of the entry then tells the count, who marked it and when. The entry is open again once the engine counts one date more, and a timer with an open entry comes first in the list. A mark on more dates than the engine told is refused with 409 `conflict`; one on fewer than are done already changes nothing.
+
+The marks have a table of their own beside the timer's row, and both are written in one transaction. They end when the engine counts from the beginning again, which shows as a timer that it lost or as a lower count: every date of the new beginning is open. A mark that a restored platform database lost brings its entry back.
+
+The log of the server or of the recovery Worker gets a line at the first date of a reason, at the first date after each mark, and when the engine stops a timer, and none for the dates between. The line names no process, because the log quotes no stored value; the page Operations, Timers, does.
+
+### Starts by hand
+
+A version that only a timer starts can be started by hand as every other one: the platform names its Timer start to the engine ([CIB-EXT-0080](CIB-BPMN-RELATION-REGISTER.md)). Such a start takes no date's place, so both can run, and it works while the timer is held.
+
+`lastStartByHand` tells the last one with its instance, who asked and when. It is `requested` until the engine confirmed the instance and `started` then. Who asked is stored before the engine is asked; a start that never became an instance is not told. Starts from before this record are not told either.
+
+### The page
+
+Operations has the tab Timers. It shows of each timer the state, who decided it, the next date in UTC and in the reader's zone, the last starts, and the open dates without an instance with their mark. Hold and release ask before they do anything and say what follows. The deployment form offers the choice for every file, because nobody has read the model yet, and says beside it that an active timer whose date has passed starts one instance at once. The start of a version with a Timer start says before the click that both can run.
 
 ### After a restored database
 
 The platform and the engine each count the changes of a timer, and either can be put back to an older state. A higher count in the engine means that the platform is the older one, which then takes the engine's state over; a lower one never decides, and the platform orders its own state again. A hold that the engine was not told is never given up, so a timer that was released later can be held after such a restore, which its page shows. A timer that the engine lost is begun held and released then, so that no date of the time between is made up.
 
-Only a reading shows that Temporal was put back, so every timer is read again five minutes after the last reading, an active one 30 seconds after a date of it passed. In local mode this holds for up to 1,500 timers where the engine answers in a tenth of a second: one round takes up at most 100 processes, those read longest ago first, for at most ten seconds, and the next one follows ten seconds after it. Above that number the time between two readings grows with it, and no timer is left out. In shared mode the family `definitions.timer-start` of the recovery Workers takes the processes in turn; one Worker makes one reading at a time. The times of the readings are the servers' and the Workers' own, so their clocks must agree to within seconds. For as long as a Temporal that was put back is not read, a timer that was held since runs there.
+Only a reading shows that Temporal was put back, so every timer is read again five minutes after the last reading, an active one 30 seconds after a date of it passed. In local mode this holds for up to 1,500 timers where the engine answers in a tenth of a second: one round takes up at most 100 processes, those read longest ago first, for at most ten seconds, and the next one follows ten seconds after it. Above that number the time between two readings grows with it, and no timer is left out. In shared mode the family `definitions.timer-start` of the recovery Workers takes the processes in turn; one Worker makes one reading at a time. Where the engine answers in a tenth of a second, one Worker therefore keeps the five minutes for about 3,000 timers; this number is calculated and not measured. The times of the readings are the servers' and the Workers' own, so their clocks must agree to within seconds. For as long as a Temporal that was put back is not read, a timer that was held since runs there.
 
 The look for [the engine of this environment](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) comes only every ten minutes and therefore brings no reading forward.
 

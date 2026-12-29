@@ -155,6 +155,8 @@ export type DefinitionVersionStartRequest = Readonly<{
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
   /** The version's DMN files. */
   resources: readonly DefinitionResourceSelection[];
+  /** The Timer start at which a start by hand begins; `null` for a version without one, which begins at its None start. No process has both (PC-BASIC-01). */
+  startEventId?: string | null;
 }>;
 
 /** A start prepared earlier, with the `deployment` its preparation read, or `null` to read it again. */
@@ -169,7 +171,7 @@ export type DefinitionVersionStartDescriptionRequest = Readonly<{
 }>;
 
 /** A stored definition version, named as Product 2 stored it, to register with the engine's population. */
-export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRequest, "processInstanceId" | "initialVariables">;
+export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRequest, "processInstanceId" | "initialVariables" | "startEventId">;
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
@@ -335,6 +337,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       expectedProcessId: request.expectedProcessId,
       version: request.version,
       processInstanceId: request.processInstanceId,
+      startEventId: request.startEventId ?? null,
       initialVariables: engineBindings(request.initialVariables),
       limits: this.#context.limits,
     };

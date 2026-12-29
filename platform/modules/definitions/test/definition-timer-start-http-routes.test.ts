@@ -90,7 +90,7 @@ test("others than the operations group are told nothing, and a request that is n
 test("a failure is reported and answered without its reason", async () => {
   const { reports, reporter: reportInternalFailure } = recordingInternalFailures();
   const routes = new DefinitionTimerStartHttpRoutes({
-    timers: { list: async () => { throw new Error("secret"); }, change: async () => { throw new Error("secret"); } }, operator: () => ({ actorId: "olga" }), reportInternalFailure,
+    timers: { list: async () => { throw new Error("secret"); }, change: async () => { throw new Error("secret"); }, markDone: async () => { throw new Error("secret"); } }, operator: () => ({ actorId: "olga" }), reportInternalFailure,
   });
   const response = await routes.handle(new Request(`http://test${timerStartsPath()}`));
   assert.equal(response?.status, 500);

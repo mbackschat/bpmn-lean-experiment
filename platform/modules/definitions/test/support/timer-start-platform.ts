@@ -8,7 +8,8 @@ import type { TestContext } from "node:test";
 import { TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import {
-  DefinitionDeploymentService, DefinitionDeploymentStatus, DefinitionTimerStartService, SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository,
+  ConfirmedProcessInstancePublicationService, DefinitionDeploymentService, DefinitionDeploymentStatus, DefinitionStartService, DefinitionTimerStartService,
+  SqliteConfirmedProcessInstanceRepository, SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository,
 } from "@bpmn-lean/platform-definitions";
 import type { ExactArtifactStore, TimerStartChanged } from "@bpmn-lean/platform-definitions";
 import { BpmnEngineGateway, BpmnTimerStartGateway } from "@bpmn-lean/platform-engine-gateway";
@@ -80,7 +81,8 @@ export async function timerInstallation(context: TestContext, clock: { nowMs: nu
     open(file: string, engine: TimerEngine, defaultWish: TimerStartWish = TimerStartWish.Active) {
       const definitions = new SqliteDefinitionRepository(file);
       const repository = new SqliteDefinitionTimerStartRepository(file);
-      closes.push(() => definitions.close(), () => repository.close());
+      const instances = new SqliteConfirmedProcessInstanceRepository(file);
+      closes.push(() => definitions.close(), () => repository.close(), () => instances.close());
       const failures: string[] = [];
       const service = new DefinitionTimerStartService({
         repository, definitions, host: engine.timers, now: () => clock.nowMs, defaultWish, reportFailure: (error) => { failures.push(String(error)); },
@@ -89,9 +91,15 @@ export async function timerInstallation(context: TestContext, clock: { nowMs: nu
         maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000, host: engine.host, profileRelations: () => profile.bpmn.relationships,
       });
       const deployment = new DefinitionDeploymentService(gateway, artifacts, definitions, null, async () => undefined, service);
+      const confirmed = new ConfirmedProcessInstancePublicationService({
+        reportFailure: (error) => { failures.push(String(error)); }, repository: instances,
+        operate: { recordConfirmedProcessInstance: async () => undefined }, work: { recordConfirmedProcessInstance: async () => undefined },
+      });
+      const starts = new DefinitionStartService(
+        gateway, artifacts, definitions, ({ processId: id, version, startId }) => JSON.stringify([id, version, startId]), confirmed, service);
       const list = async (): Promise<readonly PublicTimerStart[]> => (await service.list()).timerStarts;
       return {
-        definitions, repository, service, deployment, failures, list,
+        definitions, repository, service, deployment, starts, failures, list,
         deploy: async (bytes: Uint8Array, timerStart: TimerStartWish | null = null, asVersion: number | null = null): Promise<PublicTimerStart | null> => {
           const result = await deployment.deploy({ bytes, decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined, timerStart, asVersion });
           if (result.status !== DefinitionDeploymentStatus.Deployed) throw new Error(JSON.stringify(result.diagnostics));

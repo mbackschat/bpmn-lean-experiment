@@ -41,7 +41,7 @@ function* rows(): Generator<StoredTimerStart> {
       if (wanted === TimerStartWish.Held && !beginsHeld) continue;
       yield {
         reference, startEventId: "S", schedule: null, wanted, revision: 1, setBy, actorId: null, fromVersion: null, setAtEpochMs: 0,
-        confirmed, beginsHeld, engine: known === null ? null : timerOf(known), readAtEpochMs, writes: 1,
+        confirmed, beginsHeld, engine: known === null ? null : timerOf(known), readAtEpochMs, marks: [], startByHand: null, writes: 1,
       };
     }
   }

@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { TimerStartSetter, TimerStartState, TimerStartWish, serializeDefinitionVersionStartCommand } from "@bpmn-lean/platform-contracts";
 import type {
-  DefinitionEngineRegistrationRepository, DefinitionRepository, DefinitionTimerStartRepository, NewDefinitionMetadata, NewTimerStart, StoredTimerStart,
+  ConfirmedProcessInstanceRepository, DefinitionEngineRegistrationRepository, DefinitionRepository, DefinitionTimerStartRepository, NewDefinitionMetadata, NewTimerStart,
+  StoredTimerStart, TimerStartMark,
 } from "@bpmn-lean/platform-definitions";
 
 import { timerMetadata } from "./definitions-repository-contract.ts";
@@ -12,6 +13,7 @@ import { timerMetadata } from "./definitions-repository-contract.ts";
 export type DefinitionTimerStartRepositoryFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionEngineRegistrationRepository;
   timers: DefinitionTimerStartRepository;
+  instances: Pick<ConfirmedProcessInstanceRepository, "confirm" | "reserveDirect">;
   /** The processes with a timer to order or to read now. */
   due: () => Promise<readonly string[]>;
   dispose: () => Promise<void>;
@@ -25,6 +27,12 @@ const process = (processId: string): NewDefinitionMetadata => ({ ...timerMetadat
 const named = (timers: readonly StoredTimerStart[]): readonly string[] => timers.map(({ reference }) => `${reference.processId}/${reference.version}`);
 const engineTimer = (state: TimerStartState, nextDueAt: string | null, revision = 1) =>
   ({ state, revision, nextDueAt, startingDueAt: null, lastStart: null, notMade: [], stoppedBy: null }) as const;
+
+/** An instance of the first version of `P` as a start by hand stores it. */
+function instanceOf(processInstanceId: string) {
+  const { source, semanticProfile, startCapabilities } = process("P");
+  return { instance: { processInstanceId, definition: { processId: "P", version: 1, source, semanticProfile, sourceOverlay: null, startCapabilities } }, locator: `locator-${processInstanceId}` };
+}
 
 export function registerDefinitionTimerStartRepositoryContract(label: string, createFixture: () => Promise<DefinitionTimerStartRepositoryFixture>): void {
   const contract = (name: string, run: (fixture: DefinitionTimerStartRepositoryFixture) => Promise<void>): void => {
@@ -48,7 +56,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     assert.deepEqual(stored[1], {
       reference: { processId: "P", version: 3 }, startEventId: "TimerStart", schedule: { kind: "cycle", periodMs: 1_000, repetitions: 3 },
       wanted: "held", revision: 1, setBy: TimerStartSetter.Inherited, actorId: null, fromVersion: 1, setAtEpochMs: atEpochMs,
-      confirmed: false, beginsHeld: true, engine: null, readAtEpochMs: null, writes: 1,
+      confirmed: false, beginsHeld: true, engine: null, readAtEpochMs: null, marks: [], startByHand: null, writes: 1,
     });
   });
 
@@ -74,6 +82,36 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     };
     assert.deepEqual(await Promise.all([timers.replace(read, next), timers.replace(read, next)]).then((written) => written.filter(Boolean).length), 1);
     assert.deepEqual((await timers.ofProcess("P")).timers, [{ ...next, writes: 2 }]);
+  });
+
+  contract("the marks of a timer are written with its row, and only by the writer who read it last", async ({ definitions, timers }) => {
+    const stored = await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
+    await definitions.recordEngineRegistration(stored, { state: "registered" });
+    const read = (await timers.ofProcess("P")).timers[0]!;
+    const refused: TimerStartMark = { reason: "refused", refusal: "test.refused", count: 2, actorId: "olga", atEpochMs };
+    const skipped: TimerStartMark = { reason: "skipped", refusal: null, count: 5, actorId: "otto", atEpochMs: atEpochMs + 1 };
+    assert.ok(await timers.replace(read, { ...read, marks: [refused] }));
+    assert.equal(await timers.replace(read, { ...read, marks: [skipped] }), false);
+    const marked = (await timers.ofProcess("P")).timers[0]!;
+    assert.deepEqual(marked.marks, [refused]);
+    assert.ok(await timers.replace(marked, { ...marked, marks: [{ ...refused, count: 3 }, skipped] }));
+    const [both] = await timers.list(100);
+    assert.deepEqual([...both!.marks].sort((one, other) => one.count - other.count), [{ ...refused, count: 3 }, skipped]);
+    assert.ok(await timers.replace(both!, { ...both!, marks: [] }));
+    assert.deepEqual((await timers.list(100))[0]?.marks, []);
+  });
+
+  contract("of the starts by hand the last one that is an instance or can still become one is told", async ({ definitions, timers, instances }) => {
+    const reference = { processId: "P", version: 1 };
+    await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
+    const by = (processInstanceId: string, actorId: string, laterMs: number) => ({ reference, processInstanceId, actorId, atEpochMs: atEpochMs + laterMs });
+    for (const start of [by("first", "olga", 0), by("second", "otto", 1), by("never", "olga", 2), by("first", "otto", 3)]) await timers.recordStartByHand(start);
+    const told = async () => (await timers.list(100))[0]?.startByHand;
+    assert.equal(await told(), null);
+    await instances.confirm(instanceOf("first"));
+    assert.deepEqual(await told(), { state: "started", processInstanceId: "first", actorId: "olga", atEpochMs });
+    await instances.reserveDirect({ ...instanceOf("second"), intent: { protocol: "p", intentSha256: "b".repeat(64) }, startCommandBytes: Uint8Array.from(serializeDefinitionVersionStartCommand({ initialVariables: [] })) });
+    assert.deepEqual(await told(), { state: "requested", processInstanceId: "second", actorId: "otto", atEpochMs: atEpochMs + 1 });
   });
 
   contract("a change is decided and stored at once for the version and the later ones that wait", async ({ definitions, timers }) => {

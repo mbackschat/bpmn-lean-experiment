@@ -29,6 +29,7 @@ export const FailureDiagnosis = {
   SharedDatabaseUnanswered: "The shared database did not answer the readiness check; check PLATFORM_POSTGRESQL_RUNTIME_URL and that the migrations have run",
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
   StepHistoryRefused: "The retained step history of the Process instance cannot be continued from the engine",
+  TimerStartMissed: "The timer of a definition version has a date for which no instance is known, or it stopped and starts nothing more; the page Operations, Timers, names the process and says why; this line comes once for each reason and again after somebody marked it as done",
 } as const;
 
 export type FailureDiagnosis = typeof FailureDiagnosis[keyof typeof FailureDiagnosis];

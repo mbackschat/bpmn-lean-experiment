@@ -95,3 +95,5 @@ Migration 0041 stores [the timers that start instances by themselves](../../../d
 - Every such version is held after the update, so that no update starts work that never ran. Somebody of the operations group releases the ones that are wanted; a release goes on with the first date after it.
 - A process with a Timer start that is deployed for the first time after the update starts instances by itself unless the deployment says `held` or `PLATFORM_TIMER_START_DEFAULT` is `held`. A new version of a process deployed before inherits `held`.
 - The answer of `POST /api/v1/definitions` has the new required field `timerStart`, `null` for a version without a Timer start.
+
+Migration 0042 adds two tables beside that one and changes no stored row: [who is done with which dates without an instance](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#dates-without-an-instance), and [who started an instance by hand](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#starts-by-hand) of a version with a Timer start. Starts from before it are not in the second one.

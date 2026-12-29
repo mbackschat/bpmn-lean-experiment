@@ -114,6 +114,8 @@ type DefinitionRoute =
 export type DefinitionHttpRoutesOptions = Readonly<{
   maxSourceBytes: number;
   reportInternalFailure: InternalFailureReporter;
+  /** Who asks for a start, kept where a timer starts instances of the version as well. */
+  actorId?: () => string;
 }>;
 
 export interface DefinitionPresentationResolver {
@@ -129,6 +131,7 @@ export class DefinitionHttpRoutes {
   readonly #startService: DefinitionStartService;
   readonly #presentationService: DefinitionPresentationResolver | undefined;
   readonly #maxSourceBytes: number;
+  readonly #actorId: () => string | null;
   readonly #reportInternalFailure: InternalFailureReporter;
 
   constructor(
@@ -147,6 +150,7 @@ export class DefinitionHttpRoutes {
     this.#startService = startService;
     this.#presentationService = presentationService;
     this.#maxSourceBytes = options.maxSourceBytes;
+    this.#actorId = options.actorId ?? (() => null);
     this.#reportInternalFailure = options.reportInternalFailure;
   }
 
@@ -411,6 +415,7 @@ export class DefinitionHttpRoutes {
         startId: decodeStartId(rawStartId),
       },
       command,
+      this.#actorId(),
     );
     switch (result.status) {
       case DefinitionVersionStartStatus.Started:

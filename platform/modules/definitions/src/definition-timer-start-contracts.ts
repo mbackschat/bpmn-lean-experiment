@@ -1,4 +1,4 @@
-import type { TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { StartByHandState, TimerStartNotMade, TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionReference } from "./contracts.js";
@@ -16,6 +16,12 @@ export type NewTimerStart = Readonly<{
   afterLoss: boolean;
   atEpochMs: number;
 }>;
+
+/** That `actorId` is done with the first `count` dates of one reason. */
+export type TimerStartMark = Pick<TimerStartNotMade, "reason" | "refusal" | "count"> & Readonly<{ actorId: string; atEpochMs: number }>;
+
+/** A start by hand of a version that has a Timer start. */
+export type StartByHand = Readonly<{ reference: DefinitionReference; processInstanceId: string; actorId: string; atEpochMs: number }>;
 
 /** The timer of one stored version: what is wanted of it, and what the engine last told. */
 export type StoredTimerStart = Readonly<{
@@ -41,6 +47,10 @@ export type StoredTimerStart = Readonly<{
   /** `null` while the engine is not known to have the timer. */
   engine: DefinitionTimer | null;
   readAtEpochMs: number | null;
+  /** Of the counts in `engine`: one per reason at most, and none once the engine's timer began anew and counts from its beginning. */
+  marks: readonly TimerStartMark[];
+  /** The last start by hand that is confirmed or can still be; `replace` does not write it. */
+  startByHand: Readonly<{ state: StartByHandState; processInstanceId: string; actorId: string; atEpochMs: number }> | null;
   /** Counts what was written to the row, so that of two writers who read the same one only the first is heard. */
   writes: number;
 }>;
@@ -80,6 +90,8 @@ export interface DefinitionTimerStartRepository {
   change(change: TimerStartChange): Promise<TimerStartChangeOutcome>;
   /** Stores `next` in the place of `read`; `false` when somebody wrote the row since `read`. */
   replace(read: StoredTimerStart, next: StoredTimerStart): Promise<boolean>;
+  /** Keeps who starts an instance by hand and when, before the engine is asked; the same instance is kept once. */
+  recordStartByHand(start: StartByHand): Promise<void>;
   /** The timers of the running and the waiting versions, first those with something that did not happen. */
   list(limit: number): Promise<readonly StoredTimerStart[]>;
 }

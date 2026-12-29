@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  decodeDefinitionDeployResult, decodePublicTimerStart, decodePutTimerStartRequest, decodeTimerStartChangeApiResponse, decodeTimerStartListApiResponse,
-  definitionTimerStartPath, matchDefinitionTimerStartPath, matchTimerStartsPath, maximumListedTimerStarts, timerStartsPath,
+  decodeDefinitionDeployResult, decodePostTimerStartDoneRequest, decodePublicTimerStart, decodePutTimerStartRequest, decodeTimerStartChangeApiResponse,
+  decodeTimerStartDoneApiResponse, decodeTimerStartListApiResponse, definitionTimerStartDonePath, definitionTimerStartPath, matchDefinitionTimerStartDonePath,
+  matchDefinitionTimerStartPath, matchTimerStartsPath, maximumListedTimerStarts, openNotMade, timerStartsPath,
 } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart } from "@bpmn-lean/platform-contracts";
 
@@ -11,7 +12,11 @@ const at = "2027-01-01T00:00:00.000Z";
 const timer = {
   processId: "Nightly", version: 4, startEventId: "S", schedule: { kind: "cycle", periodMs: 3_600_000, repetitions: null }, state: "active", revision: 1, pending: false,
   setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: at, lastStart: { dueAt: at, processInstanceId: "instance" },
-  notMade: [{ reason: "refused", refusal: "code", count: 1, atLeast: false, firstDueAt: at, lastDueAt: at }],
+  lastStartByHand: { state: "requested", processInstanceId: "by-hand", actorId: "olga", at },
+  notMade: [
+    { reason: "refused", refusal: "code", count: 3, atLeast: false, firstDueAt: at, lastDueAt: at, done: { count: 2, actorId: "olga", at } },
+    { reason: "skipped", refusal: null, count: 1, atLeast: false, firstDueAt: at, lastDueAt: at, done: null },
+  ],
 } as const satisfies PublicTimerStart;
 
 test("a timer is decoded with the source of its state, its dates and what did not happen", () => {
@@ -27,6 +32,8 @@ test("a timer that contradicts itself or tells more than its public fields is re
     ["setBy", { by: "operator", actorId: null, fromVersion: null, at }], ["setBy", { by: "default", actorId: "olga", fromVersion: null, at }],
     ["setBy", { by: "inherited", actorId: null, fromVersion: null, at }], ["setBy", { by: "engine", actorId: null, fromVersion: 3, at }],
     ["notMade", [{ ...timer.notMade[0], refusal: null }]], ["notMade", [{ ...timer.notMade[0], reason: "skipped" }]], ["workflowId", "private"],
+    ["notMade", [{ ...timer.notMade[0], done: undefined }]], ["notMade", [{ ...timer.notMade[0], done: { count: 0, actorId: "olga", at } }]],
+    ["lastStartByHand", { ...timer.lastStartByHand, actorId: null }], ["lastStartByHand", { ...timer.lastStartByHand, state: "refused" }],
   ] as const) {
     assert.throws(() => decodePublicTimerStart({ ...timer, [field]: value }), TypeError, `${field} ${JSON.stringify(value)}`);
   }
@@ -57,6 +64,20 @@ test("a change is active or held on a revision, and nothing else", () => {
   for (const request of [{ state: "replaced", revision: 2 }, { state: "held" }, { state: "held", revision: "2" }, { state: "held", revision: 2, actorId: "olga" }]) {
     assert.throws(() => decodePutTimerStartRequest(request), TypeError);
   }
+});
+
+test("done names the dates of one reason, and what came after them stays open", () => {
+  for (const done of [{ reason: "refused", refusal: "code", count: 2 }, { reason: "skipped", refusal: null, count: 1 }]) assert.deepEqual(decodePostTimerStartDoneRequest(done), done);
+  for (const refused of [{ reason: "refused", refusal: null, count: 2 }, { reason: "skipped", refusal: "code", count: 1 }, { reason: "skipped", refusal: null, count: 0 }, { reason: "skipped", refusal: null }]) {
+    assert.throws(() => decodePostTimerStartDoneRequest(refused), TypeError);
+  }
+  assert.deepEqual(timer.notMade.map(openNotMade), [1, 1]);
+  assert.equal(openNotMade({ count: 2, done: { count: 3, actorId: "olga", at } }), 0);
+  assert.deepEqual(decodeTimerStartDoneApiResponse({ timerStart: timer }), { timerStart: timer });
+  const path = definitionTimerStartDonePath("a/b", 3);
+  assert.equal(path, "/api/v1/definitions/a%2Fb/versions/3/timer-start/done");
+  assert.deepEqual(matchDefinitionTimerStartDonePath(path), { processId: "a/b", version: 3 });
+  assert.deepEqual([matchDefinitionTimerStartDonePath(definitionTimerStartPath("a", 3)), matchDefinitionTimerStartPath(path)], [null, null]);
 });
 
 test("the paths name the process exactly", () => {

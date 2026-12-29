@@ -1,10 +1,11 @@
 /** A timer's row as both stores keep it. Only the process identifier and the truth values have another form in each. */
 import {
-  TimerStartSetter, TimerStartState, decodeTimerLastStart, decodeTimerStartSchedule, decodeTimerStartWish, decodeTimerStartsNotMade,
+  StartByHandState, TimerStartSetter, TimerStartState, decodeTimerLastStart, decodeTimerStartReason, decodeTimerStartSchedule, decodeTimerStartWish, decodeTimerStartsNotMade,
 } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
 
-import type { StoredTimerStart } from "./definition-timer-start-contracts.js";
+import { ConfirmedProcessInstanceState } from "./confirmed-process-instance-contracts.js";
+import type { StoredTimerStart, TimerStartMark } from "./definition-timer-start-contracts.js";
 import { needsAttention } from "./definition-timer-start-rules.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -47,7 +48,28 @@ export function decodeTimerStart(row: Row, processId: string): StoredTimerStart 
     beginsHeld: truth(row, "begins_held"),
     engine,
     readAtEpochMs: row.read_at_epoch_ms === null ? null : integer(row, "read_at_epoch_ms", 0),
+    marks: row.marks_json === null ? [] : decodeMarks(parsed(row, "marks_json")),
+    startByHand: row.start_by_hand_json === null ? null : decodeStartByHand(parsed(row, "start_by_hand_json")),
     writes: integer(row, "writes", 1),
+  };
+}
+
+function decodeMarks(value: unknown): readonly TimerStartMark[] {
+  if (!Array.isArray(value)) throw invalid("marks_json");
+  return value.map((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) throw invalid("marks_json");
+    const mark = entry as Row;
+    return { ...decodeTimerStartReason(entry, "marks_json"), count: integer(mark, "count", 1), actorId: text(mark, "actorId"), atEpochMs: integer(mark, "atEpochMs", 0) };
+  });
+}
+
+/** Of a start by hand that is confirmed or can still be; the stores leave out every other one. */
+function decodeStartByHand(value: unknown): StoredTimerStart["startByHand"] {
+  if (typeof value !== "object" || value === null) throw invalid("start_by_hand_json");
+  const start = value as Row;
+  return {
+    state: start.state === ConfirmedProcessInstanceState.Confirmed ? StartByHandState.Started : StartByHandState.Requested,
+    processInstanceId: text(start, "processInstanceId"), actorId: text(start, "actorId"), atEpochMs: integer(start, "atEpochMs", 0),
   };
 }
 

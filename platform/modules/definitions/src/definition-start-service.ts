@@ -54,6 +54,7 @@ import type {
 import type {
   ConfirmedProcessInstancePublicationService,
 } from "./confirmed-process-instance-publication-service.js";
+import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import { lacksStartCommand, sameIntent, sameStartCommandBytes } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
@@ -70,6 +71,7 @@ export class DefinitionStartService {
   readonly #repository: DefinitionRepository;
   readonly #processInstanceId: StartedProcessInstanceId;
   readonly #confirmedInstances: ConfirmedProcessInstancePublicationService;
+  readonly #timerStarts: Pick<DefinitionTimerStartService, "recordStartByHand"> | null;
 
   constructor(
     starter: DefinitionVersionStarter,
@@ -77,21 +79,25 @@ export class DefinitionStartService {
     repository: DefinitionRepository,
     processInstanceId: StartedProcessInstanceId,
     confirmedInstances: ConfirmedProcessInstancePublicationService,
+    timerStarts: Pick<DefinitionTimerStartService, "recordStartByHand"> | null = null,
   ) {
     this.#starter = starter;
     this.#artifacts = artifacts;
     this.#repository = repository;
     this.#processInstanceId = processInstanceId;
     this.#confirmedInstances = confirmedInstances;
+    this.#timerStarts = timerStarts;
   }
 
   /**
    * Starts one instance for `reference`, however often it is asked. A repeat is answered from the stored start and sends
-   * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since.
+   * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since. `actorId` is who asks,
+   * kept where a timer starts instances of the version as well.
    */
   async start(
     reference: DefinitionStartReference,
     command: DefinitionVersionStartCommand,
+    actorId: string | null = null,
   ): Promise<DefinitionVersionStartResult> {
     const startCommandBytes = serializeDefinitionVersionStartCommand(command);
     const capturedCommand = decodeCanonicalDefinitionVersionStartCommand(
@@ -129,6 +135,7 @@ export class DefinitionStartService {
       expectedProcessId: definition.processId,
       version: definition.version,
       processInstanceId,
+      ...namedTimerStart(definition),
       initialVariables: capturedCommand.initialVariables,
       ...(sourceOverlay === null ? {} : { sourceOverlay }),
       resources,
@@ -172,6 +179,9 @@ export class DefinitionStartService {
             throw new DefinitionStartIntegrityError(selectedReference);
           default:
             return assertNever(readiness);
+        }
+        if (actorId !== null && definition.startCapabilities.timerStarts.length > 0) {
+          await this.#timerStarts?.recordStartByHand({ reference: selectedReference, processInstanceId, actorId });
         }
         return await this.#sendOrContest(reservation, {
           ready: async () => directReadiness(readiness, processInstanceId, definition, selectedReference),
@@ -393,6 +403,7 @@ export class DefinitionStartService {
           expectedProcessId: definition.processId,
           version: definition.version,
           processInstanceId: reservation.instance.processInstanceId,
+          ...namedTimerStart(definition),
           initialVariables,
           expectedIntent: { ...reservation.intent },
           deployment: null,
@@ -410,6 +421,11 @@ export class DefinitionStartService {
     });
     return result;
   };
+}
+
+/** The Timer start of a version that only a timer starts by itself; the engine begins a start by hand there only where it is named. */
+function namedTimerStart({ startCapabilities: { timerStarts: [timerStart] } }: DefinitionMetadata): Pick<DefinitionVersionStartRequest, "startEventId"> {
+  return timerStart === undefined ? {} : { startEventId: timerStart.startEventId };
 }
 
 /** Whether the stored start answers for its address: a confirmed one for every start there, an open one for itself. */

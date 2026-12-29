@@ -24,6 +24,41 @@ export const definitionTimerStartsTableSql = `
     ) STRICT
   `;
 
+/** Who is done with which dates of a timer, and who started an instance by hand of a version that a timer starts as well. */
+export const definitionTimerStartNotesTablesSql = `
+    CREATE TABLE IF NOT EXISTS definition_timer_start_marks (
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('refused', 'skipped', 'answerLost')),
+      refusal TEXT NOT NULL CHECK ((refusal = '') = (reason <> 'refused')),
+      count INTEGER NOT NULL CHECK (count > 0),
+      actor_id TEXT NOT NULL CHECK (length(actor_id) > 0),
+      at_epoch_ms INTEGER NOT NULL CHECK (at_epoch_ms >= 0),
+      PRIMARY KEY (process_id, version, reason, refusal),
+      FOREIGN KEY (process_id, version) REFERENCES definition_timer_starts (process_id, version)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS definition_starts_by_hand (
+      process_instance_id TEXT PRIMARY KEY,
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      actor_id TEXT NOT NULL CHECK (length(actor_id) > 0),
+      at_epoch_ms INTEGER NOT NULL CHECK (at_epoch_ms >= 0),
+      FOREIGN KEY (process_id, version) REFERENCES definition_timer_starts (process_id, version)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS definition_starts_by_hand_latest_idx ON definition_starts_by_hand (process_id, version, at_epoch_ms)
+  `;
+
+/** Both notes of a selected row named timer. */
+export const timerStartNotesSql = `
+    (SELECT json_group_array(json_object('reason', reason, 'refusal', nullif(refusal, ''), 'count', count, 'actorId', actor_id, 'atEpochMs', at_epoch_ms))
+      FROM definition_timer_start_marks AS mark WHERE mark.process_id = timer.process_id AND mark.version = timer.version) AS marks_json,
+    (SELECT json_object('state', instance.state, 'processInstanceId', hand.process_instance_id, 'actorId', hand.actor_id, 'atEpochMs', hand.at_epoch_ms)
+      FROM definition_starts_by_hand AS hand JOIN confirmed_process_instances AS instance ON instance.process_instance_id = hand.process_instance_id
+      WHERE hand.process_id = timer.process_id AND hand.version = timer.version
+        AND instance.state IN ('reserved', 'starting', 'indeterminate', 'confirmed')
+      ORDER BY hand.at_epoch_ms DESC, hand.process_instance_id LIMIT 1) AS start_by_hand_json
+  `;
+
 /** The newest version of each process that the engine registered. */
 export const runningVersionsSql =
   "SELECT process_id, MAX(version) AS version FROM definition_engine_registrations WHERE state = 'registered' GROUP BY process_id";

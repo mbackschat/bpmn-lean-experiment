@@ -439,6 +439,7 @@ async function createLocalPlatformServer(
       repository,
       definitionStartProcessInstanceId,
       confirmedInstances,
+      timerStarts,
     );
     const presentationService = new DefinitionPresentationService({
       definitions: repository,
@@ -507,7 +508,7 @@ async function createLocalPlatformServer(
     const definitionRoutes = new DefinitionHttpRoutes(
       service,
       startService,
-      { maxSourceBytes: snapshot.maxSourceBytes, reportInternalFailure },
+      { maxSourceBytes: snapshot.maxSourceBytes, reportInternalFailure, actorId: () => actors.resolveActor().id },
       presentationService,
     );
     const scheduleRoutes = new DefinitionScheduleHttpRoutes(

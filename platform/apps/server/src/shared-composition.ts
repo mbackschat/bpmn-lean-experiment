@@ -277,6 +277,7 @@ function composeSharedPlatformServer(
     definitions,
     definitionStartProcessInstanceId,
     confirmedInstances,
+    timerStarts,
   );
   const presentationService = new DefinitionPresentationService({
     definitions,
@@ -478,7 +479,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const definitionRoutes = new DefinitionHttpRoutes(
     dependencies.definitionService,
     dependencies.startService,
-    { maxSourceBytes: config.maxSourceBytes, reportInternalFailure },
+    { maxSourceBytes: config.maxSourceBytes, reportInternalFailure, actorId: () => dependencies.actors.resolveActor().id },
     dependencies.presentationService,
   );
   const scheduleRoutes = new DefinitionScheduleHttpRoutes(

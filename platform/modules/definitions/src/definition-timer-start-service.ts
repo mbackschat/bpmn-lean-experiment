@@ -1,12 +1,12 @@
-import { TimerStartSetter, maximumListedTimerStarts, publicationDefinition } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, TimerStartSetter, maximumListedTimerStarts, publicationDefinition } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, TimerStartListResponse, TimerStartSchedule, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimerHost } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionReference, DefinitionRepository } from "./contracts.js";
 import type {
-  DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome,
+  DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome, TimerStartMark,
 } from "./definition-timer-start-contracts.js";
-import { answered, hasEnded, heldAsBefore, nextOrder, toPublicTimerStart } from "./definition-timer-start-rules.js";
+import { answered, hasEnded, heldAsBefore, markedTimer, needsNewAttention, nextOrder, toPublicTimerStart } from "./definition-timer-start-rules.js";
 
 type DefinitionTimerStartServiceOptions = Readonly<{
   repository: DefinitionTimerStartRepository;
@@ -15,7 +15,7 @@ type DefinitionTimerStartServiceOptions = Readonly<{
   now: () => number;
   /** What the installation wants of the timer of a process deployed for the first time without a choice. */
   defaultWish: TimerStartWish;
-  /** Told why an order did not reach the engine; the timer stays pending and is ordered again. */
+  /** Told why an order did not reach the engine, whose timer stays pending and is ordered again, and once of each reason why a timer started nothing. */
   reportFailure: (error: unknown) => void;
 }>;
 
@@ -23,6 +23,15 @@ type DefinitionTimerStartServiceOptions = Readonly<{
 export type TimerStartChanged =
   | Exclude<TimerStartChangeOutcome, { kind: "changed" }>
   | Readonly<{ kind: "changed"; timer: PublicTimerStart; alsoHeld: readonly number[] }>;
+
+export type TimerStartMarked =
+  | Readonly<{ kind: "marked"; timer: PublicTimerStart }>
+  | Readonly<{ kind: "notFound" }>
+  /** The timer does not tell so many dates for this reason, as after it began anew. */
+  | Readonly<{ kind: "otherCount" }>;
+
+/** How often a mark is made on the row as somebody else wrote it meanwhile. */
+const marksInOneRequest = 4;
 
 /** How often one timer is ordered in one pass: more only when somebody else changes it in the engine at the same time. */
 const ordersInOnePass = 4;
@@ -55,6 +64,25 @@ export class DefinitionTimerStartService {
     await this.#settleOrReport(change.reference.processId);
     const timer = await this.#told(change.reference);
     return timer === null ? { kind: "notFound" } : { kind: "changed", timer, alsoHeld: outcome.alsoHeld };
+  }
+
+  /** Marks what a timer did not start as done, up to the count that the actor saw. It asks the engine nothing. */
+  async markDone(reference: DefinitionReference, mark: Omit<TimerStartMark, "atEpochMs">): Promise<TimerStartMarked> {
+    const { now, repository } = this.options;
+    for (let tries = 0; tries < marksInOneRequest; tries += 1) {
+      const { timers } = await repository.ofProcess(reference.processId);
+      const read = timers.find((timer) => timer.reference.version === reference.version);
+      if (read === undefined) return { kind: "notFound" };
+      const next = markedTimer(read, { ...mark, atEpochMs: now() });
+      if (next === null) return { kind: "otherCount" };
+      if (next === read || await repository.replace(read, next)) return { kind: "marked", timer: toPublicTimerStart(next, now()) };
+    }
+    throw new Error("the timer of a definition version was written at every attempt to mark it");
+  }
+
+  /** Keeps who starts an instance by hand of a version that a timer starts as well. */
+  async recordStartByHand(start: Omit<StartByHand, "atEpochMs">): Promise<void> {
+    await this.options.repository.recordStartByHand({ ...start, atEpochMs: this.options.now() });
   }
 
   async list(): Promise<TimerStartListResponse> {
@@ -132,6 +160,7 @@ export class DefinitionTimerStartService {
         : await host.order(definition, timer.startEventId, order);
       const answeredTimer = answered(timer, order, answer, now());
       if (!await repository.replace(timer, answeredTimer)) return;
+      if (needsNewAttention(timer, answeredTimer)) this.options.reportFailure(new DiagnosedFailure(FailureDiagnosis.TimerStartMissed));
       timer = { ...answeredTimer, writes: timer.writes + 1 };
       if (nextOrder(timer, isSuperseded) === null) return;
     }

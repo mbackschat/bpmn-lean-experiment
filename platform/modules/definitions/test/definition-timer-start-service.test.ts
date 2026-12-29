@@ -22,7 +22,7 @@ test("a deployed version starts instances by its timer, and the answer to the de
   assert.deepEqual(answered, {
     processId, version: 1, startEventId: "S", schedule: { kind: "cycle", periodMs: hourMs, repetitions: null }, state: "active", revision: 1, pending: false,
     setBy: { by: "default", actorId: null, fromVersion: null, at: new Date(beganMs).toISOString() },
-    nextDueAt: null, startingDueAt: null, lastStart: null, notMade: [],
+    nextDueAt: null, startingDueAt: null, lastStart: null, lastStartByHand: null, notMade: [],
   });
   await engine.run();
   await platform.service.settle(processId);

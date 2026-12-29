@@ -3,12 +3,14 @@
  * state, and an answer can be lost. Where nobody can tell which state is the later one, the timer is held, since a timer held for too
  * long is seen on its page, but work it started cannot be taken back.
  */
-import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
-import type { PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import { TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
+import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartNotMade } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionReference } from "./contracts.js";
-import type { NewTimerStart, ProcessTimerStarts, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome } from "./definition-timer-start-contracts.js";
+import type {
+  NewTimerStart, ProcessTimerStarts, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome, TimerStartMark,
+} from "./definition-timer-start-contracts.js";
 
 /** Raised when the engine does not know the version of a timer, as after Temporal was put back to a state before its registration. */
 export class DefinitionTimerRejectedError extends Error {
@@ -54,7 +56,7 @@ export function newTimerStart(
     reference, startEventId, schedule, wanted, revision: 1, setBy,
     fromVersion: before !== null && setBy === TimerStartSetter.Inherited ? before.version : null,
     actorId: null, setAtEpochMs: atEpochMs, confirmed: false, beginsHeld: wanted === TimerStartWish.Held,
-    engine: null, readAtEpochMs: null, writes: 1,
+    engine: null, readAtEpochMs: null, marks: [], startByHand: null, writes: 1,
   };
 }
 
@@ -114,7 +116,7 @@ export function answered(
     case "rejected":
       throw new DefinitionTimerRejectedError(timer.reference, answer.code);
     case "missing":
-      return { ...read, confirmed: false, engine: null };
+      return { ...read, confirmed: false, engine: null, marks: [] };
     case "known":
       return order === null ? told(read, answer.timer, nowEpochMs) : standingOn(read, answer.timer);
     case "conflict":
@@ -130,7 +132,25 @@ function told(timer: StoredTimerStart, engine: DefinitionTimer, nowEpochMs: numb
 }
 
 function standingOn(timer: StoredTimerStart, engine: DefinitionTimer): StoredTimerStart {
-  return { ...timer, engine, confirmed: isEnd(engine.state) || engine.state === timer.wanted };
+  const marks = timer.engine !== null && beganAnew(timer.engine, engine) ? [] : timer.marks;
+  return { ...timer, engine, marks, confirmed: isEnd(engine.state) || engine.state === timer.wanted };
+}
+
+const isSameReason = (one: Pick<TimerStartNotMade, "reason" | "refusal">, other: Pick<TimerStartNotMade, "reason" | "refusal">): boolean =>
+  one.reason === other.reason && one.refusal === other.refusal;
+
+/** The engine only adds to a count, so a lower one is of another beginning, or of a state it was put back to. */
+function beganAnew(before: DefinitionTimer, now: DefinitionTimer): boolean {
+  return before.notMade.some((entry) => (now.notMade.find((other) => isSameReason(entry, other))?.count ?? 0) < entry.count);
+}
+
+/** The timer with a mark, the same one where these dates are marked already, and `null` where the engine did not tell so many. */
+export function markedTimer(timer: StoredTimerStart, mark: TimerStartMark): StoredTimerStart | null {
+  const told = timer.engine?.notMade.find((entry) => isSameReason(entry, mark));
+  if (told === undefined || told.count < mark.count) return null;
+  const before = timer.marks.find((other) => isSameReason(other, mark));
+  if (before !== undefined && before.count >= mark.count) return timer;
+  return { ...timer, marks: [...timer.marks.filter((other) => other !== before), mark] };
 }
 
 /**
@@ -166,13 +186,32 @@ const withoutDates: DefinitionTimer = {
   state: TimerStartState.Held, revision: 0, nextDueAt: null, startingDueAt: null, lastStart: null, notMade: [], stoppedBy: null,
 };
 
+function notMade({ engine, marks }: StoredTimerStart): readonly PublicTimerStartNotMade[] {
+  return (engine?.notMade ?? []).map((entry) => {
+    const mark = marks.find((other) => isSameReason(entry, other));
+    return { ...entry, done: mark === undefined ? null : { count: mark.count, actorId: mark.actorId, at: new Date(mark.atEpochMs).toISOString() } };
+  });
+}
+
+/** What did not happen and nobody is done with yet, by a name for each reason. */
+function openReasons(timer: StoredTimerStart): readonly string[] {
+  const reasons = notMade(timer).filter((entry) => openNotMade(entry) > 0).map(({ reason, refusal }) => JSON.stringify([reason, refusal]));
+  return timer.engine?.state === TimerStartState.Stopped ? [...reasons, TimerStartState.Stopped] : reasons;
+}
+
 /** Whether something did not happen that somebody should look at. */
-export function needsAttention({ engine }: StoredTimerStart): boolean {
-  return engine !== null && (engine.notMade.length > 0 || engine.state === TimerStartState.Stopped);
+export function needsAttention(timer: StoredTimerStart): boolean {
+  return openReasons(timer).length > 0;
+}
+
+/** Whether `next` tells of something to look at that `read` did not, so that a reason is told once and not at each of its dates. */
+export function needsNewAttention(read: StoredTimerStart, next: StoredTimerStart): boolean {
+  const before = openReasons(read);
+  return openReasons(next).some((reason) => !before.includes(reason));
 }
 
 export function toPublicTimerStart(timer: StoredTimerStart, nowEpochMs: number): PublicTimerStart {
-  const { reference, startEventId, schedule, engine } = timer;
+  const { reference, startEventId, schedule, engine, startByHand } = timer;
   const isOver = hasEnded(timer);
   const nextDueAt = engine?.nextDueAt ?? null;
   // The next date of a held timer was the next one when it was read.
@@ -186,6 +225,9 @@ export function toPublicTimerStart(timer: StoredTimerStart, nowEpochMs: number):
     nextDueAt: hasPassed ? null : nextDueAt,
     startingDueAt: engine?.startingDueAt ?? null,
     lastStart: engine?.lastStart ?? null,
-    notMade: engine?.notMade ?? [],
+    lastStartByHand: startByHand === null ? null : {
+      state: startByHand.state, processInstanceId: startByHand.processInstanceId, actorId: startByHand.actorId, at: new Date(startByHand.atEpochMs).toISOString(),
+    },
+    notMade: notMade(timer),
   };
 }

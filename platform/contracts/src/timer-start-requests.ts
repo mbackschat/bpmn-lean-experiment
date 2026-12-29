@@ -1,4 +1,4 @@
-/** The requests with which the operations group reads, holds and releases timers. */
+/** The requests with which the operations group reads, holds and releases timers and is done with what they did not start. */
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireArray, requireExactKeys, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
@@ -6,8 +6,8 @@ import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { definitionVersionsPath } from "./definition-routes.js";
 import { matchDefinitionVersionSubpath } from "./definition-schedule-routes.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
-import { decodePublicTimerStart, decodeTimerStartWish } from "./timer-starts.js";
-import type { PublicTimerStart, TimerStartWish } from "./timer-starts.js";
+import { decodePublicTimerStart, decodeTimerStartReason, decodeTimerStartWish } from "./timer-starts.js";
+import type { PublicTimerStart, TimerStartNotMade, TimerStartWish } from "./timer-starts.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** How many timers the list names at most, those with something that did not happen first. */
@@ -20,6 +20,11 @@ export type PutTimerStartRequest = Readonly<{ state: TimerStartWish; revision: n
 
 /** `alsoHeld` are the later versions that wait for the engine and were held with it, so that none of them starts work once it is registered. */
 export type TimerStartChangeResponse = DeepReadonly<{ timerStart: PublicTimerStart; alsoHeld: number[] }>;
+
+/** Somebody is done with the first `count` dates of one reason; what comes after stays open. */
+export type PostTimerStartDoneRequest = Pick<TimerStartNotMade, "reason" | "refusal" | "count">;
+
+export type TimerStartDoneResponse = DeepReadonly<{ timerStart: PublicTimerStart }>;
 
 export const TimerStartApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
@@ -54,6 +59,30 @@ export function definitionTimerStartPath(processId: string, version: number): st
 /** Matches only the exact path of a version's timer and decodes its identity. */
 export function matchDefinitionTimerStartPath(pathname: string): Readonly<{ processId: string; version: number }> | null {
   return matchDefinitionVersionSubpath(pathname, "timer-start");
+}
+
+export function definitionTimerStartDonePath(processId: string, version: number): string {
+  return `${definitionTimerStartPath(processId, version)}/done`;
+}
+
+/** Matches only the exact path under which a version's dates without an instance are marked as done. */
+export function matchDefinitionTimerStartDonePath(pathname: string): Readonly<{ processId: string; version: number }> | null {
+  const end = "/done";
+  return pathname.endsWith(end) ? matchDefinitionTimerStartPath(pathname.slice(0, -end.length)) : null;
+}
+
+export function decodePostTimerStartDoneRequest(value: unknown): PostTimerStartDoneRequest {
+  const label = "timer done";
+  requireObject(value, label);
+  requireExactKeys(value, label, ["count", "reason", "refusal"]);
+  return { ...decodeTimerStartReason(value, label), count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`) };
+}
+
+export function decodeTimerStartDoneResponse(value: unknown): TimerStartDoneResponse {
+  const label = "timer done";
+  requireObject(value, label);
+  requireExactKeys(value, label, ["timerStart"]);
+  return { timerStart: decodePublicTimerStart(readOwn(value, "timerStart"), `${label}.timerStart`) };
 }
 
 export function decodePutTimerStartRequest(value: unknown): PutTimerStartRequest {
@@ -95,6 +124,10 @@ export function decodeTimerStartListApiResponse(value: unknown): TimerStartListR
 
 export function decodeTimerStartChangeApiResponse(value: unknown): TimerStartChangeResponse | PublicApiErrorResponse<typeof TimerStartApiErrorCodes[number]> {
   return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodeTimerStartChangeResponse(value);
+}
+
+export function decodeTimerStartDoneApiResponse(value: unknown): TimerStartDoneResponse | PublicApiErrorResponse<typeof TimerStartApiErrorCodes[number]> {
+  return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodeTimerStartDoneResponse(value);
 }
 
 function isErrorBody(value: unknown): boolean {

@@ -56,6 +56,7 @@ const expectedMigrationNames = [
   "0039_definitions-decision-files__98800b838b5c3adac4647917b63b4261eba0a91201532017d29db85fab719803",
   "0040_engine-started-instances__aa8560f9ad7d422815c490428882f8447536bf4d62930f1e3bcbd910865dee06",
   "0041_definitions-timer-starts__382ff6112b54d7ca2ba688abdb738c1d2bdce7a768b3a369a621ea22f1f6ff43",
+  "0042_definitions-timer-start-notes__9f81b31a0317e56ada5a54f261750fae8c4656b8e4afde508e68378876efdf62",
 ] as const;
 const requiredRelations = [
   "bpmn_platform.exact_artifacts",
@@ -154,7 +155,7 @@ test(
             WHERE singleton = true
           `,
         });
-        assert.deepEqual(schemaEpoch.rows, [{ epoch: 41 }]);
+        assert.deepEqual(schemaEpoch.rows, [{ epoch: 42 }]);
 
         const scheduleLocatorColumns = await database.query<
           Readonly<Record<string, unknown>> & Readonly<{ column_name: string }>
