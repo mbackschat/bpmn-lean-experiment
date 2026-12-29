@@ -98,6 +98,10 @@ before(async () => {
   environment = await createCachedLocalEnvironment({
     identity: "bpmn-lean-temporal-host-capacity-test",
     downloadDirectory: fileURLToPath(new URL(".cache/temporal-cli/", projectRoot)),
+    // The server removes a closed Workflow, here a command's record, only once it stored that it handled the close. By default it
+    // stores that every 30 s with a jitter of 0.15 and looks again after up to 22.8 s, so a removal takes up to 57.3 s (Server
+    // 1.31.2, `transfer_queue_task_executor_base.go:253-259`, `common/util.go:80-82`). Nothing else here depends on the interval.
+    serverArguments: ["--dynamic-config-value", 'history.transferProcessorUpdateAckInterval="1s"'],
   });
   worker = await createHostWorker({
     connection: environment.nativeConnection,

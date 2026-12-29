@@ -30,7 +30,7 @@ export type Temporal = Readonly<{
   namespace: string;
   /** Starts the engine Worker, which sets the engine up where there is none. */
   serve: () => Promise<void>;
-  /** Deletes the instance and waits until the server holds nothing of it. */
+  /** Deletes the running instance and waits until the server holds nothing of it. One that has ended can take the server a minute. */
   forget: (processInstanceId: string) => Promise<void>;
   stop: () => Promise<void>;
 }>;

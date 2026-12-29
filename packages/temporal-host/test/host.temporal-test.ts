@@ -709,7 +709,7 @@ test("closed scan: an input sent again is told the first answer once its chain r
   assert.equal((await processes.command(id, completeTask("complete-2", "T2", 1), "other")).code, "workflow-closed");
 });
 
-/** Deletes a Workflow, as the server does by itself once its retention ends. */
+/** Deletes a running Workflow, which is gone at once; one that has closed can take the server a minute (`capacity/host-capacity.temporal-test.ts`). */
 async function deleteWorkflow(workflow: WorkflowHandle): Promise<void> {
   await environment.client.workflowService.deleteWorkflowExecution({
     namespace: environment.client.options.namespace, workflowExecution: { workflowId: workflow.workflowId } });
