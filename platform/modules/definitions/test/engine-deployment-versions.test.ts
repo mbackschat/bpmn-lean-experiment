@@ -6,7 +6,7 @@ import type { RegisteredDefinitionVersion } from "@bpmn-lean/platform-engine-gat
 import { EngineDeploymentVersions, SqliteDefinitionRepository } from "@bpmn-lean/platform-definitions";
 
 const processId = "Order_Process";
-const table = { name: "rate.dmn", sha256: "7a".repeat(32), byteLength: 1 };
+const table = { name: "rate.dmn", sha256: "7a".repeat(32), byteLength: 1, decisions: [] };
 
 /** `count` registered versions in local mode's store, which the engine holds under a hundred more than their version. */
 async function platform(count: number) {

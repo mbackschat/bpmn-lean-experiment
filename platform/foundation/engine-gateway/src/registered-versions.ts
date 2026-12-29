@@ -23,13 +23,12 @@ type Remembered = Readonly<{ runId: string; version: RegisteredDefinitionVersion
 const readAtOnce = 10;
 
 /**
- * The versions the engine holds. It never changes a deployment, so each is read once and remembered, for as long as the server
- * shows the same engine and that one still holds the newest remembered deployment under its Run: another engine, or a Temporal put
- * back to an older state, gives the same numbers to other versions. What was read is kept when the time ends before the rest, so
- * the next question needs less.
+ * The versions the engine holds. It never changes a deployment, so each is read once and remembered, for as long as the newest
+ * remembered one is still under its Run: another engine, or a Temporal put back to an older state, gives the same numbers to other
+ * versions. Which engine the server shows is asked only to notice a change during the question, so one that does not say it, as
+ * without the right to, answers all the same. What was read is kept when the time ends before the rest, so the next question needs less.
  */
 export class RegisteredVersions {
-  #engine: string | null = null;
   /** Replaced and never cleared, since a question under way answers from the one it proved. */
   #read: ReadonlyMap<number, Remembered> = new Map();
 
@@ -38,16 +37,15 @@ export class RegisteredVersions {
   /** What gives no answer before `sendBeforeEpochMs` is thrown. */
   async all(sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersions> {
     const shown = async (): Promise<string | null> => {
-      const sighting = await sendingBefore(sendBeforeEpochMs, () => engineSighting(this.host));
-      return sighting.kind === EngineSightingKind.Running ? sighting.firstRunId : null;
+      const sighting = await sendingBefore(sendBeforeEpochMs, () => engineSighting(this.host)).catch(() => null);
+      return sighting?.kind === EngineSightingKind.Running ? sighting.firstRunId : null;
     };
-    const engine = await shown();
+    const before = await shown();
     const deploymentIds = await engineDeploymentIds(this.host, sendBeforeEpochMs);
-    const remembered = this.#engine === engine ? this.#read : new Map<number, Remembered>();
+    const remembered = this.#read;
     const newest = Math.max(...remembered.keys());
     const proved = remembered.size === 0 || (await engineDeployedVersion(this.host, newest, sendBeforeEpochMs))?.runId === remembered.get(newest)!.runId;
     const read = new Map(proved ? remembered : []);
-    this.#engine = engine;
     this.#read = read;
     const unknown = deploymentIds.filter((deploymentId) => !read.has(deploymentId));
     const unreadable: number[] = [];
@@ -60,9 +58,10 @@ export class RegisteredVersions {
         else read.set(answer.deploymentId, { runId: answer.runId, version: registeredVersion(answer) });
       }
     }
-    if (engine === null || await shown() !== engine) {
+    const after = await shown();
+    if (before !== null && after !== null && before !== after) {
       this.#read = new Map();
-      throw new Error("the server showed another engine, or none, after the question for its deployments");
+      throw new Error("the server showed another engine after the question for its deployments");
     }
     return { versions: deploymentIds.map((deploymentId) => read.get(deploymentId)?.version).filter((version) => version !== undefined), unreadable };
   }

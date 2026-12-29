@@ -108,7 +108,7 @@ test("a lost version is named above the button, fits the form and is restored un
   await openDefinitions(page);
   await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add BPMN definition", exact: true });
-  const choice = dialog.getByLabel("Store the file as", { exact: true });
+  const choice = dialog.getByRole("combobox", { name: "Store the file as", exact: true });
   await expect(choice).toHaveValue("");
   await expectContainedControls(page, dialog);
   await fillDeployment(dialog);

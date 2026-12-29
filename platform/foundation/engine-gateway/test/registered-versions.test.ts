@@ -13,18 +13,21 @@ const label = (version: number) => ({
 
 /** An engine with `count` deployments, whose reads are recorded; `lost` ones nobody can tell. */
 function engine(count: number, lost: readonly number[] = []) {
-  const state = { count, run: "first", deployed: new Map<number, string>(), asked: [] as number[], atOnce: 0, most: 0 };
+  const state = { count, run: "first", hidden: false, deployed: new Map<number, string>(), asked: [] as number[], atOnce: 0, most: 0 };
   const { host } = createMemoryEngineHostRuntime();
   const population: EngineHost["population"] = {
     ...host.population,
-    sighting: async () => ({ kind: EngineSightingKind.Running, firstRunId: state.run, runStartedMs: 0, historyLength: 1 }),
+    sighting: async () => {
+      if (state.hidden) throw new Error("no right to read");
+      return { kind: EngineSightingKind.Running, firstRunId: state.run, runStartedMs: 0, historyLength: 1 };
+    },
     deploymentIds: async () => Array.from({ length: state.count }, (_, index) => index + 1),
     labelled: async (deploymentId) => {
       state.asked.push(deploymentId);
       state.most = Math.max(state.most, state.atOnce += 1);
       await new Promise(setImmediate);
       state.atOnce -= 1;
-      return lost.includes(deploymentId) || deploymentId > state.count ? null : { deploymentId, runId: state.deployed.get(deploymentId) ?? "r", label: label(deploymentId) };
+      return lost.includes(deploymentId) || deploymentId > state.count ? null : { deploymentId, runId: state.deployed.get(deploymentId) ?? state.run, label: label(deploymentId) };
     },
   };
   return { state, versions: new RegisteredVersions({ ...host, population }) };
@@ -60,11 +63,24 @@ test("another engine under the same address is read anew, and one that changed d
   state.run = "second";
   state.asked = [];
   await versions.all(Infinity);
-  assert.deepEqual(state.asked, [1, 2]);
+  assert.deepEqual(state.asked, [2, 1, 2]);
   const during = engine(1);
   const reading = during.versions.all(Infinity);
   during.state.run = "second";
   await assert.rejects(reading, /another engine/u);
+});
+
+test("an engine that does not say which one it is tells its versions, and one that does is still told apart", async () => {
+  const { state, versions } = engine(2);
+  state.hidden = true;
+  assert.equal((await versions.all(Infinity)).versions.length, 2);
+  state.asked = [];
+  await versions.all(Infinity);
+  assert.deepEqual(state.asked, [2]);
+  state.run = "second";
+  state.asked = [];
+  await versions.all(Infinity);
+  assert.deepEqual(state.asked, [2, 1, 2]);
 });
 
 test("a question under way leaves out no version when another one finds the memory outdated", async () => {
