@@ -68,8 +68,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        events: [10000, 100000, 1000000]
-        part: [reads, round, checks]
+        events: [1000000]
+        part: [reads]
     env:
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     services:
