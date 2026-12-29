@@ -101,5 +101,5 @@ The owner-directed [database test separation](kernel/ENGINEERING-POLICY.md#verif
 
 ## Nearest unsupported claims
 
-- **Platform scale:** database high availability, backup/restore, online rollback, mixed versions, replicas, poolers, partitioning, tenant isolation, production capacity, and measured throughput, latency, saturation, failover, and cost remain absent.
+- **Platform scale:** database high availability, automated backup/restore (an operator [does it by hand](BACKUP-AND-RESTORE-GUIDE.md)), online rollback, mixed versions, replicas, poolers, partitioning, tenant isolation, production capacity, and measured throughput, latency, saturation, failover, and cost remain absent.
 - **Product breadth:** production identity, arbitrary forms, complete discovery of externally started engine instances, diagram editing, broader mining, and general operations remain absent.

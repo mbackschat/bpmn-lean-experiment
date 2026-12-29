@@ -403,7 +403,7 @@ A version that the wrong engine registered is not known to the right one: deploy
 
 ### Instances without a record
 
-After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.
+After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. What an operator does then, step by step, stands in the [backup and restore guide](BACKUP-AND-RESTORE-GUIDE.md). The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.
 
 ```ts
 type PublicInstanceSearch = DeepReadonly<{
