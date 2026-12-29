@@ -30,7 +30,7 @@ Standard output has one JSON line for each batch, with counts only, and [two lin
 
 | `event` | When | Fields |
 |---|---|---|
-| `recoveryFailure` | a step met an error, and the item goes on as its outcome says; or the write of its outcome failed, and the item is tried again | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
+| `recoveryFailure` | a step met an error, and the item goes on as its outcome says; or the write of its outcome, or the list of the family's items, failed and is tried again | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
 | `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
 | `recoveryWorkerFailure` | [the worker ends](#when-the-worker-ends), with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
 
@@ -38,7 +38,7 @@ The same `recoveryFailure` of a family has one line in five minutes, but one wit
 
 ### When the worker ends
 
-What fails in the work or the write of one item is that item's matter: PostgreSQL rolls the write back whole, the line above tells the cause, and the item is tried again, after pauses that grow. The worker ends only when what every item needs fails: the listing and the claiming of items, giving an item back, or the check that the database answers and has the version and the schema epoch this worker is made for. The worker makes that check at its start and after each failed write that was not merely a lost wait for a lock.
+What fails stays where it fails, and the line above tells the cause. A failed write of one item is rolled back whole by PostgreSQL, and the item is tried again. A family that could not list or claim its items asks again. The pauses grow to five minutes, and after a lost wait for a lock they stay short. The worker ends only when no family can work: when the database does not answer, or does not have the version and the schema epoch this worker is made for. It checks that at its start and after each such failure except a lost wait of a write. A family whose list fails every time has only this line to show for it, and its items stay as they are meanwhile.
 
 ### Items given up for good
 

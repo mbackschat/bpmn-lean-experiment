@@ -13,7 +13,7 @@ test("an observed loop error aborts every sibling and fails the run", async () =
   const settled: string[] = [];
   const loops = recoveryWorkerFamilies.map((family, index) => ({
     family,
-    runUntilAborted: async (signal: AbortSignal, observe: (run: never, settlementFailure: null) => Promise<void>) => {
+    runUntilAborted: async (signal: AbortSignal, observe: (run: never, storeFailure: null) => Promise<void>) => {
       if (index === 0) {
         await observe({
           claimed: 1,
@@ -41,11 +41,11 @@ test("an observed loop error aborts every sibling and fails the run", async () =
 
 test("a worker that ends names the family and the class and place of its cause, and never the message", async () => {
   const text = "password=secret";
-  const ending = async (endFirst: (observe: (run: never, settlementFailure: { error: unknown }) => Promise<void>) => Promise<void>) => {
+  const ending = async (endFirst: (observe: (run: never, storeFailure: { error: unknown }) => Promise<void>) => Promise<void>) => {
     const runtime = new RecoveryWorkerRuntime(
       recoveryWorkerFamilies.map((family, index) => ({
         family,
-        runUntilAborted: async (signal: AbortSignal, observe: (run: never, settlementFailure: { error: unknown }) => Promise<void>) =>
+        runUntilAborted: async (signal: AbortSignal, observe: (run: never, storeFailure: { error: unknown }) => Promise<void>) =>
           index === 0 ? await endFirst(observe) : await aborted(signal),
       })),
       owner("engine"),
@@ -88,7 +88,7 @@ test("permanent domain failures are reported without aborting siblings", async (
   const reports: unknown[] = [];
   const loops = recoveryWorkerFamilies.map((family) => ({
     family,
-    runUntilAborted: async (signal: AbortSignal, observe: (run: never, settlementFailure: null) => Promise<void>) => {
+    runUntilAborted: async (signal: AbortSignal, observe: (run: never, storeFailure: null) => Promise<void>) => {
       await observe({
         claimed: 1,
         completed: 0,

@@ -72,10 +72,10 @@ export class RecoveryWorkerRuntime {
     let firstFailure: unknown;
     const running = this.#loops.map(async (loop) => {
       try {
-        await loop.runUntilAborted(this.#controller.signal, async (run, settlementFailure) => {
+        await loop.runUntilAborted(this.#controller.signal, async (run, storeFailure) => {
           await this.#report({ family: loop.family, run: { ...run } });
           if (run.errors > 0) {
-            throw new RecoveryWorkerInfrastructureError(loop.family, settlementFailure);
+            throw new RecoveryWorkerInfrastructureError(loop.family, storeFailure);
           }
         });
         if (!this.#controller.signal.aborted) {

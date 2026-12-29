@@ -40,7 +40,8 @@ type MutableRun = {
 
 type SettledField = "completed" | "retried" | "permanentlyFailed";
 
-type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
+/** `familyFailure` is what ended the batch early: the list of the family's items, or a claim. */
+type Batch = { readonly run: MutableRun; familyFailure: RecoveryCause; storeFailure: RecoveryCause };
 
 /** While both are due, one of this many claims takes an item for its first attempt that was never read. */
 const claimsPerNeverRead = 4;
@@ -59,9 +60,9 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
  * and may settle it while a late attempt still sent something. An item that waits behind others is therefore free for
  * any Worker, and its attempts are counted only when they are made.
  *
- * Whatever fails in the work or the write of an item is that item's matter: it is reported and the item given back. Only what
- * every item needs ends the loop: to list and to claim them, to find the store the program was made for (`confirmStore`), and to
- * give an item back.
+ * What fails stays where it fails: an item whose work or write failed is given back, and a family whose list or claim failed
+ * asks again after a pause. Each failure is reported. Only a store that is none to work with (`confirmStore`) is an error of the
+ * run, since it makes every family's work impossible.
  */
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
@@ -88,16 +89,30 @@ export class RecoveryLoop {
     };
   }
 
-  /** Claims and settles at most one configured batch. */
+  /** Claims and settles at most one configured batch, and throws where the family's list or a claim failed. */
   async runOnce(): Promise<RecoveryLoopRun> {
-    return { ...(await this.#runBatch()).run };
+    const { run, familyFailure } = await this.#runBatch();
+    if (familyFailure !== null) throw familyFailure.error;
+    return { ...run };
   }
 
   async #runBatch(): Promise<Batch> {
     const batch: Batch = {
       run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
-      settlementFailure: null,
+      familyFailure: null,
+      storeFailure: null,
     };
+    try {
+      await this.#settleItems(batch);
+    } catch (error: unknown) {
+      this.#options.reportFailure(error);
+      batch.familyFailure = { error };
+      await this.#confirmStore(batch);
+    }
+    return batch;
+  }
+
+  async #settleItems(batch: Batch): Promise<void> {
     const next = this.#claims(await this.#candidates(), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
@@ -105,7 +120,6 @@ export class RecoveryLoop {
     for (const lane of await Promise.allSettled(lanes)) {
       if (lane.status === "rejected") throw lane.reason;
     }
-    return batch;
   }
 
   async #candidates(): Promise<Candidates> {
@@ -166,12 +180,15 @@ export class RecoveryLoop {
     if (typeof observeRun !== "function") {
       throw new TypeError("recovery observeRun must be a function");
     }
+    let failuresInARow = 0;
     while (!signal.aborted) {
-      const { run, settlementFailure } = await this.#runBatch();
-      await observeRun({ ...run }, settlementFailure);
+      const { run, familyFailure, storeFailure } = await this.#runBatch();
+      failuresInARow = familyFailure === null ? 0 : failuresInARow + 1;
+      await observeRun({ ...run }, storeFailure);
       if (!signal.aborted) {
+        const { pollingDelayMs, retryDelayMs } = this.#options;
         try {
-          await wait(this.#options.pollingDelayMs, undefined, { signal });
+          await wait(failuresInARow === 0 ? pollingDelayMs : recoveryBackoffMs(retryDelayMs, failuresInARow), undefined, { signal });
         } catch (error: unknown) {
           if (!signal.aborted) {
             throw error;
@@ -254,7 +271,8 @@ export class RecoveryLoop {
           throw new TypeError("recovery handler returned an unknown outcome kind");
       }
     } catch (error: unknown) {
-      this.#settlementFailed(error, batch);
+      this.#options.reportFailure(error);
+      await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
     }
   }
 
@@ -295,27 +313,29 @@ export class RecoveryLoop {
       this.#options.reportFailure(error);
       lostWait = isLostWait(error);
     }
+    if (!lostWait && !await this.#confirmStore(batch)) return false;
     try {
-      if (!lostWait) await this.#options.confirmStore?.();
       const retryDelayMs = lostWait ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
       recordMutation(await this.#store.retry(lease, { retryDelayMs }), batch.run, "retried");
     } catch (error: unknown) {
-      if (!isLostWait(error)) {
-        this.#settlementFailed(error, batch);
-        return false;
-      }
-      // This write waits for the item's own row alone. Whoever has it took the item over after the lease, or was cut off
-      // while holding it; either way the item is free again by itself.
+      // The lease runs out, so that the item is free again by itself.
       this.#options.reportFailure(error);
       batch.run.retried += 1;
     }
     return false;
   }
 
-  #settlementFailed(error: unknown, batch: Batch): void {
-    batch.run.errors += 1;
-    batch.settlementFailure ??= { error };
-    this.#options.reportFailure(error);
+  /** Whether the store is one to work with, asked after something failed. */
+  async #confirmStore(batch: Batch): Promise<boolean> {
+    try {
+      await this.#options.confirmStore?.();
+      return true;
+    } catch (error: unknown) {
+      batch.run.errors += 1;
+      batch.storeFailure ??= { error };
+      this.#options.reportFailure(error);
+      return false;
+    }
   }
 }
 

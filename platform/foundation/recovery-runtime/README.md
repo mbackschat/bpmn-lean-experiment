@@ -14,7 +14,7 @@ Every outcome names its `cause`: the error the handler caught, or `null` where i
 
 `OpenRegistrations` also serves the local mode: it gives a work or incident list the registrations it has to cover and, above the ceiling, asks some of them whether they have ended ([rule](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#registrations-that-count-toward-the-ceiling)).
 
-The continuous polling API requires an observer and reports every bounded run, with the first error behind its `errors`, before sleeping or starting another batch. Observer failures propagate to the application supervisor so permanent failures, lease loss, and infrastructure errors cannot disappear inside a silent loop.
+The continuous polling API requires an observer and reports every bounded run, with the first error behind its `errors`, before sleeping or starting another batch. A write, a list or a claim that fails is no such error: it is reported, and its item or its family is tried again after a pause that grows. An error is only that `confirmStore`, asked after such a failure, threw, since no family can work then. Observer failures propagate to the application supervisor so permanent failures, lease loss, and infrastructure errors cannot disappear inside a silent loop.
 
 The default package test is database-free. Run the explicit PostgreSQL 18 witness through the repository wrapper:
 

@@ -160,7 +160,7 @@ export type RecoveryLoopOptions = Readonly<{
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
   ) => Promise<RecoveryHandlerOutcome>;
-  /** Asked after a write failed, and throws where the store is not one that this program can work with. */
+  /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
   confirmStore?: () => Promise<void>;
   /**
    * Told each error the loop or a handler caught, before the item is settled, and a `RecoveryItemGivenUpError` once for each
@@ -173,7 +173,7 @@ export type RecoveryLoopOptions = Readonly<{
 export type RecoveryLoopRun = Readonly<{
   claimed: number;
   completed: number;
-  /** Items that are taken again, those whose write failed too: after their delay, or after their lease where an attempt still wrote when its time was over. */
+  /** Items that are taken again, those whose write failed too: after their delay, or after their lease where nothing could be written of them. */
   retried: number;
   permanentlyFailed: number;
   leaseLost: number;
@@ -181,12 +181,12 @@ export type RecoveryLoopRun = Readonly<{
 }>;
 
 /**
- * `run.errors` counts the items the loop could not even give back after their write had failed, and `settlementFailure` is the
- * first error behind it. No loop can go on then, since what every item needs has failed (`RecoveryLoop`).
+ * `run.errors` counts how often something failed and the store then turned out to be none to work with (`confirmStore`), and
+ * `storeFailure` is the first error that told so. No family can go on then.
  */
 export type RecoveryLoopObserver = (
   run: RecoveryLoopRun,
-  settlementFailure: RecoveryCause,
+  storeFailure: RecoveryCause,
 ) => void | Promise<void>;
 
 /** An item that no Worker takes again. The same item has no second one, unless its stored failure is removed by hand. */
