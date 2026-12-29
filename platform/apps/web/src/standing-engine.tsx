@@ -21,7 +21,7 @@ const effectText: Readonly<Record<EnginePart, string>> = {
   registryShard: "The next Message or Signal, and all others behind it. A start or a step, Cancel Process included, may not be confirmed if it changes which of them a Process waits for. Once ten of these wait, the engine takes nothing more.",
   keyShard: "The first new deployment that needs it, and then every other one, of any Process. Behind such a deployment, or if it needs the record itself, a Timer start waits too, and all Messages and Signals behind that. Some Processes cannot be started.",
   deployment: "The next Message, Signal or Timer start that has to ask it, and all others behind that one.",
-  timerStart: "Only the Process it starts, which does not begin.",
+  timerStart: "The Process it starts, which does not begin. Where it is the timer of a version, all its later starts wait behind this one.",
 };
 
 const activity = "The pending Activity of the Workflow runPopulationIngress in Temporal";

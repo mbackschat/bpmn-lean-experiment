@@ -14,9 +14,14 @@ export type TimerStartsApi = Readonly<{
 
 /** An answer that says that nothing was changed, and why; after any other failure the change may stand. */
 export class TimerStartsApiError extends Error {
-  constructor(readonly status: number, readonly code: typeof TimerStartApiErrorCodes[number], message: string) {
+  readonly status: number;
+  readonly code: typeof TimerStartApiErrorCodes[number];
+
+  constructor(status: number, code: typeof TimerStartApiErrorCodes[number], message: string) {
     super(message);
     this.name = "TimerStartsApiError";
+    this.status = status;
+    this.code = code;
   }
 }
 
