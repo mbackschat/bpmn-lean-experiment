@@ -195,6 +195,39 @@ test("several matching instances, none, and another business key change no insta
   assert.equal("kind" in matched && matched.kind, EnginePopulationResolutionKind.Committed);
 });
 
+/** A parallel loop over `items`, each instance waiting for a payment: in a catch named by its item, or in a process called under it. */
+const itemLoop = '<multiInstanceLoopCharacteristics camunda:collection="items" camunda:elementVariable="item"/>';
+const between = (prefix: string, step: string, id: string) => `<startEvent id="${prefix}Start"/>${step}<endEvent id="${prefix}End"/>
+  <sequenceFlow id="${prefix}In" sourceRef="${prefix}Start" targetRef="${id}"/><sequenceFlow id="${prefix}Out" sourceRef="${id}" targetRef="${prefix}End"/>`;
+const itemModel = (message: string, step: string, called = "") => new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Items" targetNamespace="urn:items"><message id="Paid" name="${message}"/>
+  <process id="Payments" isExecutable="true">${between("Outer", step, "Each")}</process>${called}</definitions>`);
+const namedByItem = itemModel("paid-${item}", `<subProcess id="Each">${itemLoop}${between("Inner",
+  '<intermediateCatchEvent id="Await"><messageEventDefinition id="AwaitPaid" messageRef="Paid"/></intermediateCatchEvent>', "Await")}</subProcess>`);
+const calledPerItem = itemModel("paid", `<callActivity id="Each" calledElement="Payment"><extensionElements><camunda:in businessKey="\${item}"/></extensionElements>${itemLoop}</callActivity>`,
+  `<process id="Payment" isExecutable="true">${between("Called", '<receiveTask id="Await" messageRef="Paid"/>', "Await")}</process>`);
+
+for (const [way, bytes, address] of [
+  ["a Message name that contains it", namedByItem, (item: string) => ({ message: { kind: "name", name: `paid-${item}` } })],
+  ["the business key of the process called for it", calledPerItem, (item: string) => ({ message: { kind: "name", name: "paid" }, businessKey: item })],
+] as const) {
+  test(`one item of a parallel loop is reached by ${way}, once`, async () => {
+    const host = testHost();
+    const started = await startBpmnDefinitionVersion(await deployed({
+      host, bytes, sourceId: "items", expectedSha256: await sha256(bytes), profile: criteriaProfile, expectedProcessId: "Payments", version: 1,
+      processInstanceId: "payments", initialVariables: [{ name: "items", value: { kind: "list", value: [text("apple"), text("pear")] } }], limits,
+    }));
+    assert.equal(started.status, EngineDefinitionStartStatus.Started);
+    const publish = async (commandId: string, item: string) => {
+      const published = await publishEngineMessage(request(host, { commandId, ...address(item) }));
+      return published.status === EnginePopulationCommandStatus.Resolved ? published.result.resolution.kind : published;
+    };
+    assert.equal(await publish("pear", "pear"), EnginePopulationResolutionKind.Committed);
+    assert.equal(await publish("pear-again", "pear"), EnginePopulationResolutionKind.NoMatch);
+    assert.equal(await publish("apple", "apple"), EnginePopulationResolutionKind.Committed);
+  });
+}
+
 test("a payload reaches the Data Output of the catch it is published to; a catch without one refuses it", async () => {
   const host = testHost();
   await deploy(host, payloads);

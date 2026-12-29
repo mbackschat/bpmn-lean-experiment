@@ -28,9 +28,13 @@ export type EngineMessageAddress =
  * What a criterion reads in a waiting instance: a Process variable in any scope of the instance, a variable of the
  * wait's own scope, the instance's business key or its identifier (CIB-EXT-0025). A value an inner scope holds counts
  * too, so two waits whose instances both hold it are `ambiguous`, as are the waits of one parallel loop matched on its
- * element. A wait's own scope is an Event Sub-Process start's surrounding one, a boundary's host or the wait itself: a
- * catch without variables of its own matches no `localVariable` criterion. Under the modeled-key profile (CIB-LIM-0002) a correlation key matches as
- * a `processVariable` criterion named by the key (`EngineCorrelationCriterion.key`) with the String it binds.
+ * element. To reach one item, the model gives it an address: a catch in a looped Sub-Process whose Message name contains
+ * the element (`payment-${item}`), or a looped Call Activity that passes it as the business key.
+ *
+ * A wait's own scope is an Event Sub-Process start's surrounding one, a boundary's host or the wait itself: a catch
+ * without variables of its own matches no `localVariable` criterion. Under the modeled-key profile (CIB-LIM-0002) a
+ * correlation key matches as a `processVariable` criterion named by the key (`EngineCorrelationCriterion.key`) with the
+ * String it binds.
  */
 export type EngineCriterionTarget =
   | Readonly<{ kind: "processVariable"; name: string }>
