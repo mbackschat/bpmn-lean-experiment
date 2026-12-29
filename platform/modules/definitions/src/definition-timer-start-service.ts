@@ -1,4 +1,6 @@
-import { DiagnosedFailure, FailureDiagnosis, TimerStartSetter, TimerStartState, TimerStartWish, maximumListedTimerStarts, publicationDefinition } from "@bpmn-lean/platform-contracts";
+import {
+  DiagnosedFailure, FailureDiagnosis, TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, maximumListedTimerStarts, publicationDefinition,
+} from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, TimerStartListResponse, TimerStartSchedule } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimerHost, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
@@ -7,7 +9,8 @@ import type {
   DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome, TimerStartMark,
 } from "./definition-timer-start-contracts.js";
 import {
-  DefinitionTimerRejectedError, answered, hasEnded, heldByEngine, isHeldIn, markedTimer, needsNewAttention, nextOrder, standingIn, toPublicTimerStart, withoutActors,
+  DefinitionTimerRejectedError, answered, hasEnded, heldAfterLoss, heldByEngine, isHeldIn, isKnownLoss, markedTimer, needsNewAttention, nextOrder, standingIn,
+  toPublicTimerStart, wasReplacedByOrder, withoutActors,
 } from "./definition-timer-start-rules.js";
 
 type DefinitionTimerStartServiceOptions = Readonly<{
@@ -128,10 +131,13 @@ export class DefinitionTimerStartService {
         throw error;
       }
     }
-    for (const timer of earlier) {
-      // Nobody asks the engine of a running version without a Timer start, so the timer before it shows that the engine was put back.
-      const isLatest = running === undefined && timer === earlier.at(-1);
-      if (isLatest || !hasEnded(timer)) await this.#carry(timer, true);
+    // Nobody asks the engine of a running version without a Timer start, so the newest timer before it that the engine knows shows that it
+    // was put back: that one may run again whatever these records say of its end.
+    let isFound = running !== undefined;
+    for (const timer of earlier.toReversed()) {
+      if (isFound && hasEnded(timer)) continue;
+      const isKnown = await this.#carry(timer, true);
+      isFound ||= isKnown;
     }
   }
 
@@ -165,36 +171,41 @@ export class DefinitionTimerStartService {
     try {
       await this.settle(processId);
     } catch (error: unknown) {
-      this.options.reportFailure(error);
+      if (!isKnownLoss(error)) this.options.reportFailure(error);
     }
   }
 
   /**
    * A timer whose `active` was taken over is not begun before the engine told the timer it was taken over from, which an operator may
-   * hold although these records do not know it (`isHeldIn`). `null` when somebody wrote the row meanwhile.
+   * hold although these records do not know it (`isHeldIn`). Where that one was replaced and no stored version did it, the platform lost
+   * the version that did, whose state nobody knows. `null` when somebody wrote the row meanwhile.
    */
-  async #asBefore(timer: StoredTimerStart, { timers }: ProcessTimerStarts): Promise<StoredTimerStart | null> {
+  async #asBefore(timer: StoredTimerStart, { replaced, timers }: ProcessTimerStarts): Promise<StoredTimerStart | null> {
     const { host, now } = this.options;
     if (timer.engine !== null || timer.beginsHeld) return timer;
     let taker = timer;
     while (taker.setBy === TimerStartSetter.Inherited) {
       const before = timers.findLast(({ reference }) => reference.version < taker.reference.version);
       if (before === undefined) return timer;
-      if (hasEnded(before)) return before.wanted === TimerStartWish.Held ? await this.#held(timer) : timer;
+      if (hasEnded(before)) return before.wanted === TimerStartWish.Held ? await this.#held(timer, heldByEngine) : timer;
       const answer = await host.read(await this.#identity(before.reference), before.startEventId);
-      if (answer.kind === "known") return isHeldIn(answer.timer, before, now()) ? await this.#held(timer) : timer;
+      if (answer.kind === "known") {
+        if (before.reference.version === replaced && wasReplacedByOrder(answer.timer, before)) return await this.#held(timer, heldAfterLoss);
+        return isHeldIn(answer.timer, before, now()) ? await this.#held(timer, heldByEngine) : timer;
+      }
       // Its own timer never began, as when both versions waited for the engine; it was taken over from the version before it.
       taker = before;
     }
     return timer;
   }
 
-  async #held(timer: StoredTimerStart): Promise<StoredTimerStart | null> {
-    const next = heldByEngine(timer, this.options.now());
+  async #held(timer: StoredTimerStart, held: typeof heldByEngine): Promise<StoredTimerStart | null> {
+    const next = held(timer, this.options.now());
     return await this.options.repository.replace(timer, next) ? { ...next, writes: timer.writes + 1 } : null;
   }
 
-  async #carry(stored: StoredTimerStart, isSuperseded: boolean): Promise<void> {
+  /** `false` where the engine lacks the version of a superseded timer; a running one that it lacks is thrown. */
+  async #carry(stored: StoredTimerStart, isSuperseded: boolean): Promise<boolean> {
     const { host, now, repository } = this.options;
     const definition = await this.#identity(stored.reference);
     let timer = stored;
@@ -206,11 +217,14 @@ export class DefinitionTimerStartService {
         : await host.order(definition, timer.startEventId, order);
       const answeredTimer = answered(timer, order, answer, now(), isSuperseded);
       const isWritten = await repository.replace(timer, answeredTimer);
-      if (answer.kind === "rejected" && !isSuperseded) throw new DefinitionTimerRejectedError(timer.reference, answer.code);
-      if (!isWritten) return;
+      if (answer.kind === "rejected" && !isSuperseded) {
+        throw new DefinitionTimerRejectedError(timer.reference, answer.code, timer.engineLacks === TimerStartEngineLack.Version);
+      }
+      const isKnown = answer.kind !== "rejected";
+      if (!isWritten) return isKnown;
       if (needsNewAttention(timer, answeredTimer)) this.options.reportFailure(new DiagnosedFailure(FailureDiagnosis.TimerStartMissed));
       timer = { ...answeredTimer, writes: timer.writes + 1 };
-      if (nextOrder(timer, isSuperseded) === null) return;
+      if (nextOrder(timer, isSuperseded) === null) return isKnown;
     }
     throw new Error("the engine's timer of a definition version changed at every order");
   }

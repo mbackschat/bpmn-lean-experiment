@@ -67,10 +67,13 @@ if (baseUrl === undefined) {
       });
     }
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    const timers = await new PostgresqlDefinitionTimerStartRepository(runtime).list(100);
+    const repository = new PostgresqlDefinitionTimerStartRepository(runtime);
+    const timers = await repository.list(100);
     assert.deepEqual(timers.map(({ reference }) => `${reference.processId}/${reference.version}`), ["A/2", "A/3", "C/1"]);
     for (const { wanted, setBy, confirmed, beginsHeld, startEventId, schedule } of timers) {
       assert.deepEqual([wanted, setBy, confirmed, beginsHeld, startEventId, schedule], ["held", "update", false, true, "S", null]);
     }
+    // Every stored version can be started by hand, also the replaced one that got no timer.
+    await repository.recordStartByHand({ reference: { processId: "A", version: 1 }, processInstanceId: "by-hand", actorId: "olga", atEpochMs: 1 });
   });
 }

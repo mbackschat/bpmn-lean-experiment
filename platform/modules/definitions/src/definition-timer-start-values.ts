@@ -37,7 +37,7 @@ export function decodeTimerStart(row: Row, processId: string): StoredTimerStart 
   const engineLacks = row.engine_lacks === null ? null : Object.values(TimerStartEngineLack).find((one) => one === row.engine_lacks);
   if (engineLacks === undefined) throw invalid("engine_lacks");
   const fromVersion = row.set_from_version === null ? null : integer(row, "set_from_version", 1);
-  if ((fromVersion !== null) !== (setBy === TimerStartSetter.Inherited)) throw invalid("set_from_version");
+  if (setBy !== TimerStartSetter.Engine && (fromVersion !== null) !== (setBy === TimerStartSetter.Inherited)) throw invalid("set_from_version");
   return {
     reference: { processId, version: integer(row, "version", 1) },
     startEventId: text(row, "start_event_id"),

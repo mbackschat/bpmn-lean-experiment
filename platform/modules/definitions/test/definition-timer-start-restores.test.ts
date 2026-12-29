@@ -5,6 +5,8 @@ import type { TestContext } from "node:test";
 
 import { TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
 
+import type { DefinitionTimerRejectedError } from "@bpmn-lean/platform-definitions";
+
 import { hourMs, nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
 
 const { Active, Held } = TimerStartWish;
@@ -174,4 +176,31 @@ test("a timer tells when it was last read, and readings that fail do not move th
   await assert.rejects(platform.service.settle(processId), /silent/u);
   const { readAt: last, state, pending } = await platform.timer(1);
   assert.deepEqual([last, state, pending], [readAt, "active", false]);
+});
+
+test("an engine put back by several versions runs no timer, though the running version has none", async (context) => {
+  const begun = await begin(context);
+  await begun.platform.deploy(nightly("one"));
+  await begun.platform.deploy(nightly("two"));
+  await begun.platform.deploy(nightly("three", ""));
+  const { older, platform } = await onOlderEngine(begun);
+  for (let times = 0; times < 2; times += 1) {
+    begun.clock.nowMs += readAgainMs;
+    assert.deepEqual(await platform.repository.listDue(begun.clock.nowMs, 10), [processId]);
+    await platform.service.settle(processId);
+  }
+  begun.clock.nowMs += 2 * hourMs;
+  assert.equal(await older.run(), 0);
+});
+
+test("a lost version is told as a failure once, and once more after the engine had it again", async (context) => {
+  const begun = await begin(context);
+  await begun.platform.deploy(nightly("one"));
+  await begun.platform.deploy(nightly("two"));
+  const { platform } = await onOlderEngine(begun);
+  const isKnown = async (): Promise<boolean> => await platform.service.settle(processId)
+    .then(() => assert.fail("the version is not lost"), (error: unknown) => (error as DefinitionTimerRejectedError).isKnown);
+  assert.deepEqual([await isKnown(), await isKnown()], [false, true]);
+  await begun.platform.service.settle(processId);
+  assert.deepEqual([await isKnown(), await isKnown()], [false, true]);
 });

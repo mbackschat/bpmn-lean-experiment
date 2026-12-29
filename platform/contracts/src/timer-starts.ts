@@ -122,7 +122,10 @@ export type PublicTimerStart = DeepReadonly<{
   engineLacks: TimerStartEngineLack | null;
   /** When the engine last told this timer; everything it is told of here is that old. `null` before the first time. */
   readAt: string | null;
-  /** `actorId` is told of `operator`, but not in the answer to a deployment, and `fromVersion`, the version it was taken over from, of `inherited`; otherwise they are `null`. */
+  /**
+   * `actorId` is told of `operator`, but not in the answer to a deployment. `fromVersion` is the version before this one that it was taken
+   * over from: of every `inherited`, and of an `engine` where the engine held that earlier version. Otherwise they are `null`.
+   */
   setBy: { by: TimerStartSetter; actorId: string | null; fromVersion: number | null; at: string };
   /** The next date, of a held timer the first one it would keep if it were released now; `null` while none is known. */
   nextDueAt: string | null;
@@ -269,7 +272,7 @@ function decodeSetBy(value: unknown, label: string): PublicTimerStart["setBy"] {
   const actorId = readOwn(value, "actorId");
   if (actorId !== null && by !== TimerStartSetter.Operator) throw new TypeError(`${label}.actorId contradicts who decided`);
   const fromVersion = readOwn(value, "fromVersion");
-  if ((fromVersion !== null) !== (by === TimerStartSetter.Inherited)) throw new TypeError(`${label}.fromVersion contradicts who decided`);
+  if (by !== TimerStartSetter.Engine && (fromVersion !== null) !== (by === TimerStartSetter.Inherited)) throw new TypeError(`${label}.fromVersion contradicts who decided`);
   return {
     by, actorId: actorId === null ? null : requireNonemptyString(actorId, `${label}.actorId`),
     fromVersion: fromVersion === null ? null : requirePositiveSafeInteger(fromVersion, `${label}.fromVersion`),

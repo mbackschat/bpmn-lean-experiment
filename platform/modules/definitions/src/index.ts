@@ -277,7 +277,7 @@ export type {
   TimerStartMark,
 } from "./definition-timer-start-contracts.js";
 export { timerReadIntervals } from "./definition-timer-start-contracts.js";
-export { DefinitionTimerRejectedError } from "./definition-timer-start-rules.js";
+export { DefinitionTimerRejectedError, isKnownLoss } from "./definition-timer-start-rules.js";
 export { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 export type { TimerStartChanged, TimerStartMarked } from "./definition-timer-start-service.js";
 export { DefinitionTimerStartHttpRoutes } from "./definition-timer-start-http-routes.js";

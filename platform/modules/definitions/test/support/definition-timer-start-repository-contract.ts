@@ -60,6 +60,18 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     });
   });
 
+  contract("of the versions of a process it tells the running one, the registered one before it, and the newest", async ({ definitions, timers }) => {
+    const told = async () => {
+      const { running, replaced, newest } = await timers.ofProcess("P");
+      return [running, replaced, newest];
+    };
+    assert.deepEqual(await told(), [null, null, null]);
+    const states = [{ state: "registered" }, { state: "refused", code: "test.refused" }, { state: "registered" }] as const;
+    for (const state of states) await definitions.recordEngineRegistration(await definitions.allocateNext(process("P"), null, [], 0, chosen(Active)), state);
+    await definitions.allocateNext(process("P"), null, [], 0, chosen(Active));
+    assert.deepEqual(await told(), [3, 1, 4]);
+  });
+
   contract("a version without a Timer start has no timer, and one whose storer says nothing of it is held", async ({ definitions, timers }) => {
     await definitions.allocateNext({ ...process("None"), startCapabilities: { messageStarts: [], timerStarts: [] } }, null, [], 0, chosen(Active));
     await definitions.allocateNext(process("Said"), null, []);

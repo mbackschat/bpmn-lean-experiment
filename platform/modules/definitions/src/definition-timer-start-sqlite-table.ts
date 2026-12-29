@@ -9,7 +9,7 @@ export const definitionTimerStartsTableSql = `
       revision INTEGER NOT NULL CHECK (revision > 0),
       set_by TEXT NOT NULL CHECK (set_by IN ('default', 'inherited', 'deployment', 'operator', 'engine', 'update', 'recovered')),
       set_by_actor TEXT CHECK ((set_by_actor IS NOT NULL) = (set_by = 'operator')),
-      set_from_version INTEGER CHECK ((set_from_version IS NOT NULL) = (set_by = 'inherited')),
+      set_from_version INTEGER CHECK (set_by = 'engine' OR (set_from_version IS NOT NULL) = (set_by = 'inherited')),
       set_at_epoch_ms INTEGER NOT NULL CHECK (set_at_epoch_ms >= 0),
       confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)),
       begins_held INTEGER NOT NULL CHECK (begins_held IN (0, 1)),
@@ -44,7 +44,7 @@ export const definitionTimerStartNotesTablesSql = `
       version INTEGER NOT NULL,
       actor_id TEXT NOT NULL CHECK (length(actor_id) > 0),
       at_epoch_ms INTEGER NOT NULL CHECK (at_epoch_ms >= 0),
-      FOREIGN KEY (process_id, version) REFERENCES definition_timer_starts (process_id, version)
+      FOREIGN KEY (process_id, version) REFERENCES definition_versions (process_id, version)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS definition_starts_by_hand_latest_idx ON definition_starts_by_hand (process_id, version, at_epoch_ms)
   `;

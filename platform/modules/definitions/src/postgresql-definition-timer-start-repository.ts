@@ -134,7 +134,9 @@ async function readProcess(session: PostgresqlSession, processId: string, lock =
   const values = [encodePostgresqlText(processId)];
   const { rows: [versions] } = await session.query({
     text: `
-      SELECT MAX(definition.version) FILTER (WHERE registration.state = 'registered') AS running, MAX(definition.version) AS newest
+      SELECT MAX(definition.version) FILTER (WHERE registration.state = 'registered') AS running, MAX(definition.version) AS newest,
+        (SELECT version FROM bpmn_platform.definition_engine_registrations WHERE process_id = $1 AND state = 'registered'
+          ORDER BY version DESC LIMIT 1 OFFSET 1) AS replaced
       FROM bpmn_platform.definition_versions AS definition LEFT JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
       WHERE definition.process_id = $1 AND registration.state IS DISTINCT FROM 'refused'
     `,
@@ -148,7 +150,9 @@ async function readProcess(session: PostgresqlSession, processId: string, lock =
     `,
     values,
   });
-  return { running: versionOrNull(versions?.running), newest: versionOrNull(versions?.newest), timers: rows.map(decodeRow) };
+  return {
+    running: versionOrNull(versions?.running), replaced: versionOrNull(versions?.replaced), newest: versionOrNull(versions?.newest), timers: rows.map(decodeRow),
+  };
 }
 
 async function replaceTimer(session: PostgresqlSession, { reference, writes, marks }: StoredTimerStart, next: StoredTimerStart): Promise<boolean> {

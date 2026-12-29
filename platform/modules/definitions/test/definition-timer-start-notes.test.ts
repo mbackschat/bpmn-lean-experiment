@@ -1,5 +1,6 @@
 /** What people add to a timer: that they are done with dates it started nothing for, and the instances they start by hand beside it. */
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { TestContext } from "node:test";
 
@@ -100,6 +101,26 @@ test("the operations group marks dates as done, and is told when the counts are 
   assert.deepEqual([tooMany.status, "error" in tooMany.answer && tooMany.answer.error.message], [409, "The counts of this timer began anew meanwhile. Nothing was marked as done."]);
   const { status, answer } = await send(done);
   assert.deepEqual([status, "timerStart" in answer && answer.timerStart.notMade[0]?.done?.actorId], [200, "olga"]);
+});
+
+test("a version replaced before the update that brought the timers can still be started by hand", async (context) => {
+  const { clock, engine, installation, platform } = await begin(context);
+  await platform.deploy(nightly("two"));
+  const file = installation.backup(installation.file);
+  const before = new DatabaseSync(file);
+  before.exec("DROP TABLE definition_starts_by_hand; DROP TABLE definition_timer_start_marks; DROP TABLE definition_timer_starts; PRAGMA user_version = 9");
+  before.close();
+  const updated = installation.open(file, engine);
+  assert.deepEqual((await updated.list()).map(({ version }) => version), [2]);
+  const routes = new DefinitionHttpRoutes(updated.deployment, updated.starts, { maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure, actorId: () => "olga" });
+  for (const version of [1, 2]) {
+    const response = await routes.handle(new Request(`http://test${definitionVersionStartPath(processId, version, "by-hand")}`, {
+      method: "PUT", body: Uint8Array.from(serializeDefinitionVersionStartCommand({ initialVariables: [] })), headers: { "content-type": "application/json" },
+    }));
+    assert.equal(response?.status, 201, `version ${version}`);
+  }
+  assert.equal(clock.nowMs, beganMs);
+  assert.equal((await updated.timer(2)).lastStartByHand?.actorId, "olga");
 });
 
 test("a version that only a timer starts can be started by hand, which is told with who asked and leaves its next date", async (context) => {

@@ -125,3 +125,65 @@ test("a version that comes back below the running one ends its timer and leaves 
   assert.deepEqual((await restored.list()).map(({ version, state }) => [version, state]), [[3, "active"]]);
   assert.equal(processId, answer.processId);
 });
+
+test("a version deployed after a lost one that nobody can read is held, since only the engine shows that the version before was replaced", async (context) => {
+  const clock = { nowMs: beganMs };
+  const engine = timerEngine(clock);
+  const installation = await timerInstallation(context, clock);
+  const before = installation.open(installation.file, engine);
+  await before.deploy(nightly("one"));
+  const backup = installation.backup(installation.file);
+  await before.deploy(nightly("two"), "held");
+  const { labelled } = engine.host.population;
+  engine.host.population.labelled = async (deploymentId) => deploymentId === 2 ? null : await labelled.call(engine.host.population, deploymentId);
+  const restored = installation.open(backup, engine);
+  const { state, setBy, pending } = (await restored.deploy(nightly("three")))!;
+  assert.deepEqual([state, setBy.by, pending], ["held", "recovered", false]);
+  clock.nowMs += 2 * hourMs;
+  assert.equal(await engine.run(), 0);
+});
+
+test("no ordinary deployment is taken for one after a loss", async (context) => {
+  const begin = async () => {
+    const clock = { nowMs: beganMs };
+    const engine = timerEngine(clock);
+    const installation = await timerInstallation(context, clock);
+    const platform = installation.open(installation.file, engine);
+    await platform.deploy(nightly("one"));
+    return { clock, engine, installation, platform };
+  };
+  const inherits = async ({ platform }: Pick<Awaited<ReturnType<typeof begin>>, "platform">, version: number, name: string) => {
+    await platform.service.settle(processId);
+    const { state, setBy, pending } = await platform.timer(version);
+    assert.deepEqual([state, setBy.by, setBy.fromVersion, pending], ["active", "inherited", 1, false], name);
+  };
+
+  const late = await begin();
+  late.engine.silent = true;
+  await late.platform.deploy(nightly("two"));
+  late.clock.nowMs += 2 * hourMs;
+  assert.equal(await late.engine.run(), 1);
+  late.engine.silent = false;
+  await inherits(late, 2, "the engine ended the timer before by itself, as its next date came after the registration");
+
+  const timerless = await begin();
+  timerless.engine.lost = true;
+  await timerless.platform.deploy(nightly("two", ""));
+  timerless.engine.lost = false;
+  await timerless.platform.deploy(nightly("three"));
+  await inherits(timerless, 3, "a stored version without a timer replaced it, and the answer to that was lost");
+
+  const refused = await begin();
+  await refused.platform.deploy(byMessage("Other"));
+  await assert.rejects(refused.platform.deploy(byMessage(processId, "<timeCycle>R/PT1H</timeCycle>")), DefinitionEngineRegistrationError);
+  await refused.platform.deploy(nightly("three"));
+  await inherits(refused, 3, "the engine refused a version in between");
+
+  const two = await begin();
+  const other = two.installation.open(two.installation.file, two.engine);
+  two.engine.silent = true;
+  await two.platform.deploy(nightly("two"));
+  two.engine.silent = false;
+  await Promise.all([two.platform.service.settle(processId), other.service.settle(processId), two.platform.service.settle(processId)]);
+  await inherits(two, 2, "two servers settle the process at the same moment");
+});

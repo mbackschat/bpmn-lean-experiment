@@ -180,7 +180,7 @@ test("a database put back to a state from before a hold wakes no timer", async (
   const restored = installation.open(backup, engine);
   await restored.service.settle(processId);
   const { state, pending, setBy } = await restored.timer(1);
-  assert.deepEqual([state, pending, setBy.by], ["held", false, "engine"]);
+  assert.deepEqual([state, pending, setBy.by, setBy.fromVersion], ["held", false, "engine", null]);
   clock.nowMs += 2 * hourMs;
   assert.equal(await engine.run(), 0);
 });
@@ -198,7 +198,7 @@ test("a version deployed after such a restore asks for the timer before it, and 
   engine.silent = false;
   await restored.service.settle(processId);
   const { state, pending, setBy } = await restored.timer(2);
-  assert.deepEqual([state, pending, setBy.by], ["held", false, "engine"]);
+  assert.deepEqual([state, pending, setBy.by, setBy.fromVersion], ["held", false, "engine", 1]);
   clock.nowMs += 2 * hourMs;
   assert.equal(await engine.run(), 0);
 });

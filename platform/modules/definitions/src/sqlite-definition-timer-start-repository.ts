@@ -122,7 +122,10 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
       SELECT timer.*, ${timerStartNotesSql} FROM definition_timer_starts AS timer LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       WHERE timer.process_id = ? AND registration.state IS NOT 'refused' ORDER BY timer.version
     `).all(processId).map((row) => decodeTimerStart(row, processId));
-    return { running: versionOrNull(versions?.running), newest: versionOrNull(versions?.newest), timers };
+    const replaced = this.#database.prepare(`
+      SELECT version FROM definition_engine_registrations WHERE process_id = ? AND state = 'registered' ORDER BY version DESC LIMIT 1 OFFSET 1
+    `).get(processId);
+    return { running: versionOrNull(versions?.running), replaced: versionOrNull(replaced?.version), newest: versionOrNull(versions?.newest), timers };
   }
 
   #replace({ reference, writes, marks }: StoredTimerStart, next: StoredTimerStart): boolean {

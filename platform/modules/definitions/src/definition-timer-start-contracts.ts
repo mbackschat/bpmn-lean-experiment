@@ -34,7 +34,7 @@ export type StoredTimerStart = Readonly<{
   setBy: TimerStartSetter;
   /** Of `operator` only. */
   actorId: string | null;
-  /** Of `inherited` only. */
+  /** Of `inherited`, and of `engine` where the engine held this version before. */
   fromVersion: number | null;
   setAtEpochMs: number;
   /** Whether the engine was told the last change and stands on it. */
@@ -61,6 +61,8 @@ export type StoredTimerStart = Readonly<{
 export type ProcessTimerStarts = Readonly<{
   /** The newest version the engine registered: the only one whose timer runs. `null` for none. */
   running: number | null;
+  /** The newest version that the engine registered before `running`, which is the one that `running` replaced. */
+  replaced: number | null;
   /** The newest version but those the engine refused. It is later than `running` while it waits for the engine. */
   newest: number | null;
   /** Of every version that has one and was not refused, by version. */
@@ -119,8 +121,8 @@ export const timerReadIntervals = Object.freeze({
   /** It is active and has not found its next date yet. */
   withoutDateMs: 5_000,
   /**
-   * Every other one, held or not, and one that ended while no later one took its place. Only a read shows that Temporal was put back to a state from before a hold, whose timer runs again
-   * although the platform tells it as held.
+   * Every other one, held or not, and one that ended while no later one took its place. Only a read shows that Temporal was put back to a
+   * state from before a hold, whose timer runs again although the platform tells it as held.
    */
   otherwiseMs: 300_000,
 });

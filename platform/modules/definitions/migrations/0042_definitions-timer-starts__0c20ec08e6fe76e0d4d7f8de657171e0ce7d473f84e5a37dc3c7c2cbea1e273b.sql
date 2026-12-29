@@ -21,7 +21,7 @@ CREATE TABLE bpmn_platform.definition_timer_starts (
   needs_attention boolean NOT NULL,
   writes bigint NOT NULL CHECK (writes BETWEEN 1 AND 9007199254740991),
   CHECK ((set_by_actor IS NOT NULL) = (set_by = 'operator')),
-  CHECK ((set_from_version IS NOT NULL) = (set_by = 'inherited')),
+  CHECK (set_by = 'engine' OR (set_from_version IS NOT NULL) = (set_by = 'inherited')),
   CHECK ((engine_timer_json IS NULL) = (engine_state IS NULL)),
   PRIMARY KEY (process_id, version),
   FOREIGN KEY (process_id, version)
@@ -58,8 +58,8 @@ CREATE TABLE bpmn_platform.definition_timer_start_marks (
     REFERENCES bpmn_platform.definition_timer_starts (process_id, version)
 );
 
--- Who started an instance by hand of a version that a timer starts as well. It is written before the engine is asked, so an instance
--- that never began can have a row.
+-- Who started an instance by hand of a version that a timer starts as well, also of one that the first part gave no timer. It is written
+-- before the engine is asked, so an instance that never began can have a row.
 CREATE TABLE bpmn_platform.definition_starts_by_hand (
   process_instance_id bytea PRIMARY KEY,
   process_id bytea NOT NULL,
@@ -67,7 +67,7 @@ CREATE TABLE bpmn_platform.definition_starts_by_hand (
   actor_id text NOT NULL CHECK (length(actor_id) > 0),
   at_epoch_ms bigint NOT NULL CHECK (at_epoch_ms BETWEEN 0 AND 9007199254740991),
   FOREIGN KEY (process_id, version)
-    REFERENCES bpmn_platform.definition_timer_starts (process_id, version)
+    REFERENCES bpmn_platform.definition_versions (process_id, version)
 );
 
 CREATE INDEX definition_starts_by_hand_latest_idx

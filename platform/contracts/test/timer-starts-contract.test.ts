@@ -26,13 +26,17 @@ test("a timer is decoded with the source of its state, its dates and what did no
   }
   const unnamed = { ...timer, engineLacks: "laterVersion", readAt: null, setBy: { by: "operator", actorId: null, fromVersion: null, at } };
   assert.deepEqual(decodePublicTimerStart(unnamed), unnamed);
+  for (const fromVersion of [null, 3]) {
+    const engines = { ...timer, setBy: { by: "engine", actorId: null, fromVersion, at } };
+    assert.deepEqual(decodePublicTimerStart(engines), engines);
+  }
 });
 
 test("a timer that contradicts itself or tells more than its public fields is refused", () => {
   for (const [field, value] of [
     ["revision", 0], ["state", "paused"], ["pending", 1], ["nextDueAt", "tomorrow"], ["startingDueAt", undefined], ["schedule", { kind: "cron", expression: "" }],
     ["engineLacks", "engine"], ["readAt", 0], ["setBy", { by: "default", actorId: "olga", fromVersion: null, at }],
-    ["setBy", { by: "inherited", actorId: null, fromVersion: null, at }], ["setBy", { by: "engine", actorId: null, fromVersion: 3, at }],
+    ["setBy", { by: "inherited", actorId: null, fromVersion: null, at }], ["setBy", { by: "recovered", actorId: null, fromVersion: 3, at }],
     ["notMade", [{ ...timer.notMade[0], refusal: null }]], ["notMade", [{ ...timer.notMade[0], reason: "skipped" }]], ["workflowId", "private"],
     ["notMade", [{ ...timer.notMade[0], done: undefined }]], ["notMade", [{ ...timer.notMade[0], done: { count: 0, actorId: "olga", at } }]],
     ["lastStartByHand", { ...timer.lastStartByHand, actorId: null }], ["lastStartByHand", { ...timer.lastStartByHand, state: "refused" }],

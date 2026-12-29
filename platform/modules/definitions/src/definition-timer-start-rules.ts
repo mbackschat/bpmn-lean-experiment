@@ -14,10 +14,16 @@ import type {
 
 /** Raised when the engine does not know the version of a timer, as after Temporal was put back to a state before its registration. */
 export class DefinitionTimerRejectedError extends Error {
-  constructor({ processId, version }: DefinitionReference, code: string) {
+  /** `isKnown` where an earlier answer told the same, which the log and the page have then. */
+  constructor({ processId, version }: DefinitionReference, code: string, readonly isKnown: boolean) {
     super(`the engine took no order for the timer of definition ${processId}/${version}: ${code}`);
     this.name = "DefinitionTimerRejectedError";
   }
+}
+
+/** Whether a failure to settle a process tells of a loss that was told already: a reading finds it again every time. */
+export function isKnownLoss(error: unknown): boolean {
+  return error instanceof DefinitionTimerRejectedError && error.isKnown;
 }
 
 export function hasEnded({ engine }: StoredTimerStart): boolean {
@@ -186,9 +192,22 @@ export function isHeldIn(engine: DefinitionTimer, timer: StoredTimerStart, nowEp
   return told(timer, engine, nowEpochMs).wanted === TimerStartWish.Held;
 }
 
+/**
+ * Whether the platform ordered the end of a timer without these records knowing it, as after it lost the version that took the place.
+ * The engine also ends one by itself when its next date comes after a later registration, but only an order raises the revision.
+ */
+export function wasReplacedByOrder({ state, revision }: DefinitionTimer, { engine }: StoredTimerStart): boolean {
+  return state === TimerStartState.Replaced && revision > (engine?.revision ?? 1);
+}
+
+/** The timer of a new version that took over `active` from one that a lost version had replaced, whose own state nobody knows. */
+export function heldAfterLoss(timer: StoredTimerStart, nowEpochMs: number): StoredTimerStart {
+  return wishing(timer, TimerStartWish.Held, TimerStartSetter.Recovered, null, nowEpochMs);
+}
+
 /** The timer of a new version whose `active` was taken over from one that turned out to be held. */
 export function heldByEngine(timer: StoredTimerStart, nowEpochMs: number): StoredTimerStart {
-  return wishing(timer, TimerStartWish.Held, TimerStartSetter.Engine, null, nowEpochMs);
+  return { ...wishing(timer, TimerStartWish.Held, TimerStartSetter.Engine, null, nowEpochMs), fromVersion: timer.fromVersion };
 }
 
 function wishing(timer: StoredTimerStart, wanted: TimerStartWish, setBy: TimerStartSetter, actorId: string | null, atEpochMs: number): StoredTimerStart {

@@ -1,6 +1,7 @@
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import { decodeDefinitionsRecoveryCandidateKey, DefinitionsRecoveryFamily } from "./postgresql-definitions-recovery-candidate-source.js";
-import { completeWithoutDatabaseChange, retryHostUnavailable } from "./postgresql-definitions-recovery-step.js";
+import { isKnownLoss } from "./definition-timer-start-rules.js";
+import { PostgresqlDefinitionsRecoveryStepKind, completeWithoutDatabaseChange } from "./postgresql-definitions-recovery-step.js";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "./postgresql-definitions-recovery-step.js";
 
 /**
@@ -16,7 +17,8 @@ export class PostgresqlTimerStartRecoveryStep {
     try {
       await this.timers.settle(candidate.processId);
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      // Tried again for as long as the process has a timer, so the pause has to grow, which that of `Retry` does not.
+      return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined, cause: isKnownLoss(error) ? null : { error } };
     }
     return completeWithoutDatabaseChange();
   }
