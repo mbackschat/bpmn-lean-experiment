@@ -69,10 +69,16 @@ if (baseUrl === undefined) {
         FROM ${table} CROSS JOIN ${numbers} WHERE ${key} = ${bytes(`'${source}'`)}`);
     }
   };
+  const digest = `'${"a".repeat(64)}'`;
   /** The finished items of the families that have a table of their own. */
   const finished: Readonly<Record<string, string>> = {
     confirmed_process_instances: `(process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending)
       SELECT ${id("i-")}, 'x', ${bytes("'l'")}, 'confirmed', false, false`,
+    message_start_publications: `(publication_id, process_id, version, source_kind, source_id, source_sha256, source_byte_length, semantic_profile,
+        start_capabilities_json, message_start_event_id, message_interface_id, message_interface_operation_id, message_id, process_instance_id,
+        command_id, workflow_id, intent_protocol, intent_sha256, state, confirmation_stored)
+      SELECT ${id("p-")}, ${bytes("'process'")}, 1, 'bpmnSource', ${bytes("'source'")}, ${digest}, 1, ${bytes("'profile'")}, 'x', ${bytes("'Start'")},
+        ${bytes("'Interface'")}, ${bytes("'Operation'")}, ${bytes("'Message'")}, ${id("i-")}, ${id("c-")}, ${id("w-")}, ${bytes("'protocol'")}, ${digest}, 'accepted', true`,
     work_completions: `(action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation,
         binding_json, state, result_json, submission_started_at)
       SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'x', 'committed', 'x', clock_timestamp()`,
@@ -120,6 +126,7 @@ if (baseUrl === undefined) {
     "work audit": [0, work(WorkPostgresqlRecoveryFamily.WorkAudit)],
     "confirmed registrations": [0, definitions(DefinitionsRecoveryFamily.ConfirmedRegistration)],
     "direct starts": [0, definitions(DefinitionsRecoveryFamily.DirectStart)],
+    "Message starts": [0, definitions(DefinitionsRecoveryFamily.MessageStart)],
   } as const;
 
   /** How many pages of the database the statements of `list` read, of its first page and of the one that goes on after it. */

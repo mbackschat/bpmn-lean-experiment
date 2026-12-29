@@ -29,6 +29,7 @@ export function rowRuntime(publications: MessageStartPublicationRepository, publ
         return rows();
       }
       if (/FROM bpmn_platform\.confirmed_process_instances/u.test(text)) return confirmed === null ? rows() : rows(confirmed);
+      if (/SET confirmation_stored = true/u.test(text)) return rows();
       if (/^\s*UPDATE bpmn_platform\.message_start_publications/u.test(text)) {
         const [next, , expected] = values as readonly [MessageStartPublicationState, unknown, MessageStartPublicationState];
         return await publications.compareAndSet(await judgedIn(expected, publications.get(publicationId)), next) === null ? rows() : { rowCount: 1, rows: [] };

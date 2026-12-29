@@ -70,17 +70,21 @@ if (baseUrl === undefined) {
       await messages.reserve(messagePublication(definition, id, index));
       for (const state of path) assert.ok(await messages.compareAndSet((await messages.get(id))!, state) !== null, `${id}: ${state}`);
     }
+    const confirmed = messagePublication(definition, "message confirmed", 5);
+    await messages.reserve(confirmed);
+    for (const state of ["starting", "accepted"] as const) await messages.compareAndSet((await messages.get(confirmed.publicationId))!, state);
+    await direct.confirm(confirmedPublication(confirmed.identity.processInstanceId));
 
     const stored = async () => (await runtime.query({
       text: `
         SELECT 'direct' AS kind, state, to_jsonb(one)::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
-        UNION ALL SELECT 'message', state, to_jsonb(one)::text FROM bpmn_platform.message_start_publications AS one
+        UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored')::text FROM bpmn_platform.message_start_publications AS one
         ORDER BY kind, stored
       `,
     })).rows;
     const earlier = await stored();
     const states = (kind: string) => new Set(earlier.filter((row) => row.kind === kind).map(({ state }) => state));
-    assert.deepEqual([states("direct").size, states("message").size, earlier.length], [5, 5, 11]);
+    assert.deepEqual([states("direct").size, states("message").size, earlier.length], [5, 5, 13]);
     const [directOpen, messageOpen] = [(await direct.get("direct indeterminate"))!, (await messages.get("message indeterminate"))!];
     await assert.rejects(direct.compareAndSetState(directOpen, "addressTaken"));
     await assert.rejects(messages.compareAndSet(messageOpen, "addressTaken"));
@@ -88,6 +92,9 @@ if (baseUrl === undefined) {
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await stored(), earlier);
+    assert.deepEqual((await runtime.query({
+      text: "SELECT convert_from(publication_id, 'UTF8') AS id FROM bpmn_platform.message_start_publications WHERE confirmation_stored",
+    })).rows, [{ id: "message confirmed" }], "migration 0044 marks only an accepted start whose instance is confirmed");
     assert.equal((await direct.compareAndSetState(directOpen, "addressTaken"))?.state, "addressTaken");
     assert.equal((await messages.compareAndSet(messageOpen, "addressTaken"))?.state, "addressTaken");
     const { record } = await direct.confirm(confirmedPublication("found"), intent);
