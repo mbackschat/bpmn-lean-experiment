@@ -50,7 +50,7 @@ test("recovery asks for the end of an instance the engine does not know, and an 
   const id = hostingInstance.processInstanceId;
   const registered = { public_instance_json: JSON.stringify(hostingInstance), work_locator: Buffer.from("locator"), observation: "active" };
   const row = {
-    generation: "1", population_ordinal: "1", current_population_ordinal: "1", item_process_instance_id: Buffer.from(id), process_instance_id: Buffer.from(id),
+    audit_head: "0", generation: "1", population_ordinal: "1", current_population_ordinal: "1", item_process_instance_id: Buffer.from(id), process_instance_id: Buffer.from(id),
     expected_public_instance_json: registered.public_instance_json, expected_work_locator: registered.work_locator, expected_observation: "active",
     item_state: "pending", item_observed_at: null, ...registered,
   };

@@ -6,6 +6,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
+import { auditHeadSql, finishedSinceSql, finishedTask } from "./postgresql-finished-tasks.js";
 import {
   decodePostgresqlClaim,
   decodePostgresqlRegistration,
@@ -48,8 +49,8 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
  * gone there is no list until the next one is complete.
  *
  * Checking what is stored takes the server's one thread long where much is open, so looks can share a reading. Whoever gets
- * one that began earlier gets it with the claims and the ended instances of now, by a statement of their own that brings
- * only these: a claim that somebody just took or gave up is never missing from the next look, at whichever server.
+ * one that began earlier gets it with the claims of now and without what has ended or was completed since, by a statement of
+ * their own that brings only these: what somebody just claimed, gave up or completed is right at the next look, at whichever server.
  * What is shared is the same for everybody. Who may see what of it is decided after it, for each look.
  */
 export class PostgresqlWorkSnapshotReader {
@@ -68,7 +69,7 @@ export class PostgresqlWorkSnapshotReader {
     if (this.#shared === null) return (await this.#readAll()).read;
     const { value, isEarlier } = await this.#shared.look();
     if (!isEarlier) return value.read;
-    const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql });
+    const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.auditHead] });
     return withChanges(value, rows) ?? (await this.#shared.renew()).read;
   }
 
@@ -119,6 +120,7 @@ const workSnapshotReadSql = `
   context AS MATERIALIZED (
     SELECT
       clock.now_epoch_ms,
+      ${auditHeadSql} AS audit_head,
       control.population_head,
       generation.generation AS served_generation,
       generation.target_population_head,
@@ -212,7 +214,8 @@ const workSnapshotReadSql = `
 `;
 
 /**
- * What can have changed in a reading without a new generation: which of its instances have ended, and who has claimed a task.
+ * What can have changed in a reading without a new generation: which of its instances have ended, who has claimed a
+ * task, and which were completed after it began.
  * There is a row without an instance where nothing did.
  */
 const changesSql = `
@@ -225,14 +228,14 @@ const changesSql = `
   FROM served
   LEFT JOIN LATERAL (
     SELECT item.process_instance_id, NULL::bytea AS task_process_instance_id, NULL::bytea AS element_id, NULL::bigint AS activation,
-      NULL::bigint AS claim_generation, NULL::bytea AS actor_id
+      NULL::bigint AS claim_generation, NULL::bytea AS actor_id, NULL::text AS event_json
     FROM bpmn_platform.work_snapshot_generation_items AS item
     JOIN bpmn_platform.work_processes AS process
       ON process.process_instance_id = item.process_instance_id AND process.observation = 'closed'
     WHERE item.generation = served.generation
     UNION ALL
     SELECT task.process_instance_id, task.task_process_instance_id, task.element_id, task.activation,
-      claim.claim_generation, claim.actor_id
+      claim.claim_generation, claim.actor_id, NULL
     FROM bpmn_platform.work_snapshot_tasks AS task
     JOIN bpmn_platform.work_claims AS claim
       ON claim.hosting_process_instance_id = task.process_instance_id
@@ -240,6 +243,9 @@ const changesSql = `
         AND claim.element_id = task.element_id
         AND claim.activation = task.activation
     WHERE task.generation = served.generation
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL, NULL, finished.event_json
+    FROM (${finishedSinceSql("$1")}) AS finished
   ) AS changed ON true
 `;
 
@@ -251,18 +257,25 @@ type ChangeRow = PostgresqlRow & Readonly<{
   activation: unknown;
   claim_generation: unknown;
   actor_id: unknown;
+  event_json: unknown;
 }>;
 
 /**
- * The reading with the claims and the ended instances of `rows`, or `null` where only a new reading can tell: they are of
+ * The reading with the claims of `rows` and without what ended or was completed, or `null` where only a new reading can tell: they are of
  * another generation, or a claim was damaged since, which a reading tells of its instance.
  */
 function withChanges({ read, generation }: DecodedRead, rows: readonly ChangeRow[]): ProjectionRead<SystemWorkSnapshot> | null {
   if (String(rows[0]?.served_generation) !== generation) return null;
   const { value } = read;
   const ended = new Set<string>();
+  const finished = new Set<string>();
   const claims = new Map<string, SystemWorkTask["claim"]>();
   for (const row of rows) {
+    if (row.event_json !== null) {
+      const task = finishedTask(row.event_json);
+      if (task !== null) finished.add(claimKey(task.hostingProcessInstanceId, task.taskId));
+      continue;
+    }
     if (row.process_instance_id === null) continue;
     // A damaged identity is that of no instance read, and must not take the list from anybody.
     const hosting = Buffer.from(row.process_instance_id as Uint8Array).toString("utf8");
@@ -286,8 +299,10 @@ function withChanges({ read, generation }: DecodedRead, rows: readonly ChangeRow
     ...read,
     value: {
       ...value,
-      tasks: value.tasks.filter(({ registration }) => isOpen(registration.instance)).map((item) =>
-        ({ ...item, claim: claims.get(claimKey(item.registration.instance.processInstanceId, item.task.id)) ?? unclaimed })),
+      tasks: value.tasks.flatMap((item) => {
+        const key = claimKey(item.registration.instance.processInstanceId, item.task.id);
+        return isOpen(item.registration.instance) && !finished.has(key) ? [{ ...item, claim: claims.get(key) ?? unclaimed }] : [];
+      }),
       unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
       unread: value.unread.filter(({ hostingInstance }) => isOpen(hostingInstance)),
     },
@@ -300,7 +315,7 @@ function claimKey(hostingProcessInstanceId: string, { processInstanceId, element
 
 const unclaimed: SystemWorkTask["claim"] = { claimGeneration: 0, claim: null };
 
-type DecodedRead = Readonly<{ generation: string; read: ProjectionRead<SystemWorkSnapshot>; damaged: ReadonlyMap<string, DiagnosedFailure> }>;
+type DecodedRead = Readonly<{ generation: string; auditHead: number; read: ProjectionRead<SystemWorkSnapshot>; damaged: ReadonlyMap<string, DiagnosedFailure> }>;
 
 function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): DecodedRead {
   const first = rows[0];
@@ -367,6 +382,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
   });
   return {
     generation: String(first.served_generation),
+    auditHead: safeCount(first.audit_head, "audit head"),
     read: {
       value: {
         tasks, unsupportedTasks, unread,
@@ -533,6 +549,7 @@ type SnapshotReadRow = SnapshotTaskRow & Readonly<{
   open_item_count: unknown;
   not_read_yet_count: unknown;
   registration_count: unknown;
+  audit_head: unknown;
   task_count: unknown;
   observed_after_at: unknown;
   last_reading_at: unknown;

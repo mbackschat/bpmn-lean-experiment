@@ -6,6 +6,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { BoundHumanTaskDefinitionV1 } from "./human-task-catalog-reader.js";
+import { auditHeadSql, wasFinishedSince } from "./postgresql-finished-tasks.js";
 import {
   completeWorkSnapshotGenerationIfReady,
   PostgresqlWorkSnapshotStoredValueError,
@@ -31,6 +32,8 @@ export type PreparedWorkSnapshotItem = Readonly<{
   populationOrdinal: number;
   expectedRegistration: WorkProcessRegistration;
   currentRegistration: WorkProcessRegistration;
+  /** The number of the newest audit event before the engine was asked. */
+  auditHead: number;
 }>;
 
 export type PreparedWorkSnapshotTask = Readonly<{
@@ -78,7 +81,8 @@ export async function readPreparedWorkSnapshotItem(
         process.public_instance_json,
         process.work_locator,
         process.observation,
-        process.population_ordinal AS current_population_ordinal
+        process.population_ordinal AS current_population_ordinal,
+        ${auditHeadSql} AS audit_head
       FROM bpmn_platform.work_snapshot_control AS control
       JOIN bpmn_platform.work_snapshot_generation_items AS item
         ON item.generation = COALESCE(control.building_generation, control.completed_generation)
@@ -126,6 +130,7 @@ export async function readPreparedWorkSnapshotItem(
       populationOrdinal,
       expectedRegistration,
       currentRegistration,
+      auditHead: requireNonnegativeSafeInteger(numeric(row.audit_head), "audit head"),
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlWorkSnapshotStoredValueError) throw error;
@@ -239,6 +244,9 @@ export async function applyPreparedWorkSnapshot(
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
   const normalized = normalizePreparedTasks(tasks, current);
+  const { processInstanceId: hostingProcessInstanceId } = current.instance;
+  // The answer is from before a commit, so the instance is asked again.
+  if (await wasFinishedSince(session, prepared.auditHead, normalized.map(({ task: { id } }) => ({ hostingProcessInstanceId, taskId: id })))) return;
 
   await session.query({
     text: `
