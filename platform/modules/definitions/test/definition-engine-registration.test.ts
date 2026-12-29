@@ -73,6 +73,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
 
   readonly registeredVersions = registeringEngine().registeredVersions;
   readonly recordedVersion = registeringEngine().recordedVersion;
+  readonly readDefinitionNotices = registeringEngine().readDefinitionNotices;
 
   async compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult> {
     return {

@@ -122,7 +122,8 @@ test("a schedule's occurrences and a version's correlated Messages are read with
 test("a version left without an answer of the engine registers later with its files", async () => {
   const { engine, artifacts, definitions, deployment } = decisionPlatform();
   const silent = new DefinitionDeploymentService({
-    compileDefinition: (request) => engine.compileDefinition(request), registerDefinitionVersion: async () => { throw new Error("no answer"); },
+    compileDefinition: (request) => engine.compileDefinition(request), readDefinitionNotices: (request) => engine.readDefinitionNotices(request),
+    registerDefinitionVersion: async () => { throw new Error("no answer"); },
     registeredVersions: (sendBeforeEpochMs) => engine.registeredVersions(sendBeforeEpochMs),
     recordedVersion: (version, sendBeforeEpochMs) => engine.recordedVersion(version, sendBeforeEpochMs),
   }, artifacts, definitions);

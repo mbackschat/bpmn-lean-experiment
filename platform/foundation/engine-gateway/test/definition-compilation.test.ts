@@ -50,6 +50,18 @@ test("an accepted Message start definition carries Product 2's identity and its 
   assert.deepEqual(result.startCapabilities.timerStarts, []);
 });
 
+test("the notices of a source and its tasks are read whatever admission says, and a source that cannot be read tells none", async () => {
+  const refused = new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+<process id="P" isExecutable="false"><userTask id="Review"/></process></definitions>`);
+  const request = (bytes: Uint8Array, semanticProfile: string = standardProfile) =>
+    ({ bytes, resources: [], sourceId: "s", semanticProfile, expectedSha256: undefined });
+  assert.equal((await gateway().compileDefinition(request(refused))).status, DefinitionCompilationStatus.Rejected);
+  const read = await gateway().readDefinitionNotices(request(refused));
+  assert.deepEqual([read?.notices, read?.userTasks.map(({ elementId }) => elementId)], [[], ["Review"]]);
+  assert.equal(await gateway().readDefinitionNotices(request(new TextEncoder().encode("<definitions/>"))), null);
+  assert.equal(await gateway().readDefinitionNotices(request(refused, "unknown")), null);
+});
+
 test("an accepted compilation carries the engine's notices, in order and unchanged", async () => {
   const compiled = await compileBpmnDefinition({
     bytes: await scenarioBytes("user-task-preserved-notation/process.bpmn"),

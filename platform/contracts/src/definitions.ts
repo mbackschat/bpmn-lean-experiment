@@ -82,7 +82,8 @@ export type DeploymentNotice = Readonly<{
 
 /**
  * The notices about the model of one exact version, read again from its files. What a deployment tells of the platform and
- * its engine at that moment is not among them. `null` when the engine does not accept the files now and so tells none.
+ * its engine at that moment is not among them. `null` when the engine cannot read the files as it is set up now, which asking again
+ * does not change; whatever passes is an error answer.
  */
 export type DefinitionNoticesResponse = Readonly<{
   processId: string;

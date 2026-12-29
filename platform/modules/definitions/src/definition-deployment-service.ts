@@ -5,6 +5,7 @@ import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway"
 import type {
   DefinitionCompiler,
   DefinitionDecisionFile,
+  DefinitionNoticesReading,
   DefinitionResourceSelection,
   DefinitionVersionRegistrar,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -223,7 +224,7 @@ export class DefinitionDeploymentService {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: [...compilation.notices.map(cloneNotice), ...formNotices(catalog.catalog), ...claimNotices(compilation.userTasks), ...numberNotices(processId, definition.version, plan, unreadable),
+          notices: [...modelNotices(compilation, catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut]],
           timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
@@ -310,20 +311,21 @@ export class DefinitionDeploymentService {
 
   /**
    * The notices about the model of a stored version, from its retained files, so a version tells them however long ago it
-   * was deployed; `null` for a version not stored. The answer's `notices` are `null` where the engine does not accept the
-   * files now, as after a stricter engine or a check that found no end.
+   * was deployed; `null` for a version not stored. All of them come from reading the files, so whether the engine still accepts
+   * the version is not asked. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
+   * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
    */
   async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
     const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
     const { processId, semanticProfile, source } = definition;
-    const compilation = await this.#compiler.compileDefinition({
+    const reading = await this.#compiler.readDefinitionNotices({
       bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
     });
-    if (compilation.status === DefinitionCompilationStatus.Rejected) return { notices: null };
+    if (reading === null) return { notices: null };
     const catalog = await this.#projectHumanTaskCatalog(bytes, processId, semanticProfile, source.sha256);
-    return { notices: [...compilation.notices.map(cloneNotice), ...formNotices(catalog.kind === "accepted" ? catalog.catalog : null), ...claimNotices(compilation.userTasks)] };
+    return { notices: modelNotices(reading, catalog.kind === "accepted" ? catalog.catalog : null) };
   }
 
   /** The exact deployed bytes of one DMN file of a version; `null` where the version has none of that name. */
@@ -444,6 +446,11 @@ function catalogRejection(
       evidence,
     },
   };
+}
+
+/** Everything told about a model, by its deployment and later with its version. */
+function modelNotices({ notices, userTasks }: DefinitionNoticesReading, catalog: HumanTaskCatalogV1 | null): readonly DefinitionNotice[] {
+  return [...notices.map(cloneNotice), ...formNotices(catalog), ...claimNotices(userTasks)];
 }
 
 function cloneNotice({ code, element, detail }: DefinitionNotice): DefinitionNotice {
