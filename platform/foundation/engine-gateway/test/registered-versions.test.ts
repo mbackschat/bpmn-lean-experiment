@@ -67,6 +67,17 @@ test("another engine under the same address is read anew, and one that changed d
   await assert.rejects(reading, /another engine/u);
 });
 
+test("a question under way leaves out no version when another one finds the memory outdated", async () => {
+  const { state, versions } = engine(12);
+  await versions.all(Infinity);
+  state.count = 40;
+  const long = versions.all(Infinity);
+  while (state.asked.at(-1) !== 22) await new Promise(setImmediate);
+  state.deployed.set(22, "later");
+  const [first, second] = await Promise.all([long, versions.all(Infinity)]);
+  assert.deepEqual([first.versions.length, second.versions.length], [40, 40]);
+});
+
 test("what was read before the time ended is not asked for again", async () => {
   const { state, versions } = engine(30);
   const clock = Date.now;

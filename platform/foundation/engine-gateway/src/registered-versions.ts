@@ -17,6 +17,8 @@ export type RegisteredDefinitionVersion = DefinitionIdentity & Readonly<{
 /** All the engine registered, by its own numbers in ascending order, with the numbers of those that nobody can tell a version of. */
 export type RegisteredDefinitionVersions = Readonly<{ versions: readonly RegisteredDefinitionVersion[]; unreadable: readonly number[] }>;
 
+type Remembered = Readonly<{ runId: string; version: RegisteredDefinitionVersion }>;
+
 /** How many deployments are read at a time. */
 const readAtOnce = 10;
 
@@ -28,7 +30,8 @@ const readAtOnce = 10;
  */
 export class RegisteredVersions {
   #engine: string | null = null;
-  readonly #read = new Map<number, Readonly<{ runId: string; version: RegisteredDefinitionVersion }>>();
+  /** Replaced and never cleared, since a question under way answers from the one it proved. */
+  #read: ReadonlyMap<number, Remembered> = new Map();
 
   constructor(private readonly host: EngineHost) {}
 
@@ -39,12 +42,14 @@ export class RegisteredVersions {
       return sighting.kind === EngineSightingKind.Running ? sighting.firstRunId : null;
     };
     const engine = await shown();
-    if (engine !== this.#engine) this.#read.clear();
-    this.#engine = engine;
     const deploymentIds = await engineDeploymentIds(this.host, sendBeforeEpochMs);
-    const newest = Math.max(...this.#read.keys());
-    if (this.#read.size > 0 && (await engineDeployedVersion(this.host, newest, sendBeforeEpochMs))?.runId !== this.#read.get(newest)!.runId) this.#read.clear();
-    const unknown = deploymentIds.filter((deploymentId) => !this.#read.has(deploymentId));
+    const remembered = this.#engine === engine ? this.#read : new Map<number, Remembered>();
+    const newest = Math.max(...remembered.keys());
+    const proved = remembered.size === 0 || (await engineDeployedVersion(this.host, newest, sendBeforeEpochMs))?.runId === remembered.get(newest)!.runId;
+    const read = new Map(proved ? remembered : []);
+    this.#engine = engine;
+    this.#read = read;
+    const unknown = deploymentIds.filter((deploymentId) => !read.has(deploymentId));
     const unreadable: number[] = [];
     for (let from = 0; from < unknown.length; from += readAtOnce) {
       if (Date.now() >= sendBeforeEpochMs) throw new Error("the engine was not asked for every deployment in time");
@@ -52,14 +57,14 @@ export class RegisteredVersions {
       const answers = await Promise.all(asked.map((deploymentId) => engineDeployedVersion(this.host, deploymentId, sendBeforeEpochMs)));
       for (const [index, answer] of answers.entries()) {
         if (answer === null) unreadable.push(asked[index]!);
-        else this.#read.set(answer.deploymentId, { runId: answer.runId, version: registeredVersion(answer) });
+        else read.set(answer.deploymentId, { runId: answer.runId, version: registeredVersion(answer) });
       }
     }
     if (engine === null || await shown() !== engine) {
-      this.#read.clear();
+      this.#read = new Map();
       throw new Error("the server showed another engine, or none, after the question for its deployments");
     }
-    return { versions: deploymentIds.map((deploymentId) => this.#read.get(deploymentId)?.version).filter((version) => version !== undefined), unreadable };
+    return { versions: deploymentIds.map((deploymentId) => read.get(deploymentId)?.version).filter((version) => version !== undefined), unreadable };
   }
 }
 
