@@ -25,6 +25,8 @@ import {
   type LentActivities, type LentEnd, type Offer, type PremiseActivities,
 } from "./fixtures/premise-workflows.ts";
 
+const { saysNotFound } = await import(new URL("../dist/status-detail.js", import.meta.url).href) as typeof import("../src/status-detail.ts");
+
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "temporal-premises";
 const deadlineMs = 20_000;
@@ -378,6 +380,53 @@ test("a Workflow terminated before its first Workflow Task is described at once 
     namespace, workflowExecution: { workflowId }, request: { meta: { updateId: "late" }, input: { name: add.name } },
     waitPolicy: { lifecycleStage: updateCompleted },
   }))), { code: Refusal.NotFound, details: "workflow execution already completed" });
+});
+
+// `not-found.ts` takes a chain for gone only by this detail, so without it a new command, whose record it looks for, would never act.
+test("the server gives its own not-found the typed detail, over the client's connection and over the Worker's", bounded, async (t: TestContext) => {
+  const [open, closed, rolled, scheduleId] = ["unfound-open", "unfound-closed", "unfound-rolled", "unfound-schedule"];
+  const { firstExecutionRunId: openRun } = await startLedger(open);
+  const ended = await startLedger(closed);
+  await chain(closed).query(state);
+  await ended.terminate("closed for the test");
+  const { firstExecutionRunId: rolledRun } = await startLedger(rolled);
+  await chain(rolled).executeUpdate(addAndRoll, { args: ["rolled"], updateId: "rolled" });
+  await until("the next Run", () => runOf(rolled), (runId) => runId !== rolledRun);
+  const schedule = await direct.schedule.create({
+    scheduleId, spec: {}, state: { paused: true }, action: { type: "startWorkflow", workflowType: ledger, taskQueue, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }] },
+  });
+  await schedule.delete();
+
+  const found: Record<string, unknown> = {};
+  const expected: Record<string, unknown> = {};
+  for (const [connection, client] of [["client", direct], ["Worker", new Client({ connection: environment.nativeConnection })]] as const) {
+    const { workflowService, options: { namespace } } = client;
+    const poll = (workflowId: string, runId?: string) => workflowService.pollWorkflowExecutionUpdate({
+      namespace, updateRef: { workflowExecution: { workflowId, ...runId === undefined ? {} : { runId } }, updateId: "never sent" }, waitPolicy: { lifecycleStage: updateCompleted },
+    });
+    const calls: Readonly<Record<string, () => Promise<unknown>>> = {
+      "describe of an unknown chain": () => workflowService.describeWorkflowExecution({ namespace, execution: { workflowId: "unfound" } }),
+      "history of an unknown chain": () => workflowService.getWorkflowExecutionHistory({ namespace, execution: { workflowId: "unfound" }, maximumPageSize: 1 }),
+      "poll of an unknown chain": () => poll("unfound"),
+      "poll of an unknown Update of an open Run": () => poll(open, openRun),
+      "poll of an unknown Update of a closed Run": () => poll(closed, ended.firstExecutionRunId),
+      "poll of an unknown Update of a continued Run": () => poll(rolled, rolledRun),
+      "describe of an unknown Schedule": () => workflowService.describeSchedule({ namespace, scheduleId: "unfound" }),
+      "describe of a deleted Schedule": () => workflowService.describeSchedule({ namespace, scheduleId }),
+      "deletion of an unknown Schedule": () => workflowService.deleteSchedule({ namespace, scheduleId: "unfound" }),
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      const label = `${connection}: ${name}`;
+      const from = performance.now();
+      const error: unknown = await client.withDeadline(Date.now() + 5_000, call).then(() => "answered", (failure: unknown) => failure);
+      const details = isGrpcServiceError(error) ? error.metadata.get("grpc-status-details-bin") : [];
+      t.diagnostic(`${label}: ${isGrpcServiceError(error) ? `${String(error.code)} ${error.details}` : String(error)}, ${(performance.now() - from).toFixed(0)} ms, ${
+        details.map((detail) => JSON.stringify(Buffer.from(detail).toString("latin1"))).join() || "no detail"}`);
+      found[label] = isGrpcServiceError(error) && error.code === Refusal.NotFound && saysNotFound(details);
+      expected[label] = true;
+    }
+  }
+  assert.deepEqual(found, expected);
 });
 
 /** What a Workflow is told of an Activity that no Worker took in the time it may stand in its queue. */
