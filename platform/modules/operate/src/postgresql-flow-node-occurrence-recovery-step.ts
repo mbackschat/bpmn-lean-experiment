@@ -25,7 +25,6 @@ import {
 } from "./flow-node-occurrence-projection.js";
 import type {
   FlowNodeOccurrenceGateway,
-  FlowNodeOccurrenceProjectionImage,
 } from "./flow-node-occurrence-projection.js";
 import {
   hasReadyExecutionAuthority,
@@ -34,10 +33,10 @@ import {
 import type {
   PostgresqlOccurrenceSnapshot,
 } from "./flow-node-occurrence-storage.js";
-import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
 import { applyPreparedFlowNodeOccurrencePage, markFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
+import type { PreparedOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import {
   completeWithoutDatabaseChange,
   fail,
@@ -68,7 +67,7 @@ export type PostgresqlFlowNodeOccurrenceRecoveryStepOptions = Readonly<{
  * of accepting an occurrence the platform cannot yet corroborate. Neither is ever a failure: a failed
  * lease is not claimed again. Preparation performs no durable mutation or
  * gateway call inside a transaction. A Complete result carries the sole apply callback, which the
- * recovery loop invokes under the current lease token and which revalidates the exact retained image.
+ * recovery loop invokes under the current lease token and which requires that the retained image is still the same.
  */
 export class PostgresqlFlowNodeOccurrenceRecoveryStep {
   readonly #options: PostgresqlFlowNodeOccurrenceRecoveryStepOptions;
@@ -115,9 +114,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
   }
 
   async #preparePage(
-    snapshotValue: PostgresqlOccurrenceSnapshot & Readonly<{
-      execution: NonNullable<PostgresqlOccurrenceSnapshot["execution"]>;
-    }>,
+    snapshotValue: PreparedOccurrences,
   ): Promise<PostgresqlOperateRecoveryStepResult> {
     const snapshot = structuredClone(snapshotValue);
     const identity = occurrenceIdentityFromRegistration(snapshot.registration);
@@ -153,19 +150,14 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
       isFinalWith(snapshot.occurrence, snapshot.execution);
     switch (result.kind) {
       case FlowNodeOccurrencePublicationResultKind.Available:
-        return prepareAvailable(
-          snapshot.registration,
-          snapshot.execution,
-          snapshot.occurrence,
-          structuredClone(result.page),
-        );
+        return prepareAvailable(snapshot, structuredClone(result.page));
       case FlowNodeOccurrencePublicationResultKind.Unavailable:
         if (result.paused !== undefined) return undecided(null);
         if (result.stopped === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
         return settled
           ? undecided(null)
           : undecided(null, async (session) => {
-              await markFlowNodeOccurrences(session, snapshot.registration, snapshot.occurrence, FlowNodeOccurrenceProjectionStatus.EndedOutside);
+              await markFlowNodeOccurrences(session, snapshot, FlowNodeOccurrenceProjectionStatus.EndedOutside);
             });
       case FlowNodeOccurrencePublicationResultKind.Gap:
         // The execution was read further, or its own step enters the gap: here only the occurrences stop.
@@ -173,7 +165,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           kind: PostgresqlOperateRecoveryStepKind.Complete,
           cause: null,
           apply: async (session) => {
-            await markFlowNodeOccurrences(session, snapshot.registration, snapshot.occurrence, FlowNodeOccurrenceProjectionStatus.Lost);
+            await markFlowNodeOccurrences(session, snapshot, FlowNodeOccurrenceProjectionStatus.Lost);
           },
         };
       case FlowNodeOccurrencePublicationResultKind.NotFound:
@@ -193,8 +185,8 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
    * steps are given up here. A Worker connected to another server gets the same answer: therefore this one looks for the engine, and the
    * steps are only lost if that engine has been found for long enough at the moment they are marked.
    */
-  async #gone({ registration, occurrence }: PostgresqlOccurrenceSnapshot): Promise<PostgresqlOperateRecoveryStepResult> {
-    const { processInstanceId } = registration.instance;
+  async #gone(prepared: PreparedOccurrences): Promise<PostgresqlOperateRecoveryStepResult> {
+    const { processInstanceId } = prepared.registration.instance;
     const cause = (diagnosis: FailureDiagnosis) => ({ error: new DiagnosedFailure(diagnosis, { processInstanceId }) });
     const found = await this.#options.population?.look();
     if (found?.look !== EnginePopulationLook.Same || found.known === null) return undecided(cause(FailureDiagnosis.ExecutionHistoryUnknown));
@@ -203,7 +195,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
     return undecided(cause(FailureDiagnosis.StepHistoryUnknown), async (session) => {
       const { known, nowEpochMs } = await lockEnginePopulation(session);
       if (!tellsWhatIsGone(known, firstRunId, nowEpochMs)) return;
-      await markFlowNodeOccurrences(session, registration, occurrence, FlowNodeOccurrenceProjectionStatus.Lost);
+      await markFlowNodeOccurrences(session, prepared, FlowNodeOccurrenceProjectionStatus.Lost);
     });
   }
 }
@@ -213,17 +205,16 @@ function isStoredValueFailure(error: unknown): boolean {
 }
 
 function prepareAvailable(
-  registration: OperateProcessRegistration,
-  execution: NonNullable<PostgresqlOccurrenceSnapshot["execution"]>,
-  image: FlowNodeOccurrenceProjectionImage | null,
+  prepared: PreparedOccurrences,
   page: FlowNodeOccurrencePage,
 ): PostgresqlOperateRecoveryStepResult {
+  const { registration, execution, occurrence } = prepared;
   if (page.headRevision > execution.headRevision) {
     // Producer occurrence publication may race ahead of retained E1. This is convergence lag, not a
     // producer gap: E1 recovery must establish the authority before this page can be applied.
     return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady, null);
   }
-  const prior = image ?? createEmptyFlowNodeOccurrenceProjection(
+  const prior = occurrence ?? createEmptyFlowNodeOccurrenceProjection(
     occurrenceIdentityFromRegistration(registration),
   );
   try {
@@ -241,12 +232,7 @@ function prepareAvailable(
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      await applyPreparedFlowNodeOccurrencePage(
-        session,
-        registration,
-        image,
-        page,
-      );
+      await applyPreparedFlowNodeOccurrencePage(session, prepared, page);
     },
   };
 }

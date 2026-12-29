@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,8 @@ import { test } from "node:test";
 import {
   ExecutionPublicationStoredValueError,
   PostgresqlExecutionProjectionReader,
+  PostgresqlExecutionRecoveryStep,
+  PostgresqlFlowNodeOccurrenceRecoveryStep,
   readPostgresqlOccurrenceSnapshot,
   readStoredExecutionPublication,
   SqliteExecutionPublicationRepository,
@@ -15,11 +17,12 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { ExecutionPublicationProjectionImage } from "@bpmn-lean/platform-operate";
 
-import { registration } from "./execution-publication-fixture.ts";
+import { firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
+import { occurrenceFirstPage } from "./flow-node-occurrence-fixture.ts";
 import { longExecution, longOccurrences, longPages, pagedExecution } from "./long-history-fixture.ts";
 import { projectionRows } from "./projection-rows-fixture.ts";
 import { counted, readingWork } from "./reading-work.ts";
-import { executionRows, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
+import { executionRows, storedExecution, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
 
 const id = registration.instance.processInstanceId;
 
@@ -57,6 +60,41 @@ test("a stored history is judged as its pages were when they were first read, wh
     for (const [name, change] of Object.entries(damaged)) {
       if (image.batches.length > 1 || change.batches === undefined) await assert.rejects(read({ ...image, ...change }), ExecutionPublicationStoredValueError, `${name}: ${JSON.stringify(image)}`);
     }
+  }
+});
+
+/** What the statements of `text` read of a history that grows. */
+const historyTables = /operate_(?:execution_publication_batches|execution_publication_records|flow_node_occurrence_batches|flow_node_occurrences)\b/u;
+
+test("a recovery step reads a history before its transaction and not within it, where PostgreSQL limits the time", async () => {
+  const [execution, occurrences] = [storedExecution(firstPage(3)), storedExecution(firstPage(), secondPage())];
+  const steps = {
+    execution: { stored: execution, step: PostgresqlExecutionRecoveryStep, result: { kind: "available", page: secondPage() } },
+    occurrences: { stored: occurrences, step: PostgresqlFlowNodeOccurrenceRecoveryStep, result: { kind: "available", page: occurrenceFirstPage(3) } },
+  };
+  for (const [name, { stored, step: Step, result }] of Object.entries(steps)) {
+    const read: string[] = [];
+    const query = async ({ text }: Readonly<{ text: string }>) => {
+      if (/^\s*(?:SELECT|WITH)/u.test(text)) read.push(text);
+      if (/^\s*WITH registration/u.test(text)) return { rows: executionRows(stored), rowCount: 1 };
+      return { rows: /SELECT\s+p\.ordinal/u.test(text) ? [storedPairRow(stored, null)] : [], rowCount: 1 };
+    };
+    const prepared = await new Step({ runtime: { query } as never, gateway: { observe: async () => result } }).prepare(new TextEncoder().encode(id));
+    if (prepared.kind !== "complete") return assert.fail(`${name}: ${JSON.stringify(prepared)}`);
+    assert.equal(read.splice(0).filter((text) => historyTables.test(text)).length, 1, name);
+    await prepared.apply({ query } as never);
+    assert.notEqual(read.length, 0, name);
+    assert.deepEqual(read.filter((text) => historyTables.test(text)), [], name);
+  }
+});
+
+test("no statement changes or removes a step or a gap that is stored, so that a head tells its history", async () => {
+  const sources = new URL("../src/", import.meta.url);
+  const shared = (await readdir(sources)).filter((name) => !name.startsWith("sqlite-"));
+  assert.ok(shared.includes("execution-publication-storage.ts"));
+  for (const name of shared) {
+    const text = await readFile(new URL(name, sources), "utf8");
+    assert.doesNotMatch(text, /(?:UPDATE|DELETE FROM|TRUNCATE)\s+bpmn_platform\.operate_(?:execution_publication_batches|execution_publication_records|execution_history_gaps|flow_node_occurrence_batches)\b/u, name);
   }
 });
 

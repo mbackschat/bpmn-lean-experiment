@@ -18,6 +18,7 @@ import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
 import type {
+  ExecutionPublicationHead,
   ExecutionPublicationMark,
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
@@ -61,7 +62,7 @@ export function withRelease(current: CurrentCommittedExecution, isReleased: bool
 }
 
 /** Whether `image` holds all of an instance that is over, so that no later reading of the engine adds to it. */
-export function isFinal(image: ExecutionPublicationProjectionImage): boolean {
+export function isFinal(image: ExecutionPublicationHead): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy && image.current !== null &&
     image.headRevision === image.producerHeadRevision && isOver(image.current);
 }

@@ -22,13 +22,13 @@ import {
   noteHistoryRead,
   noteKnownToEngine,
   noteUnknownToEngine,
-  readStoredExecutionPublication,
-  sameCanonicalValue,
+  readStoredExecutionHead,
+  sameExecutionHead,
   sameRegistration,
   writeAppliedExecutionPublication,
   writeExecutionPublicationHeader,
 } from "./execution-publication-storage.js";
-import type { StoredExecutionPublication } from "./execution-publication-storage.js";
+import type { StoredExecutionHead } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
@@ -125,19 +125,19 @@ function isOverForGood(image: ExecutionPublicationProjectionImage): boolean {
   return isFinal(image) || image.status === ExecutionPublicationProjectionStatus.EndedOutside;
 }
 
-/** Locks the instance's projections and requires them to be what was prepared from. */
+/** Locks the instance's projections and requires them to be what was prepared from, without reading the history again. */
 async function requirePreparedExecution(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
-): Promise<StoredExecutionPublication> {
+): Promise<StoredExecutionHead> {
   const { processInstanceId } = expectedRegistration.instance;
   await lockProjectedInstance(session, processInstanceId);
-  const stored = await readStoredExecutionPublication(session, processInstanceId);
+  const stored = await readStoredExecutionHead(session, processInstanceId);
   if (
     stored === null ||
     !sameRegistration(stored.registration, expectedRegistration) ||
-    !sameCanonicalValue(stored.image, expectedImage)
+    !sameExecutionHead(stored.head, expectedImage)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }

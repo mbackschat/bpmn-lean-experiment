@@ -17,6 +17,7 @@ import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
 import type {
+  ExecutionPublicationHead,
   ExecutionPublicationProjectionImage,
   PublicationObservationRequest,
 } from "./execution-publication-contracts.js";
@@ -56,6 +57,9 @@ export type FlowNodeOccurrenceProjectionImage = Readonly<{
   batches: readonly FlowNodeOccurrenceBatch[];
   occurrences: readonly ProjectedFlowNodeOccurrence[];
 }>;
+
+/** As `ExecutionPublicationHead`: an occurrence ends only with a batch, so the head tells the occurrences too. */
+export type FlowNodeOccurrenceHead = Omit<FlowNodeOccurrenceProjectionImage, "batches" | "occurrences">;
 
 export interface FlowNodeOccurrenceRepository {
   get(processInstanceId: string): Promise<FlowNodeOccurrenceProjectionImage | null>;
@@ -151,7 +155,7 @@ export function createEmptyFlowNodeOccurrenceProjection(
 }
 
 /** Whether the retained execution can admit occurrences now: healthy, read up to its producer's head, with its state. */
-export function isCompleteExecution(execution: ExecutionPublicationProjectionImage | null): execution is ExecutionPublicationProjectionImage {
+export function isCompleteExecution<Execution extends ExecutionPublicationHead>(execution: Execution | null): execution is Execution {
   return execution !== null &&
     execution.status === ExecutionPublicationProjectionStatus.Healthy &&
     execution.current !== null &&
@@ -175,7 +179,7 @@ export function areWholeAt(
  * can be counted together.
  */
 export function reachesRetainedState(
-  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
+  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationHead,
 ): occurrences is FlowNodeOccurrenceProjectionImage {
   const { headRevision, producerHeadRevision, current } = execution;
   return current !== null && headRevision === producerHeadRevision && areWholeAt(occurrences, headRevision);
@@ -183,7 +187,7 @@ export function reachesRetainedState(
 
 /** `isFinal` for occurrences: whether they are all of an instance that is over, as `execution` retains it (`areWholeAt`). */
 export function isFinalWith(
-  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
+  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationHead,
 ): boolean {
   return isFinal(execution) && reachesRetainedState(occurrences, execution);
 }

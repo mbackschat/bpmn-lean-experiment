@@ -80,7 +80,7 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
     const written: string[] = [];
     await (result as Extract<typeof result, { kind: "complete" }>).apply({
       query: async ({ text }: PostgresqlQuery) => {
-        if (!text.trimStart().startsWith("SELECT")) written.push(text);
+        if (!/^\s*(?:SELECT|WITH)/u.test(text)) written.push(text);
         if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
         return { rows: [{ ...storedPairRow(execution, retained), ...registered }], rowCount: 1 };
       },
@@ -93,7 +93,7 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
   await assert.rejects(apply({ ...caughtUp, current: null }), PostgresqlOperateRecoveryFenceError);
   await assert.rejects(apply(caughtUp, { registration_ordinal: "7" }), PostgresqlOperateRecoveryFenceError);
   assert.ok(await apply(caughtUp) > 0);
-  assert.ok(await apply(caughtUp, { observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
+  assert.ok(await apply(caughtUp, { observation: "closed", registration_observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
   assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
 });
 
@@ -143,6 +143,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
       await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
         if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
         if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
+        if (occurrence === null && text.includes("FROM bpmn_platform.operate_flow_node_occurrence_publications")) return { rows: [], rowCount: 0 };
         return { rows: [underLock], rowCount: 1 };
       } } as never);
     }
@@ -162,7 +163,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
   assert.deepEqual(await attempt(retained, ended, over), ["undecided", []]);
   assert.deepEqual(await attempt(retained, { kind: "notFound" }, over), ["undecided", []], "Temporal deleted it since");
   for (const observation of ["active", "closed"]) {
-    assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation }), ["undecided", []], "the stop was stored while the engine was asked");
+    assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation, registration_observation: observation }), ["undecided", []], "the stop was stored while the engine was asked");
   }
   assert.deepEqual(await attempt(retained, ended, whole), ["undecided", [["endedOutside", 2]]]);
 });

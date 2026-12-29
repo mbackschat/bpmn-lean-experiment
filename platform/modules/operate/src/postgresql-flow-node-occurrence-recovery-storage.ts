@@ -24,27 +24,37 @@ import type {
 } from "./flow-node-occurrence-projection.js";
 import {
   encodePostgresqlText,
-  hasReadyExecutionAuthority,
-  readPostgresqlOccurrenceSnapshot,
+  admitsOccurrences,
+  readStoredOccurrenceHead,
+  sameOccurrenceHead,
 } from "./flow-node-occurrence-storage.js";
-import type { ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
+import type { ExecutionPublicationHead, ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import { lockProjectedInstance, sameCanonicalValue, sameRegistration } from "./execution-publication-storage.js";
+import { lockProjectedInstance, readStoredExecutionHead, sameRegistration } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { stepContribution } from "./step-contribution.js";
 
-/** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. */
+/** What an occurrence step was prepared from: the occurrences, and the execution that admits them. */
+export type PreparedOccurrences = Readonly<{
+  registration: OperateProcessRegistration;
+  execution: ExecutionPublicationProjectionImage;
+  occurrence: FlowNodeOccurrenceProjectionImage | null;
+}>;
+
+/**
+ * Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. The
+ * execution may have gone on meanwhile: that adds to the batches the page is judged against and changes none of them.
+ */
 export async function applyPreparedFlowNodeOccurrencePage(
   session: PostgresqlSession,
-  expectedRegistration: OperateProcessRegistration,
-  expectedImage: FlowNodeOccurrenceProjectionImage | null,
+  prepared: PreparedOccurrences,
   page: FlowNodeOccurrencePage,
 ): Promise<void> {
-  const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
-  const next = applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead");
+  const { execution, prior } = await requirePreparedOccurrences(session, prepared);
+  const next = applyFlowNodeOccurrencePage(prior, page, prepared.execution, "mayBeAhead");
   await writeAppliedPostgresqlOccurrences(session, prior, next);
-  await settle(session, expectedRegistration, execution, next);
+  await settle(session, prepared.registration, execution, next);
 }
 
 /**
@@ -54,15 +64,14 @@ export async function applyPreparedFlowNodeOccurrencePage(
  */
 export async function markFlowNodeOccurrences(
   session: PostgresqlSession,
-  expectedRegistration: OperateProcessRegistration,
-  expectedImage: FlowNodeOccurrenceProjectionImage | null,
+  prepared: PreparedOccurrences,
   status: FlowNodeOccurrenceProjectionStatus.EndedOutside | FlowNodeOccurrenceProjectionStatus.Lost,
 ): Promise<void> {
-  const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
+  const { execution, prior } = await requirePreparedOccurrences(session, prepared);
   if (isFinalWith(prior, execution)) return;
   const next = { ...prior, status };
   await writePostgresqlOccurrenceHeader(session, next);
-  await settle(session, expectedRegistration, execution, next);
+  await settle(session, prepared.registration, execution, next);
 }
 
 /**
@@ -86,33 +95,30 @@ export async function loseFlowNodeOccurrences(session: PostgresqlSession, regist
 async function settle(
   session: PostgresqlSession,
   { instance }: OperateProcessRegistration,
-  execution: ExecutionPublicationProjectionImage,
+  execution: ExecutionPublicationHead,
   occurrences: FlowNodeOccurrenceProjectionImage,
 ): Promise<void> {
   await settleStepContribution(session, instance, stepContribution(instance.processInstanceId, execution, occurrences));
 }
 
-/** Locks the instance's projections and requires them to be what was prepared from, the execution ready for a page. */
+/** Locks the instance's projections and requires the occurrences to be what was prepared from, the execution ready for a page. No history is read again. */
 async function requirePreparedOccurrences(
   session: PostgresqlSession,
-  expectedRegistration: OperateProcessRegistration,
-  expectedImage: FlowNodeOccurrenceProjectionImage | null,
-): Promise<Readonly<{ execution: ExecutionPublicationProjectionImage; prior: FlowNodeOccurrenceProjectionImage }>> {
-  const { processInstanceId } = expectedRegistration.instance;
+  { registration, occurrence }: PreparedOccurrences,
+): Promise<Readonly<{ execution: ExecutionPublicationHead; prior: FlowNodeOccurrenceProjectionImage }>> {
+  const { processInstanceId } = registration.instance;
   await lockProjectedInstance(session, processInstanceId);
-  const snapshot = await readPostgresqlOccurrenceSnapshot(session, processInstanceId);
+  const stored = await readStoredExecutionHead(session, processInstanceId);
+  const steps = await readStoredOccurrenceHead(session, registration);
   if (
-    snapshot === null ||
-    !sameRegistration(snapshot.registration, expectedRegistration) ||
-    !sameCanonicalValue(snapshot.occurrence, expectedImage) ||
-    !hasReadyExecutionAuthority(snapshot)
+    stored === null ||
+    !sameRegistration(stored.registration, registration) ||
+    !sameOccurrenceHead(steps, occurrence) ||
+    !admitsOccurrences(stored.head, steps)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }
-  return {
-    execution: snapshot.execution,
-    prior: snapshot.occurrence ?? createEmptyFlowNodeOccurrenceProjection(occurrenceIdentityFromRegistration(expectedRegistration)),
-  };
+  return { execution: stored.head, prior: occurrence ?? createEmptyFlowNodeOccurrenceProjection(occurrenceIdentityFromRegistration(registration)) };
 }
 
 /** Whether whoever wrote `image` saw the instance's occurrences whole: up to their producer's head. */
@@ -127,7 +133,7 @@ async function writeAppliedPostgresqlOccurrences(
   prior: FlowNodeOccurrenceProjectionImage,
   next: FlowNodeOccurrenceProjectionImage,
 ): Promise<void> {
-  if (JSON.stringify(prior) === JSON.stringify(next) && !isWhole(next)) return;
+  if (sameOccurrenceHead(prior, next) && !isWhole(next)) return;
   await writePostgresqlOccurrenceHeader(session, next);
   await appendPostgresqlOccurrenceSuffix(session, prior, next);
 }
@@ -187,7 +193,7 @@ async function appendPostgresqlOccurrenceSuffix(
     if (previous === undefined) {
       inserted.push(occurrence);
     } else if (
-      canonicalOccurrenceText(previous) !== canonicalOccurrenceText(occurrence)
+      previous !== occurrence && canonicalOccurrenceText(previous) !== canonicalOccurrenceText(occurrence)
     ) {
       requireTerminalSuccessor(previous, occurrence);
       const result = await session.query({

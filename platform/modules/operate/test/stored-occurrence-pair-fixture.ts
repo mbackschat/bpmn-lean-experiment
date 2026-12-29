@@ -30,7 +30,7 @@ export function storedGaps(gaps: readonly ExecutionHistoryGap[] = []): readonly 
   }));
 }
 
-/** The row in which one statement reads an instance's registration, execution and occurrences. */
+/** The row in which one statement reads an instance's registration, execution and occurrences, with the columns of a statement that reads the head alone. */
 export function storedPairRow(
   execution: ExecutionPublicationProjectionImage | null,
   occurrence: FlowNodeOccurrenceProjectionImage | null,
@@ -42,7 +42,7 @@ export function storedPairRow(
   });
   const revision = (value: number | null | undefined) => value === null || value === undefined ? null : String(value);
   return {
-    registration_ordinal: String(registration.ordinal),
+    ...headColumns(execution, registration.observation, null),
     public_identity_json: JSON.stringify(registration.instance),
     process_locator: Buffer.from(registration.locator),
     observation: registration.observation,
@@ -75,8 +75,27 @@ export function storedPairRow(
 export function executionRows(
   image: ExecutionPublicationProjectionImage | null, observation: string = registration.observation, unknownSince: string | null = null,
 ): readonly Readonly<Record<string, unknown>>[] {
+  const header = headColumns(image, observation, unknownSince);
+  const none = {
+    from_revision: null, through_revision: null, command_id: null, batch_json: null,
+    revision: null, batch_from_revision: null, record_json: null,
+  };
+  return image === null ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
+    ...header,
+    from_revision: String(batch.fromRevision),
+    through_revision: String(batch.throughRevision),
+    command_id: Buffer.from(batch.commandId),
+    batch_json: canonical(batch),
+    revision: String(record.revision),
+    batch_from_revision: String(batch.fromRevision),
+    record_json: canonical(record),
+  })));
+}
+
+/** The columns of the registration and of the execution's head. */
+function headColumns(image: ExecutionPublicationProjectionImage | null, observation: string, unknownSince: string | null): Readonly<Record<string, unknown>> {
   const { instance, locator, ordinal } = registration;
-  const header = {
+  return {
     registration_ordinal: String(ordinal),
     registration_process_instance_id: Buffer.from(instance.processInstanceId),
     registration_process_id: Buffer.from(instance.definition.processId),
@@ -93,18 +112,4 @@ export function executionRows(
     current_json: image === null || image.current === null ? null : canonical(image.current),
     execution_gaps: storedGaps(image?.gaps),
   };
-  const none = {
-    from_revision: null, through_revision: null, command_id: null, batch_json: null,
-    revision: null, batch_from_revision: null, record_json: null,
-  };
-  return image === null ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
-    ...header,
-    from_revision: String(batch.fromRevision),
-    through_revision: String(batch.throughRevision),
-    command_id: Buffer.from(batch.commandId),
-    batch_json: canonical(batch),
-    revision: String(record.revision),
-    batch_from_revision: String(batch.fromRevision),
-    record_json: canonical(record),
-  })));
 }
