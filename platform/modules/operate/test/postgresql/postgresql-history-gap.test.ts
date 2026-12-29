@@ -224,7 +224,8 @@ if (baseUrl === undefined) {
     const name = "convert_to('copy-' || copy, 'UTF8')";
     await copy("operate_process_instances", {
       process_instance_id: name, ordinal: "one.ordinal + copy", population_ordinal: "one.population_ordinal + copy", unknown_to_engine_since_epoch_ms: "copy",
-      public_identity_json: "jsonb_set(one.public_identity_json::jsonb, '{processInstanceId}', to_jsonb('copy-' || copy))::text",
+      // In its text, since PostgreSQL's own JSON text is not the canonical one.
+      public_identity_json: `replace(one.public_identity_json, '"${exact.instance.processInstanceId}"', '"copy-' || copy || '"')`,
     });
     await copy("operate_execution_publications", { process_instance_id: name });
     await runtime.query({ text: `INSERT INTO bpmn_platform.operate_execution_history_gaps
