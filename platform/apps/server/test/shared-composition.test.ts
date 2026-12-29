@@ -230,6 +230,7 @@ function fakeEngine(events: string[]): BpmnEngineGatewayRuntime {
   return {
     gateway: noCalls,
     scheduleHost: noCalls,
+    timerStarts: noCalls,
     messageStartHost: noCalls,
     processOperations: noCalls,
     processExecution: noCalls,
