@@ -43,6 +43,7 @@ function page(...answers: ReadonlyArray<ProcessInstanceStartResult | Error>) {
   const waits: number[] = [];
   let made = 0;
   const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`, async (seconds) => { waits.push(seconds); });
+  let told = 0;
   const start = (value: string, version = 1) => attempts.start({
     start: async (_definition, startId) => {
       sent.push(startId);
@@ -50,15 +51,15 @@ function page(...answers: ReadonlyArray<ProcessInstanceStartResult | Error>) {
       if (answer instanceof Error || answer === undefined) throw answer;
       return answer;
     },
-  }, { ...definition, version }, valued(value)).then(({ status }) => status, messageOf);
-  return { sent, waits, start };
+  }, { ...definition, version }, valued(value), () => { told += 1; }).then(({ status }) => status, messageOf);
+  return { sent, waits, start, toldUndecided: () => told };
 }
 const unanswered = new DefinitionApiError(500, "internalFailure", "No answer in time.");
 
 test("a start keeps its identity until its instance is known, and the next one gets another", async () => {
   const { sent, start } = page(unanswered, new TypeError("Failed to fetch"), started, started);
-  assert.equal(await start("a"), `No answer in time. ${repeatStartHere}`);
-  assert.equal(await start("a"), `Failed to fetch. ${repeatStartHere}`);
+  assert.equal(await start("a"), `No answer in time. ${repeatStartHere("start-1")}`);
+  assert.equal(await start("a"), `Failed to fetch. ${repeatStartHere("start-1")}`);
   assert.equal(await start("a"), "started");
   assert.equal(await start("a"), "started");
   assert.deepEqual(sent, ["start-1", "start-1", "start-1", "start-2"]);
@@ -66,13 +67,13 @@ test("a start keeps its identity until its instance is known, and the next one g
 
 test("a start the engine keeps failing at is never to be started anew, and starting it again here repeats it", async () => {
   const failing = new DefinitionStartAttempts(() => "start-1").start(answering(503, "startFailing"), definition, valued("a")).then(() => null, messageOf);
-  assert.equal(await failing, `The server's message. ${keepFailingStart}`);
-  assert.match(keepFailingStart, /^Do not start it anew/u);
-  assert.match(keepFailingStart, /gives the same instance and no second one/u);
-  assert.match(keepFailingStart, /Tell the operations group/u);
-  assert.doesNotMatch(keepFailingStart, /which is a new start|look for the instance/u);
+  assert.equal(await failing, `The server's message. ${keepFailingStart("start-1")}`);
+  assert.match(keepFailingStart("start-1"), /^Do not start it anew/u);
+  assert.match(keepFailingStart("start-1"), /gives the same instance and no second one/u);
+  assert.match(keepFailingStart("start-1"), /Give the operations group/u);
+  assert.doesNotMatch(keepFailingStart("start-1"), /which is a new start|look for the instance/u);
   const { sent, start } = page(new DefinitionApiError(503, "startFailing", "It fails."), started);
-  assert.equal(await start("a"), `It fails. ${keepFailingStart}`);
+  assert.equal(await start("a"), `It fails. ${keepFailingStart("start-1")}`);
   assert.equal(await start("a"), "started");
   assert.deepEqual(sent, ["start-1", "start-1"]);
 });
@@ -80,29 +81,44 @@ test("a start the engine keeps failing at is never to be started anew, and start
 const undecided = new DefinitionApiError(503, "startUndecided", "It cannot be confirmed yet.");
 
 test("a start whose outcome is open is repeated by itself with the same identity until its instance is known", async () => {
-  const { sent, waits, start } = page(undecided, undecided, started, started);
+  const { sent, waits, start, toldUndecided } = page(undecided, undecided, started, started);
   assert.equal(await start("a"), "started");
+  assert.equal(toldUndecided(), 2);
   assert.deepEqual([sent, waits], [["start-1", "start-1", "start-1"], [undecidedStartRetrySeconds, undecidedStartRetrySeconds]]);
   await start("a");
   assert.equal(sent.at(-1), "start-2");
+  assert.equal(toldUndecided(), 2, "a start that is answered at once is not told as open");
 });
 
 test("the page stops repeating a start and then tells that its outcome is unknown, not that it failed", async () => {
   const asked = Array.from({ length: undecidedStartRepeats + 1 }, () => undecided);
   const { sent, waits, start } = page(...asked, started);
-  assert.equal(await start("a"), undecidedStart);
+  assert.equal(await start("a"), undecidedStart("start-1"));
   assert.deepEqual([sent.length, waits.length], [undecidedStartRepeats + 1, undecidedStartRepeats]);
-  assert.match(undecidedStart, /^It is not known yet whether the instance was started\. That does not mean that the start failed/u);
-  assert.match(undecidedStart, /gives the same instance and no second one/u);
-  assert.doesNotMatch(undecidedStart, /URL|startId/u);
+  assert.match(undecidedStart("start-1"), /^It is not known yet whether the instance was started\. That does not mean that the start failed/u);
+  assert.match(undecidedStart("start-1"), /gives the same instance and no second one/u);
+  assert.doesNotMatch(undecidedStart("start-1"), /URL|startId/u);
   assert.equal(await start("a"), "started");
   assert.equal(new Set(sent).size, 1);
 });
 
+test("no advice after an open outcome leads to a second instance, and each names the start for whoever has to look it up", () => {
+  for (const advice of [repeatStartHere, undecidedStart, keepFailingStart]) {
+    const text = advice("the-start-id");
+    assert.match(text, /gives the same instance and no second one/u);
+    assert.match(text, /the start ID the-start-id\.$/u);
+    assert.doesNotMatch(text, /if there is none|reload the page and start/u);
+  }
+  for (const advice of [repeatStartHere, undecidedStart]) {
+    assert.match(advice(""), /also where Operations does not list it/u);
+    assert.match(advice(""), /after that, a start is a new one and may give a second instance/u);
+  }
+});
+
 test("another answer to a repeat of an open start is told as after any repeat", async () => {
   const { sent, start } = page(undecided, new DefinitionApiError(404, "notFound", "Not found."), undecided, new DefinitionApiError(503, "startFailing", "It fails."));
-  assert.equal(await start("a"), `Not found. ${repeatStartHere}`);
-  assert.equal(await start("a"), `It fails. ${keepFailingStart}`);
+  assert.equal(await start("a"), `Not found. ${repeatStartHere("start-1")}`);
+  assert.equal(await start("a"), `It fails. ${keepFailingStart("start-1")}`);
   assert.equal(new Set(sent).size, 1);
 });
 
@@ -124,7 +140,7 @@ test("a start without an instance keeps its identity while other values and anot
 });
 
 test("the page remembers as many starts without an instance as it says, the oldest yielding first", async () => {
-  assert.match(repeatStartHere, new RegExp(`the last ${rememberedStarts} starts`, "u"));
+  assert.match(repeatStartHere("start-1"), new RegExp(`the last ${rememberedStarts} starts`, "u"));
   const { sent, start } = page();
   const values = Array.from({ length: rememberedStarts }, (_, index) => `v${index}`);
   for (const value of [...values, "v0", "one more", "v0", "v1"]) await start(value);
@@ -159,7 +175,7 @@ test("a rejection does not end a start whose first sending may still be on its w
   const { sent, start } = page(unanswered, rejected, new DefinitionApiError(404, "notFound", "Not found."), started);
   await start("a");
   assert.equal(await start("a"), "rejected");
-  assert.equal(await start("a"), `Not found. ${repeatStartHere}`);
+  assert.equal(await start("a"), `Not found. ${repeatStartHere("start-1")}`);
   assert.equal(await start("a"), "started");
   assert.equal(new Set(sent).size, 1);
   assert.equal(await page(new DefinitionApiError(404, "notFound", "Not found.")).start("a"), "Not found.");

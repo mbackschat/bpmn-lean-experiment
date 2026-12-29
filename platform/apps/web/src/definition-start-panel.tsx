@@ -14,6 +14,7 @@ import { startBesideTimerText } from "./timer-start-texts.ts";
 import { resolveMuePreviewAlphaStart } from "./mue-preview-alpha-start";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
+import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
@@ -35,6 +36,7 @@ export function DefinitionStartPanel({
 }: DefinitionStartPanelProps) {
   const [result, setResult] = useState<ProcessInstanceStartResult | null>(null);
   const [starting, setStarting] = useState(false);
+  const [undecided, setUndecided] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
   const nextInputId = useRef(0);
@@ -56,7 +58,7 @@ export function DefinitionStartPanel({
     setError(null);
     setResult(null);
     try {
-      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset));
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset), () => { setUndecided(true); });
       setResult(started);
       if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
@@ -67,6 +69,7 @@ export function DefinitionStartPanel({
     } finally {
       startPending.current = false;
       setStarting(false);
+      setUndecided(false);
     }
   }
 
@@ -84,6 +87,7 @@ export function DefinitionStartPanel({
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
+      {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       {preset === null ? (
         <div className={styles.inputs}>

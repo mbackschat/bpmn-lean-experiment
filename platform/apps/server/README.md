@@ -38,6 +38,49 @@ A server that cannot start or close exits with 1 and says why once on stderr: a 
 
 Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the same origin after all API routes. The directory must exist and be readable when the server starts; otherwise the server ends with that wrong setting before it opens anything. Static serving is limited to regular files contained within that directory, excludes `/api` and `/api/**`, and uses the web entry point only as the fallback for extensionless browser routes. The setting is absent by default, so the ordinary local API loop remains unchanged. The process closes the HTTP server and all composed resources once when it receives `SIGINT` or `SIGTERM`. It answers the requests under way first, which an engine that does not answer delays by 30 seconds at most, and a client that is still sending a body or still reading an answer by as long as it takes; a connection kept open for a next request adds up to 5 seconds. Then it closes what it holds and the process ends, also while a call to the engine still waits; only in local mode it first waits for the step of the [search for instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-the-search-goes-on) that is under way, 15 seconds at most. Nothing could be recorded any more by then, since the stores are closed: such a call loses only the line that would have told its end, and what it left open is settled by the next start of a local server or by the recovery Worker. Whoever stops the server by force has to leave it that time, as `stop_grace_period` in [`compose.yaml`](../../../compose.yaml) does.
 
+## A start whose outcome stays unknown
+
+A direct start can keep the answer 503 [`startUndecided`](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-whose-outcome-stays-open), and after a 500 its outcome can be open too. Check first that Temporal and an engine Worker run, and send the same request again: the same URL with the same body. That settles nearly every start. For one that stays open, find out what became of it before anybody uses a new start ID, since a new one always begins another instance. You need the process, the version and the start ID. The web page names the start ID in its message; for any other caller it is the last part of the URL, percent-decoded.
+
+First make the ID of the instance from these three. This needs only Node and asks nothing. With Compose, put `docker compose exec platform-api` before it:
+
+```sh
+node -e '
+  const [processId, version, startId] = process.argv.slice(1);
+  const digest = require("node:crypto").createHash("sha256")
+    .update(JSON.stringify(["bpmn-platform-start-instance", processId, Number(version), startId])).digest();
+  digest[6] = (digest[6] & 15) | 128;
+  digest[8] = (digest[8] & 63) | 128;
+  console.log(digest.toString("hex", 0, 16).replace(/(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-"));
+' -- 'PROCESS' 'VERSION' 'START ID'
+```
+
+Then ask the platform's database with `psql`. The query only reads:
+
+```sql
+SELECT state, replace(replace(convert_from(work_locator, 'UTF8'), 'bpmn-process:', ''), '%3A', ':') AS workflow_id
+FROM bpmn_platform.confirmed_process_instances
+WHERE process_instance_id = convert_to('INSTANCE ID', 'UTF8');
+```
+
+In local mode, stop the server, ask a copy of the file `definitions.sqlite` without `bpmn_platform.`, `convert_from` and `convert_to`, and start the server again.
+
+Last, look for `workflow_id` in Temporal, in the Namespace of `PLATFORM_TEMPORAL_NAMESPACE`: `temporal workflow describe --namespace NAMESPACE --workflow-id 'WORKFLOW ID'`.
+
+| What you find | What it means | What to do |
+|---|---|---|
+| no row | the platform stored no such start | Send the same request again. After [a restore of the database](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) read there first. |
+| `reserved` | nothing was sent yet, and the platform sends it by itself as soon as it can | Send the same request again. A new start ID gives a second instance. |
+| `confirmed` | the instance was started | Send the same request again: it answers with the instance. |
+| `addressTaken` | the start ID belongs to another start | Use a new start ID. |
+| another state, and the Workflow is there | the instance exists or its start is under way | Send the same request again. If the answer stays, see in Temporal why its Workflow does not go on. Do not end the Workflow there: the start could then stay open for good. |
+| another state, and Temporal has no such Workflow | the start was never sent, is still on its way, **or its instance ran and Temporal has deleted it since** | Rule out the last two as below. Only then use a new start ID; on the web page, reload and start again. |
+
+- **It may still be on its way.** A server or recovery Worker that sent a start while Temporal did not answer goes on trying. With Temporal running, restart the servers and the recovery Workers, and look again.
+- **The instance may have ended and been deleted.** Temporal deletes an instance when the retention period has passed after its end, and then the start looks exactly like one that was never sent: neither the database nor Temporal tells the two apart. It cannot be so if the first request with this start ID is younger than the retention period, nobody deleted the Workflow by hand, and Temporal was not put back from a backup since. Otherwise find out from what the process does elsewhere whether it ran. As long as you cannot rule it out, take it as an instance that ran.
+
+The row of the old start stays and does no harm. Never delete or change it.
+
 ## Limits of long use
 
 One installation takes 4,096 deployments in all, unchanged files included. From 3,277 on each deployment warns its sender, and the log has one `serviceFailure` line for them in five minutes at most. After the last one each further deployment is answered 409 `engineDeploymentsFull` and has an `internalFailure` line of its own. The [operations specification](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-many-deployments-an-engine-takes) says what counts and what to do in time.
