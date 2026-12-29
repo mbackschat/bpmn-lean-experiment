@@ -183,6 +183,23 @@ export function registerScheduleCancellationContract(
     });
   }
 
+  for (const began of [true, false]) {
+    scenario(`a schedule whose firing failed ${began ? "after its instance began is told as started" : "without an instance is told as unknown, and can be taken away"}`, async (fixture) => {
+      await fixture.service().put({ ...fixture.reference, dueAt });
+      fixture.at(due);
+      const { command } = fixture.host.population;
+      fixture.host.population.command = async (...sent) => {
+        if (began) await command(...sent);
+        return { refused: "the answer was lost" };
+      };
+      await assert.rejects(fixture.host.schedules.fire(hostScheduleId), /the answer was lost/u);
+      const [told, ...others] = await fixture.service().list(fixture.reference);
+      assert.deepEqual([told?.status, others], [began ? DefinitionScheduleState.Started : definitionScheduleOutcomeUnknown, []]);
+      if (!began) assert.deepEqual(await fixture.service().delete(fixture.reference), told);
+      assert.deepEqual(await fixture.observed(), [began ? DefinitionScheduleState.Started : undefined, "absent"]);
+    });
+  }
+
   scenario("a schedule that vanished before its instant is not told as unknown, and stays", async (fixture) => {
     await fixture.service().put({ ...fixture.reference, dueAt });
     await fixture.host.schedules.delete(hostScheduleId);

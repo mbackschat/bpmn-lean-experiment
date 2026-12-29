@@ -338,9 +338,9 @@ async function create(host: EngineHost, prepared: PreparedSchedule, paused: bool
   });
 }
 
-async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPaused: boolean): Promise<EngineDefinitionScheduleResult> {
+async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult> {
   const stored = await host.schedules.describe(prepared.expected.scheduleId);
-  if (stored === null) return await startedInstance(host, prepared, expectedPaused) ?? scheduleMissing();
+  if (stored === null) return await startedInstance(host, prepared, paused) ?? scheduleMissing();
   const assessment = assessSchedule(stored, prepared.expected);
   switch (assessment.phase) {
     case SchedulePhase.Drift:
@@ -355,11 +355,11 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
     case SchedulePhase.Unwitnessed:
       break;
   }
-  if (assessment.paused !== expectedPaused) {
+  // Temporal pauses a Schedule whose firing failed (`pauseOnFailure`), so a pause says nothing against an action it took.
+  if (assessment.phase !== SchedulePhase.Started && assessment.paused !== paused) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase,
-      `The Schedule's paused state was not ${String(expectedPaused)}.`);
+      `The Schedule's paused state was not ${String(paused)}.`);
   }
-  const paused = assessment.paused;
   switch (assessment.phase) {
     case SchedulePhase.Pending:
       return { status: EngineDefinitionScheduleStatus.Pending, paused };

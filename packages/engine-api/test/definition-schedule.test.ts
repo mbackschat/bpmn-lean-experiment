@@ -346,21 +346,38 @@ test("pause expects the Schedule paused afterwards; delete removes one that is n
   assert.deepEqual(host.schedules.deleted, [other.scheduleId]);
 });
 
-test("a firing that failed is told by the instance it started, and is unknown only without one", async () => {
-  let now = 1_000;
-  const host = testHost(undefined, () => now);
+for (const began of [true, false]) {
+  test(`a firing that failed ${began ? "after its instance began is told by the instance" : "without an instance is unknown"}, though Temporal paused its Schedule`, async () => {
+    let now = 1_000;
+    const host = testHost(undefined, () => now);
+    const selected = await request(host);
+    await createBpmnDefinitionSchedule(selected);
+    now = due;
+    const { command } = host.population;
+    host.population.command = async (...sent) => {
+      if (began) await command(...sent);
+      return { refused: "the answer was lost" };
+    };
+    await assert.rejects(host.schedules.fire(selected.scheduleId), /the answer was lost/u);
+    assert.equal((await host.schedules.describe(selected.scheduleId))?.paused, true, "as `pauseOnFailure` does");
+    for (const operation of [inspectBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule, pauseBpmnDefinitionSchedule, holdBpmnDefinitionSchedule]) {
+      const told = await operation(selected);
+      if (began) assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, selected.processInstanceId);
+      else assert.equal(told.status === EngineDefinitionScheduleStatus.OutcomeUnknown && told.failure.code, EngineDefinitionScheduleIntegrityCode.FiringUnanswered);
+    }
+    assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId: selected.scheduleId }), true, "Temporal keeps a paused Schedule for good");
+  });
+}
+
+test("a firing under way is firing, whether Temporal paused its Schedule or nobody did", async () => {
+  const host = testHost();
   const selected = await request(host);
-  await createBpmnDefinitionSchedule(selected);
-  now = due;
-  await host.schedules.fire(selected.scheduleId);
-  host.schedules.firing = async () => ({ kind: "failed", evidence: "the answer was lost" });
-  const started = await inspectBpmnDefinitionSchedule(selected);
-  assert.equal(started.status === EngineDefinitionScheduleStatus.Started && started.processInstanceId, selected.processInstanceId);
-  assert.deepEqual(
-    await inspectBpmnDefinitionSchedule({ ...selected, host: { ...host, processes: { ...host.processes, describe: async () => null } } }),
-    { status: EngineDefinitionScheduleStatus.OutcomeUnknown,
-      failure: { code: EngineDefinitionScheduleIntegrityCode.FiringUnanswered, evidence: "the answer was lost" } },
-  );
+  for (const paused of [false, true]) {
+    host.schedules.stored = (created) => ({ ...pendingSchedule(created, host.taskQueue), paused, remainingActions: 0, actionsTaken: 1,
+      nextActionEpochMs: [], recentWorkflowIds: ["firing-2026-11-09T12:00:01Z"] });
+    host.schedules.firing = async () => ({ kind: "running" });
+    assert.deepEqual(await createBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Firing, paused: false });
+  }
 });
 
 for (const retained of [true, false]) {
