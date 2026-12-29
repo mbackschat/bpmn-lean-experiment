@@ -1,0 +1,83 @@
+import type { RecoveryLease, RecoveryLeaseStore, WaitingCandidate } from "./recovery-contracts.js";
+import { keyText } from "./recovery-values.js";
+
+/**
+ * How many of the first due items one claim offers. It takes one of them, so more than one only spares a claim for each item that
+ * another Worker took meanwhile.
+ */
+const offeredPerClaim = 8;
+
+export type RecoveryQueueOptions = Readonly<{
+  family: string;
+  workerId: Uint8Array;
+  leaseDurationMs: number;
+  createLeaseToken: () => string;
+}>;
+
+export type RecoveryQueueCandidates = Readonly<{
+  keys: readonly Uint8Array[];
+  /** Which of `keys` were never read. */
+  neverRead?: readonly Uint8Array[];
+}>;
+
+/** One leased item; `firstReading` says that it was never read and this is its first attempt. */
+export type ClaimedCandidate = Readonly<{ lease: RecoveryLease; firstReading: boolean }>;
+
+/**
+ * The candidates of one batch in the order in which they became due, read once. Each claim offers the database only the first
+ * few of them, so the work for a batch grows evenly with its items; to order all of them anew for each item would let it grow with
+ * their square.
+ *
+ * The order is only a proposal, and the claim judges by the row as it is then. An item that another Worker holds, settled or put
+ * off meanwhile is passed over for good, as the next batch has it again. One that becomes due later keeps the place that its time
+ * gives it, behind every item due before.
+ */
+export class RecoveryQueue {
+  readonly #store: RecoveryLeaseStore;
+  readonly #options: RecoveryQueueOptions;
+  /** By the clock of this process, which only moves forward. */
+  readonly #readAtMs: number;
+  /** Items never read that had no attempt yet, and all others. */
+  readonly #firstReadings: WaitingCandidate[] = [];
+  readonly #others: WaitingCandidate[] = [];
+
+  private constructor(store: RecoveryLeaseStore, options: RecoveryQueueOptions, waiting: readonly WaitingCandidate[], neverRead: readonly Uint8Array[]) {
+    this.#store = store;
+    this.#options = options;
+    this.#readAtMs = performance.now();
+    const unread = new Set(neverRead.map(keyText));
+    for (const candidate of waiting) {
+      (candidate.attempts === 0 && unread.has(keyText(candidate.itemKey)) ? this.#firstReadings : this.#others).push(candidate);
+    }
+  }
+
+  static async open(store: RecoveryLeaseStore, options: RecoveryQueueOptions, { keys, neverRead = [] }: RecoveryQueueCandidates): Promise<RecoveryQueue> {
+    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys }), neverRead);
+  }
+
+  /**
+   * Leases the item that has been due longest, `null` where none is due. On their `turn` the first readings come before all others,
+   * and otherwise after them. An item whose first attempt failed may take the whole deadline each time, so it waits like the others.
+   */
+  async claim(turn: boolean): Promise<ClaimedCandidate | null> {
+    for (const firstReading of turn ? [true, false] : [false, true]) {
+      const lease = await this.#claimFrom(firstReading ? this.#firstReadings : this.#others, firstReading);
+      if (lease !== null) return { lease, firstReading };
+    }
+    return null;
+  }
+
+  async #claimFrom(waiting: WaitingCandidate[], firstAttempt: boolean): Promise<RecoveryLease | null> {
+    for (;;) {
+      const sinceReadMs = performance.now() - this.#readAtMs;
+      const offered = waiting.slice(0, offeredPerClaim).filter(({ dueInMs }) => dueInMs <= sinceReadMs).map(({ itemKey }) => itemKey);
+      if (offered.length === 0) return null;
+      const { family, workerId, leaseDurationMs, createLeaseToken } = this.#options;
+      const lease = await this.#store.claimFirst({ family, itemKeys: offered, firstAttempt, workerId, leaseDurationMs, leaseToken: createLeaseToken() });
+      const taken = lease === null ? "" : keyText(lease.itemKey);
+      const place = offered.findIndex((key) => keyText(key) === taken);
+      waiting.splice(0, place < 0 ? offered.length : place + 1);
+      if (lease !== null) return lease;
+    }
+  }
+}

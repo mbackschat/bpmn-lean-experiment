@@ -3,7 +3,8 @@ import {
   recoveryBounds,
 } from "./recovery-contracts.js";
 import type {
-  ClaimCandidatesInput,
+  ClaimFirstInput,
+  EnqueueCandidatesInput,
   FailLeaseInput,
   RecoveryLease,
   RetryLeaseInput,
@@ -13,57 +14,51 @@ const canonicalUuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const textEncoder = new TextEncoder();
 
-export type ClaimCandidatesSnapshot = Readonly<{
-  family: string;
-  candidateKeys: readonly Uint8Array[];
-  neverRead: Readonly<{ keys: readonly Uint8Array[]; turn: boolean }>;
-  batchSize: number;
-  leaseDurationMs: number;
-  workerId: Uint8Array;
-  createLeaseToken: () => string;
-}>;
-
-export function snapshotClaimCandidates(
-  input: ClaimCandidatesInput,
-): ClaimCandidatesSnapshot {
+export function snapshotCandidates(input: EnqueueCandidatesInput): EnqueueCandidatesInput {
   validateFamily(input.family);
-  validateBoundedInteger(input.batchSize, "batchSize", recoveryBounds.batchSize);
-  validateBoundedInteger(
-    input.leaseDurationMs,
-    "leaseDurationMs",
-    recoveryBounds.durationMs,
-  );
-  validateByteValue(input.workerId, "workerId", recoveryBounds.workerIdBytes);
   if (input.candidateKeys.length > recoveryBounds.candidateCount) {
     throw new InvalidRecoveryInputError(
       "candidateKeys",
       `must contain at most ${recoveryBounds.candidateCount}`,
     );
   }
-  const candidateKeys = input.candidateKeys.map((key, index) => {
-    validateByteValue(key, `candidateKeys[${index}]`, recoveryBounds.itemKeyBytes);
+  return { family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys") };
+}
+
+export function snapshotClaim(input: ClaimFirstInput): ClaimFirstInput {
+  validateFamily(input.family);
+  validateBoundedInteger(input.itemKeys.length, "itemKeys", recoveryBounds.offeredKeys);
+  validateLeaseToken(input.leaseToken);
+  return {
+    ...input,
+    itemKeys: distinctKeys(input.itemKeys, "itemKeys"),
+    ...snapshotLeaseTerms(input),
+  };
+}
+
+/** What every lease of one Worker has alike. */
+export function snapshotLeaseTerms(
+  { workerId, leaseDurationMs }: Readonly<{ workerId: Uint8Array; leaseDurationMs: number }>,
+): Readonly<{ workerId: Uint8Array; leaseDurationMs: number }> {
+  validateBoundedInteger(leaseDurationMs, "leaseDurationMs", recoveryBounds.durationMs);
+  validateByteValue(workerId, "workerId", recoveryBounds.workerIdBytes);
+  return { workerId: Uint8Array.from(workerId), leaseDurationMs };
+}
+
+/** A key as text, to compare it by. */
+export function keyText(key: Uint8Array): string {
+  return Buffer.from(key).toString("hex");
+}
+
+function distinctKeys(keys: readonly Uint8Array[], field: string): readonly Uint8Array[] {
+  const detached = keys.map((key, index) => {
+    validateByteValue(key, `${field}[${index}]`, recoveryBounds.itemKeyBytes);
     return Uint8Array.from(key);
   });
-  const identities = new Set(candidateKeys.map((key) => Buffer.from(key).toString("hex")));
-  if (identities.size !== candidateKeys.length) {
-    throw new InvalidRecoveryInputError("candidateKeys", "must not contain duplicates");
+  if (new Set(detached.map(keyText)).size !== detached.length) {
+    throw new InvalidRecoveryInputError(field, "must not contain duplicates");
   }
-  const neverRead = { keys: (input.neverRead?.keys ?? []).map((key) => Uint8Array.from(key)), turn: input.neverRead?.turn ?? false };
-  if (neverRead.keys.some((key) => !identities.has(Buffer.from(key).toString("hex")))) {
-    throw new InvalidRecoveryInputError("neverRead", "must be candidates");
-  }
-  if (typeof input.createLeaseToken !== "function") {
-    throw new InvalidRecoveryInputError("createLeaseToken", "must be a function");
-  }
-  return {
-    family: input.family,
-    candidateKeys,
-    neverRead,
-    batchSize: input.batchSize,
-    leaseDurationMs: input.leaseDurationMs,
-    workerId: Uint8Array.from(input.workerId),
-    createLeaseToken: input.createLeaseToken,
-  };
+  return detached;
 }
 
 export function snapshotLease(lease: RecoveryLease): RecoveryLease {

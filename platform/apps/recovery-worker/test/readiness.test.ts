@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { LeaseMutationResult } from "@bpmn-lean/platform-recovery-runtime";
+import type { ClaimFirstInput, EnqueueCandidatesInput } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   checkRecoveryWorkerReadiness,
@@ -24,17 +25,14 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
     },
   };
   const leaseStore = {
-    claimCandidates: async (input: { candidateKeys: readonly Uint8Array[] }) => {
+    enqueueCandidates: async ({ candidateKeys }: EnqueueCandidatesInput) => {
+      events.push("enqueue");
+      return candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 }));
+    },
+    claimFirst: async ({ family, itemKeys, leaseToken, workerId }: ClaimFirstInput) => {
       events.push("claim");
-      assert.equal(input.candidateKeys.length, 1);
-      return [{
-        family: "recovery-worker.readiness",
-        itemKey: input.candidateKeys[0]!,
-        leaseToken: "00000000-0000-4000-8000-000000000001",
-        workerId: new TextEncoder().encode("worker"),
-        leaseExpiresAtEpochMs: Date.now() + 30_000,
-        attempt: 1,
-      }];
+      assert.deepEqual([family, itemKeys], ["recovery-worker.readiness", [new TextEncoder().encode("unique")]]);
+      return { family, itemKey: itemKeys[0]!, leaseToken, workerId, leaseExpiresAtEpochMs: Date.now() + 30_000, attempt: 1 };
     },
     complete: async (_lease: unknown, apply: (session: unknown) => Promise<void>) => {
       events.push("complete");
@@ -51,7 +49,7 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
     createReadinessItemKey: () => new TextEncoder().encode("unique"),
   });
-  assert.deepEqual(events, ["query", "claim", "complete", "engine"]);
+  assert.deepEqual(events, ["query", "enqueue", "claim", "complete", "engine"]);
 });
 
 test("fails readiness for the wrong major, row cardinality, epoch, or lease result", async () => {
@@ -76,13 +74,14 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
 });
 
 test("a store that answers but takes no write, or not of this worker, is none to work with", async () => {
-  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 42 };
+  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 44 };
   await requireRecoveryWorkerStore(readinessFixture(row).options);
   for (const code of ["53100", "25006", "42501"]) {
     const refused = Object.assign(new Error("refused"), { code });
     const { options } = readinessFixture(row);
-    await assert.rejects(requireRecoveryWorkerStore({ ...options, leaseStore: { ...options.leaseStore, claimCandidates: async () => { throw refused; } } as never }), (error) => error === refused);
-    await assert.rejects(requireRecoveryWorkerStore({ ...options, leaseStore: { ...options.leaseStore, complete: async () => { throw refused; } } as never }), (error) => error === refused);
+    for (const write of ["enqueueCandidates", "claimFirst", "complete"]) {
+      await assert.rejects(requireRecoveryWorkerStore({ ...options, leaseStore: { ...options.leaseStore, [write]: async () => { throw refused; } } as never }), (error) => error === refused);
+    }
   }
 });
 
@@ -112,14 +111,9 @@ function readinessFixture(
       runtime: { query: async () => ({ rows: [row], rowCount: 1 }) } as never,
       engineRuntime: { ensureConnected: async () => { calls += 1; } },
       leaseStore: {
-        claimCandidates: async (input: { candidateKeys: readonly Uint8Array[] }) => [{
-          family: "recovery-worker.readiness",
-          itemKey: input.candidateKeys[0]!,
-          leaseToken: "00000000-0000-4000-8000-000000000001",
-          workerId: new TextEncoder().encode("worker"),
-          leaseExpiresAtEpochMs: Date.now() + 30_000,
-          attempt: 1,
-        }],
+        enqueueCandidates: async ({ candidateKeys }: EnqueueCandidatesInput) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+        claimFirst: async ({ family, itemKeys, leaseToken, workerId }: ClaimFirstInput) =>
+          ({ family, itemKey: itemKeys[0]!, leaseToken, workerId, leaseExpiresAtEpochMs: Date.now() + 30_000, attempt: 1 }),
         complete: async () => mutation,
       } as never,
       workerId: new TextEncoder().encode("worker"),

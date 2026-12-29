@@ -22,10 +22,13 @@ import {
 import {
   LeaseMutationResult,
   PostgresqlRecoveryLeaseStore,
+  RecoveryQueue,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryLease,
 } from "@bpmn-lean/platform-recovery-runtime";
+
+import { claimDue } from "./claim-due.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -125,7 +128,7 @@ if (baseUrl === undefined) {
     await reset(firstRuntime);
     const seedStore = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const key = Uint8Array.of(0, 1, 0, 255);
-    const [seed] = await seedStore.claimCandidates(claim("shared", [key], "seed"));
+    const [seed] = await claimDue(seedStore, claim("shared", [key], "seed"));
     assert.ok(seed);
     await seedStore.retry(seed, { retryDelayMs: 0 });
 
@@ -133,11 +136,11 @@ if (baseUrl === undefined) {
     const first = new PostgresqlRecoveryLeaseStore(withClaimBarrier(firstRuntime, barrier));
     const second = new PostgresqlRecoveryLeaseStore(withClaimBarrier(secondRuntime, barrier));
     const [firstClaims, secondClaims] = await Promise.all([
-      first.claimCandidates({
+      claimDue(first, {
         ...claim("shared", [key], "worker-a"),
         leaseDurationMs: 30_000,
       }),
-      second.claimCandidates({
+      claimDue(second, {
         ...claim("shared", [key], "worker-b"),
         leaseDurationMs: 30_000,
       }),
@@ -157,25 +160,25 @@ if (baseUrl === undefined) {
     // Exclusion and expiry need separate leases: one lease short enough to wait out can also expire during a stalled
     // host's next statement.
     const heldKey = Uint8Array.of(2, 0, 3);
-    const [held] = await first.claimCandidates({
+    const [held] = await claimDue(first, {
       ...claim("expiry", [heldKey], "worker-a"),
       leaseDurationMs: 30_000,
     });
     assert.ok(held);
     assert.deepEqual(
-      await second.claimCandidates(claim("expiry", [heldKey], "worker-b")),
+      await claimDue(second, claim("expiry", [heldKey], "worker-b")),
       [],
     );
 
     const key = Uint8Array.of(2, 0, 2);
-    const [workerA] = await first.claimCandidates({
+    const [workerA] = await claimDue(first, {
       ...claim("expiry", [key], "worker-a"),
       leaseDurationMs: 100,
     });
     assert.ok(workerA);
 
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
-    const [workerB] = await second.claimCandidates(claim("expiry", [key], "worker-b"));
+    const [workerB] = await claimDue(second, claim("expiry", [key], "worker-b"));
     assert.ok(workerB);
     assert.equal(workerB.attempt, 2);
 
@@ -211,7 +214,7 @@ if (baseUrl === undefined) {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const key = Uint8Array.of(5, 0, 251);
-    const claimOne = async () => (await store.claimCandidates(claim("undecided", [key], "undecided-worker")))[0];
+    const claimOne = async () => (await claimDue(store, claim("undecided", [key], "undecided-worker")))[0];
     const first = await claimOne();
     assert.ok(first);
     await assert.rejects(store.retry(first, {
@@ -222,7 +225,7 @@ if (baseUrl === undefined) {
       },
     }), /domain work failed/u);
     assert.equal(await witnessCount(firstRuntime), 0);
-    assert.deepEqual(await store.claimCandidates(claim("undecided", [key], "undecided-worker")), []);
+    assert.deepEqual(await claimDue(store, claim("undecided", [key], "undecided-worker")), []);
 
     const apply = async (session: PostgresqlSession) => { await insertWitness(session, "undecided"); };
     assert.equal(await store.retry(first, { retryDelayMs: 0, apply }), LeaseMutationResult.Applied);
@@ -239,7 +242,7 @@ if (baseUrl === undefined) {
     const secondKey = Uint8Array.of(1, 0, 254);
     const thirdKey = Uint8Array.of(2, 0, 253);
     const workerId = Uint8Array.of(9, 0, 8);
-    const claimPromise = store.claimCandidates({
+    const claimPromise = claimDue(store, {
       ...claim("ordered", [firstKey, secondKey, thirdKey], "unused"),
       batchSize: 2,
       workerId,
@@ -262,22 +265,18 @@ if (baseUrl === undefined) {
     );
     // The not-yet-due check has its own item, whose delay no stalled host can outlast.
     const delayedKey = Uint8Array.of(7, 0, 249);
-    const [delayed] = await store.claimCandidates(
-      claim("ordered", [delayedKey], "retry-worker"),
-    );
+    const [delayed] = await claimDue(store, claim("ordered", [delayedKey], "retry-worker"));
     assert.ok(delayed);
     assert.equal(
       await store.retry(delayed, { retryDelayMs: 30_000 }),
       LeaseMutationResult.Applied,
     );
     assert.deepEqual(
-      await store.claimCandidates(claim("ordered", [delayedKey], "retry-worker")),
+      await claimDue(store, claim("ordered", [delayedKey], "retry-worker")),
       [],
     );
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
-    const [secondAttempt] = await store.claimCandidates(
-      claim("ordered", [retried.itemKey], "retry-worker"),
-    );
+    const [secondAttempt] = await claimDue(store, claim("ordered", [retried.itemKey], "retry-worker"));
     assert.ok(secondAttempt);
     assert.equal(secondAttempt.attempt, 2);
     assert.equal(
@@ -309,18 +308,14 @@ if (baseUrl === undefined) {
     );
 
     const unrelatedKey = Uint8Array.of(4, 0, 252);
-    const [unrelated] = await store.claimCandidates(
-      claim("ordered", [retried.itemKey, unrelatedKey], "other-worker", 1),
-    );
+    const [unrelated] = await claimDue(store, claim("ordered", [retried.itemKey, unrelatedKey], "other-worker", 1));
     assert.ok(unrelated);
     assert.deepEqual([...unrelated.itemKey], [...unrelatedKey]);
     assert.deepEqual(
-      await store.claimCandidates(claim("ordered", [retried.itemKey], "other-worker")),
+      await claimDue(store, claim("ordered", [retried.itemKey], "other-worker")),
       [],
     );
-    const [otherFamily] = await store.claimCandidates(
-      claim("other-family", [Uint8Array.of(0, 7, 0)], "family-worker", 1),
-    );
+    const [otherFamily] = await claimDue(store, claim("other-family", [Uint8Array.of(0, 7, 0)], "family-worker", 1));
     assert.ok(otherFamily);
     await store.complete(unrelated, async () => undefined);
     await store.complete(leases[1]!, async () => undefined);
@@ -333,7 +328,7 @@ if (baseUrl === undefined) {
     const keys = [Uint8Array.of(1), Uint8Array.of(2), Uint8Array.of(3)];
     const claimed: number[] = [];
     for (let round = 0; round < 6; round += 1) {
-      const [lease] = await store.claimCandidates(claim("rounds", keys, "worker", 1));
+      const [lease] = await claimDue(store, claim("rounds", keys, "worker", 1));
       assert.ok(lease);
       claimed.push(lease.itemKey[0]!);
       await store.complete(lease, async () => undefined);
@@ -346,9 +341,9 @@ if (baseUrl === undefined) {
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const [others, unread] = [[1, 2, 3].map((id) => Uint8Array.of(id)), [8, 9].map((id) => Uint8Array.of(id))];
     // The others have waited longer, as those of a round do.
-    for (const lease of await store.claimCandidates(claim("turns", others, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
+    for (const lease of await claimDue(store, claim("turns", others, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
     const next = async (turn: boolean, retryDelayMs?: number) => {
-      const [lease] = await store.claimCandidates({ ...claim("turns", [...unread, ...others], "worker", 1), leaseDurationMs: 30_000, neverRead: { keys: unread, turn } });
+      const [lease] = await claimDue(store, { ...claim("turns", [...unread, ...others], "worker", 1), leaseDurationMs: 30_000, neverRead: unread, turn });
       if (lease !== undefined && retryDelayMs !== undefined) await store.retry(lease, { retryDelayMs });
       return lease?.itemKey[0];
     };
@@ -356,20 +351,70 @@ if (baseUrl === undefined) {
     assert.deepEqual([await next(true), await next(true), await next(false), await next(true)], [2, 3, 9, undefined], "8 is not due, and 9 waits behind the others");
     await reset(firstRuntime);
     assert.deepEqual([await next(false), await next(false), await next(false), await next(false), await next(false)], [1, 2, 3, 8, 9], "without others due they need no turn");
-    await assert.rejects(store.claimCandidates({ ...claim("turns", others, "worker", 1), neverRead: { keys: unread, turn: true } }), /must be candidates/u);
   });
 
-  test("a claim deletes the rows nobody asked for in a day, and no other", async () => {
+  test("two Workers with the same order share its items, and what one held when it died is taken after its lease", async () => {
+    await reset(firstRuntime);
+    const keys = Array.from({ length: 60 }, (_, index) => Uint8Array.of(index));
+    const open = async (runtime: PostgresqlRuntime, worker: string, leaseDurationMs: number, some = keys) =>
+      await RecoveryQueue.open(new PostgresqlRecoveryLeaseStore(runtime), { ...claim("shared-round", some, worker), leaseDurationMs }, { keys: some });
+    const queues = [await open(firstRuntime, "worker-a", 30_000), await open(secondRuntime, "worker-b", 30_000)];
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const taken = await Promise.all(queues.map(async (queue) => {
+      const own: number[] = [];
+      for (let claimed = await queue.claim(false); claimed !== null; claimed = await queue.claim(false)) {
+        own.push(claimed.lease.itemKey[0]!);
+        await store.complete(claimed.lease, async () => undefined);
+      }
+      return own;
+    }));
+    assert.deepEqual(taken.flat().toSorted((left, right) => left - right), keys.map(([id]) => id), "each once");
+    for (const own of taken) assert.deepEqual(own, own.toSorted((left, right) => left - right), "in the order of the round");
+
+    const some = keys.slice(0, 3);
+    const dying = await open(firstRuntime, "worker-a", 100, some);
+    assert.ok(await dying.claim(false));
+    const heir = await open(secondRuntime, "worker-b", 30_000, some);
+    assert.deepEqual([(await heir.claim(false))?.lease.itemKey[0], (await heir.claim(false))?.lease.itemKey[0]], [1, 2], "what it had not begun is free at once");
+    await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
+    const inherited = await heir.claim(false);
+    assert.deepEqual([inherited?.lease.itemKey[0], inherited?.lease.attempt], [0, 2]);
+  });
+
+  test("a claim reads no more pages with 1,000 items waiting than with 100", async (context) => {
+    const pages: number[] = [];
+    for (const waiting of [100, 1_000]) {
+      await reset(firstRuntime);
+      const keys = Array.from({ length: waiting }, (_, index) => Buffer.from(`instance-${String(index).padStart(6, "0")}`));
+      const asked: PostgresqlQuery[] = [];
+      const observed = {
+        transaction: async <Result>(run: (session: PostgresqlSession) => Promise<Result>) => await firstRuntime.transaction(run),
+        query: async (query: PostgresqlQuery) => { asked.push(query); return { rows: [], rowCount: 0 }; },
+      } as unknown as PostgresqlRuntime;
+      const queue = await RecoveryQueue.open(new PostgresqlRecoveryLeaseStore(observed), claim("pages", keys, "worker"), { keys });
+      await firstRuntime.query({ text: "VACUUM (ANALYZE) bpmn_platform.recovery_leases" });
+      assert.equal(await queue.claim(false), null);
+      assert.equal(asked.reduce((sum, { values }) => sum + (values![1] as unknown[]).length, 0), waiting, "each waiting item is offered once");
+      const [plan] = (await firstRuntime.query({ text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${asked[0]!.text}`, values: asked[0]!.values! })).rows;
+      const { Plan: root } = (plan!["QUERY PLAN"] as [{ Plan: Readonly<Record<string, number>> }])[0];
+      pages.push(root["Shared Hit Blocks"]! + root["Shared Read Blocks"]!);
+    }
+    context.diagnostic(JSON.stringify({ evidence: "recovery-claim-pages", at100: pages[0], at1000: pages[1] }));
+    // Some pages for each of the few items it offers, however it finds them; with every waiting item they would be thousands.
+    assert.ok(pages[1]! <= pages[0]! + 60, `${String(pages[1])} pages instead of ${String(pages[0])}`);
+  });
+
+  test("a batch deletes the rows nobody asked for in a day, and no other", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const other = new PostgresqlRecoveryLeaseStore(secondRuntime);
     const [decided, died, waiting, recent, failed, candidate, locked] = [1, 2, 3, 4, 5, 6, 7].map((id) => Uint8Array.of(id));
-    const seeded = await store.claimCandidates(claim("old", [decided!, died!, waiting!, recent!, failed!, candidate!, locked!], "seed"));
+    const seeded = await claimDue(store, claim("old", [decided!, died!, waiting!, recent!, failed!, candidate!, locked!], "seed"));
     for (const lease of seeded) {
       if (lease.itemKey[0] === 5) await store.fail(lease, { failureCode: "kept", failureEvidence: Uint8Array.of(1) });
       else if (lease.itemKey[0] !== 2) await store.retry(lease, { retryDelayMs: lease.itemKey[0] === 3 ? 60_000 : 0 });
     }
-    const [elsewhere] = await store.claimCandidates(claim("other", [decided!], "seed"));
+    const [elsewhere] = await claimDue(store, claim("other", [decided!], "seed"));
     await store.retry(elsewhere!, { retryDelayMs: 0 });
     await firstRuntime.query({
       text: `
@@ -387,7 +432,7 @@ if (baseUrl === undefined) {
         text: "SELECT 1 FROM bpmn_platform.recovery_leases WHERE family = 'old' AND item_key = $1 FOR UPDATE",
         values: [Buffer.from(locked!)],
       });
-      const [claimed] = await other.claimCandidates(claim("old", [candidate!, next], "worker", 1));
+      const [claimed] = await claimDue(other, claim("old", [candidate!, next], "worker", 1));
       assert.deepEqual([...claimed!.itemKey], [6], "a candidate that waited a day keeps its place");
       assert.equal(claimed!.attempt, 2);
     });
@@ -397,7 +442,7 @@ if (baseUrl === undefined) {
     // An owner that returns after its row is gone has lost its lease.
     const stale = seeded.find(({ itemKey }) => itemKey[0] === 2)!;
     assert.equal(await store.complete(stale, async () => { assert.fail("a lost lease applies nothing"); }), LeaseMutationResult.LeaseLost);
-    const [again] = await store.claimCandidates(claim("old", [died!], "worker"));
+    const [again] = await claimDue(store, claim("old", [died!], "worker"));
     assert.equal(again?.attempt, 1, "a deleted item that is a candidate after all is claimed as a new one");
     assert.deepEqual(await retained("old"), [2, 3, 4, 5, 6, 8]);
   });
@@ -416,9 +461,7 @@ if (baseUrl === undefined) {
     const contender = new PostgresqlRecoveryLeaseStore(secondRuntime);
     const lockedKey = Uint8Array.of(5);
     const freeKey = Uint8Array.of(6);
-    const seeded = await store.claimCandidates(
-      claim("locks", [lockedKey, freeKey], "seed", 2),
-    );
+    const seeded = await claimDue(store, claim("locks", [lockedKey, freeKey], "seed", 2));
     for (const lease of seeded) {
       await store.retry(lease, { retryDelayMs: 0 });
     }
@@ -445,9 +488,7 @@ if (baseUrl === undefined) {
     });
     await locked;
 
-    const [claimed] = await contender.claimCandidates(
-      claim("locks", [lockedKey, freeKey], "contender", 1),
-    );
+    const [claimed] = await claimDue(contender, claim("locks", [lockedKey, freeKey], "contender", 1));
     assert.ok(claimed);
     assert.deepEqual([...claimed.itemKey], [...freeKey]);
     releaseLock?.();
@@ -637,22 +678,13 @@ function withClaimBarrier(
   return {
     query: async <Row extends PostgresqlRow = PostgresqlRow>(
       query: PostgresqlQuery,
-    ): Promise<PostgresqlQueryResult<Row>> => await runtime.query<Row>(query),
+    ): Promise<PostgresqlQueryResult<Row>> => {
+      if (query.text.includes("recovery:claim-first")) await barrier.arrive();
+      return await runtime.query<Row>(query);
+    },
     transaction: async <Result>(
       run: (session: PostgresqlSession) => Promise<Result>,
-    ): Promise<Result> =>
-      await runtime.transaction(async (session) =>
-        await run({
-          query: async <Row extends PostgresqlRow = PostgresqlRow>(
-            query: PostgresqlQuery,
-          ): Promise<PostgresqlQueryResult<Row>> => {
-            if (query.text.includes("recovery:select-candidates")) {
-              await barrier.arrive();
-            }
-            return await session.query<Row>(query);
-          },
-        }),
-      ),
+    ): Promise<Result> => await runtime.transaction(run),
     withDedicatedSession: async <Result>(
       run: (session: PostgresqlSession) => Promise<Result>,
     ): Promise<Result> => await runtime.withDedicatedSession(run),

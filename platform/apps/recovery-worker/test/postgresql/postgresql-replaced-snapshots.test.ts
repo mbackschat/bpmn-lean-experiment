@@ -15,6 +15,7 @@ import {
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { snapshotDatabase, snapshotLists } from "./support/snapshot-lists.ts";
 import type { SnapshotList as List } from "./support/snapshot-lists.ts";
+import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
 const { handleReplacedSnapshots } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
   typeof import("../../src/family-loops.ts");
@@ -157,7 +158,7 @@ if (baseUrl === undefined) {
       assert.equal((await list.read()).told.length, 20);
 
       const store = new PostgresqlRecoveryLeaseStore(runtime);
-      const [dead] = await store.claimCandidates({
+      const [dead] = await claimDue(store, {
         family: `${list.name}.replaced`, candidateKeys: await list.replaced(), batchSize: 1, leaseDurationMs: 30_000, workerId: Uint8Array.of(9), createLeaseToken: randomUUID,
       });
       assert.ok(dead !== undefined);

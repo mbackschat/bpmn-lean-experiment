@@ -26,6 +26,7 @@ import {
 } from "@bpmn-lean/platform-work";
 
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
@@ -155,7 +156,7 @@ if (baseUrl === undefined) {
     const failedBefore = await leases(snapshotFamilies);
     const otherBefore = await leases(["operate.committed-execution"]);
     for (const family of snapshotFamilies) {
-      const claimed = await new PostgresqlRecoveryLeaseStore(runtime).claimCandidates({
+      const claimed = await claimDue(new PostgresqlRecoveryLeaseStore(runtime), {
         family, candidateKeys: [Buffer.from(shown), Buffer.from(damaged)], batchSize: 10, leaseDurationMs: 30_000, workerId: Uint8Array.of(1), createLeaseToken: randomUUID,
       });
       assert.deepEqual(claimed, [], "a failed item is never claimed again");
