@@ -196,6 +196,7 @@ function render(state: IncidentDetailSelection): string {
 
 function incident(elementId: string, generation: number): PublicIncident {
   return {
+    hostingInstance: { processInstanceId: "semantic-process-1" },
     incident: {
       id: {
         effectId: {
