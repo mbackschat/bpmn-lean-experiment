@@ -159,6 +159,7 @@ const availableExport = {
     headEventId: operatorAuditLabels.incidentHeadEventId,
     events: incidentEvents,
   },
+  release: null,
 } as const;
 
 const emptyExport = {
@@ -166,6 +167,7 @@ const emptyExport = {
   instance,
   work: { headEventId: null, events: [] },
   incidentActions: { headEventId: null, events: [] },
+  release: null,
 } as const;
 
 export async function installOperatorAuditFixtures(

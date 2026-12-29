@@ -139,7 +139,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         });
       }
       await session.query({
-        text: `INSERT INTO ${watched} (process_instance_id, asks_at_epoch_ms) SELECT released_id, $2 FROM unnest($1::bytea[]) AS released_id`,
+        text: `INSERT INTO ${watched} (process_instance_id, asks_at_epoch_ms) SELECT released_id, $2::bigint FROM unnest($1::bytea[]) AS released_id`,
         values: [request.processInstanceIds.map(encodePostgresqlByteText), nowEpochMs + releasedAskedEveryMs],
       });
       return { kind: "released", recordedAtEpochMs: nowEpochMs };

@@ -56,7 +56,7 @@ test("one filter submits once and an obsolete manual search cannot overwrite bro
       return;
     }
     if (searches === 3) {
-      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ instances: [], takenUp: [], nextCursor: null }) });
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ instances: [], takenUp: [], released: [], nextCursor: null }) });
       return;
     }
     await route.fallback();

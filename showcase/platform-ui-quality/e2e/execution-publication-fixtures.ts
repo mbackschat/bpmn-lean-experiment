@@ -235,7 +235,7 @@ export async function installExecutionPublicationFixtures(
     const url = new URL(request.url());
     const path = url.pathname;
     if (request.method() === "GET" && path === "/api/v1/process-instances") {
-      return json(route, { instances: [selectedInstance], takenUp: [], nextCursor: null }, publicResponses);
+      return json(route, { instances: [selectedInstance], takenUp: [], released: [], nextCursor: null }, publicResponses);
     }
     const executionPath = `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`;
     if (request.method() === "GET" && path === executionPath) {
@@ -291,6 +291,7 @@ export async function installExecutionPublicationFixtures(
         instance: selectedInstance,
         work: { headEventId: null, events: [] },
         incidentActions: { headEventId: null, events: [] },
+        release: null,
       } as const;
       publicResponses.push(body);
       return route.fulfill({
