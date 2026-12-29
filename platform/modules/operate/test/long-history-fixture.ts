@@ -11,7 +11,7 @@ import { current, identity } from "./execution-publication-fixture.ts";
 const timer = (activation: number) => ({ processInstanceId: identity.processInstanceId, elementId: "Timer_1", activation, role: "element" } as const);
 
 /** The step from `index` to `index + 1` of a Timer in a loop: it fires and is armed anew. */
-function executionBatch(index: number): CommittedTransitionBatch {
+export function executionBatch(index: number): CommittedTransitionBatch {
   return {
     commandId: `command-${String(index)}`, fromRevision: index, throughRevision: index + 1,
     transitions: [{ revision: index + 1, role: { kind: "input", input: index === 0 ? "start" : "timerFire" }, element: "Timer_1", sourceType: "intermediateCatchEvent" }],

@@ -81,7 +81,7 @@ export function executionRows(
     from_revision: null, through_revision: null, command_id: null, batch_json: null,
     revision: null, batch_from_revision: null, record_json: null,
   };
-  return image === null ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
+  return image === null || image.batches.length === 0 ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
     ...header,
     from_revision: String(batch.fromRevision),
     through_revision: String(batch.throughRevision),
@@ -112,5 +112,11 @@ function headColumns(image: ExecutionPublicationProjectionImage | null, observat
     producer_head_revision: image === null ? null : String(image.producerHeadRevision),
     current_json: image === null || image.current === null ? null : canonical(image.current),
     execution_gaps: storedGaps(image?.gaps),
+    last_batch_revision: revisionText(image?.batches.at(-1)?.throughRevision),
+    last_gap_revision: revisionText(image?.gaps.at(-1)?.throughRevision),
   };
+}
+
+function revisionText(value: number | undefined): string | null {
+  return value === undefined ? null : String(value);
 }

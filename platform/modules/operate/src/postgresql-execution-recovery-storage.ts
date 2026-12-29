@@ -1,4 +1,5 @@
 import type {
+  ExecutionHistoryGap,
   ExecutionPublicationPage,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -6,14 +7,13 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type {
-  ExecutionPublicationProjectionImage,
+  ExecutionPublicationHead,
 } from "./execution-publication-contracts.js";
 import {
-  applyExecutionPublicationPage,
+  continueExecutionPublication,
   createEmptyExecutionPublicationProjection,
   isFinal,
   projectionIdentityFromRegistration,
-  withExecutionHistoryGap,
 } from "./execution-publication-projection.js";
 import {
   closeFinishedRegistration,
@@ -37,13 +37,9 @@ import type { PreparedSteps } from "./postgresql-step-statistics.js";
 /** What the engine can no longer reach of an instance after the retained head, which `page` then follows. */
 export type PreparedExecutionGap = Readonly<{ throughRevision: number; early: boolean }>;
 
-/** `image` past `gap`, `null` for none, noticed at `noticedAtEpochMs`. */
-export function pastPreparedGap(
-  image: ExecutionPublicationProjectionImage, gap: PreparedExecutionGap | null, noticedAtEpochMs: number,
-): ExecutionPublicationProjectionImage {
-  if (gap === null) return image;
-  const { throughRevision, early } = gap;
-  return withExecutionHistoryGap(image, { afterRevision: image.headRevision, throughRevision, noticedAtEpochMs, ...(early ? { early } : {}) });
+/** `gap` as it is stored after `head`, noticed at `noticedAtEpochMs`. */
+export function gapAfterHead(head: ExecutionPublicationHead, { throughRevision, early }: PreparedExecutionGap, noticedAtEpochMs: number): ExecutionHistoryGap {
+  return { afterRevision: head.headRevision, throughRevision, noticedAtEpochMs, ...(early ? { early } : {}) };
 }
 
 /**
@@ -53,17 +49,18 @@ export function pastPreparedGap(
 export async function applyPreparedExecutionPublicationPage(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
-  expectedImage: ExecutionPublicationProjectionImage | null,
+  expectedHead: ExecutionPublicationHead | null,
   page: ExecutionPublicationPage,
   gap: PreparedExecutionGap | null,
   steps: PreparedSteps,
 ): Promise<void> {
-  const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedImage);
-  const prior = expectedImage ?? createEmptyExecutionPublicationProjection(
+  const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedHead);
+  const prior = expectedHead ?? createEmptyExecutionPublicationProjection(
     projectionIdentityFromRegistration(expectedRegistration),
   );
-  const next = applyExecutionPublicationPage(pastPreparedGap(prior, gap, gap === null ? 0 : await databaseTime(session)), page);
-  await writeAppliedExecutionPublication(session, prior, next);
+  const added = continueExecutionPublication(prior, gap === null ? null : gapAfterHead(prior, gap, await databaseTime(session)), page);
+  const next = added.head;
+  await writeAppliedExecutionPublication(session, prior, added);
   if (gap !== null) await loseFlowNodeOccurrences(session, expectedRegistration);
   if (isFinal(next)) await closeFinishedRegistration(session, next.identity.processInstanceId);
   else await noteHistoryRead(session, next);
@@ -79,38 +76,38 @@ async function databaseTime(session: PostgresqlSession): Promise<number> {
   return Number(row?.now_epoch_ms);
 }
 
-/** Closes the registration of the retained image, which holds all of an instance that is over (`isFinal`). */
+/** Closes the registration of the retained execution, which holds all of an instance that is over (`isFinal`). */
 export async function applyPreparedExecutionPublicationEnd(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
-  finalImage: ExecutionPublicationProjectionImage,
+  finalHead: ExecutionPublicationHead,
 ): Promise<void> {
-  await requirePreparedExecution(session, expectedRegistration, finalImage);
-  await closeFinishedRegistration(session, finalImage.identity.processInstanceId);
+  await requirePreparedExecution(session, expectedRegistration, finalHead);
+  await closeFinishedRegistration(session, finalHead.identity.processInstanceId);
 }
 
-/** Writes the prepared classification `marked` of the retained image, as `applyPreparedExecutionPublicationPage` writes a page. */
+/** Writes the prepared classification `marked` of the retained execution, as `applyPreparedExecutionPublicationPage` writes a page. */
 export async function applyPreparedExecutionPublicationMark(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
-  expectedImage: ExecutionPublicationProjectionImage | null,
-  marked: ExecutionPublicationProjectionImage,
+  expectedHead: ExecutionPublicationHead | null,
+  marked: ExecutionPublicationHead,
   steps: PreparedSteps,
 ): Promise<void> {
-  const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedHead);
   await writeExecutionPublicationHeader(session, marked);
   await noteHistoryRead(session, marked);
   if (unknownToEngine) await noteKnownToEngine(session, marked.identity.processInstanceId);
-  await settleExecutionContribution(session, expectedRegistration, expectedImage, marked, steps);
+  await settleExecutionContribution(session, expectedRegistration, expectedHead, marked, steps);
 }
 
-/** Notes that the engine did not know the instance when it was asked for what follows the retained image. */
+/** Notes that the engine did not know the instance when it was asked for what follows the retained head. */
 export async function applyPreparedUnknownToEngine(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
-  expectedImage: ExecutionPublicationProjectionImage | null,
+  expectedHead: ExecutionPublicationHead | null,
 ): Promise<void> {
-  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  await requirePreparedExecution(session, expectedRegistration, expectedHead);
   await noteUnknownToEngine(session, expectedRegistration.instance.processInstanceId);
 }
 
@@ -118,9 +115,9 @@ export async function applyPreparedUnknownToEngine(
 export async function applyPreparedKnownToEngine(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
-  expectedImage: ExecutionPublicationProjectionImage | null,
+  expectedHead: ExecutionPublicationHead | null,
 ): Promise<void> {
-  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  await requirePreparedExecution(session, expectedRegistration, expectedHead);
   await noteKnownToEngine(session, expectedRegistration.instance.processInstanceId);
 }
 
@@ -128,7 +125,7 @@ export async function applyPreparedKnownToEngine(
 async function requirePreparedExecution(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
-  expectedImage: ExecutionPublicationProjectionImage | null,
+  expectedHead: ExecutionPublicationHead | null,
 ): Promise<StoredExecutionHead> {
   const { processInstanceId } = expectedRegistration.instance;
   await lockProjectedInstance(session, processInstanceId);
@@ -136,7 +133,7 @@ async function requirePreparedExecution(
   if (
     stored === null ||
     !sameRegistration(stored.registration, expectedRegistration) ||
-    !sameExecutionHead(stored.head, expectedImage)
+    !sameExecutionHead(stored.head, expectedHead)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }

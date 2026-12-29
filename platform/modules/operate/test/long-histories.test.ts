@@ -193,7 +193,7 @@ test("no statement changes or removes a step or a gap that is stored, so that a 
 
 type Reading = (count: number, look: () => void) => Promise<() => Promise<unknown>>;
 const shared: Readonly<Record<string, Reading>> = {
-  "an execution, as each recovery step reads it": async (count, look) => {
+  "a stored execution": async (count, look) => {
     const rows = executionRows(longExecution(count));
     return async () => assert.equal((await readStoredExecutionPublication(session(rows, look), id))?.image?.headRevision, count);
   },
