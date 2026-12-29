@@ -22,6 +22,7 @@ export { AuditEventFactory } from "./audit-event-factory.js";
 export type { WorkAuditEventSeed } from "./audit-event-factory.js";
 export { SqliteAuditRepository, workAuditSqliteStore } from "./sqlite-audit-repository.js";
 export { PostgresqlAuditRepository } from "./postgresql-audit-repository.js";
+export type { AuditDeliveryWait } from "./postgresql-audit-stream.js";
 export {
   IncidentAuditEventIntegrityError,
   IncidentAuditSchemaResetRequiredError,
