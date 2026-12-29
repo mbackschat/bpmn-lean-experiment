@@ -12,7 +12,7 @@ import type { TextPage } from "./capacity.js";
 import type { CommandResult, HoldRelease, ReleaseReceipt } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
-import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { EffectResult, JsonValue, OccurrenceId, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, RegistrationVerdict, ShardRegistered } from "./population-registry.js";
@@ -79,6 +79,8 @@ export const releaseHoldUpdate = defineUpdate<ReleaseReceipt, [HoldRelease]>("re
  */
 /** The canonical state observation, `null` before a committed start. */
 export const observationQuery = defineQuery<TextPage, [from: number]>("observation");
+/** The `TaskObservation` of one task and names. */
+export const taskObservationQuery = defineQuery<TextPage, [task: OccurrenceId, names: readonly string[], from: number]>("taskObservation");
 /** The `HostSnapshot`. */
 export const hostViewQuery = defineQuery<TextPage, [from: number]>("hostView");
 /**

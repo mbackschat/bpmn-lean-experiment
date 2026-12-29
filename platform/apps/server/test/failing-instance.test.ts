@@ -43,6 +43,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     deliver: answered((...given: Parameters<typeof processes.deliver>) => processes.deliver(...given)),
     release: answered((...given: Parameters<typeof processes.release>) => processes.release(...given)),
     observation: answered((id: string) => processes.observation(id)),
+    taskObservation: answered((...given: Parameters<typeof processes.taskObservation>) => processes.taskObservation(...given)),
     hostView: answered((id: string) => processes.hostView(id)),
     publication: answered((...given: Parameters<typeof processes.publication>) => processes.publication(...given)),
     describe: async (id: string) => {

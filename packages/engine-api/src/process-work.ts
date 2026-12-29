@@ -12,7 +12,7 @@ import {
   submitCommand,
   type EngineCommandResult,
 } from "./process-observation.js";
-import { EngineObservationIntegrityError, engineVariables, type EngineUserTaskWait } from "./open-waits.js";
+import { EngineObservationIntegrityError, engineBindings, type EngineUserTaskWait } from "./open-waits.js";
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 
 export enum EngineOpenWorkStatus {
@@ -84,21 +84,22 @@ export async function observeOpenWork(request: EngineOpenWorkRequest): Promise<E
 }
 
 /**
- * The task's detail and, in the requested order, those requested variables that the task's own process instance has at its
- * top level: for a task of a called process the called instance, whose variables are not its caller's. A nearer variable
- * of the same name, which completion then writes, is not shown.
+ * The task's detail and, in the requested order, those requested variables that the task sees: of each name the one nearest
+ * to it, from the task's own input parameters over the repetitions and Sub-Processes around it to its process instance's top
+ * level, never one of a calling process. It is the variable that completing the task with that name replaces, under a
+ * profile that sets what is submitted (CIB-EXT-0005). Task and values are of one state.
  */
 export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<EngineWorkDetailResult> {
   const taskId = requireOccurrence(request.taskId, "taskId");
   const names = request.inputVariableNames.map((name) => requireWireString(name, "inputVariableNames"));
-  const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
+  const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId,
+    names.length === 0 ? null : { task: taskId, names });
   switch (observed.kind) {
     case ObservedKind.Running: {
       const task = observed.waits.userTasks.find((wait) => sameOccurrence(wait.id, taskId));
       if (task === undefined) return { status: EngineWorkDetailStatus.NotFound };
       try {
-        const variables = engineVariables(observed.state, task.definition === null ? null : task.id.processInstanceId);
-        const inputVariables = names.flatMap((name) => variables.filter((binding) => binding.name === name));
+        const inputVariables = names.length === 0 ? [] : engineBindings(observed.values, "values");
         return { status: EngineWorkDetailStatus.Found, detail: { task, inputVariables } };
       } catch (error) {
         if (!(error instanceof EngineObservationIntegrityError)) throw error;

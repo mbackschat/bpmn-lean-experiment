@@ -184,6 +184,7 @@ import {
   populationStartedUpdate,
   registrationRefusedUpdate,
   observationQuery,
+  taskObservationQuery,
   stateQuery,
   publicationQuery,
   recordedAnswerQuery,
@@ -210,6 +211,7 @@ import {
 } from "./protocol.js";
 import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
+import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
 import { internStrings } from "./wire-codec.js";
 
@@ -427,6 +429,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   setHandler(observationQuery, (from) =>
     textPage(instance === null ? null : port.observation(program, instance.state), from));
+  setHandler(taskObservationQuery, (task, names, from) => textPage((instance === null ? { state: null, values: null } : {
+    state: port.observation(program, instance.state), values: port.taskValues(program, instance.state, task, names),
+  }) satisfies TaskObservation, from));
   setHandler(stateQuery, (from) => textPage(instance === null ? null : port.encodeState(instance.state), from));
   /**
    * Whether the barrier held once since the start committed (`HostSnapshot.startAnswered`), which nothing takes back. A Run

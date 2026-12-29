@@ -195,9 +195,12 @@ for (const [damage, openWaits, place] of [
   });
 }
 
-test("damaged variables are damage for the task's detail, which alone shows them", async () => {
-  for (const variables of [undefined, [{ name: "a" }]]) {
-    const { work, request } = await gatewaysOver({ openWaits: [wait(userTask)], variables });
+test("damaged values are damage for the task's detail, which alone shows them", async () => {
+  for (const values of [undefined, null, [{ name: "a" }]]) {
+    const { work, request, host } = await gatewaysOver({ openWaits: [wait(userTask)] });
+    Object.defineProperty(host.processes, "taskObservation", {
+      value: async (workflowId: string) => ({ state: await host.processes.observation(workflowId), values }),
+    });
     assert.equal((await work.observeOpenWork(request)).status, "open");
     assert.equal((await work.readWorkDetail({ ...request, taskId: id, inputVariableNames: ["a"] })).status, "unreadable");
   }
