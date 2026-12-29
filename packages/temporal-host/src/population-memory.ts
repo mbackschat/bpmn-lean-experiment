@@ -26,19 +26,24 @@ import {
 import {
   addressKeyRoom,
   admitsNewRegistration,
+  assembledKeys,
+  calledOvertakenCode,
   deploymentCandidate,
   deploymentWrites,
+  overtaken,
   registerDeployment,
   registrationCapacityCode,
   registrationRefusal,
   requestAnswered,
   withRegistered,
+  type AssembledFor,
   type DeploymentAnswer,
+  type DeploymentVersions,
 } from "./population-registration.js";
 import { keyedLookup, keyedRegistration } from "./population-address.js";
 import {
-  askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
-  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
+  askByShard, emptyKeyShard, keyShardCapacity, keyShardNewest, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
+  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type NewestVersion, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
@@ -140,10 +145,13 @@ export class MemoryPopulation<P, S, M> {
    * Register a deployment of `program`, or one admission refused with `refused`, as the ingress's serialized handler
    * does: it reads the key records it needs, its request's key shard answers a repeated request, and the key shards
    * take the records it leaves, its request's record among them. `registered` hears of a new deployment before any
-   * instance of it starts, which a deferred emit may do before this answers.
+   * instance of it starts, which a deferred emit may do before this answers. A program `assembledFor` another registry than the one
+   * it meets is refused before anything else is decided of it, unless its request was answered.
    */
   deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number,
-    registered: (deploymentId: number) => void = () => undefined): DeploymentAnswer {
+    registered: (deploymentId: number) => void = () => undefined, assembledFor: AssembledFor | null = null): DeploymentAnswer {
+    if (assembledFor !== null && this.requested(deploymentRequestId) === null &&
+        overtaken(this.ingress, assembledFor, this.newestVersions(assembledKeys(assembledFor)))) return { refused: calledOvertakenCode };
     const candidate = typeof program === "object" && program !== null && "refused" in program
       ? program : deploymentCandidate(this.port, program as P);
     const records = "summary" in candidate ? this.readRegistration(this.port.registryReads(candidate.summary)) : noRecords;
@@ -168,6 +176,17 @@ export class MemoryPopulation<P, S, M> {
     // as on Temporal.
     if (this.waiting.length > 0) this.run(atMs);
     return deployed;
+  }
+
+  /** The newest version of each of `keys`, as the read Activity finds it. */
+  newestVersions(keys: readonly string[]): readonly NewestVersion[] {
+    return askByShard({ keys, names: [] }, this.keySpread).flatMap(([shard, asked]) => keyShardNewest(this.keyShards[shard]!, asked.keys));
+  }
+
+  /** The version the registered deployment `deploymentId` gave each process of its own document, `null` for none. */
+  versionsOf(deploymentId: number): DeploymentVersions | null {
+    const summary = this.summaries.get(deploymentId);
+    return summary === undefined ? null : this.port.summaryVersions(summary);
   }
 
   /** The key shards' records of `ask`, as the read Activities find them. */

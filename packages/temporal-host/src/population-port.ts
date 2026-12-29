@@ -493,6 +493,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const summary = decode<DeploymentSummary>(candidate);
     return { keys: [...new Set([summary.key, ...summary.keys])], names: [...new Set(summary.messageStartNames)] };
   },
+  summaryVersions: (summary) => decode<DeploymentSummary>(summary).versions,
   summaryKey: (summary) => decode<DeploymentSummary>(summary).key,
   projectedRegistry: (readings, records) => toWire({
     counts: records.flatMap((record) => record.count === 0 ? [] : [[record.key, record.count] as const]),

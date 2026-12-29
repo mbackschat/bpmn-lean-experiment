@@ -404,6 +404,8 @@ export interface PopulationPort<P, S, M> {
    * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
    */
   readonly registryReads: (candidate: Wire) => { readonly keys: readonly string[]; readonly names: readonly string[] };
+  /** The version a registered summary gives each process of its own document. */
+  readonly summaryVersions: (summary: Wire) => readonly (readonly [string, number])[];
   /** The root process key of a registered summary, whose record a Timer start check reads. */
   readonly summaryKey: (summary: Wire) => string;
   /**

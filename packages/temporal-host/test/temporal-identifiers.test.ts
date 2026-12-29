@@ -101,13 +101,14 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   findDeploymentRequest: { population: longest, deploymentRequestId: longest },
   readDeployment: { population: longest, deploymentId: 1 },
   readShardRecords: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
+  readNewestVersions: { population: longest, keys: [longest] },
   measureKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
   writeShardRecords: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
     requests: [{ deploymentRequestId: longest, digest: longest, answer: { refused: "x" } }] } },
 };
 
 /** The Activities whose first call is a Query of the SDK's own client, for a shard that runs. */
-const asksOpenShard: ReadonlySet<string> = new Set(["askReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "measureKeyShard"]);
+const asksOpenShard: ReadonlySet<string> = new Set(["askReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "readNewestVersions", "measureKeyShard"]);
 
 /** The client's own failure, which an Activity that names the silent Workflow repeats as the cause of its own; Temporal repeats either. */
 const asTheClientSays = (failure: unknown): unknown =>

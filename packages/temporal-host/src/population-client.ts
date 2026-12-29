@@ -40,6 +40,7 @@ import {
   WorkflowUpdateFailedError,
   isGrpcServiceError,
   type Client,
+  type WorkflowHandle,
 } from "@temporalio/client";
 
 import { Refuser } from "./capacity.js";
@@ -58,6 +59,7 @@ import {
   type CommandRecordArgs,
   type DeploymentAnswer,
   type DeploymentRequest,
+  type NewestVersions,
   type PopulationCommandOutcome,
   type CommandRecord,
   type PopulationIngressArgs,
@@ -74,9 +76,10 @@ import type { JsonValue } from "./port.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
+import type { DeploymentVersions } from "./population-registration.js";
 import { shardLostCode } from "./population-shards.js";
 import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
-import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
+import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 import { isServersNotFound } from "./status-detail.js";
@@ -85,10 +88,13 @@ import { populationSighting } from "./population-sighting.js";
 import {
   deploymentLabelQuery,
   deploymentProgramQuery,
+  deploymentVersionsQuery,
+  keyShardNewestQuery,
   keyShardRequestQuery,
   populationBacklogQuery,
   populationCommandUpdate,
   populationDeploymentsQuery,
+  populationOrdinalsQuery,
   populationResultQuery,
   populationShardQuery,
   populationStandingQuery,
@@ -312,23 +318,39 @@ export class PopulationClient implements PopulationHost {
     return this.recordedRequest(deploymentRequestId);
   }
 
-  /**
-   * The request's record, `null` without one. Where its shard is missing or not open the ingress tells whether it ever
-   * opened it; one it did may have been opened since the look, and is lost if a second look finds none either.
-   */
+  /** The request's record, `null` without one. */
   private async recordedRequest(deploymentRequestId: string): Promise<DeploymentRequestRecord | null> {
-    const shard = keyShardOf("request", deploymentRequestId);
-    const look = () => this.client.workflow.getHandle(keyShardWorkflowId(this.population, shard)).query(keyShardRequestQuery, deploymentRequestId)
+    return (await this.atKeyShard(keyShardOf("request", deploymentRequestId), (shard) => shard.query(keyShardRequestQuery, deploymentRequestId)))?.record ?? null;
+  }
+
+  /**
+   * What an open key shard answers, `null` for one that was never opened. Where it is missing or not open the ingress tells
+   * whether it ever opened it; one it did may have been opened since the look, and is lost if a second look finds none either.
+   */
+  private async atKeyShard<T>(shard: number, ask: (shard: WorkflowHandle) => Promise<T | null>): Promise<T | null> {
+    const look = () => ask(this.client.workflow.getHandle(keyShardWorkflowId(this.population, shard)))
       .catch((error: unknown) => {
         if (error instanceof WorkflowNotFoundError) return null;
         throw error;
       });
     const first = await look();
-    if (first !== null) return first.record;
+    if (first !== null) return first;
     if (!await this.asked(() => this.ingress().query(populationShardQuery, { kind: "keys", shard }))) return null;
     const second = await look();
     if (second === null) throw new NotTakenError(shardLostCode);
-    return second.record;
+    return second;
+  }
+
+  /**
+   * What a program calling the processes `keys` is assembled from, and its own `keys` numbered from. Another deployment may be
+   * registering between the two reads or writing the records they read, so what they tell may not fit together, or be over when
+   * it is used: only the registration decides that (`AssembledFor`).
+   */
+  async newestVersions(keys: readonly string[]): Promise<NewestVersions> {
+    const ordinals = await this.asked(() => this.ingress().query(populationOrdinalsQuery));
+    const found = await Promise.all(askByShard({ keys, names: [] }, keyShardOf)
+      .map(([shard, asked]) => this.atKeyShard(shard, (handle) => handle.query(keyShardNewestQuery, asked.keys))));
+    return { ordinals, newest: found.flatMap((newest) => newest ?? []) };
   }
 
   /**
@@ -344,6 +366,11 @@ export class PopulationClient implements PopulationHost {
   async registered(deploymentId: number): Promise<RegisteredDeployment | null> {
     const held = await askDeployment(this.client, this.population, deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
     return held === null ? null : { deploymentId, program: held.answer };
+  }
+
+  /** The version the registered deployment `deploymentId` gave each process of its own document, `null` when it is lost. */
+  async registeredVersions(deploymentId: number): Promise<DeploymentVersions | null> {
+    return (await askDeployment(this.client, this.population, deploymentId, (deployment) => deployment.query(deploymentVersionsQuery)))?.answer ?? null;
   }
 
   /** The ordinals of every registered deployment in deploy order, a lost one included. */
