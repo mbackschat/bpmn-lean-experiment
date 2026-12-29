@@ -511,15 +511,13 @@ type PublicHistoryInstances = DeepReadonly<{ count: number; first: PublicProcess
 type PublicHistoryLosses = DeepReadonly<{
   /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
   withGap: PublicHistoryInstances;
-  /** What only recovery Workers have. An instance is in one of the three at most. */
+  /** What only recovery Workers have. An instance is in one of the two at most. */
   recovery: {
     atRisk: {
-      /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
+      /** Instances that the engine knows, as far as anybody asked, and whose history was last read whole longer ago than half the retention period. */
       instances: number;
       oldestReadAt: string | null;
     };
-    /** Instances the engine does not know, the one missed last first, and since when the first of all. They are asked for again and again. */
-    unknown: { count: number; first: PublicProcessInstanceIdentity[]; since: string | null };
     /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
@@ -532,11 +530,66 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
-`unknown` need not be a loss. An instance is unknown when it ended while the platform did not read it and Temporal deleted it after its retention period, when somebody deleted it there, and after Temporal lost data. Every instance is while the platform reaches another Temporal server or Namespace than before. The Task Queue plays no part, since the platform stores the name of each instance in Temporal whole. So the page has the address checked first, because steps can be lost while it is wrong, and says that nothing brings the end of these instances back if it is right. The platform reads on by itself once the engine knows the instance again. An instance whose execution was read to its end, but not its occurrences, is not counted; the log of the recovery Worker tells it. `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of an instance in either list and the step metrics of its definition version are not available.
+`givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of such an instance and the step metrics of its definition version are not available. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
 
-What can still be saved asks for an operator: `atRisk` stands above the incidents, and with `atRisk` or `unknown` the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
+What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
 An engine that cannot tell the period, or does not within five seconds, hides nothing: the period it told last since the server started is taken, otherwise the shortest one, and then the page says so. A failure to read the store is 500 `internalFailure`, never 0. Local mode has no recovery Workers, so `recovery` is `null` and the page says beside a gap that there is no warning.
+
+### Instances Temporal does not know
+
+An instance is unknown when it ended while the platform did not read it and Temporal deleted it after its retention period, when somebody deleted it there, and after Temporal lost data or was put back from an older backup. Every instance is while the platform reaches another Temporal server or Namespace than before. The Task Queue plays no part, since the platform stores the name of each instance in Temporal whole. The platform decides nothing about such an instance by itself: it stays open in the lists, its history and the step metrics of its definition version are not available, and the platform asks for it again and reads on once Temporal knows it again. If it is gone for good, an operator can release it (owner, 2026-12-28).
+
+`GET /api/v1/unknown-instances` tells the operations group how many instances have no stored end, how many of those Temporal does not know, up to 200 of them, the last 20 releases, and the released instances that run in Temporal after all. The page shows this as a section of its own, above the incidents while an instance is unknown or runs again. In local mode, which has no recovery Workers, an instance is noted as unknown only when somebody opens it or the step metrics of its version.
+
+```ts
+type PublicUnknownInstances = DeepReadonly<{
+  /** What the last look showed of the engine of this environment. */
+  population: "same" | "other" | "absent" | "ended" | "unanswered";
+  /** Since when Temporal shows an older state of the engine than the platform saw. */
+  olderSince: string | null;
+  withoutEnd: number;
+  unknown: number;
+  /** Those of `unknown` that Temporal should still have, as far as the platform can tell. */
+  tooEarly: number;
+  /** At most 200, those missing too early first; empty unless `population` is `same`. */
+  instances: {
+    instance: PublicProcessInstanceIdentity;
+    cause: "expected" | "tooEarly";
+    unknownSince: string;
+    /** When its history was last read whole, `null` where that is not known. */
+    lastReadAt: string | null;
+    releasableFrom: string;
+  }[];
+  releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
+  runningAgain: PublicHistoryInstances;
+}>;
+```
+
+The cause changes nothing in the release. `expected` says that more time than the retention period passed between the last whole reading and the moment the instance was missing, so it can have ended and been deleted in between. The time of a reading is noted at most every few minutes, so ten minutes are added. Everything else is `tooEarly`, also where the last reading or the retention period is not known: then work was probably lost, and the operator should find out first what happened.
+
+#### Releasing them
+
+`PUT /api/v1/unknown-instances/releases/{releaseId}` with `{ processInstanceIds, temporalPutBack? }` releases 1 to 200 named instances, every one or none. The caller chooses the ID, a UUID in small letters; the same request again gets the stored answer without another question to Temporal, and another request under that ID is 409 `conflict`. All of these must hold, and are looked at when the request arrives:
+
+- A look at Temporal shows [the engine of this environment](#the-engine-of-this-environment), before the platform asks for the instances and again after it, without another engine or a lost one between the two.
+- The platform has stored no end of the instance. A registration that [the search](#instances-without-a-record) closed, because it found the instance ended, is no such end.
+- The instance has been missing for an hour, and the engine has been found for an hour. So neither a short disturbance nor a Temporal server that was just put right can lose anything.
+- Temporal answers now that it does not know the instance. An answer that does not come releases nothing (503 `engineUnanswered`).
+- While Temporal shows an older state of the engine, the request confirms with `temporalPutBack: true` that Temporal was put back on purpose and that no other copy of it runs.
+
+Where one does not hold, the answer is 409 with `refused` and its reason: `unknownInstancesChanged` with each instance and why (`known`, `ended`, `released`, `tooRecent` or `unrecorded`), `populationNotConfirmed` with what the look showed, or `temporalStateOlder`. Of two operators who release the same instance, or an operator and an instance that Temporal knows again at the same moment, whoever writes first wins, and the other changes nothing.
+
+A release is final for the platform and sends nothing to Temporal:
+
+- The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays `indeterminate` and is sent no more.
+- What was read of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read there is no history to show.
+- The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps.
+- The list of instances and the page of the instance say that Temporal did not know it, and when it was released. Who released it stands in the section and in the [operator history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) of the instance.
+
+For 30 days the platform asks Temporal once a day for each released instance. One that runs there after all is named in the section until it has ended, and stays released: the platform does not show its tasks. An operator has to end it in Temporal.
+
+One case has no remedy: an instance whose execution was read to its end, but not its steps, before Temporal deleted it. Its end is known, so it cannot be released, no page counts it, and the step metrics of its version stay unavailable. The log of the recovery Worker names it.
 
 ### Cancelling an instance
 
@@ -712,6 +765,7 @@ The public routes are:
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
 - `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
+- `GET /api/v1/unknown-instances` for the [instances Temporal does not know](#instances-temporal-does-not-know), with the error codes of the audit route, and `PUT /api/v1/unknown-instances/releases/{releaseId}` for [their release](#releasing-them), which adds `unsupportedMediaType` (415), `payloadTooLarge` (413, above 262,144 bytes), `conflict` (409) and `engineUnanswered` (503).
 - `GET /api/v1/engine-population` for [the engine of this environment](#the-engine-of-this-environment), with the error codes of the audit route.
 - `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.

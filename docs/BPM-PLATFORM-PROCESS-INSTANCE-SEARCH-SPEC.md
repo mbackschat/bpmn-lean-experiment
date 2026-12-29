@@ -50,11 +50,13 @@ type ProcessInstanceSearchPage = Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
   /** The IDs of those on this page that the platform found in the engine and did not start itself, each once. */
   takenUp: ReadonlyArray<string>;
+  /** Those on this page that an operator released, each once; `lastReadAt` is `null` where that is not known. */
+  released: ReadonlyArray<Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>>;
   nextCursor: string | null;
 }>;
 ```
 
-`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status and no timestamp, and of the origin only `takenUp`.
+`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status, of the origin only `takenUp`, and the times of a [release](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them).
 
 All nested fields are compile-time immutable. Strict unknown decoders reject missing, extra, empty, malformed, unsafe-number, wrong-union, and private host fields. The response decoder reuses the existing exact public Process-instance decoder, so source identity, semantic profile, Process ID, version, and both start-capability collections remain complete.
 

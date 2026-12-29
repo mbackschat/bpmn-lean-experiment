@@ -32,6 +32,8 @@ The ordinal-0036 migration adds the [search for instances without a record](../.
 
 The ordinal-0040 migration lets the search record [what the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself): one row says when its half-minute round comes again, and one row for each deployment without a version here keeps what the engine told of it. That round writes no revision of the search, so neither can make the other's step fail. The table of the engine's numbers belongs to [Definitions](../definitions/README.md). Local databases take the two with their epoch 14; those of epoch 13 are opened in place and keep every row.
 
+The ordinal-0041 migration stores the [releases](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) of instances that the engine does not know: one row for each release with who gave it and against which engine, one row for each instance with what was known of it, and one that says when the engine is asked for it again. The first two are never changed or removed. It adds the execution status `released` and counts the released instances in the stored sums. Local databases take the same with their epoch 15; those of epoch 14 are opened in place and keep every row. That epoch also notes when each history was last read whole and since when the engine does not know an instance, which the shared store has since migration 0034.
+
 ## Quick start
 
 ```sh

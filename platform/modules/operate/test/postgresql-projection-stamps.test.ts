@@ -237,7 +237,7 @@ test("the metrics leave out an instance with a gap and say so, however long nobo
   assert.equal(await read({ ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":null}' }), "unavailable", "no writer leaves it");
 });
 
-const noTotals = { instances: "0", stopped_by_engine: "0", ended_outside_engine: "0", stopped_unknown: "0", without_steps: "0", with_gap: "0" };
+const noTotals = { instances: "0", stopped_by_engine: "0", ended_outside_engine: "0", stopped_unknown: "0", without_steps: "0", with_gap: "0", released: "0" };
 
 test("the metrics add the running instances to the totals of the finished ones, of which there may be any number", async () => {
   const count = (elementId: string, open: number, completed: number, cancelled: number) => ({
