@@ -428,6 +428,11 @@ test("a local criterion reads a looping Receive Task's own frame, or its instanc
     ]));
   };
   assert.deepEqual(answers(bound), [{ kind: "ambiguous" }, noMatch]);
+  const single = populate([definition("d1", receiving)], [receiving], [
+    begun("W1", "d1", [{ name: "note", value: string("a") }]),
+    publish("p1", { name: "Order" }, "executionsOnly", { criteria: matching("localVariable", "a", "note") }),
+  ]);
+  assert.deepEqual(resolutions(single), [noMatch], "the root's variable is no local one of the task");
   // Without a frame of its own the task waits in its instance's scope, which holds the element.
   const { localValues: _, ...unframed } = bound;
   assert.deepEqual(answers(unframed), [{ kind: "ambiguous" }, reached("W1", "T", 2)]);
