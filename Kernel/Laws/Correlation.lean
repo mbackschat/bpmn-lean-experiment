@@ -67,6 +67,88 @@ def Accepts (s : State) (item : OpenItem) (root : ScopeOccurrenceId) (publicId :
     (accepted : Bool) : Prop :=
   accepted = true ↔ ∀ criterion ∈ criteria, CriterionHolds s item root publicId criterion
 
+/-! ## The kernel's variable criteria are the law's
+
+`Kernel.Feature.Correlation.criterionHolds` meets a variable criterion by the rules above. A local criterion is proved
+one way only: that an occurrence owns at most one scope occurrence no called instance roots is no invariant's clause, so
+the law may name a second one, which the kernel never reads. No theorem states the business key's or the public
+identifier's comparison. -/
+
+/-- The kernel's comparison is `Alike`. -/
+theorem sameKindAndValue_iff (held expected : Value) :
+    Feature.Correlation.sameKindAndValue held expected = true ↔ Alike held expected := by
+  constructor
+  · intro same
+    cases held <;> cases expected <;>
+      simp only [Feature.Correlation.sameKindAndValue, beq_iff_eq, Bool.false_eq_true] at same <;>
+      first
+      | exact .inl ⟨_, _, rfl, rfl⟩
+      | (subst same; exact .inr (.inl ⟨_, rfl, rfl⟩))
+      | (subst same; exact .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)))
+      | (subst same; exact .inr (.inr (.inr ⟨_, rfl, rfl⟩)))
+  · rintro (⟨_, _, both⟩ | ⟨_, both⟩ | ⟨_, _, _, both⟩ | ⟨_, both⟩) <;>
+      obtain ⟨rfl, rfl⟩ := both <;> simp [Feature.Correlation.sameKindAndValue]
+
+/-- The kernel's pass over the variable sets finds a set it reads that binds the name to a value alike the expected one. -/
+theorem scan_iff (s : State) (name : String) (expected : Value) (reads : ScopeOccurrenceId → Bool) :
+    (s.variables.toList.any fun entry =>
+        (entry.2[name]?).any (Feature.Correlation.sameKindAndValue · expected) && reads entry.1) = true ↔
+      ∃ owner, reads owner = true ∧ Binds s owner name expected := by
+  rw [List.any_eq_true]
+  constructor
+  · rintro ⟨⟨owner, own⟩, inside, met⟩
+    simp only [Bool.and_eq_true] at met
+    obtain ⟨held, found, same⟩ := (Option.any_eq_true _ _).mp met.1
+    exact ⟨owner, met.2, own, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside, held, found,
+      (sameKindAndValue_iff held expected).mp same⟩
+  · rintro ⟨owner, read, binds⟩
+    obtain ⟨own, inside, bound⟩ := binds
+    obtain ⟨held, found, alike⟩ := bound
+    refine ⟨(owner, own), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr inside, ?_⟩
+    simp only [Bool.and_eq_true]
+    exact ⟨(Option.any_eq_true _ _).mpr ⟨held, found, (sameKindAndValue_iff held expected).mpr alike⟩, read⟩
+
+/-- **A Process variable criterion holds in the kernel exactly when the law says so**, in a well-formed state and at the
+instance root the kernel finds. -/
+theorem processVariable_iff {program : Program} {s : State} (formed : Laws.State.WellFormed program s) (item : OpenItem)
+    (name : String) (expected : Value) (publicId : String) :
+    Feature.Correlation.criterionHolds s item { target := .processVariable name, expected } = true ↔
+      CriterionHolds s item (s.instanceRoot item.scope) publicId { target := .processVariable name, expected } := by
+  have standing : ∀ {owner : ScopeOccurrenceId} {own : Variables}, s.variables[owner]? = some own →
+      InstanceRoot s owner (s.instanceRoot owner) := fun {owner own} found =>
+    Laws.State.instanceRoot_spec formed
+      (formed.owned.variableScopes owner (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)))
+  refine (scan_iff s name expected (Feature.Correlation.criterionReads s item (.processVariable name))).trans ?_
+  constructor
+  · rintro ⟨owner, read, binds⟩
+    obtain ⟨own, found, bound⟩ := binds
+    have read : (s.instanceRoot owner == s.instanceRoot item.scope) = true := read
+    have same := beq_iff_eq.mp read
+    have at_ : InstanceRoot s owner (s.instanceRoot item.scope) := by rw [← same]; exact standing found
+    exact ⟨owner, at_, own, found, bound⟩
+  · rintro ⟨owner, at_, binds⟩
+    obtain ⟨own, found, bound⟩ := binds
+    have read : (s.instanceRoot owner == s.instanceRoot item.scope) = true :=
+      beq_iff_eq.mpr (Laws.State.InstanceRoot.unique formed (standing found) at_)
+    exact ⟨owner, read, own, found, bound⟩
+
+/-- **A local criterion the kernel meets holds by the law**: the scope occurrence it read is the item's own. -/
+theorem localVariable_holds {s : State} {item : OpenItem} {name : String} {expected : Value} {root : ScopeOccurrenceId}
+    {publicId : String}
+    (met : Feature.Correlation.criterionHolds s item { target := .localVariable name, expected } = true) :
+    CriterionHolds s item root publicId { target := .localVariable name, expected } := by
+  obtain ⟨owner, read, bound⟩ :=
+    (scan_iff s name expected (Feature.Correlation.criterionReads s item (.localVariable name))).mp met
+  have read : (Feature.Correlation.waitScope? s item == some owner) = true := read
+  have own := beq_iff_eq.mp read
+  refine ⟨owner, ?_, bound⟩
+  unfold Feature.Correlation.waitScope? at own
+  split at own
+  · next passive => exact .inl ⟨passive, (Option.some.inj own).symm⟩
+  · next active =>
+    obtain ⟨entry, ⟨inside, owned, uncalled⟩, named⟩ := Laws.State.localScope?_owned own
+    exact .inr ⟨by simpa using active, entry, inside, named, owned, uncalled⟩
+
 /-! ## The command's refusal -/
 
 /-- A criterion naming a variable, which CIB's variable query compares. -/
