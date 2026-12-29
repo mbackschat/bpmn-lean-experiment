@@ -135,7 +135,7 @@ test("a task's detail shows the value of the item its Data Output is copied to, 
   assert.ok(detail.status === ProcessWorkDetailStatus.Found, detail.status);
   assert.deepEqual(detail.detail.inputVariables, [{ name: "DataOutput_Decision", value: outcome.value }]);
   const stimulus = { kind: "completeUserTaskInstance", commandId: "decide", taskId: decide, submittedValues: [{ name: "DataOutput_Decision", value: { kind: "kept" } }] } as const;
-  assert.deepEqual(await work.completeWork({ ...at, stimulus }, Infinity), { kind: "semantic", commandId: "decide", outcome: "committed", code: null });
+  assert.deepEqual(await work.completeWork({ ...at, stimulus }, Infinity), { kind: "semantic", commandId: "decide", outcome: "committed", reason: null });
   const { variables } = await host.processes.observation(engineProcessWorkflowId(host.population.population, processInstanceId)) as unknown as Readonly<{ variables: readonly unknown[] }>;
   assert.deepEqual(variables, [outcome]);
 });
