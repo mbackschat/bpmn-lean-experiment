@@ -9,8 +9,9 @@ import type { SystemWorkTask } from "./work-service.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
 
 /**
- * Finds one task of the newest complete generation by its own key, however old that generation is and however many
- * instances are open: whoever acts on the task asks the engine for it anyway, so the stored row only says whom to ask.
+ * Finds one task of the generation that the list tells by its own key, however old that generation is and however many
+ * instances are open: whoever acts on the task asks the engine for it anyway, so the stored row only says whom to ask. Before
+ * the first generation is complete the list tells the one being built, and whoever sees a task there can open it.
  *
  * A task's identity names the instance it runs in. That is the hosting one, the first column of the key, unless the
  * instance was called: a called instance has no registration, and only its stored task tells which one hosts it. The index
@@ -64,7 +65,7 @@ const storedTaskSql = `
     SELECT task.*
     FROM bpmn_platform.work_snapshot_control AS control
     JOIN bpmn_platform.work_snapshot_tasks AS task
-      ON task.generation = control.completed_generation
+      ON task.generation = COALESCE(control.completed_generation, control.building_generation)
         AND task.process_instance_id = $1
         AND task.task_process_instance_id = $1
         AND task.element_id = $2
@@ -74,7 +75,7 @@ const storedTaskSql = `
     SELECT task.*
     FROM bpmn_platform.work_snapshot_control AS control
     JOIN bpmn_platform.work_snapshot_tasks AS task
-      ON task.generation = control.completed_generation
+      ON task.generation = COALESCE(control.completed_generation, control.building_generation)
         AND task.process_instance_id <> $1
         AND task.task_process_instance_id = $1
         AND task.element_id = $2
