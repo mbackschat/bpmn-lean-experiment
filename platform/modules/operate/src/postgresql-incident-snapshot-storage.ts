@@ -8,6 +8,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { sameJson } from "./incident-values.js";
+import { incidentAuditHeadSql, wasIncidentFinishedSince } from "./postgresql-finished-incidents.js";
 import {
   completeIncidentSnapshotGenerationIfReady,
   PostgresqlIncidentSnapshotStoredValueError,
@@ -22,6 +23,8 @@ export type PreparedIncidentSnapshotItem = Readonly<{
   populationOrdinal: number;
   expectedRegistration: OperateProcessRegistration;
   currentRegistration: OperateProcessRegistration;
+  /** The number of the newest audit event before the engine was asked. */
+  auditHead: number;
 }>;
 
 /**
@@ -77,7 +80,8 @@ export async function readPreparedIncidentSnapshotItem(
         process.public_identity_json,
         process.process_locator,
         process.observation,
-        process.population_ordinal AS current_population_ordinal
+        process.population_ordinal AS current_population_ordinal,
+        ${incidentAuditHeadSql} AS audit_head
       FROM bpmn_platform.operate_incident_snapshot_control AS control
       JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
         ON item.generation = COALESCE(control.building_generation, control.completed_generation)
@@ -108,6 +112,7 @@ export async function readPreparedIncidentSnapshotItem(
       populationOrdinal,
       expectedRegistration,
       currentRegistration,
+      auditHead: safeCount(row.audit_head),
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlIncidentSnapshotStoredValueError) throw error;
@@ -215,6 +220,9 @@ export async function applyPreparedIncidentSnapshot(
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
   const normalized = normalizeIncidents(incidents, current, maximumIncidents);
+  const { processInstanceId: hostingProcessInstanceId } = current.instance;
+  // The answer is from before a commit, so the instance is asked again.
+  if (await wasIncidentFinishedSince(session, prepared.auditHead, normalized.map(({ incident: { id } }) => ({ hostingProcessInstanceId, incidentId: id })))) return;
 
   await session.query({
     text: `

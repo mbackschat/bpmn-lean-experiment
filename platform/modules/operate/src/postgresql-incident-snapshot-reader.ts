@@ -30,6 +30,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import { currentIncidentList } from "./incident-list.js";
 import type { IncidentListParts, ReadInstance } from "./incident-list.js";
+import { incidentAuditHeadSql, incidentKey, incidentsFinishedSinceSql, storedFinishedIncident } from "./postgresql-finished-incidents.js";
 import { sameJson } from "./incident-values.js";
 import {
   requireIncidentSnapshotMaximumAge,
@@ -64,8 +65,8 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
  * gone there is no list until the next one is complete.
  *
  * Looks can share a reading, as those at the open tasks do (`PostgresqlWorkSnapshotReader`). Whoever gets one that began
- * earlier gets it without the instances that ended since, by a statement of its own, so that an instance somebody just
- * released is gone from the next look, at whichever server. No other action changes what is stored for this list.
+ * earlier gets it without what has ended since, by a statement of its own, so that an instance somebody just released and an
+ * incident whose Retry or Cancel the engine just committed are gone from the next look, at whichever server.
  */
 export class PostgresqlIncidentSnapshotReader {
   readonly #options: PostgresqlIncidentSnapshotReaderOptions;
@@ -85,7 +86,7 @@ export class PostgresqlIncidentSnapshotReader {
     if (this.#shared === null) return this.#told(await this.#readAll());
     const { value, isEarlier } = await this.#shared.look();
     if (!isEarlier) return this.#told(value);
-    const { rows } = await this.#options.runtime.query<EndedRow>({ text: endedSinceSql });
+    const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.auditHead] });
     return this.#told(withoutEnded(value, rows) ?? await this.#shared.renew());
   }
 
@@ -144,6 +145,7 @@ const incidentSnapshotReadSql = `
   context AS MATERIALIZED (
     SELECT
       clock.now_epoch_ms,
+      ${incidentAuditHeadSql} AS audit_head,
       control.population_head,
       generation.generation AS served_generation,
       generation.target_population_head,
@@ -238,36 +240,45 @@ const incidentSnapshotReadSql = `
     image.incident_generation ASC
 `;
 
-/** The instances of the served generation that have ended. There is a row without an instance where none has. */
-const endedSinceSql = `
+/** The instances of the served generation that have ended, and the actions committed since. There is an empty row where nothing did. */
+const changesSql = `
   WITH served AS MATERIALIZED (
     SELECT COALESCE(completed_generation, building_generation) AS generation
     FROM bpmn_platform.operate_incident_snapshot_control
     WHERE singleton = true
   )
-  SELECT served.generation AS served_generation, ended.process_instance_id
+  SELECT served.generation AS served_generation, changed.*
   FROM served
   LEFT JOIN LATERAL (
-    SELECT item.process_instance_id
+    SELECT item.process_instance_id, NULL::text AS event_json
     FROM bpmn_platform.operate_incident_snapshot_generation_items AS item
     JOIN bpmn_platform.operate_process_instances AS process
       ON process.process_instance_id = item.process_instance_id AND process.observation = 'closed'
     WHERE item.generation = served.generation
-  ) AS ended ON true
+    UNION ALL
+    SELECT NULL, finished.event_json FROM (${incidentsFinishedSinceSql("$1")}) AS finished
+  ) AS changed ON true
 `;
 
-type EndedRow = PostgresqlRow & Readonly<{ served_generation: unknown; process_instance_id: unknown }>;
+type ChangeRow = PostgresqlRow & Readonly<{ served_generation: unknown; process_instance_id: unknown; event_json: unknown }>;
 
-/** The reading without the instances of `rows`, or `null` where they are of another generation, so that only a new reading can tell. */
-function withoutEnded(earlier: DecodedRead, rows: readonly EndedRow[]): DecodedRead | null {
+/** The reading without what `rows` say has ended, or `null` where they are of another generation, so that only a new reading can tell. */
+function withoutEnded(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedRead | null {
   if (String(rows[0]?.served_generation) !== earlier.generation) return null;
   const ended = new Set(rows.flatMap(({ process_instance_id: id }) => id === null ? [] : [Buffer.from(id as Uint8Array).toString("utf8")]));
+  const finished = new Set(rows.map(({ event_json: json }) => json === null ? null : storedFinishedIncident(json)).filter((incident) => incident !== null).map(incidentKey));
   const isOpen = ({ hostingInstance }: Pick<ReadInstance, "hostingInstance">) => !ended.has(hostingInstance.processInstanceId);
-  return { ...earlier, parts: { ...earlier.parts, read: earlier.parts.read.filter(isOpen), unread: earlier.parts.unread.filter(isOpen) } };
+  const read = earlier.parts.read.filter(isOpen).map((instance) => ({
+    ...instance,
+    incidents: instance.incidents.filter(({ incident: { id } }) =>
+      !finished.has(incidentKey({ hostingProcessInstanceId: instance.hostingInstance.processInstanceId, incidentId: id }))),
+  }));
+  return { ...earlier, parts: { ...earlier.parts, read, unread: earlier.parts.unread.filter(isOpen) } };
 }
 
 type DecodedRead = Readonly<{
   generation: string;
+  auditHead: number;
   parts: IncidentListParts;
   freshness: NonNullable<ProjectionRead<PublicIncidentSnapshot>["freshness"]>;
   damaged: ReadonlyMap<string, DiagnosedFailure>;
@@ -336,6 +347,7 @@ function decodeRead(
   });
   return {
     generation: String(first.served_generation),
+    auditHead: safeCount(first.audit_head),
     parts: { read, unread, unnamedSinceEpochMs, lostRecords, aged },
     freshness: { observedAfterEpochMs, maxAgeMs },
     damaged,
@@ -542,6 +554,7 @@ type SnapshotReadRow = SnapshotIncidentRow & Readonly<{
   not_read_yet_count: unknown;
   registration_count: unknown;
   incident_count: unknown;
+  audit_head: unknown;
   observed_after_at: unknown;
   last_reading_at: unknown;
   sound: unknown;

@@ -1,14 +1,26 @@
-/** What everybody who may see the incidents gets of one shared reading: nothing of an instance that ended since. */
+/** What everybody who may see the incidents gets of one shared reading: nothing of an instance that ended since, and no incident that somebody ended. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 
+import { incidentAudit, incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
 
-/** Two open instances: one was read and has a step that no Worker took, the other one did not answer. */
+const { incident: { id: { effectId: otherEffect }, ...effectIncident }, ...action } = incidentBinding("retry");
+const effectId = { ...otherEffect, processInstanceId: "read" };
+const incidentId = { effectId, generation: 1 };
+const incident = { ...effectIncident, id: incidentId, effect: { ...effectIncident.effect, id: effectId } };
+const interaction = { kind: "retryIncident", incidentId } as const;
+const retry = { ...action, hostingInstance: processPublication("read").instance, incident, interaction };
+const storedIncident = {
+  incident_process_instance_id: Buffer.from(effectId.processInstanceId), incident_element_id: Buffer.from(effectId.elementId), incident_activation: 1, incident_generation: 1,
+  incident_json: JSON.stringify({ hostingInstance: retry.hostingInstance, incident: { kind: incident.kind, id: incidentId, effect: incident.effect }, availableInteractions: [interaction] }),
+};
+
+/** Two open instances: one was read and has an incident and a step that no Worker took, the other one did not answer. */
 function store() {
-  const state = { generation: "7", readings: 0, isAway: false, ended: new Set<string>() };
+  const state = { generation: "7", readings: 0, isAway: false, ended: new Set<string>(), committed: [] as string[] };
   const row = (id: string, ordinal: number, over: object) => {
     const { instance } = processPublication(id);
     const columns = {
@@ -17,7 +29,7 @@ function store() {
     };
     return {
       ...columns, ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
-      sound: true, now_epoch_ms: 1_000, population_head: 2, served_generation: state.generation, incident_count: 0, completed_at: new Date(999),
+      sound: true, now_epoch_ms: 1_000, population_head: 2, served_generation: state.generation, audit_head: String(state.committed.length), completed_at: new Date(999),
       target_population_head: 2, registration_count: 2, not_read_yet_count: 0, not_read_yet: false, observed_after_at: new Date(999), last_reading_at: new Date(999),
       told_population_ordinal: ordinal, current_population_ordinal: ordinal, item_process_instance_id: columns.process_instance_id,
       unsupported_incidents_json: "[]", held_steps_json: "[]", incident_json: null, ...over,
@@ -26,17 +38,20 @@ function store() {
   const untaken = { handler: null, reason: "nextAttemptNotTaken", steps: 1, since: "2026-12-28T00:00:00.000Z", elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false };
   const rows = () => {
     const open = [
-      row("read", 1, { item_state: "succeeded", item_observed_at: new Date(999), unread_cause: null, unread_since_at: null, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }) }),
+      row("read", 1, { ...storedIncident, item_state: "succeeded", item_observed_at: new Date(999), unread_cause: null, unread_since_at: null, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }) }),
       row("silent", 2, { item_state: "unread", item_observed_at: null, unread_cause: "unanswered", unread_since_at: new Date(500), untaken_steps_json: null }),
     ].filter(({ process_instance_id: id }) => !state.ended.has(id.toString()));
-    return open.map((each) => ({ ...each, open_item_count: open.length }));
+    return open.map((each) => ({ ...each, open_item_count: open.length, incident_count: open.filter(({ incident_json: json }) => json !== null).length }));
   };
   const reader = new PostgresqlIncidentSnapshotReader({
-    runtime: { query: async ({ text }: { text: string }) => {
+    runtime: { query: async ({ text, values }: { text: string; values?: readonly unknown[] }) => {
       if (!text.includes("incident_json")) {
         // One whose stored identity is damaged keeps nobody from the list.
         const ended = [null, Buffer.of(0xff), ...[...state.ended].map((id) => Buffer.from(id))];
-        return { rows: ended.map((id) => ({ served_generation: state.generation, process_instance_id: id })) };
+        return { rows: [
+          ...ended.map((id) => ({ served_generation: state.generation, process_instance_id: id, event_json: null })),
+          ...state.committed.slice(values![0] as number).map((event) => ({ served_generation: state.generation, process_instance_id: null, event_json: event })),
+        ] };
       }
       state.readings += 1;
       if (state.isAway) throw new Error("the store is away");
@@ -76,6 +91,20 @@ test("an instance that ended since is gone from the next look, and another gener
     assert.deepEqual(await look(), [[], ["silent"]]);
     assert.equal(state.readings, readings);
   }
+});
+
+test("an incident whose Retry was committed is gone from the next look, whatever else its instance has, and one that was not stays", async () => {
+  const { state, look, reader } = store();
+  const incidents = async () => (await reader.read()).value.incidents.length;
+  assert.equal(await incidents(), 1);
+  state.committed.push("{", JSON.stringify(incidentAudit({ ...retry, interaction: { kind: "retryIncident", incidentId: { effectId, generation: 2 } } }, "committed")));
+  assert.equal(await incidents(), 1, "a damaged event and that of another incident");
+  state.committed.push(JSON.stringify(incidentAudit(retry, "committed")));
+  assert.equal(await incidents(), 0);
+  assert.deepEqual(await look(), [["read"], ["silent"]]);
+  assert.equal(state.readings, 1);
+  state.generation = "8";
+  assert.equal(await incidents(), 1, "a restored engine has it open again, and a newer reading says so");
 });
 
 test("a failed reading reaches only those who waited for it", async () => {

@@ -38,6 +38,7 @@ import {
   snapshotAuditEvent,
   subjectColumns,
 } from "./incident-values.js";
+import { finishedIncidentOf, removeFinishedIncident } from "./postgresql-finished-incidents.js";
 import {
   applyPostgresqlIncidentRecoveryOutcome,
   applyPostgresqlIncidentRecoverySubmission,
@@ -420,11 +421,14 @@ async function requireRegistration(
   }
 }
 
+/** A reading from before a commit finds the ended incident by this event, so the same transaction takes it out of the stored list. */
 async function recordOutbox(
   session: PostgresqlSession,
   event: IncidentAuditEvent,
 ): Promise<void> {
   if (await findRetainedAudit(session, event, false)) return;
+  const finished = finishedIncidentOf(event);
+  if (finished !== null) await removeFinishedIncident(session, finished);
   await session.query({
     text: `
       SELECT head

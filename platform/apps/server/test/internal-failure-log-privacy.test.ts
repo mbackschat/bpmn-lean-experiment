@@ -86,6 +86,7 @@ test("a stored PostgreSQL value never reaches the log line of the instance that 
     ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
     sound: true,
     now_epoch_ms: 1_000,
+    audit_head: 0,
     population_head: 1,
     served_generation: 1,
     incident_count: 1,
