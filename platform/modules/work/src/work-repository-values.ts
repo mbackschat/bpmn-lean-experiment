@@ -25,6 +25,7 @@ import type {
   StoredWorkCompletionAction,
   WorkCompletionBinding,
   WorkCompletionOutcome,
+  WorkKeptValue,
   WorkProcessObservation,
   WorkTaskReference,
 } from "./work-contracts.js";
@@ -140,6 +141,10 @@ function snapshotStructuredCompletion(
   }
   const submittedValues = completion.submittedValues.map((binding, index) => {
     requireExactKeys(binding, `structured completion binding ${index}`, ["key", "value"]);
+    if (isKeptValue(binding.value)) {
+      requireExactKeys(binding.value, `structured completion binding ${index}.value`, ["kind"]);
+      return { key: requireString(binding.key, "structured completion key"), value: { kind: "kept" } satisfies WorkKeptValue };
+    }
     const value = decodePublicFormValue(binding.value, `structured completion binding ${index}.value`);
     if (value.kind === "absent" || value.kind === "unsupported") {
       throw new TypeError("structured completion patch must contain submitted values");
@@ -169,6 +174,10 @@ function snapshotStructuredCompletion(
     submittedKeys: snapshotSubmittedKeys(completion.submittedKeys, submittedValues),
     submittedValues,
   };
+}
+
+function isKeptValue(value: unknown): value is WorkKeptValue {
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "kept";
 }
 
 function snapshotSubmittedKeys(value: unknown, submittedValues: readonly Readonly<{ key: string }>[]): string[] {

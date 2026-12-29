@@ -59,7 +59,7 @@ test("current compatible values win, defaults fill absence, and every visible fi
   });
 });
 
-test("a field hidden for the chosen action submits null so the patch names the whole OutputSet", () => {
+test("a field hidden for the chosen action keeps its item's value, which the engine reads and not this patch", () => {
   const task = definition([
     { ...integerField("approvedAmount", 7), visibleForActions: ["approve"] },
     { ...textField("resolutionReason", "default text"), visibleForActions: ["abort"] },
@@ -83,7 +83,7 @@ test("a field hidden for the chosen action submits null so the patch names the w
       value: { kind: "string", value: "approved" },
     }, {
       key: "resolutionReason",
-      value: { kind: "null" },
+      value: { kind: "kept" },
     }],
   });
 });

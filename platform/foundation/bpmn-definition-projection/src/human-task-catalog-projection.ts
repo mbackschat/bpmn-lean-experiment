@@ -18,6 +18,7 @@ import {
   parsePresentationModel,
 } from "./presentation-model.js";
 import type { ModdleElement } from "./presentation-model.js";
+import { sourceReferences } from "./layout-inventory.js";
 import { hasChildlessCatalogTextContainers } from "./catalog-xml-shape.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -69,7 +70,11 @@ export type HumanTaskCatalogProjectionResult =
       evidence: HumanTaskCatalogProjectionInvalidEvidence;
     }>
   /** A User Task of another process of the file has a form; the catalog describes the bound process's tasks alone. */
-  | Readonly<{ kind: "formInOtherProcess"; processId: string; elementId: string }>;
+  | Readonly<{ kind: "formInOtherProcess"; processId: string; elementId: string }>
+  /** An action hides `field`, but no item is the field's alone, so its value cannot be kept (`keepsItsItem`). */
+  | HiddenFieldWithoutItem;
+
+type HiddenFieldWithoutItem = Readonly<{ kind: "hiddenFieldWithoutItem"; elementId: string; field: string }>;
 
 /**
  * Projects the M6 Product 2 catalog from the same private parser graph used for DI.
@@ -124,6 +129,8 @@ export async function projectHumanTaskCatalog(
         break;
       case "invalid":
         return invalid(result.evidence);
+      case "hiddenFieldWithoutItem":
+        return result;
       case "task":
         tasks.push(result.task);
         break;
@@ -190,6 +197,7 @@ type UserTaskProjection =
       kind: "invalid";
       evidence: HumanTaskCatalogProjectionInvalidEvidence;
     }>
+  | HiddenFieldWithoutItem
   | Readonly<{ kind: "task"; task: HumanTaskDefinitionV1 }>;
 
 function projectUserTask(
@@ -222,6 +230,10 @@ function projectUserTask(
   if (!submitsExactOutputSet(userTask, source.form)) {
     return invalid(HumanTaskCatalogProjectionInvalidEvidence.OutputContract);
   }
+  const { fields, actions } = source.form;
+  const unkept = fields.find((field) => actions.some(({ id }) => field.visibleForActions !== "all" && !field.visibleForActions.includes(id)) &&
+    !keepsItsItem(userTask, field.key));
+  if (unkept !== undefined) return Object.freeze({ kind: "hiddenFieldWithoutItem", elementId: userTask.id, field: unkept.key });
   return Object.freeze({
     kind: "task",
     task: Object.freeze({
@@ -248,6 +260,20 @@ function submitsExactOutputSet(
   if (!outputIds.every(validIdentity)) return false;
   const submitted = [...form.fields.map(({ key }) => key), form.resolutionVariable].toSorted();
   return sameKeys(outputIds.toSorted(), submitted);
+}
+
+/**
+ * Whether the Data Output `outputId` is copied to one item that no other output of the task is copied to. Completing the
+ * task writes that item also where the field is hidden, with the value it has already: with two items no one value keeps
+ * both, and in an item that a second output writes as well the kept value could replace the one just entered. An
+ * association that transforms or assigns never comes this far, since the engine refuses it.
+ */
+function keepsItsItem(userTask: ModdleElement, outputId: string): boolean {
+  const copies = (userTask.dataOutputAssociations ?? []).map((association) => ({
+    outputs: sourceReferences(association).map(({ id }) => id), item: association.targetRef?.dataObjectRef ?? association.targetRef,
+  }));
+  const [own, ...more] = copies.filter(({ outputs }) => outputs.includes(outputId));
+  return own !== undefined && more.length === 0 && copies.filter(({ item }) => item === own.item).length === 1;
 }
 
 function projectDescription(userTask: ModdleElement): string | undefined {

@@ -190,6 +190,20 @@ test("refuses a structured form whose submitted names differ from its OutputSet"
   }
 });
 
+test("names a field that an action hides where no item is that field's alone", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const copy = (output: string, target: string) => sourceXml.replace("<bpmn:rendering ",
+    `<bpmn:dataOutputAssociation id="Another"><bpmn:sourceRef>${output}</bpmn:sourceRef><bpmn:targetRef>${target}</bpmn:targetRef></bpmn:dataOutputAssociation>
+      <bpmn:rendering `);
+  const refused = (field: string) => ({ kind: "hiddenFieldWithoutItem", elementId: "ReviewException", field });
+
+  assert.deepEqual(await project(copy("approvedAmount", "Property_CostCenter")), refused("approvedAmount"), "copied to two items");
+  assert.deepEqual(await project(copy("costCenter", "Property_ApprovedAmount")), refused("approvedAmount"), "its item has a second writer");
+  assert.equal((await project(copy("costCenter", "Property_RiskFlags"))).kind, "catalog", "no action hides these fields");
+  assert.equal((await project(copy("approvedAmount", "Property_CostCenter")
+    .replace('"visibleForActions":["approve"]', '"visibleForActions":["approve","request-changes","abort"]'))).kind, "catalog", "every action shows it");
+});
+
 test("names the User Task and its process where a form stands in another process of the file", async () => {
   const sourceXml = await readFile(sourcePath, "utf8");
   const task = sourceXml.match(/    <bpmn:userTask id="ReviewException"[\s\S]*?    <\/bpmn:userTask>/u)?.[0];

@@ -156,6 +156,8 @@ test("refuses an invalid structured catalog before artifact or metadata writes",
     { projection: { kind: "invalid" as const, evidence: "catalogContract" as const }, told: /Human Task catalog/u },
     { projection: { kind: "formInOtherProcess" as const, processId: "CalledReview", elementId: "Confirm" },
       told: /User Task Confirm of process CalledReview .*only in the deployed process, expense-exception-review,/u },
+    { projection: { kind: "hiddenFieldWithoutItem" as const, elementId: "Review", field: "approvedAmount" },
+      told: /User Task Review hides the field approvedAmount .*one item of its own, or show it for every action/u },
   ]) {
     await withRepository(async ({ repository }) => {
       const artifacts = new MemoryArtifactStore();

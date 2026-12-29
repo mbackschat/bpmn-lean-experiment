@@ -63,10 +63,11 @@ export type ProcessWorkDetailRequest = ProcessWorkObservationRequest & Readonly<
 }>;
 
 /**
- * The value arms Product 2 Work forms carry. The engine's Decimal, List and Map arms stay out until a Product 2 form
+ * What a Work completion gives a name: the engine's `kept` for a value it reads itself as it completes the task, or one of
+ * the value arms Product 2 Work forms carry. The engine's Decimal, List and Map arms stay out until a Product 2 form
  * journey selects them, so they cannot reach the engine through Work.
  */
-export type ProcessWorkCompletionValue = PlatformVariableBinding["value"];
+export type ProcessWorkCompletionValue = PlatformVariableBinding["value"] | Readonly<{ kind: "kept" }>;
 
 export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Readonly<{
   stimulus: Readonly<{
@@ -151,7 +152,8 @@ export class BpmnProcessWorkGateway {
       completion: {
         commandId: request.stimulus.commandId,
         taskId: request.stimulus.taskId,
-        values: engineBindings(request.stimulus.submittedValues),
+        values: request.stimulus.submittedValues.map(({ name, value }) =>
+          value.kind === "kept" ? { name, value } : engineBindings([{ name, value }])[0]!),
       },
     }, sendBeforeEpochMs));
   }

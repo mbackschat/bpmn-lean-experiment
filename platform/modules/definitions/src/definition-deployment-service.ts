@@ -380,6 +380,12 @@ export class DefinitionDeploymentService {
           `Structured forms work only in the deployed process, ${processId}, and not in another process of its file. ` +
           "Remove that form to deploy the file.",
         );
+      case "hiddenFieldWithoutItem":
+        return catalogRejection(
+          `The form of User Task ${projection.elementId} hides the field ${projection.field} for some of its actions. ` +
+          "A hidden field keeps its stored value, which works only where its Data Output is copied to exactly one item and " +
+          "no other Data Output of the task is copied to that item. Give the field one item of its own, or show it for every action.",
+        );
     }
   }
 }
