@@ -72,9 +72,12 @@ export type HumanTaskCatalogProjectionResult =
   /** A User Task of another process of the file has a form; the catalog describes the bound process's tasks alone. */
   | Readonly<{ kind: "formInOtherProcess"; processId: string; elementId: string }>
   /** An action hides `field`, but no item is the field's alone, so its value cannot be kept (`keepsItsItem`). */
-  | HiddenFieldWithoutItem;
+  | HiddenFieldWithoutItem
+  /** A repeated User Task has a form, which no repetition could complete (`projectUserTask`). */
+  | FormOnRepeatedTask;
 
 type HiddenFieldWithoutItem = Readonly<{ kind: "hiddenFieldWithoutItem"; elementId: string; field: string }>;
+type FormOnRepeatedTask = Readonly<{ kind: "formOnRepeatedTask"; elementId: string }>;
 
 /**
  * Projects the M6 Product 2 catalog from the same private parser graph used for DI.
@@ -130,6 +133,7 @@ export async function projectHumanTaskCatalog(
       case "invalid":
         return invalid(result.evidence);
       case "hiddenFieldWithoutItem":
+      case "formOnRepeatedTask":
         return result;
       case "task":
         tasks.push(result.task);
@@ -198,6 +202,7 @@ type UserTaskProjection =
       evidence: HumanTaskCatalogProjectionInvalidEvidence;
     }>
   | HiddenFieldWithoutItem
+  | FormOnRepeatedTask
   | Readonly<{ kind: "task"; task: HumanTaskDefinitionV1 }>;
 
 function projectUserTask(
@@ -227,6 +232,9 @@ function projectUserTask(
   if (source === undefined) {
     return invalid(HumanTaskCatalogProjectionInvalidEvidence.CatalogContract);
   }
+  // One repetition submits its output data item alone (docs/kernel/semantics/MULTI-INSTANCE-SEMANTICS-SPEC.md,
+  // `undeclared-output`), and a form submits two names at least: a field and the resolution.
+  if (userTask.loopCharacteristics !== undefined) return Object.freeze({ kind: "formOnRepeatedTask", elementId: userTask.id });
   if (!submitsExactOutputSet(userTask, source.form)) {
     return invalid(HumanTaskCatalogProjectionInvalidEvidence.OutputContract);
   }

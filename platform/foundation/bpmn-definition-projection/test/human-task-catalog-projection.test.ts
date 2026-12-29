@@ -204,6 +204,27 @@ test("names a field that an action hides where no item is that field's alone", a
     .replace('"visibleForActions":["approve"]', '"visibleForActions":["approve","request-changes","abort"]'))).kind, "catalog", "every action shows it");
 });
 
+test("refuses a form on a repeated User Task, also where its two names are the repetition's item and collection", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const refused = { kind: "formOnRepeatedTask", elementId: "ReviewException" };
+  const loop = (content: string) => `<bpmn:multiInstanceLoopCharacteristics isSequential="true">${content}</bpmn:multiInstanceLoopCharacteristics>`;
+  const repeated = sourceXml.replace("    </bpmn:userTask>", `${loop("<bpmn:loopCardinality>2</bpmn:loopCardinality>")}</bpmn:userTask>`);
+  assert.notEqual(repeated, sourceXml);
+  assert.deepEqual(await project(repeated), refused);
+
+  // The engine deploys this one, and every completion of the form is `undeclared-output`.
+  const reason = sourceXml.match(/\{"key":"resolutionReason".*?\}(?=[,\]])/u)?.[0];
+  assert.ok(reason);
+  const itemAndCollection = repeated
+    .replaceAll(/\s*<bpmn:dataOutput id="(?!resolution")[^"]+"\/>/gu, (output) => output.includes('"resolutionReason"') ? output : "")
+    .replaceAll(/\s*<bpmn:dataOutputRefs>(?!resolution(?:Reason)?<)[^<]+<\/bpmn:dataOutputRefs>/gu, "")
+    .replaceAll(/\s*<bpmn:dataOutputAssociation [^>]*>\s*<bpmn:sourceRef>(?!resolution(?:Reason)?<)[^]*?<\/bpmn:dataOutputAssociation>/gu, "")
+    .replace(/"fields":\[.*?\],"actions"/su, `"fields":[${reason}],"actions"`)
+    .replace(loop("<bpmn:loopCardinality>2</bpmn:loopCardinality>"), loop(`<bpmn:loopDataOutputRef>resolutionReason</bpmn:loopDataOutputRef><bpmn:outputDataItem id="Item"/>`))
+    .replace("<bpmn:targetRef>Property_Resolution</bpmn:targetRef>", "<bpmn:targetRef>Item</bpmn:targetRef>");
+  assert.deepEqual(await project(itemAndCollection), refused);
+});
+
 test("names the User Task and its process where a form stands in another process of the file", async () => {
   const sourceXml = await readFile(sourcePath, "utf8");
   const task = sourceXml.match(/    <bpmn:userTask id="ReviewException"[\s\S]*?    <\/bpmn:userTask>/u)?.[0];

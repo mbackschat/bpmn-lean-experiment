@@ -386,6 +386,12 @@ export class DefinitionDeploymentService {
           "A hidden field keeps its stored value, which works only where its Data Output is copied to exactly one item and " +
           "no other Data Output of the task is copied to that item. Give the field one item of its own, or show it for every action.",
         );
+      case "formOnRepeatedTask":
+        return catalogRejection(
+          `User Task ${projection.elementId} is repeated and has a structured form. ` +
+          "One repetition gives back one value alone, but a form gives back its fields and the chosen action, so nobody could complete it. " +
+          "Remove the repetition: let a gateway lead back to the task, or give each person a task of their own.",
+        );
     }
   }
 }
