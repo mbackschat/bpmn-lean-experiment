@@ -1933,7 +1933,7 @@ A single-instance `deliver` input names one waiting occurrence by its full ident
 
 ### CIB-LIM-0039 — CIB reads a local criterion at a Message Receive Task in a scope of its own
 
-**Status:** Known CIB limitation within reviewed scope; the kernel follows CIB wherever API criteria are selected, since a local criterion never falls back to the scope around the wait (`Correlation.waitScope?`); not a deviation
+**Status:** Known CIB limitation within reviewed scope; the kernel follows CIB under every profile whose Message correlation uses API criteria (CIB-EXT-0025), since a local criterion never falls back to the scope around the wait (`Correlation.waitScope?`); not a deviation
 
 BPMN 2.0.2 gives each instance of a Multi-Instance Activity its `loopCounter` (Table 10.30) and no execution tree. The kernel's Multi-Instance Receive Task waits in its body occurrence's scope, which holds its `loopCounter` (CIB-INT-0018), and a reader might expect a local criterion (CIB-EXT-0025) on a body variable to find it there. CIB Seven `2.2.0` makes a Message-addressed Receive Task a scope of its own beneath its Multi-Instance body's execution and evaluates a local criterion only on the execution holding the subscription, so a local criterion on a body variable such as `loopCounter` matches nothing in CIB and rolls the delivery back. The kernel reads a local criterion only in the task's own frame (`Work.scopeInLoop`), and in no scope at all where the options give it none, so it rejects the delivery too.
 
