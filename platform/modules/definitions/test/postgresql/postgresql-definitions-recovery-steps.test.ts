@@ -712,6 +712,23 @@ if (baseUrl === undefined) {
     assert.deepEqual(await listedMessageStarts(), []);
     assert.equal((await publications.get(record.publicationId))?.state, "accepted");
   });
+
+  test("a start that takes the place of a marked one is on the list until its own confirmation is seen", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const publications = new PostgresqlMessageStartPublicationRepository(runtime);
+    const record = messageRecord(definition, "message\u0000taken over");
+    await publications.reserve(record);
+    for (const state of ["starting", "accepted"] as const) await publications.compareAndSet((await publications.get(record.publicationId))!, state);
+    await runtime.query({ text: "UPDATE bpmn_platform.message_start_publications SET confirmation_stored = true" });
+    assert.deepEqual(await listedMessageStarts(), []);
+    const held = { ...record, intent: { ...record.intent, intentSha256: "7".repeat(64) } };
+    await assert.rejects(publications.takeOver((await publications.get(record.publicationId))!, held), /unaccepted publication/u);
+
+    const failed = await publications.compareAndSet((await publications.get(record.publicationId))!, "integrityFailure");
+    assert.equal((await publications.takeOver(failed!, held))?.state, "accepted");
+    assert.deepEqual(await listedMessageStarts(), [record.publicationId]);
+  });
 }
 
 function settled(
