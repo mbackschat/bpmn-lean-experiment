@@ -264,8 +264,9 @@ const scopeName = record({ processInstanceId: name, role: name }, { elementId: n
 
 /**
  * The variables at the top level of one process instance in the state observation `json`: of the instance that was started,
- * or of the one it called that `calledInstanceId` names. The engine publishes a scope only while it holds a variable, so a
- * called instance without a scope has none. Only a task's detail shows any, so only it reads them.
+ * or of the one it called that `calledInstanceId` names. A Sub-Process's, a repetition's and a step's own variables are not
+ * among them. The engine publishes a scope only while it holds a variable, so a called instance without a scope has none.
+ * Only a task's detail shows any, so only it reads them.
  */
 export function engineVariables(json: unknown, calledInstanceId: string | null): readonly EngineBinding[] {
   const state = object(json, "state");

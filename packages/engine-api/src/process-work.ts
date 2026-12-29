@@ -84,8 +84,9 @@ export async function observeOpenWork(request: EngineOpenWorkRequest): Promise<E
 }
 
 /**
- * The task's detail and, in the requested order, those requested variables that the task's own process instance has: for a
- * task of a called process the called instance, whose variables are not its caller's.
+ * The task's detail and, in the requested order, those requested variables that the task's own process instance has at its
+ * top level: for a task of a called process the called instance, whose variables are not its caller's. A nearer variable
+ * of the same name, which completion then writes, is not shown.
  */
 export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<EngineWorkDetailResult> {
   const taskId = requireOccurrence(request.taskId, "taskId");
