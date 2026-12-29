@@ -20,6 +20,7 @@ import type {
   UnsupportedIncident,
   UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -28,7 +29,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import { currentIncidentList } from "./incident-list.js";
-import type { ReadInstance } from "./incident-list.js";
+import type { IncidentListParts, ReadInstance } from "./incident-list.js";
 import { sameJson } from "./incident-values.js";
 import {
   requireIncidentSnapshotMaximumAge,
@@ -46,6 +47,8 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
   shownEntries: number;
   /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on. */
   reportUnread(failure: DiagnosedFailure): void;
+  /** For how long after it ended one reading serves everybody who looks. Without it each look reads for itself. */
+  sharedForMs?: number;
 }>;
 
 /**
@@ -59,28 +62,50 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
  * no other from the list. Closed is final, so an open registration whose item says closed is such damage. Registrations that
  * are gone are counted, since the population head says how many there were. Only where rows of the generation itself are
  * gone there is no list until the next one is complete.
+ *
+ * Looks can share a reading, as those at the open tasks do (`PostgresqlWorkSnapshotReader`). Whoever gets one that began
+ * earlier gets it without the instances that ended since, by a statement of its own, so that an instance somebody just
+ * released is gone from the next look, at whichever server. No other action changes what is stored for this list.
  */
 export class PostgresqlIncidentSnapshotReader {
   readonly #options: PostgresqlIncidentSnapshotReaderOptions;
   /** The instances whose damage has been reported and lasts, by their place in the population. */
   #reported: ReadonlySet<string> = new Set();
+  readonly #shared: SharedReading<DecodedRead> | null;
 
   constructor(options: PostgresqlIncidentSnapshotReaderOptions) {
     requireIncidentSnapshotMaximumAge(options.maxAgeMs);
     requirePositive(options.maxIncidentsPerProcess, "incident snapshot per-Process ceiling");
     requirePositive(options.shownEntries, "shown entries of the incident list");
     this.#options = options;
+    this.#shared = options.sharedForMs === undefined ? null : new SharedReading(async () => await this.#readAll(), options.sharedForMs);
   }
 
   async read(): Promise<ProjectionRead<PublicIncidentSnapshot>> {
+    if (this.#shared === null) return this.#told(await this.#readAll());
+    const { value, isEarlier } = await this.#shared.look();
+    if (!isEarlier) return this.#told(value);
+    const { rows } = await this.#options.runtime.query<EndedRow>({ text: endedSinceSql });
+    return this.#told(withoutEnded(value, rows) ?? await this.#shared.renew());
+  }
+
+  #told({ parts, freshness }: DecodedRead): ProjectionRead<PublicIncidentSnapshot> {
+    try {
+      return { value: structuredClone(decodePublicIncidentSnapshot(currentIncidentList(parts, this.#options.shownEntries))), freshness: { ...freshness } };
+    } catch (error: unknown) {
+      throw new IncidentSnapshotUnavailableError(error);
+    }
+  }
+
+  async #readAll(): Promise<DecodedRead> {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: incidentSnapshotReadSql,
     });
     try {
-      const { read, damaged } = decodeRead(result.rows, this.#options);
-      for (const [key, failure] of damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
-      this.#reported = new Set(damaged.keys());
-      return read;
+      const decoded = decodeRead(result.rows, this.#options);
+      for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
+      this.#reported = new Set(decoded.damaged.keys());
+      return decoded;
     } catch (error: unknown) {
       throw error instanceof IncidentSnapshotUnavailableError ? error : new IncidentSnapshotUnavailableError(error);
     }
@@ -213,11 +238,44 @@ const incidentSnapshotReadSql = `
     image.incident_generation ASC
 `;
 
-type DecodedRead = Readonly<{ read: ProjectionRead<PublicIncidentSnapshot>; damaged: ReadonlyMap<string, DiagnosedFailure> }>;
+/** The instances of the served generation that have ended. There is a row without an instance where none has. */
+const endedSinceSql = `
+  WITH served AS MATERIALIZED (
+    SELECT COALESCE(completed_generation, building_generation) AS generation
+    FROM bpmn_platform.operate_incident_snapshot_control
+    WHERE singleton = true
+  )
+  SELECT served.generation AS served_generation, ended.process_instance_id
+  FROM served
+  LEFT JOIN LATERAL (
+    SELECT item.process_instance_id
+    FROM bpmn_platform.operate_incident_snapshot_generation_items AS item
+    JOIN bpmn_platform.operate_process_instances AS process
+      ON process.process_instance_id = item.process_instance_id AND process.observation = 'closed'
+    WHERE item.generation = served.generation
+  ) AS ended ON true
+`;
+
+type EndedRow = PostgresqlRow & Readonly<{ served_generation: unknown; process_instance_id: unknown }>;
+
+/** The reading without the instances of `rows`, or `null` where they are of another generation, so that only a new reading can tell. */
+function withoutEnded(earlier: DecodedRead, rows: readonly EndedRow[]): DecodedRead | null {
+  if (String(rows[0]?.served_generation) !== earlier.generation) return null;
+  const ended = new Set(rows.flatMap(({ process_instance_id: id }) => id === null ? [] : [Buffer.from(id as Uint8Array).toString("utf8")]));
+  const isOpen = ({ hostingInstance }: Pick<ReadInstance, "hostingInstance">) => !ended.has(hostingInstance.processInstanceId);
+  return { ...earlier, parts: { ...earlier.parts, read: earlier.parts.read.filter(isOpen), unread: earlier.parts.unread.filter(isOpen) } };
+}
+
+type DecodedRead = Readonly<{
+  generation: string;
+  parts: IncidentListParts;
+  freshness: NonNullable<ProjectionRead<PublicIncidentSnapshot>["freshness"]>;
+  damaged: ReadonlyMap<string, DiagnosedFailure>;
+}>;
 
 function decodeRead(
   rows: readonly SnapshotReadRow[],
-  { maxAgeMs, maxIncidentsPerProcess, shownEntries }: PostgresqlIncidentSnapshotReaderOptions,
+  { maxAgeMs, maxIncidentsPerProcess }: PostgresqlIncidentSnapshotReaderOptions,
 ): DecodedRead {
   const first = rows[0];
   // Before recovery has begun a first generation there is nothing to tell of any instance. That is no failure to report.
@@ -276,9 +334,10 @@ function decodeRead(
     lastReadingEpochMs: first.last_reading_at === null ? observedAfterEpochMs : epochMs(first.last_reading_at),
     nowEpochMs, maxAgeMs,
   });
-  const value = decodePublicIncidentSnapshot(currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords, aged }, shownEntries));
   return {
-    read: { value: structuredClone(value), freshness: { observedAfterEpochMs, maxAgeMs } },
+    generation: String(first.served_generation),
+    parts: { read, unread, unnamedSinceEpochMs, lostRecords, aged },
+    freshness: { observedAfterEpochMs, maxAgeMs },
     damaged,
   };
 }

@@ -1,0 +1,84 @@
+/** What everybody who may see the incidents gets of one shared reading: nothing of an instance that ended since. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+
+import { processPublication } from "./support/process-instance-repository-contract.ts";
+
+/** Two open instances: one was read and has a step that no Worker took, the other one did not answer. */
+function store() {
+  const state = { generation: "7", readings: 0, isAway: false, ended: new Set<string>() };
+  const row = (id: string, ordinal: number, over: object) => {
+    const { instance } = processPublication(id);
+    const columns = {
+      ordinal, process_instance_id: Buffer.from(id), process_id: Buffer.from(instance.definition.processId), definition_version: 1,
+      source_sha256: instance.definition.source.sha256, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from("locator"), observation: "active",
+    };
+    return {
+      ...columns, ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
+      sound: true, now_epoch_ms: 1_000, population_head: 2, served_generation: state.generation, incident_count: 0, completed_at: new Date(999),
+      target_population_head: 2, registration_count: 2, not_read_yet_count: 0, not_read_yet: false, observed_after_at: new Date(999), last_reading_at: new Date(999),
+      told_population_ordinal: ordinal, current_population_ordinal: ordinal, item_process_instance_id: columns.process_instance_id,
+      unsupported_incidents_json: "[]", held_steps_json: "[]", incident_json: null, ...over,
+    };
+  };
+  const untaken = { handler: null, reason: "nextAttemptNotTaken", steps: 1, since: "2026-12-28T00:00:00.000Z", elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false };
+  const rows = () => {
+    const open = [
+      row("read", 1, { item_state: "succeeded", item_observed_at: new Date(999), unread_cause: null, unread_since_at: null, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }) }),
+      row("silent", 2, { item_state: "unread", item_observed_at: null, unread_cause: "unanswered", unread_since_at: new Date(500), untaken_steps_json: null }),
+    ].filter(({ process_instance_id: id }) => !state.ended.has(id.toString()));
+    return open.map((each) => ({ ...each, open_item_count: open.length }));
+  };
+  const reader = new PostgresqlIncidentSnapshotReader({
+    runtime: { query: async ({ text }: { text: string }) => {
+      if (!text.includes("incident_json")) {
+        const ended = [...state.ended].map((id) => ({ served_generation: state.generation, process_instance_id: Buffer.from(id) }));
+        return { rows: ended.length === 0 ? [{ served_generation: state.generation, process_instance_id: null }] : ended };
+      }
+      state.readings += 1;
+      if (state.isAway) throw new Error("the store is away");
+      return { rows: rows() };
+    } } as never,
+    maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, sharedForMs: 60_000, reportUnread: () => undefined,
+  });
+  const look = async () => {
+    const { untakenSteps, unread } = (await reader.read()).value;
+    return [untakenSteps?.handlers.map(({ example }) => example.processInstanceId) ?? [], unread?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId) ?? []];
+  };
+  return { state, look, reader };
+}
+
+test("all who look at once or soon after share one reading, and none can change it for the others", async () => {
+  const { state, look, reader } = store();
+  const both = [["read"], ["silent"]];
+  assert.deepEqual(await Promise.all([look(), look()]), [both, both]);
+  const { value } = await reader.read();
+  Reflect.deleteProperty(value, "unread");
+  assert.deepEqual(await look(), both);
+  assert.equal(state.readings, 1);
+});
+
+test("an instance that ended since is gone from the next look, and another generation is read anew", async () => {
+  const { state, look } = store();
+  await look();
+  state.ended.add("silent");
+  assert.deepEqual(await look(), [["read"], []]);
+  state.ended.add("read");
+  state.ended.delete("silent");
+  assert.deepEqual(await look(), [[], ["silent"]]);
+  assert.equal(state.readings, 1);
+  state.generation = "8";
+  assert.deepEqual(await look(), [[], ["silent"]]);
+  assert.equal(state.readings, 2);
+});
+
+test("a failed reading reaches only those who waited for it", async () => {
+  const { state, look } = store();
+  state.isAway = true;
+  for (const result of await Promise.allSettled([look(), look()])) assert.equal(result.status, "rejected");
+  assert.equal(state.readings, 1);
+  state.isAway = false;
+  assert.deepEqual(await look(), [["read"], ["silent"]]);
+});
