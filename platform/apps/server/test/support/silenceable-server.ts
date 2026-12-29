@@ -16,6 +16,7 @@ export const repositoryFile = (path: string) => new URL(`../../../../../${path}`
 export type Answer = Readonly<{ status: number | undefined; body: unknown }>;
 export type Sent = readonly [method: string, path: string, body?: string | Uint8Array, contentType?: string];
 export type SilenceableServer = Readonly<{
+  dataDirectory: string;
   engine: ReturnType<typeof silenceable>;
   failures: ReturnType<typeof recordingInternalFailures>;
   send: (...sent: Sent) => Promise<Answer>;
@@ -58,7 +59,7 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
   try {
     await restart();
     await use({
-      engine, failures, send, close, restart,
+      dataDirectory, engine, failures, send, close, restart,
       deploy: async (...input) => {
         const { status, body } = await send(...deploying(...input));
         assert.equal(status, 201, JSON.stringify(body));
@@ -116,6 +117,8 @@ function silenceable() {
       waitMs = earlierPublicationWaitMs;
       return runtime;
     },
+    /** Whether the engine has a Workflow of this ID. */
+    hasWorkflow: async (workflowId: string) => await processes.describe(workflowId) !== null,
     /** How long the server lets the engine read an earlier part of a publication back within one call. */
     earlierPublicationWaitMs: () => waitMs,
     /** From now on a page of a publication holds one input and takes `ms` on the clock `now`, which nothing else moves. */
