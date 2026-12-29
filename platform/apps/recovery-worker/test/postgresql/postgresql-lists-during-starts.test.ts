@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
-import { snapshotDatabase, snapshotLists } from "./support/snapshot-lists.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { snapshotLists } from "./support/snapshot-lists.ts";
 import type { SnapshotList as List } from "./support/snapshot-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -10,7 +11,7 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 if (baseUrl === undefined) {
   test("the lists during starts require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "lists-during-starts");
+  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "lists-during-starts");
   const { start, lists, turn } = snapshotLists(runtime);
 
   before(async () => {

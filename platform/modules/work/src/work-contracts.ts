@@ -1,6 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
+  CompletionRefusalReason,
   PublicProcessInstanceIdentity,
   PublicFormValue,
   PublicWorkTaskId,
@@ -124,9 +125,12 @@ export type WorkComputedSubmittedValue = Exclude<
   Readonly<{ kind: "absent" | "unsupported" }>
 >;
 
+/** The value that the item written by a field hidden for the chosen action has as the engine completes the task. */
+export type WorkKeptValue = DeepReadonly<{ kind: "kept" }>;
+
 export type WorkComputedSubmittedBinding = DeepReadonly<{
   key: string;
-  value: WorkComputedSubmittedValue;
+  value: WorkComputedSubmittedValue | WorkKeptValue;
 }>;
 
 export type StructuredWorkCompletionBinding = DeepReadonly<{
@@ -138,7 +142,7 @@ export type StructuredWorkCompletionBinding = DeepReadonly<{
     catalogIdentity: HumanTaskCatalogBindingIdentityV1;
     resolutionActionId: string;
     /**
-     * The fields the request named, in canonical order. `submittedValues` holds the resolved value of every field, so it
+     * The fields the request named, in canonical order. `submittedValues` has an entry for every field, so it
      * does not tell a request that left one out from one that named that value.
      */
     submittedKeys: string[];
@@ -192,6 +196,7 @@ export type WorkCompletionOutcome =
   | DeepReadonly<{
       kind: "semanticRejected";
       outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
+      reason?: CompletionRefusalReason;
     }>
   | DeepReadonly<{ kind: "processClosed" }>
   | DeepReadonly<{ kind: "indeterminate" }>;

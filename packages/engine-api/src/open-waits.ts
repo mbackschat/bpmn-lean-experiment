@@ -260,9 +260,9 @@ const otherWait = record({
   id: occurrence, definition: nullable(calledDefinition), input: nullable(anyText), detail: object,
 });
 
-/** The instance root's variables of the state observation `json`; only a task's detail shows any, so only it reads them. */
-export function engineVariables(json: unknown): readonly EngineBinding[] {
-  return bindings(object(json, "state")["variables"], "variables");
+/** The bindings `json` that the engine published as `path`. */
+export function engineBindings(json: unknown, path: string): readonly EngineBinding[] {
+  return bindings(json, path);
 }
 
 /** The status and the open User Tasks and incidents of the state observation `json`. */

@@ -1,0 +1,50 @@
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
+import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
+
+type RejectedCompletion = Extract<WorkCompletionResult, { state: "rejected" }>;
+type SemanticRefusal = Extract<RejectedCompletion["engineResult"], { kind: "semantic" }>;
+
+/** What a refused completion left behind and what the person who sent it can do now. */
+export function rejectedCompletionMessage({ actionId, engineResult }: RejectedCompletion): string {
+  switch (engineResult.kind) {
+    case "processClosed":
+      return "Completion was rejected because the Process is closed.";
+    case "notTaken":
+      return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again.";
+    case "semantic": {
+      const { outcome, reason } = engineResult;
+      const message = reason === undefined ? outcomeMessage(outcome) : reasonMessage(reason);
+      // The platform's log names the refusal by this action, with the engine's own code.
+      return message.includes("tell whoever") ? `${message} Name action ${actionId} to them.` : message;
+    }
+  }
+}
+
+function reasonMessage(reason: CompletionRefusalReason): string {
+  switch (reason) {
+    case CompletionRefusalReason.TaskNotOpen:
+      return "This task is no longer open: it was completed already, or the Process went on without it. Nothing you entered was taken. Copy what you want to keep, then go back to the tasks to see what is open now.";
+    case CompletionRefusalReason.ValueTooLarge:
+      return "What you entered is too long for the engine to store. Nothing was changed. Shorten the longest texts, then complete the task again.";
+    case CompletionRefusalReason.ResultNotStorable:
+      return "The task was not completed, because a later step computes something from the instance's data that the engine cannot compute or store. Nothing was changed, and the task stays open. Shorter texts or smaller numbers can help; if they do not, tell whoever maintains the process model.";
+    case CompletionRefusalReason.TooMuchData:
+      return "With these entries the Process instance would hold or pass on more data at once than the engine can take. Nothing was changed, and the task stays open. Shorter texts can help; if they do not, tell whoever maintains the process model.";
+    case CompletionRefusalReason.TooManySteps:
+      return "After this task the Process would run more steps at once than the engine can take, as in a loop that does not end, or would pass long business keys to many called Processes. Nothing was changed, and the task stays open. Check your entries, since another choice may lead past it, and shorten a business key among them; if that does not help, tell whoever maintains the process model.";
+    case CompletionRefusalReason.TooManyTimers:
+      return "After this task the Process instance would wait for more Timers at once than the engine can keep. Nothing was changed, and the task stays open. Complete it again once other waiting steps of the instance are over; if that does not help, tell whoever maintains the process model.";
+  }
+}
+
+function outcomeMessage(outcome: SemanticRefusal["outcome"]): string {
+  switch (outcome) {
+    case "rolledBack":
+    case "semanticFailure":
+      return "The task was not completed, because a later step failed. Nothing was changed, and the task stays open. Check your entries, since that step may depend on them; if they are right, tell whoever maintains the process model.";
+    case "unsupported":
+      return "The task was not completed, because the Process then reaches something that the engine cannot carry out. Nothing was changed, and the task stays open. Other entries may lead past it; if they are right as they are, tell whoever maintains the process model.";
+    case "rejected":
+      return "The engine refused the completion. Nothing was changed. Read the task again before you complete it; if it is refused again, tell whoever runs the platform.";
+  }
+}

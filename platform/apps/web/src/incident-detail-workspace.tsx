@@ -219,6 +219,7 @@ export function IncidentDetailWorkspace({
 
       <CancelProcessDialog
         isOpen={confirmationOpen}
+        processInstanceId={current.hostingInstance.processInstanceId}
         onCancel={() => { setConfirmationOpen(false); }}
         onConfirm={() => {
           setConfirmationOpen(false);

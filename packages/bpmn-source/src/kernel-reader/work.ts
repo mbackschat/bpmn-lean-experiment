@@ -129,7 +129,7 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 export const calledQName = (definitions: ElementRecord, element: ElementRecord): QualifiedName | null =>
   qualifiedName(element, definitions, text(element, "calledElement") ?? "");
 
-enum CallBindingKind {
+export enum CallBindingKind {
   Latest = "latest",
   Deployment = "deployment",
   Version = "version",

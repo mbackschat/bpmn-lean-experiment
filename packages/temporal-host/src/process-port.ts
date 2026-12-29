@@ -13,11 +13,13 @@ import type {
   PopulationResult,
   PopulationScope,
   LabelledDeployment,
+  NewestVersions,
   RegisteredDeployment,
   RegistrationAnswer,
 } from "./population-contract.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
-import type { JsonValue } from "./port.js";
+import type { DeploymentVersions } from "./population-registration.js";
+import type { JsonValue, OccurrenceId } from "./port.js";
 import type { PendingStep } from "./untaken-steps.js";
 
 export interface StartRequest {
@@ -36,6 +38,16 @@ export interface StartRequest {
    * population makes has no caller and retains `populationStartMemo`.
    */
   readonly memo?: Readonly<Record<string, JsonValue>>;
+}
+
+/**
+ * The canonical state observation, `null` before a committed start, and `values`, what one task of that same state sees
+ * under the names asked for, `null` where it is not open. One answer, since a form's task and values read one after the
+ * other could be of two moments.
+ */
+export interface TaskObservation {
+  readonly state: JsonValue;
+  readonly values: JsonValue;
 }
 
 /**
@@ -159,6 +171,8 @@ export interface ProcessHost {
    */
   release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number): Promise<ReleaseAnswer>;
   observation(workflowId: string): Promise<JsonValue>;
+  /** As `observation`, with what the open User Task `task` shows under each of `names`. */
+  taskObservation(workflowId: string, task: OccurrenceId, names: readonly string[]): Promise<TaskObservation>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   /**
    * The batches of at most `limit` inputs, 100 without one, after `afterRevision`, as far back as Temporal holds the chain's
@@ -232,6 +246,14 @@ export interface PopulationHost {
    * registration's answer: the Workflow alone does not tell a deployment from one refused after its Workflow started.
    */
   registered(deploymentId: number): Promise<RegisteredDeployment | null>;
+  /** The version `registered`'s deployment gave each process of its own document, `null` when it is lost. */
+  registeredVersions(deploymentId: number): Promise<DeploymentVersions | null>;
+  /**
+   * How many deploy ordinals the population gave out, refused deployments' included, and the newest version of each of `keys`,
+   * none for a key no registered deployment contains. It may be over by the time it is used, which a registration made with it tells
+   * (`DeploymentRequest.assembledFor`, refused `calledOvertakenCode`).
+   */
+  newestVersions(keys: readonly string[]): Promise<NewestVersions>;
   /** The ordinals of every registered deployment in deploy order, a lost one included: the ingress alone tells them. */
   deploymentIds(): Promise<readonly number[]>;
   /** As `registered`, with the label in place of the program. */

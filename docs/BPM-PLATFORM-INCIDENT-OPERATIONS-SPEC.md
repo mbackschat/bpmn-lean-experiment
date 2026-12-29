@@ -654,7 +654,7 @@ Two cases have no remedy, and in both the step metrics of the version stay unava
 
 ### Cancelling an instance
 
-The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped. While the instance cannot be read there is no button, but a dialog already open stays, and the engine decides what a confirmation then does.
+The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** until the instance is known to be over: it was read as ended or stopped, a cancellation was answered so, or an operator released it. While nothing can be read of the instance, for a moment or for good because its history is damaged or was given up, the button stays, the page says that the state is not known, and the engine decides what a confirmation then does. The server needs the registration alone. A cancellation of an instance that ended meanwhile is told how it ended, one that the platform knows to be over is refused with 409 `conflict` and told as over, and one that the platform does not hold, as after its database was put back, is refused with 404 `notFound` and told as unknown, never as over.
 
 ```ts
 type PublicCancelInstanceInteraction = DeepReadonly<{
@@ -667,7 +667,7 @@ It ends the root instance with everything in it and every instance it called; th
 
 The two Cancels stay apart. That of an incident names the incident's generation and is refused when somebody repaired the step meanwhile; that of the instance names no step and ends a repaired instance too. No page offers both, both ask with the same dialog, and an incident without a Cancel of its own leads to the page of its instance.
 
-The action is stored, audited, sent and recovered like the others, under one action ID. Its subject is the confirmed registration and not a list of incidents, so an instance whose incidents cannot be read can be cancelled. A registration that is missing or closed receives 409 and stores nothing.
+The action is stored, audited, sent and recovered like the others, under one action ID. Its subject is the confirmed registration and not a list of incidents, so an instance whose incidents cannot be read can be cancelled. A closed registration receives 409 and a missing one 404, and both store nothing.
 
 | Answer of the engine | Stored | The page says |
 |---|---|---|
@@ -832,7 +832,7 @@ The public routes are:
 - `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
@@ -855,6 +855,7 @@ type IncidentActionApiErrorCode =
   | "payloadTooLarge"
   | "conflict"
   | "forbidden"
+  | "notFound"
   | "incidentSnapshotUnavailable"
   | "internalFailure";
 
@@ -865,7 +866,7 @@ type IncidentAuditApiErrorCode =
   | "internalFailure";
 ```
 
-Snapshot list accepts only its list union, detail adds only `notFound`, action accepts only its action union, and audit accepts only its audit union. Error bodies use the existing generic `PublicApiErrorResponse<Code>`. The new `incidentSnapshotUnavailable` code has two route-owned canonical messages: the list answers `The current incident snapshot is unavailable.`, and the detail and an action answer `Whether this incident or held step is still current is not known at the moment. Try again in a moment.` Existing codes retain their current canonical messages. GET routes have no request body and therefore do not claim unsupported-media or payload-too-large failures. Action bodies retain the 4,096-byte limit used by existing platform mutations. HTTP 404 is detail-only. An unseen action whose exact interaction is no longer published returns 409; if its required fresh snapshot is incomplete it returns 503 `incidentSnapshotUnavailable` and reserves nothing.
+Snapshot list accepts only its list union, detail adds only `notFound`, action accepts only its action union, and audit accepts only its audit union. Error bodies use the existing generic `PublicApiErrorResponse<Code>`. The new `incidentSnapshotUnavailable` code has two route-owned canonical messages: the list answers `The current incident snapshot is unavailable.`, and the detail and an action answer `Whether this incident or held step is still current is not known at the moment. Try again in a moment.` Existing codes retain their current canonical messages. GET routes have no request body and therefore do not claim unsupported-media or payload-too-large failures. Action bodies retain the 4,096-byte limit used by existing platform mutations. HTTP 404 is of the detail and of the [cancellation of an instance](#cancelling-an-instance) alone. An unseen action whose exact interaction is no longer published returns 409; if its required fresh snapshot is incomplete it returns 503 `incidentSnapshotUnavailable` and reserves nothing.
 
 ## Operations workspace
 

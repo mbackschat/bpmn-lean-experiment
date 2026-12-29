@@ -21,7 +21,7 @@ import {
 } from "./common.js";
 import type { EngineStartCapability, EngineTimerSchedule } from "./definition-capabilities.js";
 import { atVersion, engineHostRefusal, type CompiledDefinition } from "./definition.js";
-import { compileStoredProgram, registeredDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
+import { compileStoredProgram, registeredDeployment, runnableProgram, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
 
 /** An instant no occurrence of the selected Timer start is due at (the kernel's `timerStart` refusal). */
@@ -174,14 +174,16 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.CapabilityDrift,
       "The compiled Timer start did not match the stored definition version.");
   }
-  const refusal = engineHostRefusal(compiled.compilation.hostRequirements, host.served);
+  const runnable = await runnableProgram(host, compiled);
+  if ("code" in runnable) return rejected(runnable);
+  const refusal = engineHostRefusal(runnable.requirements, host.served);
   if (refusal !== null) {
     return rejected({ code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` });
   }
   const deployment = await registeredDeployment(host, compiled);
   if ("code" in deployment) return rejected(deployment);
-  const program = decodeProgram(compiled.program);
-  if (!program.ok) throw new TypeError(`a compiled program decodes: ${program.refusal}`);
+  const program = decodeProgram(runnable.program);
+  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
   // The summary the population keeps of the registered deployment, whose deploy time is the occurrences' origin.
   const summary = {
     ...deploymentSummary({ ...program.value, identity: { ...program.value.identity, deployment: deployment.deploymentId } }),

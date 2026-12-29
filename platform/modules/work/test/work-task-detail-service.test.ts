@@ -133,7 +133,7 @@ test("tells detail values nobody expects, which carry a cause, from a task that 
 
 test("projects exact catalog-ordered structured current values without applying defaults", async () => {
   const structuredTask = {
-    id: task.id,
+    id: { ...task.id, processInstanceId: "host-1" },
     name: task.name,
     state: task.state,
     metadata: { assignment: task.metadata.assignment },
@@ -227,7 +227,7 @@ test("projects exact catalog-ordered structured current values without applying 
     },
   });
 
-  const detail = await service.getTaskDetail(task.id);
+  const detail = await service.getTaskDetail(structuredTask.id);
   assert.deepEqual(requestedNames, [["amount", "flags"]]);
   assert.ok(detail !== null && detail.form !== null && "schemaVersion" in detail.form);
   if (detail === null || detail.form === null || !("schemaVersion" in detail.form)) return;
@@ -243,7 +243,7 @@ test("projects exact catalog-ordered structured current values without applying 
   assert.deepEqual(detail.form.taskDefinition, catalog.tasks[0]);
 
   flags = { kind: "stringList", value: "high" };
-  await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
+  await assert.rejects(service.getTaskDetail(structuredTask.id), (error: unknown) => {
     assert.ok(error instanceof WorkSnapshotUnavailableError);
     assert.ok(error.cause instanceof TypeError);
     return true;

@@ -72,6 +72,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     deliver: (...given: Parameters<typeof processes.deliver>) => processes.deliver(...given),
     release: (...given: Parameters<typeof processes.release>) => processes.release(...given),
     observation: (id: string) => processes.observation(id),
+    taskObservation: (...given: Parameters<typeof processes.taskObservation>) => processes.taskObservation(...given),
     hostView: (id: string) => processes.hostView(id),
     failing: (taskQueue: string) => processes.failing(taskQueue),
     instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given),

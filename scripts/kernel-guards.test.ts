@@ -1204,9 +1204,9 @@ test("the bound guards fail a copy that disagrees with Lean's Bounds defaults an
   const owners = ["Kernel/IL/Types/Options.lean", "packages/kernel/src/il/types/options.ts", ...boundCopies.map((copy) => copy.file)];
   const copies: Record<string, string> = Object.fromEntries(owners.map((file) => [file, real(file)]));
   assert.deepEqual(boundAgreementFindings(fixture(copies)), []);
-  const decoder = "platform/contracts/src/work-task-form-decoders.ts";
-  seeded(boundAgreementFindings, { ...copies, [decoder]: (copies[decoder] ?? "").replace(/maximumTaggedValueBytes = [\d_]+/u, "maximumTaggedValueBytes = 20_000") },
-    /work-task-form-decoders\.ts: canonicalBytes is 20000, Lean's Bounds default is 16384/u);
+  const platform = "platform/contracts/src/engine-value-bounds.ts";
+  seeded(boundAgreementFindings, { ...copies, [platform]: (copies[platform] ?? "").replace(/engineValueMaximumBytes = [\d_]+/u, "engineValueMaximumBytes = 20_000") },
+    /engine-value-bounds\.ts: canonicalBytes is 20000, Lean's Bounds default is 16384/u);
   const lean = "Kernel/IL/Types/Options.lean";
   seeded(boundAgreementFindings, { ...copies, [lean]: (copies[lean] ?? "").replace("textBytes : Nat := 1024", "textBytes : Nat := 2048") },
     /options\.ts: textBytes is 1024, Lean's Bounds default is 2048/u);

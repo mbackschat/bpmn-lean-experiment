@@ -74,7 +74,7 @@ import {
   type SnapshotRequest,
   type TimerFiringRequest,
 } from "./population-contract.js";
-import { keyShardOf } from "./population-keys.js";
+import { askByShard, keyShardOf, type NewestVersion } from "./population-keys.js";
 import { Silences, type Silence } from "./population-silent.js";
 import { isLost, isOpen, type AtShard, type LostShard, type ShardName } from "./population-shards.js";
 import { areRecords, isCount, isRecord, type Attempt, type NotingAttempt } from "./population-attempt.js";
@@ -103,6 +103,7 @@ import {
   earlierEmitsWait,
   emitSettledUpdate,
   emitWakeUpdate,
+  keyShardNewestQuery,
   keyShardReadQuery,
   keyShardRequestQuery,
   keyShardRoomQuery,
@@ -694,6 +695,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     findDeploymentRequest: settling(activities.findDeploymentRequest),
     readDeployment: settling(activities.readDeployment),
     readShardRecords: settling(activities.readShardRecords),
+    readNewestVersions: settling(activities.readNewestVersions),
     measureKeyShard: settling(activities.measureKeyShard),
     writeShardRecords: settling(activities.writeShardRecords),
     readCommandRecord: settling(activities.readCommandRecord),
@@ -891,6 +893,11 @@ export function createPopulationActivities(clock: () => number = () => performan
     readDeployment: async (request) => (await answeredBy(deploymentWorkflowId(request.population, request.deploymentId), () =>
       askDeployment(Context.current().client, request.population, request.deploymentId, (deployment) => deployment.query(deploymentSummaryQuery))))?.answer ?? null,
     readShardRecords: async (request) => askShard(Context.current().client, request.population, keyShard(request.shard), keyShardReadQuery, request.ask),
+    readNewestVersions: async ({ population, keys }) => {
+      const found = await Promise.all(askByShard({ keys, names: [] }, keyShardOf)
+        .map(([shard, asked]) => askShard(Context.current().client, population, keyShard(shard), keyShardNewestQuery, asked.keys)));
+      return found.find(isLost) ?? (found as readonly (readonly NewestVersion[])[]).flat();
+    },
     measureKeyShard: async (request) => {
       const found = await askShard(Context.current().client, request.population, keyShard(request.shard), keyShardRoomQuery, request.writes);
       return isLost(found) ? found : found.refused;

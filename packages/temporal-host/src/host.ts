@@ -36,6 +36,7 @@ export {
   type PopulationResult,
   type PopulationScope,
   type LabelledDeployment,
+  type NewestVersions,
   type RegisteredDeployment,
   type TimerFiringArgs,
 } from "./population-contract.js";
@@ -44,9 +45,9 @@ export { actionFailedCode } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
-export { deploymentCapacityCode, deploymentRequestConflictCode } from "./population-registration.js";
+export { calledOvertakenCode, deploymentCapacityCode, deploymentRequestConflictCode, type AssembledFor, type DeploymentVersions } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";
-export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
+export { keyShardCapacity, type DeploymentRequestRecord, type NewestVersion } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
 export { historyBudget } from "./population-history.js";
 export { inputUpdateId, processInstanceWorkflowId, timerDriverWorkflowId, timerFiringWorkflowId } from "./population-address.js";
@@ -54,7 +55,7 @@ export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime
 export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export {
-  ChainState, EndedUnreadableError, PopulationSightingKind, listedChainsAtOnce, populationStarted, type ListedChain, type ListedChains, type PopulationHost, type PopulationSighting, type PopulationStarted, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest,
+  ChainState, EndedUnreadableError, PopulationSightingKind, listedChainsAtOnce, populationStarted, type ListedChain, type ListedChains, type PopulationHost, type PopulationSighting, type PopulationStarted, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation,
 } from "./process-port.js";
 export {
   PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs, type PendingStep, type UntakenElement, type UntakenReading, type UntakenSteps,

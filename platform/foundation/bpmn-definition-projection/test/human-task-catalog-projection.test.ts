@@ -190,6 +190,58 @@ test("refuses a structured form whose submitted names differ from its OutputSet"
   }
 });
 
+test("names a field that an action hides where no item is that field's alone", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const copy = (output: string, target: string) => sourceXml.replace("<bpmn:rendering ",
+    `<bpmn:dataOutputAssociation id="Another"><bpmn:sourceRef>${output}</bpmn:sourceRef><bpmn:targetRef>${target}</bpmn:targetRef></bpmn:dataOutputAssociation>
+      <bpmn:rendering `);
+  const refused = (field: string) => ({ kind: "hiddenFieldWithoutItem", elementId: "ReviewException", field });
+
+  assert.deepEqual(await project(copy("approvedAmount", "Property_CostCenter")), refused("approvedAmount"), "copied to two items");
+  assert.deepEqual(await project(copy("costCenter", "Property_ApprovedAmount")), refused("approvedAmount"), "its item has a second writer");
+  assert.equal((await project(copy("costCenter", "Property_RiskFlags"))).kind, "catalog", "no action hides these fields");
+  assert.equal((await project(copy("approvedAmount", "Property_CostCenter")
+    .replace('"visibleForActions":["approve"]', '"visibleForActions":["approve","request-changes","abort"]'))).kind, "catalog", "every action shows it");
+});
+
+test("refuses a form on a repeated User Task, also where its two names are the repetition's item and collection", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const refused = { kind: "formOnRepeatedTask", elementId: "ReviewException" };
+  const loop = (content: string) => `<bpmn:multiInstanceLoopCharacteristics isSequential="true">${content}</bpmn:multiInstanceLoopCharacteristics>`;
+  const repeated = sourceXml.replace("    </bpmn:userTask>", `${loop("<bpmn:loopCardinality>2</bpmn:loopCardinality>")}</bpmn:userTask>`);
+  assert.notEqual(repeated, sourceXml);
+  assert.deepEqual(await project(repeated), refused);
+
+  // The engine deploys this one, and every completion of the form is `undeclared-output`.
+  const reason = sourceXml.match(/\{"key":"resolutionReason".*?\}(?=[,\]])/u)?.[0];
+  assert.ok(reason);
+  const itemAndCollection = repeated
+    .replaceAll(/\s*<bpmn:dataOutput id="(?!resolution")[^"]+"\/>/gu, (output) => output.includes('"resolutionReason"') ? output : "")
+    .replaceAll(/\s*<bpmn:dataOutputRefs>(?!resolution(?:Reason)?<)[^<]+<\/bpmn:dataOutputRefs>/gu, "")
+    .replaceAll(/\s*<bpmn:dataOutputAssociation [^>]*>\s*<bpmn:sourceRef>(?!resolution(?:Reason)?<)[^]*?<\/bpmn:dataOutputAssociation>/gu, "")
+    .replace(/"fields":\[.*?\],"actions"/su, `"fields":[${reason}],"actions"`)
+    .replace(loop("<bpmn:loopCardinality>2</bpmn:loopCardinality>"), loop(`<bpmn:loopDataOutputRef>resolutionReason</bpmn:loopDataOutputRef><bpmn:outputDataItem id="Item"/>`))
+    .replace("<bpmn:targetRef>Property_Resolution</bpmn:targetRef>", "<bpmn:targetRef>Item</bpmn:targetRef>");
+  assert.deepEqual(await project(itemAndCollection), refused);
+});
+
+test("names the User Task and its process where a form stands in another process of the file", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const task = sourceXml.match(/    <bpmn:userTask id="ReviewException"[\s\S]*?    <\/bpmn:userTask>/u)?.[0];
+  assert.ok(task);
+  const copy = task
+    .replaceAll(/ id="([^"]+)"/gu, ' id="$1Called"')
+    .replaceAll(/>([^<]+)<\/bpmn:(dataOutputRefs|sourceRef)>/gu, ">$1Called</bpmn:$2>")
+    .replaceAll(/<bpmn:(incoming|outgoing)>[^<]*<\/bpmn:\1>/gu, "");
+  const withProcess = (content: string) =>
+    sourceXml.replace("</bpmn:process>", `</bpmn:process>\n<bpmn:process id="CalledReview">${content}</bpmn:process>`);
+  const expected = { kind: "formInOtherProcess", processId: "CalledReview", elementId: "ReviewExceptionCalled" };
+
+  assert.deepEqual(await project(withProcess(copy)), expected);
+  assert.deepEqual(await project(withProcess(`<bpmn:subProcess id="Inner">${copy}</bpmn:subProcess>`)), expected);
+  assert.equal((await project(withProcess('<bpmn:userTask id="WithoutForm"/>'))).kind, "catalog");
+});
+
 test("finds no catalog in a source whose Conversation names its Message Flows (BPMN 2.0.2 messageFlowRef)", async () => {
   const sourceXml = await readFile(new URL("../../../../scenarios/message-key-correlation/process.bpmn", import.meta.url), "utf8");
   const result = await projectHumanTaskCatalog(sourceXml, {

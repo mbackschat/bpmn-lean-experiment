@@ -267,6 +267,7 @@ const actionErrorStatus: ErrorStatus = {
   payloadTooLarge: 413,
   conflict: 409,
   forbidden: 403,
+  notFound: 404,
   incidentSnapshotUnavailable: 503,
   internalFailure: 500,
 };

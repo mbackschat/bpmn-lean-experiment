@@ -236,7 +236,7 @@ export class WorkService {
         hostingProcessInstanceId: registration.instance.processInstanceId,
         taskId: task.id,
       }),
-      structuredTask: await readBoundHumanTaskDefinition(this.#options.catalogs, registration.instance, task.id.elementId),
+      structuredTask: await readBoundHumanTaskDefinition(this.#options.catalogs, registration.instance, task.id),
     };
   }
 

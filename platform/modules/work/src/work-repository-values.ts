@@ -6,6 +6,7 @@ import {
   decodeWorkClaimResult,
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
+  engineValueMaximumBytes,
   parseStrictJson,
   workCompletionCanonicalJsonByteLength,
 } from "@bpmn-lean/platform-contracts";
@@ -25,6 +26,7 @@ import type {
   StoredWorkCompletionAction,
   WorkCompletionBinding,
   WorkCompletionOutcome,
+  WorkKeptValue,
   WorkProcessObservation,
   WorkTaskReference,
 } from "./work-contracts.js";
@@ -140,12 +142,16 @@ function snapshotStructuredCompletion(
   }
   const submittedValues = completion.submittedValues.map((binding, index) => {
     requireExactKeys(binding, `structured completion binding ${index}`, ["key", "value"]);
+    if (isKeptValue(binding.value)) {
+      requireExactKeys(binding.value, `structured completion binding ${index}.value`, ["kind"]);
+      return { key: requireString(binding.key, "structured completion key"), value: { kind: "kept" } satisfies WorkKeptValue };
+    }
     const value = decodePublicFormValue(binding.value, `structured completion binding ${index}.value`);
     if (value.kind === "absent" || value.kind === "unsupported") {
       throw new TypeError("structured completion patch must contain submitted values");
     }
     const exact = { key: requireString(binding.key, "structured completion key"), value };
-    if (workCompletionCanonicalJsonByteLength(value) > 16_384 ||
+    if (workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes ||
         workCompletionCanonicalJsonByteLength(exact) > 20_480) {
       throw new TypeError("structured completion binding exceeds its canonical ceiling");
     }
@@ -169,6 +175,10 @@ function snapshotStructuredCompletion(
     submittedKeys: snapshotSubmittedKeys(completion.submittedKeys, submittedValues),
     submittedValues,
   };
+}
+
+function isKeptValue(value: unknown): value is WorkKeptValue {
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "kept";
 }
 
 function snapshotSubmittedKeys(value: unknown, submittedValues: readonly Readonly<{ key: string }>[]): string[] {
@@ -273,7 +283,7 @@ export function completionResult(
         state: "rejected",
         actionId: binding.actionId,
         taskId: binding.task.taskId,
-        engineResult: { kind: "semantic", outcome: outcome.outcome },
+        engineResult: { kind: "semantic", outcome: outcome.outcome, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) },
       };
     case "processClosed":
     case "notTaken":

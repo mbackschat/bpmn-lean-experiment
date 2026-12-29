@@ -184,6 +184,7 @@ import {
   populationStartedUpdate,
   registrationRefusedUpdate,
   observationQuery,
+  taskObservationQuery,
   stateQuery,
   publicationQuery,
   recordedAnswerQuery,
@@ -210,6 +211,7 @@ import {
 } from "./protocol.js";
 import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
+import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
 import { internStrings } from "./wire-codec.js";
 
@@ -427,6 +429,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   setHandler(observationQuery, (from) =>
     textPage(instance === null ? null : port.observation(program, instance.state), from));
+  setHandler(taskObservationQuery, (task, names, from) => textPage((instance === null ? { state: null, values: null } : {
+    state: port.observation(program, instance.state), values: port.taskValues(program, instance.state, task, names),
+  }) satisfies TaskObservation, from));
   setHandler(stateQuery, (from) => textPage(instance === null ? null : port.encodeState(instance.state), from));
   /**
    * Whether the barrier held once since the start committed (`HostSnapshot.startAnswered`), which nothing takes back. A Run
@@ -607,7 +612,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (refused !== null) return startFailed("rejected", capacityCode(refused));
     const start = timed(args.start);
     if (start === null) return startFailed("rejected", hostOwnsLogicalTime);
-    const decoded = decodeRouted(port, Route.Start, start);
+    const decoded = decodeRouted(port, Route.Start, start, null);
     if ("refused" in decoded) return startFailed("rejected", decoded.refused);
     const started = commit(decoded.read.commandId, decoded.read.input);
     if (!started.committed) return startFailed(started.capacity ? "rejected" : started.outcome, started.code);
@@ -620,7 +625,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
     const clocked = timed(stimulus);
     if (clocked === null) throw rejection(hostOwnsLogicalTime);
-    const decoded = decodeRouted(port, route, clocked);
+    const decoded = decodeRouted(port, route, clocked, instance === null ? null : { program, state: instance.state });
     if ("refused" in decoded) throw rejection(decoded.refused);
     return decoded.read;
   };

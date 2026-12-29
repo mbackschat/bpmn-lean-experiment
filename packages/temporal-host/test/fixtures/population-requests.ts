@@ -35,6 +35,7 @@ export const requests: { readonly [Name in keyof PopulationActivities]: Paramete
   findDeploymentRequest: { population: "p", deploymentRequestId: "request" },
   readDeployment: { population: "p", deploymentId: 1 },
   readShardRecords: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
+  readNewestVersions: { population: "p", keys: ["k"] },
   measureKeyShard: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
   writeShardRecords: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] },
     requests: [{ deploymentRequestId: "request", digest: "d", answer: { refused: "x" } }] } },

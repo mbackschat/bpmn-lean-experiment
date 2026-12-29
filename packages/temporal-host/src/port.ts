@@ -250,6 +250,8 @@ export interface KernelPort<P, S, I> {
   readonly logicalTimeMs: (state: S) => number;
   /** The canonical state observation (`Kernel.Run.observationJson`). */
   readonly observation: (program: P, state: S) => JsonValue;
+  /** What the open User Task `task` shows under each of `names` that has a value (`Kernel.Run.taskValuesJson`), `null` where no such task is open. */
+  readonly taskValues: (program: P, state: S, task: OccurrenceId, names: readonly string[]) => JsonValue;
   readonly encodeState: (state: S) => JsonValue;
   /** A state `encodeState` wrote for `program`, which the decode checks against that program's identity bound. */
   readonly decodeState: (program: P, json: JsonValue) => S;
@@ -404,6 +406,8 @@ export interface PopulationPort<P, S, M> {
    * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
    */
   readonly registryReads: (candidate: Wire) => { readonly keys: readonly string[]; readonly names: readonly string[] };
+  /** The version a registered summary gives each process of its own document. */
+  readonly summaryVersions: (summary: Wire) => readonly (readonly [string, number])[];
   /** The root process key of a registered summary, whose record a Timer start check reads. */
   readonly summaryKey: (summary: Wire) => string;
   /**

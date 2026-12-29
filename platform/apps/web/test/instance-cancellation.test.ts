@@ -40,10 +40,21 @@ test("a cancellation is offered while the instance runs, and not once it has end
   }
 });
 
-test("without a status the button is hidden where it stood, so that an open dialog and the way back to the button remain", () => {
-  assert.match(offered(null), /^<span hidden=""><button[^>]*>Cancel Process<\/button><\/span>$/u);
-  assert.doesNotMatch(offered(running), /hidden/u);
-  assert.equal(offered(null, { notice: { message: "Told.", tone: "status", resubmit: false, end: "known" } }), "");
+test("an instance whose page cannot be read is cancelled all the same, and the person is told that its state is not known", () => {
+  assert.match(offered(null), /^<button(?![^>]* disabled=)[^>]*>Cancel Process<\/button>$/u);
+  assert.match(noteOf(null), /^<p[^>]*>Whether this instance still runs is not known here\. You can cancel it all the same: if it is over already, nothing changes and you are told so\.<\/p>$/u);
+  assert.equal(noteOf(running), "");
+});
+
+test("an instance known to be over offers no cancellation though its page cannot be read, and nothing says that it could be cancelled", () => {
+  const notice = { message: "Told.", tone: "status", resubmit: false, end: "known" } as const;
+  assert.equal(offered(null, { notice }), "");
+  assert.equal(noteOf(null, { notice }), "");
+  for (const current of [null, running]) {
+    assert.equal(offered(current, {}, true), "", "an operator released it, so the platform follows it no more");
+    assert.equal(noteOf(current, {}, true), "");
+  }
+  assert.equal(noteOf(null, { notice: { ...notice, resubmit: true, end: "open" } }), "", "the open cancellation already says that the end is not known");
 });
 
 test("a known end offers no second cancellation though the page still shows an older status, and an uncertain one closes the button", () => {
@@ -68,6 +79,8 @@ test("each answer is told for what it proves", async () => {
       [closed(status), "status", "known", `The instance had already ended: ${status}.`] as const),
     [async () => answered({ state: "rejected", engineResult: { kind: "processStopped" } }), "status", "known", "The instance had already stopped."],
     [refusal(409, "conflict"), "status", "known", "The instance is over."],
+    [refusal(404, "notFound"), "error", "none",
+      "Nothing was cancelled: this platform does not know the instance. Its database may have been put back to an older state since this page was opened. Search for the instance again."],
     [refusal(403, "forbidden"), "error", "none",
       "The cancellation was refused, and this submission sent nothing to the Process. You may not cancel this instance. Ask someone who may operate it."],
     [refusal(400, "invalidRequest"), "error", "none",
@@ -87,6 +100,17 @@ test("each answer is told for what it proves", async () => {
     assert.doesNotMatch(told.message, /incident/iu);
     assert.equal(operation.hasRetainedAction, false, message);
   }
+});
+
+test("a cancellation whose first answer was lost and that the platform does not know when asked again is not told as on its way", async () => {
+  const answers = [new TypeError("network unavailable"), new IncidentOperationsApiError(404, "notFound", "The platform knows no such Process instance.")];
+  const operation = new IncidentActionOperation({ submitAction: async () => { throw answers.shift(); } });
+  operation.begin("cancel", interaction);
+  assert.equal((await submitCancellation(operation)).resubmit, true);
+  assert.deepEqual(await submitCancellation(operation), {
+    message: "This platform no longer knows the instance or this cancellation, and sends nothing any more. The cancellation may have been sent before. Search for the instance again.",
+    tone: "error", resubmit: false, end: "known",
+  });
 });
 
 test("an uncertain cancellation says that the platform sends it by itself and it cannot be withdrawn, and is submitted again as the same", async () => {
@@ -148,8 +172,12 @@ function cancellationOf(over: Partial<InstanceCancellation>): InstanceCancellati
   return { notice: null, busy: false, cancel: nothing, resubmit: nothing, ...over };
 }
 
-function offered(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}): string {
-  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, isActive: true, onDialogLost: () => undefined }));
+function offered(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}, released = false): string {
+  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, isActive: true, processInstanceId: "order-1", onDialogLost: () => undefined, released }));
+}
+
+function noteOf(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}, released = false): string {
+  return renderToStaticMarkup(createElement(page.UnknownStateNote, { cancellation: cancellationOf(over), current, released }));
 }
 
 function told(over: Partial<InstanceCancellation>): string {
@@ -157,7 +185,8 @@ function told(over: Partial<InstanceCancellation>): string {
 }
 
 type Page = Readonly<{
-  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; isActive: boolean; onDialogLost: () => void }>>;
+  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; isActive: boolean; processInstanceId: string; onDialogLost: () => void; released: boolean }>>;
+  UnknownStateNote: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; released: boolean }>>;
   CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation; onNoticeLost: () => void }>>;
 }>;
 

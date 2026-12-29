@@ -7,7 +7,7 @@
  */
 import { utf8Bytes } from "./capacity.js";
 import { admittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
-import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryRecords } from "./population-keys.js";
+import { noRecords, registryWrites, type DeploymentRequestRecord, type NewestVersion, type KeyWrites, type RegistryRecords } from "./population-keys.js";
 import type { WaitAddress } from "./population-registry.js";
 import { withoutDeployments } from "./population-timers.js";
 import { instanceIdentityBoundCode, populationCapacity, readingsOf, type IngressState } from "./population.js";
@@ -45,6 +45,40 @@ export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, prog
 export type DeploymentAnswer =
   | { readonly deploymentId: number; readonly versions: readonly (readonly [string, number])[]; readonly deployedAtMs: number }
   | { readonly refused: string };
+
+/**
+ * What a program that carries processes of other deployments was assembled for: the ordinal and the versions stamped on its own
+ * processes, and the deployment each process its Calls name was taken from, as the newest of its key. It is right for a registry
+ * where all of this still holds and for no other, and nothing in the program or in the kernel would tell.
+ */
+export interface AssembledFor {
+  readonly deploymentId: number;
+  readonly versions: readonly (readonly [string, number])[];
+  readonly called: readonly (readonly [string, number])[];
+}
+
+/** The version a deployment gives each process of its own document. */
+export type DeploymentVersions = AssembledFor["versions"];
+
+/**
+ * The refusal of a program assembled for a registry that another deployment changed since. The request took no ordinal and has no
+ * record, and the same program meets it again: its sender assembles anew from what the population holds now.
+ */
+export const calledOvertakenCode = "host.population.calledOvertaken";
+
+/** The process keys whose newest versions decide whether a program is still right (`overtaken`). */
+export const assembledKeys = ({ versions, called }: AssembledFor): readonly string[] => [...new Set([...versions, ...called].map(([key]) => key))];
+
+/**
+ * Whether the registration that comes next, over the `newest` versions of `assembledKeys`, is not the one a program was assembled
+ * for. The ordinal alone does not tell: the ingress holds a deployment before its key records are written, so a sender who reads
+ * between the two has the right ordinal and an old version.
+ */
+export function overtaken<M>(state: IngressState<M>, { deploymentId, versions, called }: AssembledFor, newest: readonly NewestVersion[]): boolean {
+  const of = (key: string): NewestVersion | undefined => newest.find(([held]) => held === key);
+  return state.deployments + 1 !== deploymentId || versions.some(([key, version]) => (of(key)?.[1] ?? 0) + 1 !== version) ||
+    called.some(([key, from]) => of(key)?.[2] !== from);
+}
 
 /** What one process chain registered: the addresses of its open waits at its publication `revision`. */
 export interface ChainRegistration {

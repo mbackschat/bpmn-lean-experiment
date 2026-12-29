@@ -6,6 +6,7 @@ import type {
   HumanTaskCatalogV1,
   HumanTaskDefinitionV1,
   PublicProcessInstanceIdentity,
+  PublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
 
 /** Narrow Product 2 port for one immutable source-bound catalog. */
@@ -31,12 +32,17 @@ export function catalogIdentityFor(
   };
 }
 
-/** Missing, corrupt, mismatched, or element-incomplete catalogs fail closed. */
+/**
+ * Missing, corrupt, mismatched, or element-incomplete catalogs fail closed. So does a task of a called process: the
+ * hosting instance's catalog describes the caller's tasks alone, and a called process of another file may use the same
+ * element id for a task of its own.
+ */
 export async function readBoundHumanTaskDefinition(
   reader: HumanTaskCatalogReader,
   instance: PublicProcessInstanceIdentity,
-  elementId: string,
+  { processInstanceId, elementId }: PublicWorkTaskId,
 ): Promise<BoundHumanTaskDefinitionV1 | null> {
+  if (processInstanceId !== instance.processInstanceId) return null;
   const catalogIdentity = catalogIdentityFor(instance);
   return readBoundHumanTaskDefinitionByIdentity(reader, catalogIdentity, elementId);
 }

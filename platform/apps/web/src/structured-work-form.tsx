@@ -4,23 +4,25 @@ import {
   ButtonVariant,
   MultipleChoice,
   SingleChoice,
-  TextAreaField,
   TextField,
 } from "@bpmn-lean/platform-ui-kit";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   FormValidationIssueCode,
+  textFieldRoom,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
   PublicFormValue,
   PublicStructuredTaskFormV1,
+  ResolutionActionV1,
   StructuredFieldV1,
 } from "@bpmn-lean/platform-contracts";
 
 import styles from "./work-inbox.module.css";
 import type { StructuredCompletionSubmission } from "./work-completion-operation";
+import { tooLongMessage, WorkTextField } from "./work-text-field.tsx";
 export { structuredFormStateKey } from "./structured-form-state-key.ts";
 
 export type StructuredWorkFormProps = Readonly<{
@@ -37,8 +39,12 @@ export function StructuredWorkForm({
   issues,
   onSubmit,
 }: StructuredWorkFormProps) {
-  const firstAction = form.taskDefinition.form.actions[0]!;
-  const [selectedActionId, setSelectedActionId] = useState(firstAction.id);
+  const blockedActions = blockedStructuredActions(form);
+  const isBlocked = (actionId: string): boolean => blockedActions.some(({ action }) => action.id === actionId);
+  const firstAction = form.taskDefinition.form.actions.find(({ id }) => !isBlocked(id)) ?? form.taskDefinition.form.actions[0]!;
+  const [chosenActionId, setSelectedActionId] = useState(firstAction.id);
+  // The task may be read again while the form is open, and then another action may be the blocked one.
+  const selectedActionId = isBlocked(chosenActionId) ? firstAction.id : chosenActionId;
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>(() =>
     initialStructuredFormDraft(form)
   );
@@ -81,10 +87,10 @@ export function StructuredWorkForm({
     }
   };
 
-  const incompatibleFields = form.taskDefinition.form.fields.filter((_field, index) =>
-    form.fields[index]!.compatibility === "incompatible"
-  );
-  if (incompatibleFields.length > 0) {
+  if (blockedActions.length === form.taskDefinition.form.actions.length) {
+    const incompatibleFields = form.taskDefinition.form.fields.filter((field) =>
+      blockedActions.some(({ fields }) => fields.includes(field))
+    );
     return (
       <div className={styles.structuredForm!}>
         <p className={styles.taskDescription}>{form.taskDefinition.description}</p>
@@ -109,9 +115,19 @@ export function StructuredWorkForm({
           <ul>
             {effectiveIssues.map((issue, index) => (
               <li key={`${issue.code}-${issueTargetKey(issue)}-${index}`}>
-                {issueMessage(issue, form)}
+                {issueMessage(issue, form, draft)}
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+      {blockedActions.length === 0 ? null : (
+        <div className={styles.formIssues!} role="note">
+          <p>A stored value does not fit its field, so these choices are unavailable. The others leave the value as it is.</p>
+          <ul>
+            {blockedActions.flatMap(({ action, fields }) => fields.map((field) => (
+              <li key={JSON.stringify([action.id, field.key])}>{action.label}: {field.label}</li>
+            )))}
           </ul>
         </div>
       )}
@@ -122,7 +138,7 @@ export function StructuredWorkForm({
           );
           const errorMessage = fieldIssues[0] === undefined
             ? undefined
-            : issueMessage(fieldIssues[0], form);
+            : issueMessage(fieldIssues[0], form, draft);
           const required = field.requiredForActions.includes(selectedActionId);
           const value = draft[field.key];
           return (
@@ -155,7 +171,7 @@ export function StructuredWorkForm({
             key={action.id}
             type="button"
             variant={buttonVariant(action.intent)}
-            isDisabled={isDisabled}
+            isDisabled={isDisabled || isBlocked(action.id)}
             onPress={() => submit(action.id)}
           >
             {action.label}
@@ -192,20 +208,18 @@ function StructuredFieldControl({
     ...(errorMessage === undefined ? {} : { errorMessage }),
   };
   switch (field.kind) {
-    case "text": {
-      const Field = field.multiline ? TextAreaField : TextField;
+    case "text":
       return (
-        <Field
+        <WorkTextField
           {...common}
           label={field.label}
           name={field.key}
           value={typeof value === "string" ? value : ""}
-          minLength={field.minLength}
           maxLength={field.maxLength}
+          multiline={field.multiline}
           onChange={onChange}
         />
       );
-    }
     case "boolean":
       return (
         <BooleanChoice
@@ -279,6 +293,18 @@ export function initialStructuredFormDraft(
   )));
 }
 
+/** The actions that show a field whose stored value the field cannot show, each with those fields. */
+function blockedStructuredActions(form: PublicStructuredTaskFormV1): readonly Readonly<{
+  action: ResolutionActionV1;
+  fields: readonly StructuredFieldV1[];
+}>[] {
+  const { actions, fields } = form.taskDefinition.form;
+  const incompatible = fields.filter((_field, index) => form.fields[index]!.compatibility === "incompatible");
+  return actions
+    .map((action) => ({ action, fields: incompatible.filter((field) => isVisible(field, action.id)) }))
+    .filter((blocked) => blocked.fields.length > 0);
+}
+
 export function visibleStructuredFields(
   form: PublicStructuredTaskFormV1,
   resolutionActionId: string,
@@ -295,18 +321,17 @@ export function prepareStructuredFormSubmission(
 ):
   | Readonly<{ kind: "accepted"; submission: StructuredCompletionSubmission }>
   | Readonly<{ kind: "rejected"; issues: readonly FormValidationIssue[] }> {
-  if (!form.taskDefinition.form.actions.some(({ id }) => id === resolutionActionId)) {
-    return rejected([issue(FormValidationIssueCode.UnknownResolutionAction, { kind: "resolutionAction" })]);
-  }
+  const action = form.taskDefinition.form.actions.find(({ id }) => id === resolutionActionId);
+  if (action === undefined) return rejected([issue(FormValidationIssueCode.UnknownResolutionAction, { kind: "resolutionAction" })]);
+  if (textFieldRoom(action.resolutionValue) < 0) return rejected([issue(FormValidationIssueCode.ValueTooLarge, { kind: "resolutionAction" })]);
   const issues: FormValidationIssue[] = [];
   const fields: (readonly [string, unknown])[] = [];
   form.taskDefinition.form.fields.forEach((field, index) => {
-    const current = form.fields[index]!;
-    if (current.compatibility === "incompatible") {
+    if (!isVisible(field, resolutionActionId)) return;
+    if (form.fields[index]!.compatibility === "incompatible") {
       issues.push(issue(FormValidationIssueCode.CurrentValueIncompatible, { kind: "field", key: field.key }));
       return;
     }
-    if (!isVisible(field, resolutionActionId)) return;
     const result = normalizeDraftField(field, draft[field.key], resolutionActionId);
     switch (result.kind) {
       case "accepted":
@@ -350,6 +375,7 @@ function normalizeDraftField(
   switch (field.kind) {
     case "text":
       if (typeof raw !== "string") return invalidField(FormValidationIssueCode.WrongValueKind);
+      if (textFieldRoom(raw) < 0) return invalidField(FormValidationIssueCode.ValueTooLarge);
       if (!raw.isWellFormed() || scalarLength(raw) < field.minLength || scalarLength(raw) > field.maxLength) {
         return invalidField(FormValidationIssueCode.ValueOutOfRange);
       }
@@ -502,12 +528,21 @@ function issueTargetKey(issue: FormValidationIssue): string {
   }
 }
 
-function issueMessage(issue: FormValidationIssue, form: PublicStructuredTaskFormV1): string {
-  const { target } = issue;
+function issueMessage(issue: FormValidationIssue, form: PublicStructuredTaskFormV1, draft: Readonly<Record<string, unknown>>): string {
+  const { code, target } = issue;
+  if (target.kind === "resolutionAction" && code === FormValidationIssueCode.ValueTooLarge) {
+    return "This choice cannot be submitted, whatever you enter: its own value in the process model is longer than the engine can store. Tell whoever maintains the model.";
+  }
   const field = target.kind === "field" ? form.taskDefinition.form.fields.find(({ key }) => key === target.key) : undefined;
-  return issue.code === FormValidationIssueCode.ValueOutOfRange && field?.kind === "integer"
-    ? `Enter a whole number from ${field.minimum} to ${field.maximum}.`
-    : validationIssueMessage(issue.code);
+  const isRange = code === FormValidationIssueCode.ValueOutOfRange;
+  if (field?.kind === "integer" && isRange) return `Enter a whole number from ${field.minimum} to ${field.maximum}.`;
+  const text = field?.kind === "text" ? draft[field.key] : undefined;
+  if (field?.kind === "text" && typeof text === "string" && (isRange || code === FormValidationIssueCode.ValueTooLarge)) {
+    const room = textFieldRoom(text, field.maxLength);
+    if (room < 0) return tooLongMessage(room);
+    if (scalarLength(text) < field.minLength) return `Enter at least ${field.minLength} ${field.minLength === 1 ? "character" : "characters"}.`;
+  }
+  return validationIssueMessage(code);
 }
 
 function validationIssueMessage(code: FormValidationIssueCode): string {
@@ -535,8 +570,8 @@ function validationIssueMessage(code: FormValidationIssueCode): string {
     case FormValidationIssueCode.DuplicateSelection:
       return "Choose each option at most once.";
     case FormValidationIssueCode.ValueTooLarge:
-      return "The submitted value is too large.";
+      return "The text is too long. Shorten it.";
     case FormValidationIssueCode.ComputedPatchTooLarge:
-      return "The complete form result is too large.";
+      return "All entries together are too long. Shorten the longest texts.";
   }
 }

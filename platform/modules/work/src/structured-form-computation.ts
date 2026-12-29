@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 import {
+  engineValueMaximumBytes,
   FormValidationIssueCode,
+  textFieldRoom,
   workCompletionCanonicalJsonByteLength,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -14,6 +16,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import { publicFormValueOf } from "./engine-form-value.js";
+import type { WorkKeptValue } from "./work-contracts.js";
 
 export type ComputedWorkSubmittedValue = Exclude<
   PublicFormValue,
@@ -22,7 +25,7 @@ export type ComputedWorkSubmittedValue = Exclude<
 
 export type ComputedWorkSubmittedBinding = Readonly<{
   key: string;
-  value: ComputedWorkSubmittedValue;
+  value: ComputedWorkSubmittedValue | WorkKeptValue;
 }>;
 
 export type StructuredFormComputationResult =
@@ -38,11 +41,9 @@ export type StructuredFormComputationResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
-const publicValueByteLimit = 16_384;
 const bindingByteLimit = 20_480;
 const patchByteLimit = 65_536;
 const requestCandidateByteLimit = 131_072;
-const textByteLimit = 8_192;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
 /**
@@ -63,6 +64,9 @@ export function computeStructuredFormCompletion(
       { kind: "resolutionAction" },
     )]);
   }
+  if (textFieldRoom(action.resolutionValue) < 0) {
+    return rejected([issue(FormValidationIssueCode.ValueTooLarge, { kind: "resolutionAction" })]);
+  }
   const fieldsByKey = new Map(taskDefinition.form.fields.map((field) => [field.key, field]));
   const currentByKey = new Map(currentFields.map((field) => [field.key, field]));
   const issues: FormValidationIssue[] = [];
@@ -81,6 +85,13 @@ export function computeStructuredFormCompletion(
 
   const submittedValues: ComputedWorkSubmittedBinding[] = [];
   for (const field of taskDefinition.form.fields) {
+    // The completion must name the task's whole OutputSet (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md), so a field
+    // hidden for this action cannot be left out. The engine reads its value as it completes the task: one sent from
+    // here would undo what another branch wrote in between. The field shows nothing, so a value it could not show is kept too.
+    if (!isVisible(field, action.id)) {
+      submittedValues.push({ key: field.key, value: { kind: "kept" } });
+      continue;
+    }
     const current = currentByKey.get(field.key);
     if (
       current === undefined ||
@@ -92,12 +103,6 @@ export function computeStructuredFormCompletion(
         FormValidationIssueCode.CurrentValueIncompatible,
         { kind: "field", key: field.key },
       ));
-      continue;
-    }
-    // The completion must name the task's whole OutputSet (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md), so a
-    // field hidden for this action is submitted as null rather than omitted.
-    if (!isVisible(field, action.id)) {
-      submittedValues.push({ key: field.key, value: { kind: "null" } });
       continue;
     }
     const supplied = Object.hasOwn(request.fields, field.key);
@@ -213,14 +218,11 @@ export function isCurrentValueCompatible(
 
 function schemaFor(field: StructuredFieldV1): z.ZodType {
   const wireString = z.string().refine(
-    (value) => value.isWellFormed() && utf8Bytes(value) <= textByteLimit,
+    (value) => value.isWellFormed() && textFieldRoom(value) >= 0,
   );
   switch (field.kind) {
     case "text":
-      return wireString.refine((value) => {
-        const length = [...value].length;
-        return length >= field.minLength && length <= field.maxLength;
-      });
+      return wireString.refine((value) => [...value].length >= field.minLength && textFieldRoom(value, field.maxLength) >= 0);
     case "boolean":
       return z.boolean();
     case "integer":
@@ -290,7 +292,7 @@ function classifyInvalidValue(
   switch (field.kind) {
     case "text":
       if (typeof value !== "string") return FormValidationIssueCode.WrongValueKind;
-      return utf8BytesSafely(value) > textByteLimit
+      return !value.isWellFormed() || textFieldRoom(value) < 0
         ? FormValidationIssueCode.ValueTooLarge
         : FormValidationIssueCode.ValueOutOfRange;
     case "boolean":
@@ -326,7 +328,7 @@ function exceedsCanonicalCeiling(
 ): boolean {
   try {
     if (submittedValues.some(({ value }) =>
-      workCompletionCanonicalJsonByteLength(value) > publicValueByteLimit
+      workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes
     )) return true;
     if (submittedValues.some((binding) =>
       workCompletionCanonicalJsonByteLength(binding) > bindingByteLimit
@@ -394,14 +396,6 @@ function compareScalarStrings(left: string, right: string): number {
     if (difference !== 0) return difference;
   }
   return a.length - b.length;
-}
-
-function utf8Bytes(value: string): number {
-  return new TextEncoder().encode(value).length;
-}
-
-function utf8BytesSafely(value: string): number {
-  return value.isWellFormed() ? utf8Bytes(value) : Number.POSITIVE_INFINITY;
 }
 
 function isExactRecord(

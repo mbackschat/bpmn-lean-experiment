@@ -322,6 +322,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     "payloadTooLarge",
     "conflict",
     "forbidden",
+    "notFound",
     "incidentSnapshotUnavailable",
     "internalFailure",
   ]);
@@ -361,7 +362,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
   });
   assert.throws(
     () => decodeIncidentActionApiResponse({
-      error: { code: "notFound", message: "Action routes do not publish 404." },
+      error: { code: "workSnapshotUnavailable", message: "Not of this route." },
     }),
     /not allowed by this route/u,
   );

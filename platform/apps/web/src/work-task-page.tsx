@@ -2,10 +2,9 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 
-import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
-
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import type { WorkCompletionView } from "./work-completion-operation";
+import { rejectedCompletionMessage } from "./work-completion-refusal.ts";
 import styles from "./work-inbox.module.css";
 
 export type WorkTaskPageProps = Readonly<{
@@ -90,18 +89,5 @@ function CompletionState({
       );
     case WorkCompletionViewKind.ValidationFailed:
       return null;
-  }
-}
-
-function rejectedCompletionMessage(
-  result: Extract<WorkCompletionResult, { state: "rejected" }>,
-): string {
-  switch (result.engineResult.kind) {
-    case "processClosed":
-      return "Completion was rejected because the Process is closed.";
-    case "notTaken":
-      return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again.";
-    case "semantic":
-      return `Completion was rejected with semantic outcome ${result.engineResult.outcome}.`;
   }
 }

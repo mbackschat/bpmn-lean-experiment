@@ -19,6 +19,7 @@ import {
   requireMetadataIdentity,
   requireWireString,
 } from "./work-task-snapshot-decoders.js";
+import { CompletionRefusalReason } from "./work-tasks.js";
 import type { WirePosition } from "./strict-json.js";
 import type {
   StructuredWorkCompletionRequestV1,
@@ -241,14 +242,15 @@ function decodeRejectedEngineResult(
       requireExactKeys(value, "Work completion result.engineResult", ["kind"]);
       return { kind };
     case "semantic": {
-      requireExactKeys(value, "Work completion result.engineResult", ["kind", "outcome"]);
+      const isExplained = Object.hasOwn(value, "reason");
+      requireExactKeys(value, "Work completion result.engineResult", ["kind", "outcome", ...(isExplained ? ["reason"] : [])]);
       const outcome = readOwn(value, "outcome");
       switch (outcome) {
         case "rolledBack":
         case "rejected":
         case "semanticFailure":
         case "unsupported":
-          return { kind, outcome };
+          return { kind, outcome, ...(isExplained ? { reason: decodeRefusalReason(readOwn(value, "reason")) } : {}) };
         default:
           throw new TypeError("Work completion result.engineResult.outcome is not public");
       }
@@ -256,6 +258,12 @@ function decodeRejectedEngineResult(
     default:
       throw new TypeError("Work completion result.engineResult.kind is not public");
   }
+}
+
+function decodeRefusalReason(value: unknown): CompletionRefusalReason {
+  const reason = Object.values(CompletionRefusalReason).find((known) => known === value);
+  if (reason === undefined) throw new TypeError("Work completion result.engineResult.reason is not public");
+  return reason;
 }
 
 function decodeValidationTarget(value: unknown, label: string) {

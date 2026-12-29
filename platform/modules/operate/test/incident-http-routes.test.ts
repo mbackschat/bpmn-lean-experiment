@@ -349,6 +349,12 @@ test("maps incomplete fresh snapshots to 503 while complete absence conflicts wi
   }
 });
 
+test("the cancellation of an instance the platform does not hold is answered as not found and not as a conflict", async () => {
+  const response = await createRoutes({ calls: counters(), mutationResult: { kind: "notFound" } }).handle(actionRequest("cancel-1", cancelInstance));
+  assert.equal(response?.status, 404);
+  await assertError(response, "notFound", "The platform knows no such Process instance.");
+});
+
 test("maps incomplete list and detail aggregates to only the canonical 503 error", async () => {
   const calls = counters();
   const routes = createRoutes({

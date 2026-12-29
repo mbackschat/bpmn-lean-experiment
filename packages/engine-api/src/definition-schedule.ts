@@ -13,7 +13,7 @@
  * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
  * `firing`.
  */
-import { decodeProgram, hostRequirements, timerInstanceId } from "@bpmn-lean/kernel";
+import { timerInstanceId } from "@bpmn-lean/kernel";
 import {
   ScheduleHold,
   SchedulePhase,
@@ -39,7 +39,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { engineHostRefusal } from "./definition.js";
-import { engineDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
+import { engineDeployment, registeredProgram, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import {
   EngineDefinitionScheduleIntegrityCode,
   occurrenceAt,
@@ -272,7 +272,7 @@ async function storedSchedule(request: EngineReservedDefinitionScheduleRequest):
 
 /** Why the deployment may not host the program `deploymentId` registered, or `null`. */
 async function unservedProgram(host: EngineHost, deploymentId: number): Promise<EngineDefinitionScheduleResult | null> {
-  const registered = await host.population.registered(deploymentId);
+  const registered = await registeredProgram(host, deploymentId);
   if (registered === null) {
     return { status: EngineDefinitionScheduleStatus.Rejected, failure: { code: deploymentLostCode,
       evidence: "The registered deployment can no longer be asked for its program, because Temporal no longer holds its Workflow or " +
@@ -280,9 +280,7 @@ async function unservedProgram(host: EngineHost, deploymentId: number): Promise<
         "Deploy the document again and create the Schedule for the new version.",
     } };
   }
-  const program = decodeProgram(registered.program);
-  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
-  const code = engineHostRefusal(hostRequirements(program.value), host.served);
+  const code = engineHostRefusal(registered.requirements, host.served);
   return code === null ? null : { status: EngineDefinitionScheduleStatus.Unserved, failure: {
     code, evidence: `The deployment does not serve what the registered program requires (${code}), so no Schedule was created.`,
   } };

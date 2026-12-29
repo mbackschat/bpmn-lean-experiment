@@ -39,7 +39,7 @@ test("which population the address leads to is told as it is, a missing one too,
 
 test("the platform's own registration of a version with a population that nobody created says so", async () => {
   const runtime = createBpmnEngineGatewayRuntime({
-    ...limits, profileRelations, reportFailure: () => undefined,
+    ...limits, profileRelations, reportFailure: () => undefined, reportRefusedCompletion: () => undefined,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,
     engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "gateway-test", created: false }),
