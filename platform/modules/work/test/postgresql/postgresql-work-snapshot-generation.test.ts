@@ -31,6 +31,7 @@ import {
   decodeWorkSnapshotCandidateKey,
 } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
+import { PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
 
@@ -158,7 +159,9 @@ if (baseUrl === undefined) {
 
     const service = new PostgresqlWorkSnapshotService({
       reader,
+      lookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }),
       registrations: repository,
+      hasUnrecordedInstances: async () => false,
       actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
       authorization: new TaskAuthorizationPolicy(),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
@@ -168,7 +171,9 @@ if (baseUrl === undefined) {
     assert.equal("unsupportedTasks" in publicRead.value, false);
     const operations = new PostgresqlWorkSnapshotService({
       reader,
+      lookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }),
       registrations: repository,
+      hasUnrecordedInstances: async () => false,
       actors: new FakeActorResolver({ id: "demo-user", groups: ["operators"] }),
       authorization: new TaskAuthorizationPolicy(),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
