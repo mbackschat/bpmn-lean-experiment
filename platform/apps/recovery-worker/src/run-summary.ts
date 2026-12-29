@@ -4,7 +4,8 @@ import type { RecoveryRunReporter } from "./runtime.js";
 /** The least time between two lines. Families with open instances have work in every round, several a second, for as long as one is open. */
 const intervalMs = 5 * 60_000;
 
-const counts = ["claimed", "completed", "retried", "permanentlyFailed", "leaseLost", "errors"] as const;
+/** Without `errors`: the loop counts one only where the store is unsound, and that ends the Worker, which then says so itself. */
+const counts = ["claimed", "completed", "retried", "permanentlyFailed", "leaseLost"] as const;
 
 type Sum = Partial<Record<(typeof counts)[number], number>>;
 

@@ -35,13 +35,24 @@ test("the line adds up what each family did since the last one, and names no oth
   assert.deepEqual(lines, [`${JSON.stringify({
     event: "recoverySummary", seconds: 300, families: {
       "work.snapshot": { claimed: 5, completed: 2, retried: 1, permanentlyFailed: 1, leaseLost: 1 },
-      "definitions.schedule": { claimed: 1, errors: 1 },
+      "definitions.schedule": { claimed: 1 },
     },
   })}\n`]);
 
   clock.ms += 5 * minute;
   void report({ family: RecoveryWorkerFamily.WorkAudit, run: { ...nothing, claimed: 1, completed: 1 } });
   assert.deepEqual(JSON.parse(lines[1]!), { event: "recoverySummary", seconds: 300, families: { "work.audit": { claimed: 1, completed: 1 } } });
+});
+
+test("a family that fails for days writes nothing here while it takes nothing up, and one line in five minutes while it does", () => {
+  for (const [claimed, expected] of [[0, 0], [1, 2 * 24 * 12]] as const) {
+    const { lines, clock, report } = summary();
+    for (let round = 0; round < 2 * 24 * 60 * 12; round += 1) {
+      clock.ms += 5_000;
+      void report({ family: RecoveryWorkerFamily.DefinitionsSchedule, run: { ...nothing, claimed, retried: claimed } });
+    }
+    assert.equal(lines.length, expected);
+  }
 });
 
 test("a time without work has no line, and the next line tells how long it covers", () => {

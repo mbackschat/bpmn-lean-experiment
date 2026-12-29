@@ -43,7 +43,6 @@ The line about the work has the `event` `recoverySummary`, in `seconds` the time
 | `retried` | are taken again later, after a failure or because the engine could not tell yet |
 | `permanentlyFailed` | are [given up for good](#items-given-up-for-good) |
 | `leaseLost` | another Worker took over meanwhile |
-| `errors` | have an outcome that could not be written |
 
 No failure waits for this line. Standard error says at once why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 
