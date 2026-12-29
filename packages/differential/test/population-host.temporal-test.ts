@@ -45,6 +45,7 @@ const witnesses = [
   "scenarios/open-rows/message-start-population/object-valued-criterion-with-start.population-scenario.json",
   "scenarios/open-rows/message-start-population/publish-falls-back-to-start.population-scenario.json",
   "scenarios/open-rows/message-start-population/publish-waiting-catch-wins-over-start.population-scenario.json",
+  "scenarios/open-rows/message-start-population/publish-waiting-receive-task-wins-over-start.population-scenario.json",
   "scenarios/open-rows/message-start-population/start-only-with-criteria.population-scenario.json",
   "scenarios/open-rows/message-start-population/start-replay-different-content.population-scenario.json",
   "scenarios/open-rows/conditional-start-population/one-start-fails-others-start.population-scenario.json",

@@ -15,12 +15,15 @@ The CIB schedules run under `cibseven-2.2.0` with no source overlay; their CIB a
 | [confirmation-intake](confirmation-intake.bpmn) | A Message Start on the Message name `order-confirmed` into the User Task *Record the confirmation*. |
 | [failing-confirmation-catch](failing-confirmation-catch.bpmn) | A None Start and the Message catch *Await confirmation* (`order-confirmed`) into the Exclusive Gateway *Choose the audit*, whose flow to *Audit in depth* reads `${auditLevel > 1}` over a variable no step supplies and whose default flow leads to *Check routinely*. |
 
-The schedules also bind four models of other directories:
+| [payment-arrival](payment-arrival.bpmn) | A Message Start on the Message name `paymentReceived` into the User Task *Record the payment*. |
+
+The schedules also bind seven models of other directories:
 
 - [order-intake](../message-start-compositions/order-intake.bpmn): two Message Starts, `order-placed` and `order-amended`, each to its own User Task.
 - [order-confirmation](../message-correlation-criteria/order-confirmation.bpmn): a None Start, the Message catch *Await confirmation* (`order-confirmed`) and the User Task *Fulfil the order*.
 - [duplicate-message-starts](../message-start-compositions/duplicate-message-starts.bpmn): two Message Starts of one process on the one Message `order-placed`.
 - [initiator](../initiator/process.bpmn): a None Start with `camunda:initiator="starter"` and a Message Start on the Message name `Request`.
+- [embedded-payment](../receive-task-payload-correlation/embedded-payment.bpmn), [called-payment](../receive-task-payload-correlation/called-payment.bpmn) and [item-payments-by-name](../receive-task-payload-correlation/item-payments-by-name.bpmn): a Receive Task on the Message name `paymentReceived` inside a Sub-Process with a Timer boundary, in a called Process, and once per element of the collection `items`.
 
 ## Population schedules
 
@@ -40,6 +43,10 @@ The schedules also bind four models of other directories:
 | [criterion-reaching-start](criterion-reaching-start.population-scenario.json) | confirmation-intake | CIB | No instance waits; `order-confirmed` is published in the default mode with the business-key criterion `ORD-7`, then with the criterion `orderId` `A-1`. The kernel refuses the first (`unsupported start-criterion-not-variable`) and starts one instance without variables for the second; CIB starts an instance under the business key `ORD-7` for the first and one without variables for the second, since a variable criterion only seeks a waiting execution (CIB-EXT-0025). |
 | [second-deployment-same-start-name-refused](second-deployment-same-start-name-refused.population-scenario.json) | order-intake, order-intake-copy | CIB | A second process key is deployed with a Message Start of the name `order-placed`, then that name is published. |
 | [publish-catch-continuation-fails](publish-catch-continuation-fails.population-scenario.json) | failing-confirmation-catch | CIB | One instance waits at the catch and `order-confirmed` is published without criteria; the delivery's continuation reads the unset `auditLevel`. The kernel answers `failed rolledBack unknown-variable` on the catch, the instance still waiting; CIB rolls the correlation back with the instance still waiting, since `CorrelateMessageCmd` runs the delivery's continuation in its own command; the two answers agree. |
+| [publish-waiting-receive-task-wins-over-start](publish-waiting-receive-task-wins-over-start.population-scenario.json) | embedded-payment, payment-arrival | CIB | An instance waits at a Receive Task of `paymentReceived`, another definition starts on it; the name is published twice, first with the variable `paidBy`. |
+| [criteria-select-one-of-two-receive-tasks](criteria-select-one-of-two-receive-tasks.population-scenario.json) | embedded-payment | CIB | Two instances wait at the Receive Task with `orderId` `A-1` and `B-2`; the name is published without criteria, with the criterion `Z-9`, then with `B-2`. |
+| [publish-called-receive-task](publish-called-receive-task.population-scenario.json) | called-payment | CIB | A called instance waits at the Receive Task; the name is published with a criterion on `region`, which only the caller holds, then on `orderId`, which the Call passes. |
+| [local-criterion-looping-receive-task](local-criterion-looping-receive-task.population-scenario.json) | item-payments-by-name | CIB | A parallel Multi-Instance Receive Task waits for `apple` and `pear`; the name is published without criteria, then with the local criterion `item` `pear` (CIB-LIM-0039). |
 | [start-replay-same-command](start-replay-same-command.population-scenario.json) | order-intake | kernel-only, `bpmn-2.0.2` | A start-only publication on the direct Message `Message_OrderPlaced`, then the identical step again. |
 | [start-replay-later-time](start-replay-later-time.population-scenario.json) | order-intake | kernel-only, `bpmn-2.0.2` | A start-only publication on the direct Message `Message_OrderPlaced` at 0, then the identical step at 60,000 ms. |
 | [start-replay-different-content](start-replay-different-content.population-scenario.json) | order-intake | kernel-only, `bpmn-2.0.2` | A start-only publication, then the same `commandId` on the direct Message `Message_OrderAmended`. |

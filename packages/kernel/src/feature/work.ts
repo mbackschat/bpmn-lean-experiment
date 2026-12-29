@@ -17,6 +17,7 @@ import {
   ImplementationFamily, programTaskPrioritySource,
   ErrorPathOutputs,
   MessageCorrelation,
+  MessageNames,
   MultiInstanceCounters,
   LocalValues,
   SubmissionRule,
@@ -48,8 +49,11 @@ import {
   workResults,
   programCaller,
   scriptProtocol,
+  valueSourceLiteral,
 } from "../il/types.js";
-import { userPropertyWrites, userTimeouts, workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
+import {
+  userPropertyWrites, userTimeouts, workReader, workService, type ExternalErrorDefinition, type ReceiveWork,
+} from "../il/types/work.js";
 import {
   EffectOutcomeTag,
   type ListenerEvent,
@@ -58,6 +62,7 @@ import {
   FiredTag,
   InstanceStatus,
   ItemSiteTag,
+  type MessageWaitDetail,
   OpenKindTag,
   RaisedTag,
   SignalTag,
@@ -337,6 +342,19 @@ export function enterEvent(ctx: Ctx, header: Header, payload: EventPayload, occu
 }
 
 /**
+ * What a Receive Task waits with. Its Message's name is a literal (`work.receive.messageExpression`), kept as a
+ * subscription's is for an engine-wide publication under `MessageNames.Addresses` (CIB-LIM-0022): CIB declares a Receive
+ * Task's Message like any other subscription's (`BpmnParse.java:2745-2760`).
+ */
+function receiveDetail(ctx: Ctx, { message, dataOutputs }: ReceiveWork): MessageWaitDetail {
+  const addressed = ctx.program.options.messageNames === MessageNames.Addresses && message.name !== null;
+  return {
+    channel: messageTriggerChannel(message), payload: dataOutputs.length > 0, criteria: [],
+    name: addressed ? valueSourceLiteral(message.name) : null,
+  };
+}
+
+/**
  * `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `entered` its begin's
  * earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
  * boundaries.
@@ -364,9 +382,7 @@ export function behaveActivity(hooks: WorkHooks, write: WriteOutputs, ctx: Ctx, 
     }
     case WorkTag.Receive: {
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
-      const channel = messageTriggerChannel(work.payload.message);
-      const detail = { channel, payload: work.payload.dataOutputs.length > 0, criteria: [], name: null };
-      return committed(openWork({ tag: OpenKindTag.Message, detail }, occurrence, entered));
+      return committed(openWork({ tag: OpenKindTag.Message, detail: receiveDetail(ctx, work.payload) }, occurrence, entered));
     }
     // An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
     // the effect, so the crossing numbers that job on the element's job counter before the effect opens

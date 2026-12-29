@@ -181,6 +181,16 @@ def fireTimeout (item : OpenItem) (timer : TimerDetail) (at_ : Nat) (state : Sta
     .ok (state.signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
   else .error (.rejected "timer-not-due")
 
+/-- What a Receive Task waits with. Its Message's name is a literal (`work.receive.messageExpression`), kept as a
+subscription's is for an engine-wide publication under `MessageNames.addresses` (CIB-LIM-0022): CIB declares a Receive
+Task's Message like any other subscription's (`BpmnParse.java:2745-2760`). -/
+def receiveDetail (ctx : Ctx) (work : ReceiveWork) : MessageWaitDetail :=
+  { channel := work.message.channel
+    payload := !work.dataOutputs.isEmpty
+    name := match ctx.program.options.messageNames with
+      | .addresses => work.message.name.bind ValueSource.literal?
+      | .description => none }
+
 /-- `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `state` its begin's
 earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
 boundaries. -/
@@ -202,7 +212,7 @@ def behaveActivity (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → Li
     .ok (openWork (.userTask detail) occurrence state)
   | .receive work => do
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
-    .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) occurrence state)
+    .ok (openWork (.message (receiveDetail ctx work)) occurrence state)
   -- An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
   -- the effect, so the crossing numbers that job on the element's job counter before the effect opens
   -- (`State.crossJob`, CIB-OP-0008). An external task's priority is evaluated as CIB creates it, from the task's own

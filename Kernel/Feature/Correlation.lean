@@ -136,7 +136,11 @@ def correlationAccepts (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (
   | .modeledKey => correlationMatches ctx (state.evalContext ctx.program scope) (criteria trigger) correlation
   | .apiCriteria => criteriaHold state scope correlation
 
-/-- `Hooks.correlates`. Under `modeledKey` a publication reaches only a subscription that models a key. -/
+/-- `Hooks.correlates`. Under `modeledKey` a publication reaches only a subscription that models a key. A Message wait
+whose element declares no subscription (`subscription?`) is an Activity's own, a Receive Task's: it models no key
+(`work.receive.correlation`), so a publication reaches it only under `apiCriteria`, whose criteria its own scope answers,
+as the delivery that follows reads them (`Kernel.Feature.Work.triggerActivity`). On the unspecified channel it is no
+event subscription of CIB's, and only a delivery addressed to its occurrence resumes it (CIB-INT-0004). -/
 def correlates (ctx : Ctx) (item : OpenItem) (channel : MessageChannel) (correlation : List CorrelationMatch)
     (state : State) : Except Failure Bool :=
   match item.kind.view.channel, (subscription? ctx item.element).map (·.trigger) with
@@ -144,7 +148,11 @@ def correlates (ctx : Ctx) (item : OpenItem) (channel : MessageChannel) (correla
     if channel' != channel then .ok false
     else if (criteria trigger).isEmpty && ctx.program.options.messageCorrelation == .modeledKey then .ok false
     else correlationAccepts ctx state item.scope trigger correlation
-  | some _, none => .ok false
+  | some channel', none =>
+    if channel' != channel || channel.messageId.isNone then .ok false
+    else match ctx.program.options.messageCorrelation with
+      | .modeledKey => .ok false
+      | .apiCriteria => criteriaHold state (state.ownScope item.id.occurrence item.scope) correlation
   | none, _ => .ok false
 
 end Kernel.Feature.Correlation
