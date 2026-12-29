@@ -322,6 +322,30 @@ theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {stat
     inv ((state.signal (.write scope values writer)).signal (.complete item.id.occurrence leave writes completion)) :=
   ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) kind unstarted unnamed
 
+/-- No loop's instance submits its output data item where the submission installs variables (CIB-EXT-0005) and the profile
+reads no output data item (CIB-LIM-0001). -/
+theorem submittedItem_unread {options : ProfileOptions} (installs : options.submission = .installsVariables)
+    (unread : options.multiInstanceOutputs = .none) (envelope : Envelope) :
+    Feature.Work.submittedItem options envelope = none := by
+  unfold Feature.Work.submittedItem
+  cases envelope.multiInstance with
+  | none => rfl
+  | some _ => simp [installs, unread]
+
+/-- **A loop's output data item does not matter there**: the completion of an instance's User Task answers the same
+whichever item the loop names, or none, so no submission is refused for the item. -/
+theorem completeUserTask_itemUnread {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {ctx : Ctx} {payload : ActivityPayload} {loop : MultiInstance}
+    (installs : ctx.program.options.submission = .installsVariables)
+    (unread : ctx.program.options.multiInstanceOutputs = .none) (looped : payload.envelope.multiInstance = some loop)
+    (header : Header) (item : OpenItem) (values : List (String × Value)) (state : State) (named : Option String) :
+    Feature.Work.completeUserTask write ctx header
+        { payload with envelope := { payload.envelope with multiInstance := some { loop with outputDataItem := named } } }
+        item values state =
+      Feature.Work.completeUserTask write ctx header payload item values state := by
+  unfold Feature.Work.completeUserTask
+  simp only [submittedItem_unread installs unread, Feature.Work.shadowsCounter, looped, Option.isSome_some]
+
 /-- `Hooks.completeUserTask` keeps `inv` for an open item. -/
 theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (writes : WritesKeep inv write) {ctx : Ctx} {header : Header}

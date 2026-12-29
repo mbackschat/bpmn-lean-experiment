@@ -108,11 +108,12 @@ theorem recorded_instances (run : MultiInstanceRun) (index : Nat) (how : Laws.St
   Laws.State.instances_congr rfl
 
 /-- What an instance that completed fills its slot with fits the loop of the body's element and the input collection:
-an output when the loop names an output data item, a String in a String List body (`MultiInstance.submitted`). An
+an output when the profile aggregates and the loop names an output data item, a String in a String List body (`MultiInstance.submitted`). An
 instance terminated fills it with nothing. -/
 def OutputFits (program : Program) (run : MultiInstanceRun) (how : Laws.State.InstanceEnd) : Prop :=
   ∀ output, how = .completed output →
-    (∀ loop, LoopOf program run.element loop → loop.outputDataItem.isSome → output.isSome) ∧
+    (∀ loop, LoopOf program run.element loop → program.options.multiInstanceOutputs = .aggregates →
+        loop.outputDataItem.isSome → output.isSome) ∧
       ∀ value, output = some value → run.strings = true → ∃ text, value = .string text
 
 /-- A scope occurrence entered for an instance of the body `base`: it stands, directly below the body's scope
@@ -166,7 +167,7 @@ def WritesCollection (program : Program) (loop : MultiInstance) (run : MultiInst
     (writes : List (String × Value)) : Prop :=
   ∀ name value, (name, value) ∈ writes → program.options.multiInstanceOutputs = .aggregates ∧
     (∀ slot ∈ run.instances, ∃ output, slot = .completed output) ∧
-    (loop.outputDataItem.isSome → OutputsFit run loop → ∃ outputs, ListsOutputs value outputs ∧ Collects run (some outputs))
+    (loop.outputDataItem.isSome → OutputsFit program.options.multiInstanceOutputs run loop → ∃ outputs, ListsOutputs value outputs ∧ Collects run (some outputs))
 
 /-- The slot an instance's completion finds active in its scope occurrence. -/
 theorem slot_found {run : MultiInstanceRun} {scope : ScopeOccurrenceId} {index : Nat}

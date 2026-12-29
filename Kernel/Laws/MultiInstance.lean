@@ -1263,13 +1263,17 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
 /-- What an instance submits fits the loop of its body's element and the input collection. -/
 theorem submitted_fits {ctx : Ctx} {run : MultiInstanceRun} {loop : MultiInstance} {writes : List (String × Value)}
     {output : Option Value} (looped : Feature.MultiInstance.loopOf? ctx run = some loop)
-    (ran : Feature.MultiInstance.submitted loop run writes = .ok output) :
+    (ran : Feature.MultiInstance.submitted ctx loop run writes = .ok output) :
     OutputFits ctx.program run (.completed output) := by
   intro _ same
   obtain rfl := Laws.State.InstanceEnd.completed.inj same
   unfold Feature.MultiInstance.submitted at ran
   constructor
-  · intro other linked named
+  · intro other linked aggregates named
+    have read : Feature.MultiInstance.slotItem ctx loop = loop.outputDataItem := by
+      simp only [Feature.MultiInstance.slotItem, aggregates]
+    rw [read] at ran
+    clear read
     obtain rfl : other = loop := Option.some.inj ((linked : _ = some other).symm.trans looped)
     split at ran
     · simp_all only [Option.isSome_none, Bool.false_eq_true]
@@ -1286,6 +1290,15 @@ theorem submitted_fits {ctx : Ctx} {run : MultiInstanceRun} {loop : MultiInstanc
         exact ⟨_, rfl⟩
       all_goals cases ran
     · cases ran
+
+/-- Under `MultiInstanceOutputs.none` a completed instance fills its slot with nothing, whatever it submitted and whether or
+not the loop names an output data item (CIB-LIM-0001), so no submission is refused for its name, count or kind. -/
+theorem submitted_unread {ctx : Ctx} (unread : ctx.program.options.multiInstanceOutputs = .none) (loop : MultiInstance)
+    (run : MultiInstanceRun) (writes : List (String × Value)) :
+    Feature.MultiInstance.submitted ctx loop run writes = .ok none := by
+  have item : Feature.MultiInstance.slotItem ctx loop = none := by
+    simp only [Feature.MultiInstance.slotItem, unread]
+  simp only [Feature.MultiInstance.submitted, item]
 
 /-- What a committed `Hooks.instanceCompleted` or `Hooks.instanceEnded` did for the instance in `scope`, which ended as
 `how` says: it found the body's record `run` and its loop, the slot `index` active in `scope` and, for an instance that
@@ -1350,7 +1363,7 @@ theorem found_occurrence {state : State} {body : OccurrenceId} {run : MultiInsta
 theorem checkInstance_ok {ctx : Ctx} {loop : MultiInstance} {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
     {writes : List (String × Value)} {results : List String} {state : State} {output : Option Value}
     (checked : Feature.MultiInstance.checkInstance ctx loop run index scope writes results state = .ok output) :
-    Feature.MultiInstance.submitted loop run writes = .ok output ∧
+    Feature.MultiInstance.submitted ctx loop run writes = .ok output ∧
       Feature.MultiInstance.holdsCounts ctx (state.ownVariables run.scope)
         (Feature.MultiInstance.bodyCounts loop run.iterations.size run.completed) = true ∧
       Feature.MultiInstance.holdsCounts ctx (state.ownVariables scope) (Feature.MultiInstance.instanceCounts index) = true := by
@@ -1631,7 +1644,7 @@ theorem finish_spec (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) 
         obtain ⟨output, rfl⟩ := each slot present
         exact (fits output present).2 value read strings
       · obtain ⟨output, rfl⟩ := each slot inside
-        obtain ⟨value, rfl⟩ := Option.isSome_iff_exists.mp ((fits output inside).1 named)
+        obtain ⟨value, rfl⟩ := Option.isSome_iff_exists.mp ((fits output inside).1 aggregates named)
         exact ⟨value, rfl⟩
     · cases member
     · cases member

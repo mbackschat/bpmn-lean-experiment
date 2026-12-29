@@ -530,10 +530,11 @@ theorem leftWith_signals (state : State) (scope : ScopeOccurrenceId) (next : Mul
 /-- A body's slot record whose filled slots fit its loop still does once one slot ended, filled with an output that fits
 or terminated. -/
 theorem recorded_fits {program : Program} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
-    {how : Laws.State.InstanceEnd} {results : List String} (fits : Laws.MultiInstance.OutputsFit run loop)
+    {how : Laws.State.InstanceEnd} {results : List String}
+    (fits : Laws.MultiInstance.OutputsFit program.options.multiInstanceOutputs run loop)
     (fresh : Laws.MultiInstance.OutputFits program run how) (looped : LoopOf program run.element loop)
     (view : (recorded run index how results).instances = run.instances.set index how.slot) :
-    Laws.MultiInstance.OutputsFit (recorded run index how results) loop := by
+    Laws.MultiInstance.OutputsFit program.options.multiInstanceOutputs (recorded run index how results) loop := by
   intro filled member
   rw [view] at member
   rcases List.mem_or_eq_of_mem_set member with old | new

@@ -49,7 +49,8 @@ theorem RunFramed.placed {program : Program} {s : State} {run : MultiInstanceRun
 
 /-- `RunPlaced` with the slot shapes of every loop the body's element carries. -/
 theorem RunPlaced.framed {program : Program} {s : State} {run : MultiInstanceRun} (placed : RunPlaced s run)
-    (shaped : ∀ loop, LoopOf program run.element loop → SlotsShaped run loop) : RunFramed program s run :=
+    (shaped : ∀ loop, LoopOf program run.element loop → SlotsShaped program.options.multiInstanceOutputs run loop) :
+    RunFramed program s run :=
   ⟨placed.owned, shaped, placed.bodyOwns, placed.unowned, placed.uncalled⟩
 
 /-- `RunPlaced` reads only the scope occurrences and the occurrences. -/
@@ -202,9 +203,10 @@ theorem sequential_split {run : MultiInstanceRun} {index : Nat} {scope : ScopeOc
 
 /-- The slot record an opening sets has the slot shapes of its loop's mode, from a record that had a sequential body's
 shape, and keeps the filled slots' outputs. -/
-theorem opens_shaped {s : State} {base next : MultiInstanceRun} {loop : MultiInstance}
+theorem opens_shaped {outputs : MultiInstanceOutputs} {s : State} {base next : MultiInstanceRun} {loop : MultiInstance}
     (opens : Laws.MultiInstance.Opens s base next loop) (indexed : base.Indexed)
-    (sequential : loop.mode = .sequential → SequentialSlots base) (fits : OutputsFit base loop) : SlotsShaped next loop := by
+    (sequential : loop.mode = .sequential → SequentialSlots base) (fits : OutputsFit outputs base loop) :
+    SlotsShaped outputs next loop := by
   have slotOf : ∀ (index : Nat) (slot : Iteration), next.instances[index]? = some slot →
       (∃ scope, slot = .active scope) ∨
         (index ∉ Feature.MultiInstance.opening loop.mode base ∧ base.instances[index]? = some slot) := by
@@ -284,10 +286,11 @@ theorem opens_shaped {s : State} {base next : MultiInstanceRun} {loop : MultiIns
 /-- The slot record an instance's completion sets keeps the slot shapes of its loop's mode: a sequential body's running
 slot becomes its last filled one. -/
 theorem recorded_shaped {program : Program} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
-    {scope : ScopeOccurrenceId} {how : Laws.State.InstanceEnd} {results : List String} (shaped : SlotsShaped run loop)
+    {scope : ScopeOccurrenceId} {how : Laws.State.InstanceEnd} {results : List String}
+    (shaped : SlotsShaped program.options.multiInstanceOutputs run loop)
     (slot : run.instances[index]? = some (.active scope)) (fresh : Laws.MultiInstance.OutputFits program run how)
     (looped : LoopOf program run.element loop) :
-    SlotsShaped (Laws.MultiInstance.recorded run index how results) loop := by
+    SlotsShaped program.options.multiInstanceOutputs (Laws.MultiInstance.recorded run index how results) loop := by
   have view : (Laws.MultiInstance.recorded run index how results).instances =
       run.instances.set index how.slot := ((Laws.MultiInstance.recorded_instances run index how results).trans (Laws.State.endedBy_instances_of slot how))
   refine ⟨fun mode => ?_, fun mode slot member same => ?_, recorded_fits shaped.2.2 fresh looped view⟩

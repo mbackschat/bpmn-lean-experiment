@@ -325,19 +325,30 @@ def withOutput (output : Option String) : MultiInstance :=
   { mode := .parallel, count := .collection (.variable "items"), outputDataItem := output }
 
 theorem outputs_fit :
-    OutputsFit { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope] } (withOutput (some "out")) := by
+    OutputsFit .aggregates { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope] }
+      (withOutput (some "out")) := by
   intro output member
   simp at member
   subst member
-  exact ⟨fun _ => rfl, fun value same _ => ⟨"a", (Option.some.inj same).symm⟩⟩
+  exact ⟨fun _ _ => rfl, fun value same _ => ⟨"a", (Option.some.inj same).symm⟩⟩
 
-/-- A filled slot without the output data item's value breaks `OutputsFit`. -/
-theorem missing_output_rejected : ¬ OutputsFit { running with iterations := Iteration.slotsOf [.completed none] } (withOutput (some "out")) :=
-  fun fit => by simpa using (fit none (by simp)).1 rfl
+/-- A filled slot without the output data item's value breaks `OutputsFit` where the outputs are aggregated. -/
+theorem missing_output_rejected :
+    ¬ OutputsFit .aggregates { running with iterations := Iteration.slotsOf [.completed none] } (withOutput (some "out")) :=
+  fun fit => by simpa using (fit none (by simp)).1 rfl rfl
+
+/-- The same slot fits where they are not, since no output data item is read there. -/
+theorem missing_output_unread :
+    OutputsFit .none { running with iterations := Iteration.slotsOf [.completed none] } (withOutput (some "out")) := by
+  intro output member
+  simp at member
+  subst member
+  exact ⟨fun aggregates => by cases aggregates, fun value same => by cases same⟩
 
 /-- A non-String output of a String List body breaks `OutputsFit`. -/
 theorem foreign_output_rejected :
-    ¬ OutputsFit { running with iterations := Iteration.slotsOf [.completed (some (.int 1 .unknown))] } (withOutput none) := fun fit => by
+    ¬ OutputsFit .aggregates { running with iterations := Iteration.slotsOf [.completed (some (.int 1 .unknown))] }
+      (withOutput none) := fun fit => by
   obtain ⟨_, wrong⟩ := (fit (some (.int 1 .unknown)) (by simp)).2 (.int 1 .unknown) rfl rfl
   cases wrong
 
