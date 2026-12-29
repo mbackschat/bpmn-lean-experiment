@@ -176,6 +176,8 @@ Modules follow durable product capabilities rather than horizontal technical lay
 | `agents` | Agent registry, policy, evaluation, budgets, traces, and human approval |
 | `administration` | Tenancy, identity integration, retention, backup, restore, hosting, and fleet administration |
 
+No module makes a backup. An operator does it with the tools of the databases, by the [backup and restore guide](BACKUP-AND-RESTORE-GUIDE.md).
+
 `definitions` is instantiated for M1, `operate` for M2's confirmed-start Process-instance index and search service, M4's current incidents, durable operator actions, and action outbox, plus M5 E1's committed-execution projection, reconciliation, and publication routes, and `work` for M3's current-task aggregation, claims, typed completion, and audit delivery. The remaining names reserve ownership seams in this document; their directories and packages are created only when an accepted milestone or follow-on proposal needs them.
 
 Each module owns its application service, domain-specific persistence ports, HTTP route contribution, and projections. `projection-runtime` supplies mechanics but never becomes the owner of every read model. This prevents `api/`, `projection/`, or `ui/` from becoming repository-wide catch-all packages as the product grows.

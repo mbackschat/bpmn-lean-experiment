@@ -29,6 +29,7 @@ export const FailureDiagnosis = {
   SharedDatabaseSchema: "The shared database does not have the schema epoch of this release; run the migrations of this release, or start the release that the database belongs to",
   SharedDatabaseUnanswered: "The shared database did not answer the readiness check; check PLATFORM_POSTGRESQL_RUNTIME_URL and that the migrations have run",
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
+  StepHistoryUnknown: "The engine does not know an ended Process instance whose steps the platform has not read whole; once it has found its engine for an hour, and Temporal shows no older state than before, the platform gives these steps up for good and marks them as missing; until then it asks again",
   StepHistoryRefused: "The retained step history of the Process instance cannot be continued from the engine",
 } as const;
 

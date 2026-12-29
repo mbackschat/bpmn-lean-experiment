@@ -538,6 +538,7 @@ export class TemporalStandIn {
       startUpdateWithStart: startUpdate,
       executeUpdateWithStart: async (definition: Definition, options: UpdateWithStart) => (await startUpdate(definition, options)).result(),
     }, (query) => this.queried(query));
+    interface PollRequest { readonly updateRef: { readonly workflowExecution: { readonly workflowId: string; readonly runId: string }; readonly updateId: string } }
     interface HistoryRequest { readonly execution: { readonly workflowId: string; readonly runId: string | null }; readonly nextPageToken: Uint8Array | null }
     const payloads = (values: readonly unknown[]) => ({ payloads: values.map((value) => defaultPayloadConverter.toPayload(value)) });
     const notFound = (): Error => Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found",
@@ -561,6 +562,10 @@ export class TemporalStandIn {
         const long = (value: number) => ({ toNumber: () => value });
         return { outcome: { workflowExecutionInfo: { status: statusCodes[run.status], firstRunId, historyLength: long(historyLength),
           startTime: { seconds: long(Math.floor(startedMs / 1_000)), nanos: startedMs % 1_000 * 1_000_000 } } } };
+      }),
+      pollWorkflowExecutionUpdate: ({ updateRef: { workflowExecution: { workflowId, runId }, updateId } }: PollRequest) => this.exchange(`poll of an Update of ${this.name(workflowId)}`, () => {
+        if (this.executions.get(workflowId)?.find(({ info }) => info.runId === runId)?.updates.has(updateId) !== true) throw notFound();
+        return { outcome: {} };
       }),
       getWorkflowExecutionHistory: ({ execution }: HistoryRequest) => this.exchange(`history of ${this.name(execution.workflowId)}`, () =>
         ({ outcome: { history: { events: eventsOf(execution) }, nextPageToken: null } })),

@@ -2,22 +2,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ExecutionPublicationUnavailableMessage } from "@bpmn-lean/platform-contracts";
-import type { ExecutionPublicationExport, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { ProcessExecutionApiClient, ProcessExecutionApiError, ProcessExecutionProtocolError, ProcessExecutionSupersededError, ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
-import type { ProcessExecutionApi } from "../src/process-execution-api.ts";
+import type { ProcessExecutionApi, ShownExecution } from "../src/process-execution-api.ts";
 import { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "../src/process-execution-detail-load.ts";
 import type { ProcessExecutionDetailSelection } from "../src/process-execution-detail-load.ts";
 import type { ProcessInstanceExecutionDetailBoundaryProps } from "../src/process-instance-execution-detail.tsx";
 
 const instance = { processInstanceId: "instance", definition: { processId: "Process" } } as unknown as PublicProcessInstanceIdentity;
 
-function publicationAt(revision: number, status = "running"): ExecutionPublicationExport {
-  return { current: { revision, state: { status } } } as unknown as ExecutionPublicationExport;
+function publicationAt(revision: number, status = "running"): ShownExecution {
+  return { current: { revision, state: { status } } } as unknown as ShownExecution;
 }
 
 /** Answers each read with the next of `answers`, an error thrown. */
-function answering(...answers: ReadonlyArray<ExecutionPublicationExport | Error>): ProcessExecutionApi {
+function answering(...answers: ReadonlyArray<ShownExecution | Error>): ProcessExecutionApi {
   const left = [...answers];
   return {
     getComplete: async () => {
@@ -95,7 +95,7 @@ test("only a failure that answers the reader's own request is told as asked for,
 test("a read under way says nothing any more once the page shows another failure", async () => {
   const loader = new ProcessExecutionDetailLoader();
   const states: ProcessExecutionDetailSelection[] = [];
-  const answer = Promise.withResolvers<ExecutionPublicationExport>();
+  const answer = Promise.withResolvers<ShownExecution>();
   const api = { ...answering(), getComplete: () => answer.promise };
   const reading = loader.refresh({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication: publicationAt(1) }, api, (state) => { states.push(state); });
   loader.invalidate(api);
@@ -144,7 +144,7 @@ test("the end of the page's download leaves the reading of the instance alone, a
 });
 
 test("only a running instance of a polled page is read again once it is shown", () => {
-  const current = (publication: ExecutionPublicationExport) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication });
+  const current = (publication: ShownExecution) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication });
   assert.equal(rereadDelay(current(publicationAt(1)), true), 500);
   assert.equal(rereadDelay(current(publicationAt(1)), false), null);
   assert.equal(rereadDelay(current(publicationAt(1, "completed")), true), null);

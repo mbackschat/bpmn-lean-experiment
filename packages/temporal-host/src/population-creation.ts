@@ -5,9 +5,10 @@
  * A start alone makes a closed ingress. A Signal to exactly the Run that was started opens it, so an ingress started twice,
  * once without the knowledge of the other, is never taken for the first. Temporal keeps both without a Worker.
  */
-import { WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/client";
 
 import { engineConfig, type HostConfig } from "./host-contract.js";
+import { isAbsent } from "./not-found.js";
 import { populationIngressWorkflowId } from "./population-address.js";
 import { populationIngressWorkflowType, type PopulationIngressArgs } from "./population-contract.js";
 import { PopulationGoneError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
@@ -23,8 +24,9 @@ const closedStatuses: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CAN
 
 /** The current Run of the population's ingress, and whether it is the chain's first; it asks no Worker. */
 async function currentRun(client: Client, population: string): Promise<{ readonly runId: string; readonly first: boolean }> {
-  const found = await client.workflow.getHandle(populationIngressWorkflowId(population)).describe().catch((error: unknown): never => {
-    throw error instanceof WorkflowNotFoundError ? new PopulationGoneError(populationAbsentCode, population) : error;
+  const workflowId = populationIngressWorkflowId(population);
+  const found = await client.workflow.getHandle(workflowId).describe().catch(async (error: unknown): Promise<never> => {
+    throw await isAbsent(client, workflowId, error) ? new PopulationGoneError(populationAbsentCode, population) : error;
   });
   if (closedStatuses.has(found.status.name)) throw new PopulationGoneError(populationEndedCode, population);
   return { runId: found.runId, first: found.raw.workflowExecutionInfo?.firstRunId === found.runId };

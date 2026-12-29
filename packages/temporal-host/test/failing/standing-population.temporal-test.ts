@@ -2,11 +2,13 @@
  * A population whose ingress no Worker can replay, on the pinned server: the engine's report tells it apart from the
  * instances, it goes on with the earlier release, and what a Reset does to an Update that it never accepted. Beside it one that
  * waits for a deployment nobody can replay, which only the ingress itself can tell. And which population a server shows: the
- * same over a Continue-as-New, and none in another Namespace.
+ * same over a Continue-as-New, none in another Namespace, and another one once it was deleted and created again. An instance that
+ * was deleted beside it is gone by the server's own word, on which a release of it relies.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { after, before, test } from "node:test";
 
 import { Client, WorkflowUpdateRPCTimeoutOrCancelledError } from "@temporalio/client";
@@ -14,7 +16,7 @@ import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
 
 import { PopulationClient, ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
-import { FailingReason, PopulationPart, PopulationSightingKind, PopulationStandCause } from "@bpmn-lean/temporal-host/host";
+import { ChainState, FailingReason, PopulationPart, PopulationSightingKind, PopulationStandCause, workflowType } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { createdPopulation } from "../fixtures/created-population.ts";
@@ -208,4 +210,49 @@ test("a population is known by its ingress's first Run over a Continue-as-New, a
 
   await ingress.terminate("ended by hand");
   assert.deepEqual(await population.sighting(), { kind: PopulationSightingKind.Ended });
+});
+
+test("a deleted instance is gone for who asks and who lists, the one beside it stays, and a population created again is another", { timeout: 60_000 }, async (context) => {
+  // No Worker serves the queue, since all of this is the server's own word.
+  const queue = `deleted-${randomUUID()}`;
+  const [gone, stays] = [`gone-${randomUUID()}`, `stays-${randomUUID()}`];
+  const population = await createdPopulation(environment.client, queue, queue, config);
+  const processes = new ProcessClient(environment.client, queue);
+  const firstRunId = async () => {
+    const sighting = await population.sighting();
+    assert.ok(sighting.kind === PopulationSightingKind.Running);
+    return sighting.firstRunId;
+  };
+  const first = await firstRunId();
+  const untilListed = async (label: string, workflowIds: readonly string[]) => {
+    const from = performance.now();
+    await until(label, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return (await processes.instancesSince(queue, null, null)).chains.map(({ workflowId }) => workflowId).sort();
+    }, (listed) => isDeepStrictEqual(listed, [...workflowIds].sort()));
+    context.diagnostic(`MEASURE the list shows ${label} after ${String(Math.round(performance.now() - from))} ms`);
+  };
+  const remove = async (workflowId: string) => {
+    await environment.client.workflowService.deleteWorkflowExecution({ namespace: environment.client.options.namespace, workflowExecution: { workflowId } });
+    await until("the removal", async () => await processes.describe(workflowId), (description) => description === null);
+  };
+
+  for (const workflowId of [gone, stays]) await environment.client.workflow.start(workflowType, { workflowId, taskQueue: queue, args: [] });
+  await untilListed("both instances", [gone, stays]);
+  await remove(gone);
+  await untilListed("the other instance alone", [stays]);
+  assert.equal((await processes.describe(stays))?.chain, ChainState.Running);
+  assert.equal(await firstRunId(), first);
+
+  // A server that was asked in the wrong place has no word on the instance.
+  const elsewhere = new ProcessClient(new Client({ connection: environment.connection, namespace: `not-there-${randomUUID()}` }), queue);
+  await assert.rejects(elsewhere.describe(stays));
+  await assert.rejects(elsewhere.instancesSince(queue, null, null));
+
+  const ingressId = populationIngressWorkflowId(queue);
+  await environment.client.workflow.getHandle(ingressId).terminate("ended by hand");
+  await remove(ingressId);
+  assert.deepEqual(await population.sighting(), { kind: PopulationSightingKind.Absent });
+  await createdPopulation(environment.client, queue, queue, config);
+  assert.notEqual(await firstRunId(), first);
 });

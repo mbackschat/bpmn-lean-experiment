@@ -8,12 +8,14 @@
     "type-test": "tsc -p tsconfig.json",
     "test:built": "pnpm run type-test && node --test --test-concurrency=1 test/*.test.ts",
     "test": "pnpm run test:built",
+    "test:restore:hosted:built": "node --test --test-concurrency=1 --test-timeout=180000 test/restore/restore.test.ts",
     "test:e2e:built": "playwright test",
     "test:e2e": "pnpm run type-test && pnpm run test:e2e:built"
   },
   "devDependencies": {
     "@bpmn-lean/engine-api": "workspace:*",
     "@bpmn-lean/platform-contracts": "workspace:*",
+    "@bpmn-lean/platform-postgresql-runtime": "workspace:*",
     "@bpmn-lean/platform-server": "workspace:*",
     "@bpmn-lean/platform-web": "workspace:*",
     "@bpmn-lean/temporal-host": "workspace:*",

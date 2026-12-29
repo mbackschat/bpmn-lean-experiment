@@ -190,6 +190,7 @@ showcase/            BPM platform acceptance harnesses
 | Understand the approach and component responsibilities | [Project design](docs/PROJECT-DESIGN.md) |
 | Write a handler for a Service Task | [Effect handlers](packages/effect-handlers/README.md) and the [example Worker](examples/effect-worker/README.md) |
 | Understand packages and deployment | [Architecture](docs/ARCHITECTURE.md) |
+| Back up and restore Product 2 | [Backup and restore guide](docs/BACKUP-AND-RESTORE-GUIDE.md) |
 | Inspect the executable model collection | [Model corpus](model-corpus/README.md) |
 | Prepare a clean machine | [Contributor setup guide](docs/CONTRIBUTOR-SETUP-GUIDE.md) |
 | Review dependency security and urgent fixes | [Security update procedure](docs/CONTRIBUTOR-SETUP-GUIDE.md#dependency-security-procedure) |

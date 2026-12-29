@@ -148,20 +148,24 @@ type InstanceReleaseServiceOptions = Readonly<{
 export class InstanceReleaseService {
   readonly #retention: EngineRetention;
   #givenUpFromEpochMs = 0;
+  /** The damaged instances of the last list, which the page asks for again and again. */
+  #toldUnreadable: ReadonlySet<string | undefined> = new Set();
 
   constructor(private readonly options: InstanceReleaseServiceOptions) {
     this.#retention = new EngineRetention(options.engine);
   }
 
-  /** `failures` are the errors that left the engine, its retention period or an instance untold. */
+  /** `failures` are the errors that left the engine or its retention period untold, and one for each damaged instance that the list before did not have. */
   async list(): Promise<Readonly<{ finding: EnginePopulationFinding; reading: UnknownInstancesReading; retentionMs: number | null; failures: readonly unknown[] }>> {
     const { repository, population } = this.options;
     const finding = await population.look();
     const { retentionMs, failure } = await this.#retention.read();
     const reading = await repository.read(retentionMs);
+    const told = this.#toldUnreadable;
+    this.#toldUnreadable = new Set(reading.unreadable.map(({ processInstanceId }) => processInstanceId));
     return {
       finding, reading, retentionMs,
-      failures: [...[finding.failure, failure].flatMap((failed) => failed === null ? [] : [failed.error]), ...reading.unreadable],
+      failures: [...[finding.failure, failure].flatMap((failed) => failed === null ? [] : [failed.error]), ...reading.unreadable.filter(({ processInstanceId }) => !told.has(processInstanceId))],
     };
   }
 

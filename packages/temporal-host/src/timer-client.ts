@@ -1,8 +1,9 @@
 /** The Temporal realization of `TimerHost`: a driver is a Workflow (`timer-driving.ts`), begun by its first order. */
-import { WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/client";
 
 import { askDeployment } from "./deployment-read.js";
 import type { HostConfig } from "./host-contract.js";
+import { isAbsent } from "./not-found.js";
 import { timerDriverWorkflowId } from "./population-address.js";
 import { timerDriverWorkflowType, type TimerDriverArgs } from "./population-contract.js";
 import { populationPort } from "./population-port.js";
@@ -56,7 +57,7 @@ export class TimerClient implements TimerHost {
       if (status.name === "RUNNING" || status.name === "PAUSED") return undefined;
       return status.name === "COMPLETED" ? await driver.result() : null;
     } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return null;
+      if (await isAbsent(this.client, this.workflowId(name), error)) return null;
       throw error;
     }
   }

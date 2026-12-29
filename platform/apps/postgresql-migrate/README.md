@@ -84,6 +84,10 @@ A version that the platform lost, as after a restore, [comes back under its numb
 - `POST /api/v1/definitions` takes `asVersion`, the number of a lost version to restore, and answers 409 `versionNotRestorable` where the engine has no such version of these files. A Message start name that another process has is 409 `conflict` and no longer 500.
 - `GET /api/v1/definitions/lost-versions` is new. The numbers of a process can have gaps.
 
+### After a restore
+
+The [backup and restore guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) says what to back up and what to do after a restore. In local mode the page of an instance now says that a complete history is not guaranteed. The log names a damaged instance among the unknown ones once and not with every reading of the page, and says of missing steps when they are given up for good.
+
 ## Tests
 
 The ordinary package loop is database-free:

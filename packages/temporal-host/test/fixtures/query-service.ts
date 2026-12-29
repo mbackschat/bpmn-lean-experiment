@@ -5,6 +5,8 @@
  */
 import { ServiceError, WorkflowNotFoundError, defaultPayloadConverter, type Client } from "@temporalio/client";
 
+import { describes } from "./described-chain.ts";
+
 /** A Query as it reaches the service. `rejectsClosed` is the condition NOT_OPEN; no other but NONE is taken. */
 export interface ServedQuery {
   readonly workflowId: string;
@@ -47,10 +49,10 @@ export function overQueryService<W extends object>(workflow: W, serve: (query: S
   return Object.assign(workflow, { connection: { workflowService: { queryWorkflow } }, options: { namespace: "default" } });
 }
 
-/** A client over Workflows that all run and answer every Query by `answer`, whichever of the host's clients asks. */
+/** A client over Workflows that all run and answer every Query by `answer`, whichever of the host's clients asks; one that `answer` does not find is absent. */
 export function queryClient(answer: (workflowId: string, name: string, args: readonly unknown[]) => Promise<unknown>): Client {
   const workflow = overQueryService({
     getHandle: (workflowId: string) => ({ query: ({ name }: { readonly name: string }, ...args: unknown[]) => answer(workflowId, name, args) }),
   }, async ({ workflowId, name, args }) => ({ answered: await answer(workflowId, name, args) }));
-  return { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
+  return { ...describes(() => null), withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
 }

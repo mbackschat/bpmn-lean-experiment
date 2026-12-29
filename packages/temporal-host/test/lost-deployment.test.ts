@@ -15,6 +15,7 @@ import type { CommandAnswer, PopulationRefusal } from "../src/population-contrac
 import type { JsonValue } from "../src/port.ts";
 import { startedBy, wireProgram } from "./fixtures/boundary-sequence.ts";
 import { listener, receiver } from "./fixtures/closed-receiver.ts";
+import { describes } from "./fixtures/described-chain.ts";
 import { TemporalStandIn, inOrder, type Move } from "./temporal-stand-in.ts";
 import { createdIngress } from "./fixtures/created-ingress.ts";
 
@@ -328,7 +329,7 @@ function asked(as: keyof typeof status, ...outcomes: readonly unknown[]) {
     },
     describe: async () => ({ status: { name: as, code: status[as] } }),
   };
-  return askDeployment({ workflow: { getHandle: () => handle } } as unknown as Client, "P", 1, async (deployment) => deployment.query("summary"));
+  return askDeployment({ ...describes(() => null), workflow: { getHandle: () => handle } } as unknown as Client, "P", 1, async (deployment) => deployment.query("summary"));
 }
 
 test("only a deployment that is gone, or closed where the server never puts it a Query, is told as lost", async () => {

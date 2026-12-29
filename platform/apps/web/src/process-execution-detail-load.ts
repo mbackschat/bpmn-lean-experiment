@@ -1,9 +1,9 @@
-import type { ExecutionPublicationExport, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { LatestRequest } from "./latest-request.ts";
 import { isLeft } from "./process-stop-label.ts";
 import { ProcessExecutionUnavailableError } from "./process-execution-api.ts";
-import type { ProcessExecutionApi } from "./process-execution-api.ts";
+import type { ProcessExecutionApi, ShownExecution } from "./process-execution-api.ts";
 
 export const ProcessExecutionDetailLoadKind = {
   Pending: "pending",
@@ -19,7 +19,7 @@ export type ProcessExecutionDetailLoadState =
   | Readonly<{
       kind: typeof ProcessExecutionDetailLoadKind.Current;
       instance: PublicProcessInstanceIdentity;
-      publication: ExecutionPublicationExport;
+      publication: ShownExecution;
     }>
   | Readonly<{
       kind: typeof ProcessExecutionDetailLoadKind.Failed;
