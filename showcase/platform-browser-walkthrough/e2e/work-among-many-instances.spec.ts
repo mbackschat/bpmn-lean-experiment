@@ -30,7 +30,7 @@ test("one person works from both lists, by link and after a reload at 101 and at
   await expect(rows).toHaveCount(100, { timeout: nextListMs });
   await expect(page.getByRole("alert")).toHaveCount(0);
   await workOnOne(page, tasks, rows, token);
-  await expect(rows).toHaveCount(99, { timeout: nextListMs });
+  await expect(rows).toHaveCount(99);
   await repeatIncident(page, first!);
 
   const [second] = await startMany(startIncident, 1);
@@ -39,17 +39,20 @@ test("one person works from both lists, by link and after a reload at 101 and at
   await expect(tasks.getByText("500 of 502 tasks are shown.")).toBeVisible({ timeout: nextListMs });
   await expect(rows).toHaveCount(500);
   await workOnOne(page, tasks, rows, token);
-  await expect(tasks.getByText("500 of 501 tasks are shown.")).toBeVisible({ timeout: nextListMs });
+  await expect(tasks.getByText("500 of 501 tasks are shown.")).toBeVisible();
   await repeatIncident(page, second!);
 });
 
-/** Claims a task in the list, opens it, comes back by its link, reloads it, and completes it. */
+/** Claims a task in the list, opens it, comes back by its link, reloads it, and completes it. The next look at the list has it no more. */
 async function workOnOne(page: Page, tasks: Locator, rows: Locator, token: string): Promise<void> {
   const edit = tasks.getByRole("button", { name: `Edit task: Review request ${token}`, exact: true });
   const complete = tasks.getByRole("button", { name: "Complete task", exact: true });
   await rows.getByRole("button", { name: "Claim", exact: true }).first().click();
   await edit.click();
   await expect(complete).toBeVisible();
+  const { tasks: before } = await (await page.request.get("/api/v1/work-tasks")).json() as WorkTaskSnapshot;
+  const completed = before.find(({ task, claim }) => claim !== null && task.name === `Review request ${token}`)?.task.id;
+  expect(completed).toBeDefined();
   await reopen(page, complete);
   await page.reload();
   await tasks.getByRole("radio", { name: "True", exact: true }).press("Space");
@@ -61,7 +64,10 @@ async function workOnOne(page: Page, tasks: Locator, rows: Locator, token: strin
     if (await again.isVisible()) await again.click();
     await expect(list).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
-  await expect(edit).toHaveCount(0, { timeout: nextListMs });
+  // Only the claimed task has this button, which would also be gone where the completed task came back unclaimed.
+  await expect(edit).toHaveCount(0);
+  const { tasks: left } = await (await page.request.get("/api/v1/work-tasks")).json() as WorkTaskSnapshot;
+  expect(left.map(({ task }) => task.id)).not.toContainEqual(completed);
 }
 
 /** Opens the instance's incident from the list, comes back by its link, and sends Retry. */
@@ -84,6 +90,7 @@ async function repeatIncident(page: Page, processInstanceId: string): Promise<vo
     if (await again.isVisible()) await again.click();
     await expect(list).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
+  await expect(open).toHaveCount(0);
 }
 
 /** Leaves the page and comes back by the address that somebody would send. */
@@ -93,6 +100,8 @@ async function reopen(page: Page, expected: Locator): Promise<void> {
   await page.goto(link);
   await expect(expected).toBeVisible();
 }
+
+type WorkTaskSnapshot = Readonly<{ tasks: readonly Readonly<{ task: Readonly<{ id: unknown; name: string | null }>; claim: unknown }>[] }>;
 
 type Start = () => Promise<string>;
 
