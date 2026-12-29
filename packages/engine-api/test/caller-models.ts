@@ -5,14 +5,20 @@ import { limits, sha256, standardProfile } from "./support.ts";
 
 export type Call = Readonly<{ target: string; binding?: string }>;
 
-/** A document of the Process `key`, which waits in a User Task `task` and then makes `call`. */
-export const document = (key: string, call: Call | null = null, task = "T"): Uint8Array => {
-  const nodes = [`<startEvent id="S"/>`, `<userTask id="${task}"/>`,
+const startEvents = {
+  none: `<startEvent id="S"/>`,
+  timer: `<startEvent id="S"><timerEventDefinition><timeDuration>PT1S</timeDuration></timerEventDefinition></startEvent>`,
+  message: `<startEvent id="S"><messageEventDefinition messageRef="M"/></startEvent>`,
+} as const;
+
+/** A document of the Process `key`, which begins at a start Event of the kind `start`, waits in a User Task `task` and then makes `call`. */
+export const document = (key: string, call: Call | null = null, task = "T", start: keyof typeof startEvents = "none"): Uint8Array => {
+  const nodes = [startEvents[start], `<userTask id="${task}"/>`,
     ...call === null ? [] : [`<callActivity id="C" calledElement="${call.target}"${call.binding === undefined ? "" : ` camunda:calledElementBinding="${call.binding}"`}/>`],
     `<endEvent id="E"/>`];
   const ids = nodes.map((node) => /id="(\w+)"/u.exec(node)![1]!);
   return new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
-    xmlns:t="urn:test" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:test"><process id="${key}" isExecutable="true">${nodes.join("")}
+    xmlns:t="urn:test" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:test">${start === "message" ? `<message id="M" name="ordered"/>` : ""}<process id="${key}" isExecutable="true">${nodes.join("")}
     ${ids.slice(1).map((target, index) => `<sequenceFlow id="F${String(index)}" sourceRef="${ids[index]!}" targetRef="${target}"/>`).join("")}</process></definitions>`);
 };
 

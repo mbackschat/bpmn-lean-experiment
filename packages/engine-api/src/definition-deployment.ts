@@ -7,6 +7,7 @@
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
 import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { decodeProgram, hostRequirements } from "@bpmn-lean/kernel";
 import { programAdmission } from "@bpmn-lean/temporal-host/admission";
 import {
   CapacityBound,
@@ -16,6 +17,7 @@ import {
   capacityCode,
   chainCapacity,
   calledOvertakenCode,
+  deploymentLostCode,
   deploymentRequestConflictCode,
   populationCapacity,
   registrationRefusedForGood,
@@ -48,6 +50,7 @@ import {
 } from "./common.js";
 import {
   admissionWaitMs,
+  admissionRejection,
   admitDefinition,
   atVersion,
   compilationLimitCodes,
@@ -60,6 +63,7 @@ import {
   type CompiledDefinition,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
+  type EngineHostRequirements,
   type EngineRejectedDefinitionCompilation,
   type ReadDefinition,
 } from "./definition.js";
@@ -166,7 +170,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   }
   const own: Registration = { host, compiled: read.compiled, files: stored.resources };
   try {
-    return callsOthers(read.compiled.program) ? await registerCaller(own, read.read) : await register(own, read.compiled.program);
+    return callsOthers(read.read.program) ? await registerCaller(own, read.read) : await register(own, read.read.program);
   } catch (error) {
     if (error instanceof NotTakenError) return { status: EngineDeploymentStatus.NotTaken, code: error.code };
     throw error;
@@ -189,13 +193,13 @@ async function registerCaller(own: Registration, read: ReadDefinition): Promise<
   const record = await host.population.deployment(engineDeploymentRequestId(compiled.compilation.definition));
   if (record !== null) return record.digest === programSha256(compiled) ? decided(record.answer) : await decidedWith(host, record.answer, files);
   for (let tries = 1; ; tries += 1) {
-    const caller = await callerProgram(host, compiled.program, read.decoded);
+    const caller = await callerProgram(host, read.program, read.decoded);
     if ("code" in caller) return { status: EngineDeploymentStatus.Unproducible, failure: caller };
     const { program, assembledFor } = caller;
     const oversized = programCapacityRefusal(program);
     if (oversized !== null) return unproducible(oversized.code, oversized.evidence);
-    const admitted = await admitDefinition(withProgram(read, program), admissionWaitMs, (error) => { reportUnanswered(host, error); });
-    if (!("program" in admitted)) return notCompiled(admitted);
+    const rejection = await admissionRejection(withProgram(read, program), admissionWaitMs, (error) => { reportUnanswered(host, error); });
+    if (rejection !== null) return notCompiled(rejection);
     const result = await register(own, program, assembledFor);
     if (tries === callerTries || result.status !== EngineDeploymentStatus.NotTaken || result.code !== calledOvertakenCode) return result;
   }
@@ -367,12 +371,16 @@ export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest 
  * `sendableStart`). A Message to the version's instances starts nothing and needs the registration alone. So no clock
  * decides whether a deployed version runs, and one that cannot run is told by its true cause. The Worker has the program
  * of each Run judged again, and a refusal then decides (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "Verdict before the Workflow").
+ *
+ * A document that calls processes of other deployments is no program admission accepts by itself. It is not asked, for the same
+ * reason: the version's registration decided on the assembled program. Its host requirements are then those of the document alone.
  */
 export async function compileStoredProgram(request: EngineStoredCompilationRequest):
   Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
   const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
+  if (callsOthers(read.program)) return compiledDefinition(read);
   const admitted = await admitDefinition(read, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
   return "program" in admitted || admitted.diagnostics[0].code !== engineAdmissionNoVerdictCode ? admitted : compiledDefinition(read);
 }
@@ -402,7 +410,7 @@ export async function engineDeployment(host: EngineHost, definition: EngineDefin
 
 /** The digest a program registers under, which every comparison with the registration uses. */
 export function programSha256(compiled: CompiledDefinition): string {
-  return sha256Hex(canonicalJson(compiled.program));
+  return sha256Hex(canonicalJson(compiled.program.ofDocument));
 }
 
 /**
@@ -427,6 +435,34 @@ export async function registeredDeployment(host: EngineHost, compiled: CompiledD
   Promise<EngineRegisteredDeployment | EngineFailure> {
   const deployment = await engineDeployment(host, compiled.compilation.definition);
   return "code" in deployment ? deployment : await programChanged(host, deployment, compiled) ?? deployment;
+}
+
+/** A program that may be sent to run, with what it needs from its host. */
+export type RunnableProgram = Readonly<{ program: JsonValue; requirements: EngineHostRequirements }>;
+
+/**
+ * What a fresh operation of `compiled` runs. A document that calls no process of another deployment registers the very program it
+ * compiles to, which a start compares by its digest, so nothing is read for it. Any other runs the program its version registered:
+ * assembled anew it could hold newer called processes than the version, and only that program tells what those need.
+ */
+export async function runnableProgram(host: EngineHost, compiled: CompiledDefinition): Promise<RunnableProgram | EngineFailure> {
+  const { ofDocument } = compiled.program;
+  if (!callsOthers(ofDocument)) return { program: ofDocument, requirements: compiled.compilation.hostRequirements };
+  const deployment = await registeredDeployment(host, compiled);
+  if ("code" in deployment) return deployment;
+  return await registeredProgram(host, deployment.deploymentId) ?? {
+    code: deploymentLostCode, evidence: "The program the version registered can no longer be read, because Temporal no longer holds " +
+      "its deployment's Workflow or holds it closed in a state that answers nothing. Deploy the document again and use the new version.",
+  };
+}
+
+/** The program `deploymentId` registered, `null` where Temporal no longer answers for its Workflow. */
+export async function registeredProgram(host: EngineHost, deploymentId: number): Promise<RunnableProgram | null> {
+  const registered = await host.population.registered(deploymentId);
+  if (registered === null) return null;
+  const program = decodeProgram(registered.program);
+  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
+  return { program: registered.program, requirements: hostRequirements(program.value) };
 }
 
 /**

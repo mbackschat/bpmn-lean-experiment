@@ -8,11 +8,10 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 import {
-  EngineDeploymentStatus, createEngineHostRuntime, registerEngineDeployment, type EngineDeploymentRequest, type EngineHost, type EngineHostRuntime,
+  EngineDefinitionStartStatus, EngineDeploymentStatus, createEngineHostRuntime, engineProcessWorkflowId, registerEngineDeployment, startBpmnDefinitionVersion, type EngineDeploymentRequest, type EngineHost, type EngineHostRuntime,
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
 import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
-import { engineConfig } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
@@ -64,7 +63,7 @@ async function registered(request: EngineDeploymentRequest): Promise<number> {
   return assert.fail("20 sendings were not taken");
 }
 
-test("a caller deployed from its own file runs the newest version of the process it calls, and is the same version when it is sent again", { timeout: 60_000 }, () => served(async (host) => {
+test("a caller deployed from its own file runs the newest version of the process it calls, and is the same version when it is sent again", { timeout: 60_000 }, () => served(async (host, anotherWorker) => {
   for (const number of [1, 2]) assert.equal(await registered(await check(host, number)), number);
   const { expectedSha256: sourceSha256 } = await check(host, 2);
   const request = await order(host, 1);
@@ -74,10 +73,12 @@ test("a caller deployed from its own file runs the newest version of the process
   assert.equal(await registered(await check(host, 3)), 4);
   assert.deepEqual(await registerEngineDeployment(request), first);
 
-  const [workflowId, { program }] = [`caller-${randomUUID()}`, (await host.population.registered(3))!];
-  const started = await host.processes.start({ workflowId, program, config: engineConfig, population: { population: host.population.population, deploymentId: 3 },
-    start: { kind: "start", commandId: "start", instanceId: workflowId, variables: [] } });
-  assert.equal(started.outcome, "committed", JSON.stringify(started));
+  const workflowId = engineProcessWorkflowId(host.population.population, "I");
+  const start = () => startBpmnDefinitionVersion({ ...request, processInstanceId: "I", initialVariables: [] });
+  const started = await start();
+  assert.equal(started.status, EngineDefinitionStartStatus.Started, JSON.stringify(started));
+  await anotherWorker();
+  assert.deepEqual(await start(), started);
   const waits = async () => (await host.processes.hostView(workflowId)).view!.openWaits;
   const [own] = await waits();
   const command = { kind: "command", commandId: "complete", occurrence: own!.id, action: { kind: "completeUserTask", values: [] } };

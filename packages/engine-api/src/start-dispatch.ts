@@ -28,11 +28,14 @@ import {
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, compilationLimitCodes } from "./definition.js";
-import { engineDefinitionNotDeployedCode, engineDeploymentScope, programCapacityRefusal, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
+import { engineDefinitionNotDeployedCode, engineDeploymentScope, programCapacityRefusal, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope, type RunnableProgram } from "./definition-deployment.js";
 import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
   compiled: CompiledDefinition;
+  /** What the start sends (`RunnableProgram`). */
+  program: JsonValue;
+  /** The digest the version registers under: its document's. */
   programSha256: string;
   workflowId: string;
   processInstanceId: string;
@@ -73,6 +76,7 @@ export function prepareStart(
   host: EngineHost,
   protocol: string,
   compiled: CompiledDefinition,
+  { program, requirements }: RunnableProgram,
   workflowId: string,
   processInstanceId: string,
   stimulus: JsonValue,
@@ -84,11 +88,11 @@ export function prepareStart(
       evidence: `An identity beginning with ${reserved} belongs to an instance the engine starts itself.`,
     };
   }
-  const refusal = engineHostRefusal(compiled.compilation.hostRequirements, host.served);
+  const refusal = engineHostRefusal(requirements, host.served);
   if (refusal !== null) {
     return { code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` };
   }
-  const oversized = startCapacityRefusal(compiled.program, stimulus);
+  const oversized = startCapacityRefusal(program, stimulus);
   if (oversized !== null) return oversized;
   const decoded = stimulusFromJson(stimulus);
   if (!decoded.ok) return { code: "stimulus.malformed", evidence: decoded.refusal };
@@ -104,6 +108,7 @@ export function prepareStart(
   };
   return {
     compiled,
+    program,
     programSha256: digest,
     workflowId,
     processInstanceId,
@@ -210,7 +215,7 @@ export const engineStartAddressTakenCode = "startAddressTaken";
 async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope): Promise<StartDispatch> {
   const result = await host.processes.start({
     workflowId: prepared.workflowId,
-    program: prepared.compiled.program,
+    program: prepared.program,
     config: engineHostConfig,
     start: prepared.stimulus,
     population: { population: deployment.population, deploymentId: deployment.deploymentId },
