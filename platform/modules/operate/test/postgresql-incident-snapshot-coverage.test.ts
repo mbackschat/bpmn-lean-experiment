@@ -18,7 +18,7 @@ const { recordUnansweredIncidentSnapshotItem } = await import(new URL("../dist/p
   typeof import("../src/postgresql-incident-snapshot-generation.ts");
 
 /** One step of a generation over the ordinals 2 to 4, whose statement says that it reached `through`. */
-async function step(answer: Readonly<{ through: string; inserted_count: string; closed_count: string }>) {
+async function step(answer: Readonly<{ through: string; inserted_count: string }>) {
   const written: (readonly unknown[] | undefined)[] = [];
   const answers = [
     { population_head: "4", next_generation: "3", building_generation: "2", completed_generation: "1" },
