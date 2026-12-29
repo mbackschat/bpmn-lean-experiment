@@ -192,7 +192,19 @@ test("renders one global task inbox through TanStack Query and native table sema
   assert.doesNotMatch(html, /workflow|run id|task queue|event history/iu);
 });
 
-test("reflows the five-column task row without horizontal scrolling", () => {
+test("names in each row the instance its task belongs to, and the called one the task is in where that is another", () => {
+  const client = new QueryClient();
+  const own = { ...task, task: { ...task.task, id: { ...task.task.id, processInstanceId: "host-2" } }, hostingInstance: { ...task.hostingInstance, processInstanceId: "host-2" } };
+  client.setQueryData(["work", "tasks"], { tasks: [task, own] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
+    client,
+    children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }),
+  }));
+  const cells = [...html.matchAll(/data-label="Process instance"[^>]*>(.*?)<\/td>/gu)].map(([, cell]) => cell!.replaceAll(/<[^>]*>/gu, ""));
+  assert.deepEqual(cells, ["host-1 in called instance called-1", "host-2"]);
+});
+
+test("reflows the task row without horizontal scrolling", () => {
   const client = new QueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [task] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
@@ -203,7 +215,7 @@ test("reflows the five-column task row without horizontal scrolling", () => {
     }),
   }));
 
-  for (const label of ["Task", "Process", "Priority", "Candidate group", "Claim", "Action"]) {
+  for (const label of ["Task", "Process", "Process instance", "Priority", "Candidate group", "Claim", "Action"]) {
     assert.match(html, new RegExp(`data-label="${label}"`, "u"));
   }
   assert.doesNotMatch(stylesSource, /:global\(/u);

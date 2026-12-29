@@ -211,6 +211,15 @@ export function WorkInboxPanel({
     responsiveLabel: "Process",
     cell: (row) => row.hostingInstance.definition.processId,
   }, {
+    cardWidth: DataTableCardWidth.Full,
+    id: "instance",
+    header: "Process instance",
+    responsiveLabel: "Process instance",
+    cell: ({ hostingInstance: { processInstanceId }, task }) => <span>
+      <code>{processInstanceId}</code>
+      {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code></>}
+    </span>,
+  }, {
     id: "priority",
     header: "Priority",
     responsiveLabel: "Priority",
