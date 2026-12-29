@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseRequest } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseRepository, InstanceReleaseWrite, KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 
@@ -24,6 +25,8 @@ export type InstanceReleaseStore = Readonly<{
   watch(processInstanceId: string, asksAtEpochMs: number, recordedAtEpochMs: number): Promise<void>;
   /** The totals of a version: instances, those with a gap, released, without steps. */
   totals(version: number): Promise<readonly number[]>;
+  /** Stores an identity of the instance that nobody can read. */
+  damage(processInstanceId: string): Promise<void>;
   /** What the search tells of its release. */
   found(processInstanceId: string): Promise<Readonly<{ recordedAtEpochMs: number; lastReadAtEpochMs: number | null }> | null>;
   /** What is stored of the instance: its registration, the execution with its head, and the occurrences with theirs. */
@@ -44,7 +47,7 @@ const named = (processInstanceId: string, version = 1) => ({ ...registration.ins
 /** Which instances are unknown: every one without a stored end, the ones missing too early first. */
 export async function exerciseUnknownInstances(store: InstanceReleaseStore): Promise<void> {
   const { repository } = store;
-  assert.deepEqual(await repository.read(day), { withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], releases: [], runningAgain: nobody });
+  assert.deepEqual(await repository.read(day), { withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: [], releases: [], runningAgain: nobody });
   const now = await store.now();
   for (const id of ["known", "early", "late", "border", "unread", "searched", "finished", "outside"]) await store.register(id);
   for (const id of ["known", "early", "late", "border"]) await store.observe(id, "running");
@@ -73,6 +76,10 @@ export async function exerciseUnknownInstances(store: InstanceReleaseStore): Pro
   });
   await repository.noteKnown(["early", "unread"]);
   assert.deepEqual((await repository.read(day)).instances.map(({ instance }) => instance.processInstanceId), ["border", "searched", "late"]);
+  await store.damage("searched");
+  const { unknown, instances, unreadable } = await repository.read(day);
+  assert.deepEqual([unknown, instances.map(({ instance }) => instance.processInstanceId)], [3, ["border", "late"]], "one damaged row leaves the others to be released");
+  assert.deepEqual(unreadable.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.InstanceIdentityUnreadable, "searched"]]);
 }
 
 /** Each reason alone lets nothing be written, also for the instances beside it. */
@@ -148,14 +155,17 @@ export async function exerciseRelease(store: InstanceReleaseStore): Promise<void
   await store.watch("unread", now - 1, now);
   await store.watch("other", now - 2, now);
   assert.deepEqual([await repository.dueReleased(10), await repository.dueReleased(1)], [["other", "unread", "read"], ["other"]]);
-  await repository.noteReleased(["unread", "read"], ["read"]);
+  await repository.noteReleased(["unread", "read"], ["read"], []);
   assert.deepEqual(await repository.dueReleased(10), ["other"], "each is asked for once a day");
+  await store.watch("read", now, now);
+  await repository.noteReleased([], [], ["read", "other"]);
+  assert.deepEqual(await repository.dueReleased(10), [], "one without an answer is put off");
   assert.deepEqual((await repository.read(day)).runningAgain, { count: 1, first: [named("read")] });
   assert.deepEqual(await store.stored("read"), ["closed", "released", 2, "lost", 2], "nothing else changes");
   for (const id of ["other", "unread", "read"]) await store.watch(id, now, now - 31 * day);
   assert.deepEqual(await repository.dueReleased(10), ["read"], "one that runs again is asked for until it ended");
-  await repository.noteReleased(["read"], ["read"]);
+  await repository.noteReleased(["read"], ["read"], []);
   assert.equal((await repository.read(day)).runningAgain.count, 1);
-  await repository.noteReleased(["read"], []);
+  await repository.noteReleased(["read"], [], []);
   assert.deepEqual((await repository.read(day)).runningAgain, nobody);
 }

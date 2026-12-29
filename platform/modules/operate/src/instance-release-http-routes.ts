@@ -76,6 +76,7 @@ export class InstanceReleaseHttpRoutes {
       ...reading,
       population: look,
       olderSince: look === EnginePopulationLook.Same ? instant(known?.olderSinceEpochMs ?? null) : null,
+      unreadable: sameSinceEpochMs === null ? 0 : reading.unreadable.length,
       instances: sameSinceEpochMs === null ? [] : reading.instances.map(({ instance, unknownSinceEpochMs, lastReadAtEpochMs }) => ({
         instance, cause: unknownInstanceCause(unknownSinceEpochMs, lastReadAtEpochMs, retentionMs),
         unknownSince: instant(unknownSinceEpochMs), lastReadAt: instant(lastReadAtEpochMs), releasableFrom: instant(releasableFromEpochMs(unknownSinceEpochMs, sameSinceEpochMs)),

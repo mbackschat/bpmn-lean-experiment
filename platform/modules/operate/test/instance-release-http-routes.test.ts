@@ -19,7 +19,7 @@ const instance = (processInstanceId: string) => ({ ...registration.instance, pro
 const listed: List = {
   finding: { look: "same", bound: true, known: { ...knownEngine, sameSinceEpochMs: now - 3 * hour, olderSinceEpochMs: now - 4 * hour }, failure: null },
   reading: {
-    withoutEnd: 5, unknown: 2, tooEarly: 1, releases: [], runningAgain: { count: 1, first: [instance("again")] },
+    withoutEnd: 5, unknown: 2, tooEarly: 1, releases: [], unreadable: [], runningAgain: { count: 1, first: [instance("again")] },
     instances: [
       { instance: instance("early"), unknownSinceEpochMs: now - hour, lastReadAtEpochMs: now - 2 * hour },
       { instance: instance("late"), unknownSinceEpochMs: now - 9 * hour, lastReadAtEpochMs: now - 3 * day },
@@ -59,7 +59,7 @@ test("the list tells the cause of each unknown instance and from when on it can 
   const answer = await ask(unknownInstancesPath());
   assert.equal(answer?.status, 200);
   assert.deepEqual(answer.body, {
-    population: "same", olderSince: "2026-12-28T08:00:00.000Z", withoutEnd: 5, unknown: 2, tooEarly: 1, releases: [], runningAgain: { count: 1, first: [instance("again")] },
+    population: "same", olderSince: "2026-12-28T08:00:00.000Z", withoutEnd: 5, unknown: 2, tooEarly: 1, unreadable: 0, releases: [], runningAgain: { count: 1, first: [instance("again")] },
     instances: [
       { instance: instance("early"), cause: "tooEarly", unknownSince: "2026-12-28T11:00:00.000Z", lastReadAt: "2026-12-28T10:00:00.000Z", releasableFrom: "2026-12-28T12:00:00.000Z" },
       { instance: instance("late"), cause: "expected", unknownSince: "2026-12-28T03:00:00.000Z", lastReadAt: "2026-12-25T12:00:00.000Z", releasableFrom: "2026-12-28T10:00:00.000Z" },

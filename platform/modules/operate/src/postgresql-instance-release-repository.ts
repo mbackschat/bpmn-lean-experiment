@@ -2,15 +2,17 @@ import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, m
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { failedItemsSql } from "@bpmn-lean/platform-recovery-runtime";
 
-import { enginePopulationColumns, readEnginePopulationRow } from "./engine-population-storage.js";
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
+import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstance, whole, wholeOrNull } from "./instance-release-storage.js";
+import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
+import { OperatePostgresqlRecoveryFamily } from "./postgresql-operate-recovery-candidates.js";
 import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { decodeStoredProcessInstanceIdentity, encodePostgresqlByteText } from "./process-instance-values.js";
@@ -54,7 +56,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
           (SELECT count(*) FROM unknown)::text AS unknown,
           (SELECT count(*) FROM unknown WHERE too_early)::text AS too_early,
           ARRAY(
-            SELECT jsonb_build_object('public_identity_json', public_identity_json, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read)::text
+            SELECT jsonb_build_object('process_instance_id', encode(process_instance_id, 'hex'), 'public_identity_json', public_identity_json, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read)::text
             FROM unknown ORDER BY too_early DESC, unknown_since, process_instance_id LIMIT ${maximumReleasedInstances}
           ) AS instances,
           (SELECT count(*) FROM (SELECT 1 FROM ${watched} WHERE running_since_epoch_ms IS NOT NULL LIMIT ${maximumCountedHistories}) AS again)::text AS running_again,
@@ -75,7 +77,10 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     const unknown = whole(row.unknown);
     return {
       withoutEnd: Math.min(whole(row.known) + unknown, maximumCountedHistories), unknown, tooEarly: whole(row.too_early),
-      instances: list(row.instances).map((encoded) => readUnknownInstance(JSON.parse(encoded))),
+      ...readUnknownInstances(list(row.instances).map((encoded) => {
+        const one = JSON.parse(encoded) as Readonly<Record<string, unknown>>;
+        return { processInstanceId: decodeExactText(Buffer.from(String(one.process_instance_id), "hex")), row: one };
+      })),
       releases: last.map((stored) => readReleaseRow(withActor(stored))),
       runningAgain: { count: whole(row.running_again), first: list(row.first_running_again).map(decodeStoredProcessInstanceIdentity) },
     };
@@ -91,6 +96,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
   }
 
   async noteKnown(processInstanceIds: readonly string[]): Promise<void> {
+    if (processInstanceIds.length === 0) return;
     await this.runtime.transaction(async (session) => {
       await lock(session, processInstanceIds);
       await session.query({
@@ -104,8 +110,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     const { releaseId, actorId, request, firstRunId, retentionMs } = write;
     return await this.runtime.transaction(async (session) => {
       // The row of the engine comes first, so that no look can write another finding until the release is through.
-      const { rows: [engine] } = await session.query({ text: `SELECT revision, ${enginePopulationColumns} FROM bpmn_platform.operate_engine_population FOR SHARE` });
-      const { known } = readEnginePopulationRow(engine);
+      const { known } = await lockEnginePopulation(session);
       if (known === null || known.firstRunId !== firstRunId || known.sameSinceEpochMs === null) return { kind: "unconfirmed" };
       await lock(session, request.processInstanceIds);
       // A repeat of this request may have waited for the lock.
@@ -194,15 +199,48 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     return rows.map(({ process_instance_id: id }) => decodeExactText(id as Uint8Array));
   }
 
-  async noteReleased(asked: readonly string[], runningAgain: readonly string[]): Promise<void> {
+  async noteReleased(asked: readonly string[], runningAgain: readonly string[], undecided: readonly string[]): Promise<void> {
     await this.runtime.query({
       text: `
         UPDATE ${watched}
-        SET asks_at_epoch_ms = ${nowSql} + ${releasedAskedEveryMs},
-          running_since_epoch_ms = CASE WHEN process_instance_id = ANY($2::bytea[]) THEN coalesce(running_since_epoch_ms, ${nowSql}) END
-        WHERE process_instance_id = ANY($1::bytea[])
+        SET asks_at_epoch_ms = ${nowSql} + CASE WHEN process_instance_id = ANY($3::bytea[]) THEN ${releasedAskedAgainMs} ELSE ${releasedAskedEveryMs} END,
+          running_since_epoch_ms = CASE
+            WHEN process_instance_id = ANY($3::bytea[]) THEN running_since_epoch_ms
+            WHEN process_instance_id = ANY($2::bytea[]) THEN coalesce(running_since_epoch_ms, ${nowSql})
+          END
+        WHERE process_instance_id = ANY($1::bytea[] || $3::bytea[])
       `,
-      values: [asked.map(encodePostgresqlByteText), runningAgain.map(encodePostgresqlByteText)],
+      values: [asked, runningAgain, undecided].map((ids) => ids.map(encodePostgresqlByteText)),
+    });
+  }
+
+  async givenUp(limit: number): Promise<readonly string[]> {
+    const { rows } = await this.runtime.query({
+      text: `
+        SELECT process.process_instance_id
+        FROM (${failedItemsSql(OperatePostgresqlRecoveryFamily.CommittedExecution, maximumCountedHistories)}) AS failed
+        JOIN ${processes} AS process ON process.process_instance_id = failed.item_key
+        LEFT JOIN ${executions} AS execution USING (process_instance_id)
+        WHERE ${hasStoredEndSql} IS NOT TRUE
+        ORDER BY random() LIMIT $1
+      `,
+      values: [limit],
+    });
+    return rows.map(({ process_instance_id: id }) => decodeExactText(id as Uint8Array));
+  }
+
+  async noteUnknown(processInstanceIds: readonly string[]): Promise<void> {
+    if (processInstanceIds.length === 0) return;
+    await this.runtime.transaction(async (session) => {
+      await lock(session, processInstanceIds);
+      await session.query({
+        text: `
+          UPDATE ${processes} AS process SET unknown_to_engine_since_epoch_ms = COALESCE(process.unknown_to_engine_since_epoch_ms, ${nowSql})
+          WHERE process.process_instance_id = ANY($1::bytea[])
+            AND NOT EXISTS (SELECT 1 FROM ${executions} AS execution WHERE execution.process_instance_id = process.process_instance_id AND ${hasStoredEndSql})
+        `,
+        values: [processInstanceIds.map(encodePostgresqlByteText)],
+      });
     });
   }
 }

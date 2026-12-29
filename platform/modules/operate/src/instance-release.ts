@@ -1,14 +1,18 @@
 import { EnginePopulationLook, InstanceReleaseRefusalReason, UnknownInstanceCause, UnknownInstanceChange } from "@bpmn-lean/platform-contracts";
 import type {
-  ChangedUnknownInstance, InstanceReleaseAudit, InstanceReleaseRefusal, InstanceReleaseRequest, PublicInstanceRelease, PublicProcessInstanceIdentity,
+  ChangedUnknownInstance, DiagnosedFailure, InstanceReleaseAudit, InstanceReleaseRefusal, InstanceReleaseRequest, PublicInstanceRelease, PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { goneAfterMs } from "./engine-population.js";
 import type { EnginePopulationFinding, EnginePopulationService, KnownEnginePopulation } from "./engine-population.js";
 import { EngineRetention } from "./engine-retention.js";
 import type { InstanceSearchEngine } from "./instance-search.js";
 
-/** How long an instance is unknown, and the engine found without another finding between, before it can be released. */
-export const unknownForAtLeastMs = 3_600_000;
+/** An answer to the daily question that did not come is asked for again after this time, so that such ones do not stand before the others. */
+export const releasedAskedAgainMs = 3_600_000;
+
+/** How often some of the instances whose history was given up are asked for. */
+const givenUpAskedEveryMs = 600_000;
 
 /** For how long, and how often, a released instance is looked for: a server that comes back later than that is no accident of the release. */
 export const releasedAskedForMs = 30 * 86_400_000;
@@ -37,8 +41,10 @@ export type UnknownInstancesReading = Readonly<{
   withoutEnd: number;
   unknown: number;
   tooEarly: number;
-  /** At most `maximumReleasedInstances`, those missing too early first and then those missing longest. */
+  /** At most `maximumReleasedInstances` with the unreadable ones, those missing too early first and then those missing longest. */
   instances: readonly UnknownInstanceReading[];
+  /** One failure for each that would stand among them and whose stored identity cannot be read. */
+  unreadable: readonly DiagnosedFailure[];
   releases: readonly PublicInstanceRelease[];
   runningAgain: Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[] }>;
 }>;
@@ -78,12 +84,20 @@ export interface InstanceReleaseRepository {
   audit(processInstanceId: string): Promise<InstanceReleaseAudit | null>;
   /** The released instances that are to be looked for, those due longest first; none that was released more than `releasedAskedForMs` ago, unless it ran at the last question. */
   dueReleased(limit: number): Promise<readonly string[]>;
-  /** Writes what the engine answered to them, so that one that ran again and ended is told no more; the others are due again after `releasedAskedEveryMs`. */
-  noteReleased(asked: readonly string[], runningAgain: readonly string[]): Promise<void>;
+  /**
+   * Writes what the engine answered to them, so that one that ran again and ended is told no more. They are due again after
+   * `releasedAskedEveryMs`, and those `undecided`, of which nothing else is written, after `releasedAskedAgainMs`.
+   */
+  noteReleased(asked: readonly string[], runningAgain: readonly string[], undecided: readonly string[]): Promise<void>;
+  /** Instances whose history nobody reads any more because it was given up and whose end is not stored, chosen at random where there are more. */
+  givenUp(limit: number): Promise<readonly string[]>;
+  /** Notes that the engine does not know these instances, from now on where nobody noted it before. */
+  noteUnknown(processInstanceIds: readonly string[]): Promise<void>;
 }
 
+/** An instance has to be missing, and the engine to be found without another finding between, for `goneAfterMs`. */
 export function releasableFromEpochMs(unknownSinceEpochMs: number, sameSinceEpochMs: number): number {
-  return Math.max(unknownSinceEpochMs, sameSinceEpochMs) + unknownForAtLeastMs;
+  return Math.max(unknownSinceEpochMs, sameSinceEpochMs) + goneAfterMs;
 }
 
 /**
@@ -133,19 +147,21 @@ type InstanceReleaseServiceOptions = Readonly<{
  */
 export class InstanceReleaseService {
   readonly #retention: EngineRetention;
+  #givenUpFromEpochMs = 0;
 
   constructor(private readonly options: InstanceReleaseServiceOptions) {
     this.#retention = new EngineRetention(options.engine);
   }
 
-  /** `failures` are the errors that left the engine or its retention period untold. */
+  /** `failures` are the errors that left the engine, its retention period or an instance untold. */
   async list(): Promise<Readonly<{ finding: EnginePopulationFinding; reading: UnknownInstancesReading; retentionMs: number | null; failures: readonly unknown[] }>> {
     const { repository, population } = this.options;
     const finding = await population.look();
     const { retentionMs, failure } = await this.#retention.read();
+    const reading = await repository.read(retentionMs);
     return {
-      finding, reading: await repository.read(retentionMs), retentionMs,
-      failures: [finding.failure, failure].flatMap((failed) => failed === null ? [] : [failed.error]),
+      finding, reading, retentionMs,
+      failures: [...[finding.failure, failure].flatMap((failed) => failed === null ? [] : [failed.error]), ...reading.unreadable],
     };
   }
 
@@ -156,7 +172,11 @@ export class InstanceReleaseService {
     const before = await this.#confirmed();
     if ("answer" in before) return before.answer;
     const refused = refusedRelease(request, before.known, await repository.held(request.processInstanceIds));
-    if (refused !== null) return { kind: "refused", refused };
+    if (refused !== null) {
+      // The same request may have released them since this one looked for it.
+      const meanwhile = await repository.stored(releaseId);
+      return meanwhile === null ? { kind: "refused", refused } : repeated(meanwhile, actorId, request);
+    }
     const { known, unanswered } = await this.#ask(request.processInstanceIds, Date.now() + answersWithinMs);
     const after = await this.#confirmed();
     if ("answer" in after) return after.answer;
@@ -177,26 +197,38 @@ export class InstanceReleaseService {
   }
 
   /**
-   * Looks for the released instances that are due. One that runs again is noted and nothing else changes: its tasks and incidents stay
-   * out of the lists, as whoever released it was told. A look or an answer that fails leaves them due.
+   * Looks for the instances that no other reading asks for: released ones that are due, and ones whose history was given up. A released
+   * one that runs again is noted and nothing else changes: its tasks and incidents stay out of the lists, as whoever released it was
+   * told. One that was given up is noted as unknown or known, since it could never be released otherwise. A look that fails leaves them due.
    */
-  async askReleased(sendBeforeEpochMs: number): Promise<Readonly<{ error: unknown }> | null> {
+  async askSetAside(sendBeforeEpochMs: number): Promise<Readonly<{ error: unknown }> | null> {
     const { repository, engine } = this.options;
     const due = await repository.dueReleased(askedPerStep);
-    if (due.length === 0) return null;
+    // Nothing is stored of when each was asked, so this process counts for all of them.
+    const givenUp = Date.now() < this.#givenUpFromEpochMs ? [] : await repository.givenUp(askedPerStep);
+    if (due.length + givenUp.length === 0) return null;
     const before = await this.#confirmed();
     if ("answer" in before) return before.failure;
-    const asked: string[] = [];
-    const runningAgain: string[] = [];
-    await inTurns(due, async (processInstanceId) => {
+    const [asked, runningAgain, undecided, unknown, known]: [string[], string[], string[], string[], string[]] = [[], [], [], [], []];
+    await inTurns([...due, ...givenUp], async (processInstanceId, index) => {
+      // One that nobody comes to is due still.
+      if (Date.now() >= sendBeforeEpochMs) return;
       const start = await engine.instanceStart(processInstanceId, true, sendBeforeEpochMs);
-      if (start.status === "undecided") return;
-      asked.push(processInstanceId);
+      const isAnswer = start.status !== "undecided" && start.status !== "otherInstance";
+      if (index >= due.length) {
+        if (isAnswer) (start.status === "missing" ? unknown : known).push(processInstanceId);
+        return;
+      }
+      (isAnswer ? asked : undecided).push(processInstanceId);
       if (start.status === "committed" && !start.ended) runningAgain.push(processInstanceId);
     });
     const after = await this.#confirmed();
     if ("answer" in after) return after.failure;
-    if (after.known.firstRunId === before.known.firstRunId) await repository.noteReleased(asked, runningAgain);
+    if (after.known.firstRunId !== before.known.firstRunId) return null;
+    await repository.noteReleased(asked, runningAgain, undecided);
+    await repository.noteUnknown(unknown);
+    await repository.noteKnown(known);
+    if (givenUp.length > 0) this.#givenUpFromEpochMs = Date.now() + givenUpAskedEveryMs;
     return null;
   }
 
@@ -217,7 +249,7 @@ export class InstanceReleaseService {
     let unanswered = false;
     await inTurns(processInstanceIds, async (processInstanceId) => {
       const { status } = await this.options.engine.instanceStart(processInstanceId, true, sendBeforeEpochMs);
-      if (status === "undecided") unanswered = true;
+      if (status === "undecided" || status === "otherInstance") unanswered = true;
       else if (status !== "missing") known.add(processInstanceId);
     });
     return { known: processInstanceIds.filter((id) => known.has(id)), unanswered };
@@ -234,10 +266,10 @@ function repeated(stored: StoredInstanceRelease, actorId: string, { processInsta
     ? { kind: "released", recordedAtEpochMs: stored.recordedAtEpochMs } : { kind: "conflict" };
 }
 
-async function inTurns(ids: readonly string[], ask: (id: string) => Promise<void>): Promise<void> {
-  const left = [...ids];
-  await Promise.all(Array.from({ length: Math.min(askedAtOnce, left.length) }, async () => {
-    for (let id = left.shift(); id !== undefined; id = left.shift()) await ask(id);
+async function inTurns(ids: readonly string[], ask: (id: string, index: number) => Promise<void>): Promise<void> {
+  const left = ids.entries();
+  await Promise.all(Array.from({ length: Math.min(askedAtOnce, ids.length) }, async () => {
+    for (const [index, id] of left) await ask(id, index);
   }));
 }
 

@@ -20,7 +20,7 @@ const [past, future] = ["2026-12-28T10:00:00.000Z", "2999-01-01T00:00:00.000Z"];
 const entry = (id: string, over: Partial<PublicUnknownInstance> = {}): PublicUnknownInstance => ({
   instance: { processInstanceId: id, definition: { processId: "Order", version: 3 } } as PublicUnknownInstance["instance"], cause: "expected", unknownSince: past, lastReadAt: past, releasableFrom: past, ...over,
 });
-const none: PublicUnknownInstances = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], releases: [], runningAgain: { count: 0, first: [] } };
+const none: PublicUnknownInstances = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], runningAgain: { count: 0, first: [] } };
 const some: PublicUnknownInstances = { ...none, withoutEnd: 214, unknown: 3, tooEarly: 1, instances: [entry("early", { cause: "tooEarly" }), entry("late"), entry("recent", { releasableFrom: future })] };
 const releaseId = "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b";
 const render = (view: unknown, notice: InstanceReleaseNotice | null = null, busy = false): string => renderToStaticMarkup(createElement(UnknownInstancesSection, {
@@ -47,6 +47,13 @@ test("an instance nobody read tells no cause, and those beyond the list are coun
   assert.match(plain(render({ ...some, withoutEnd: 10_000, unknown: 10_000 })), /did not know 10,000 or more of the 10,000 or more Process instances[\s\S]*And at least 9,997 more\./u);
 });
 
+test("one that cannot be read is counted and leaves the others to be released", () => {
+  const text = plain(render({ ...some, unknown: 4, unreadable: 1 }));
+  assert.match(text, /1 of them cannot be shown or released here, because what the platform stored of it cannot be read\. The log of the platform server names it\./u);
+  assert.match(text, /Release 2 Process instances/u);
+  assert.doesNotMatch(text, / more\. They/u);
+});
+
 test("without the engine of this environment nothing can be released, and the page refers to the section about the engine", () => {
   for (const population of ["other", "absent", "ended", "unanswered"]) {
     const html = render({ ...some, population, instances: [] });
@@ -58,7 +65,7 @@ test("without the engine of this environment nothing can be released, and the pa
 test("an operator reads before the release what it changes, that it is final, and what to find out first", () => {
   const warning = (asked: readonly PublicUnknownInstance[], older: boolean) => plain(renderToStaticMarkup(createElement(ReleaseWarning, { asked, older }))).replaceAll(/\s+/gu, " ");
   const expected = warning([entry("late")], false);
-  for (const told of ["no longer show them as running", "Their open tasks and incidents disappear from the lists.", "Their history stays, marked as incomplete.", "Nothing is sent to Temporal.",
+  for (const told of ["no longer show them as running", "Their open tasks and incidents disappear from the lists.", "What was read whole of their history stays, marked as incomplete.", "Nothing is sent to Temporal.",
     "This cannot be undone.", "its tasks will be shown to nobody", "Your name and the time are recorded."]) assert.ok(expected.includes(told), told);
   assert.doesNotMatch(expected, /too early|put back on purpose/u);
   assert.match(warning([entry("late"), entry("early", { cause: "tooEarly" })], true), /Was Temporal put back on purpose, and does no other copy of it still run\?[\s\S]*1 of them is missing too early: find out first/u);

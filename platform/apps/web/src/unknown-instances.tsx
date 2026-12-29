@@ -106,12 +106,12 @@ export function UnknownInstancesSection({ view, releases, openInstance }: Unknow
 }
 
 function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknownInstances; releases: InstanceReleases; openInstance: ((processInstanceId: string) => void) | undefined }>) {
-  const { population, olderSince, withoutEnd, unknown, tooEarly, instances: listed } = view;
+  const { population, olderSince, withoutEnd, unknown, tooEarly, instances: listed, unreadable } = view;
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [asked, setAsked] = useState<readonly PublicUnknownInstance[] | null>(null);
   const now = Date.now();
   const chosen = listed.filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) <= now && !leftOut.has(instance.processInstanceId));
-  const more = unknown - listed.length;
+  const more = unknown - listed.length - unreadable;
   return (
     <>
       <p role="status">
@@ -135,6 +135,7 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
             rowId={({ instance }) => instance.processInstanceId}
             rows={listed}
           />
+          {unreadable === 0 ? null : <p role="alert">{number(unreadable)} of them cannot be shown or released here, because what the platform stored of {unreadable === 1 ? "it" : "them"} cannot be read. The log of the platform server names {unreadable === 1 ? "it" : "them"}.</p>}
           {more <= 0 ? null : <p>And {unknown >= maximumCountedHistories ? "at least " : ""}{number(more)} more. They follow here once these are released.</p>}
           <div>
             <Button isDisabled={releases.busy || releases.notice?.resubmit === true || chosen.length === 0} variant={ButtonVariant.Danger} onPress={() => { setAsked(chosen); }}>
@@ -167,7 +168,7 @@ export function ReleaseWarning({ asked, older }: Readonly<{ asked: readonly Publ
     <>
       {!older ? null : <p>Temporal shows an older state of the engine than the platform saw. Was Temporal put back on purpose, and does no other copy of it still run? If you are not sure, release nothing.</p>}
       {early === 0 ? null : <p>{number(early)} of them {early === 1 ? "is" : "are"} missing too early: find out first what happened to {early === 1 ? "it" : "them"}.</p>}
-      <p>The platform will no longer show them as running. Their open tasks and incidents disappear from the lists. Their history stays, marked as incomplete. Nothing is sent to Temporal.</p>
+      <p>The platform will no longer show them as running. Their open tasks and incidents disappear from the lists. What was read whole of their history stays, marked as incomplete. Nothing is sent to Temporal.</p>
       <p><strong>This cannot be undone. If Temporal knows one of them again later, its tasks will be shown to nobody. If that happens within a month and it still runs, the platform says so here.</strong></p>
       <p>Your name and the time are recorded.</p>
     </>

@@ -1,6 +1,7 @@
 import {
   decodeFlowNodeOccurrencePublicationResult,
   DiagnosedFailure,
+  EnginePopulationLook,
   FailureDiagnosis,
   FlowNodeOccurrencePublicationResultKind,
 } from "@bpmn-lean/platform-contracts";
@@ -11,6 +12,8 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { tellsWhatIsGone } from "./engine-population.js";
+import type { EnginePopulationService } from "./engine-population.js";
 import { isFinal } from "./execution-publication-projection.js";
 import {
   applyFlowNodeOccurrencePage,
@@ -32,6 +35,7 @@ import type {
   PostgresqlOccurrenceSnapshot,
 } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
 import { applyPreparedFlowNodeOccurrencePage, markFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import {
@@ -52,6 +56,8 @@ export type PostgresqlFlowNodeOccurrenceRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   /** Product 1 occurrence gateway invoked outside the PostgreSQL lease transaction. */
   gateway: FlowNodeOccurrenceGateway;
+  /** Looks for the engine of the store where the steps of an ended instance are gone; without it nothing is given up. */
+  population?: Pick<EnginePopulationService, "look">;
 }>;
 
 /**
@@ -171,11 +177,8 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           },
         };
       case FlowNodeOccurrencePublicationResultKind.NotFound:
-        // Of an instance that is not read to its end the step of the execution tells it. One that is, no step reads any more, so
-        // it is told here. It is no loss yet: a Worker connected to another server gets the same answer.
-        return undecided(settled || !isFinal(snapshot.execution)
-          ? null
-          : { error: new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryUnknown, { processInstanceId: identity.processInstanceId }) });
+        // Of an instance that is not read to its end the step of the execution tells it.
+        return settled || !isFinal(snapshot.execution) ? undecided(null) : await this.#gone(snapshot);
       case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
@@ -183,6 +186,24 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           null,
         );
     }
+  }
+
+  /**
+   * The instance ended and Temporal does not know it, though its steps are not whole. Nobody can release one whose end is known, so its
+   * steps are given up here. A Worker connected to another server gets the same answer: therefore this one looks for the engine, and the
+   * steps are only lost if that engine has been found for long enough at the moment they are marked.
+   */
+  async #gone({ registration, occurrence }: PostgresqlOccurrenceSnapshot): Promise<PostgresqlOperateRecoveryStepResult> {
+    const { processInstanceId } = registration.instance;
+    const cause = { error: new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryUnknown, { processInstanceId }) };
+    const found = await this.#options.population?.look();
+    if (found?.look !== EnginePopulationLook.Same || found.known === null) return undecided(cause);
+    const { firstRunId } = found.known;
+    return undecided(cause, async (session) => {
+      const { known, nowEpochMs } = await lockEnginePopulation(session);
+      if (!tellsWhatIsGone(known, firstRunId, nowEpochMs)) return;
+      await markFlowNodeOccurrences(session, registration, occurrence, FlowNodeOccurrenceProjectionStatus.Lost);
+    });
   }
 }
 

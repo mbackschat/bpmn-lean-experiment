@@ -11,10 +11,13 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { tellsWhatIsGone } from "./engine-population.js";
+import { enginePopulationColumns, readEnginePopulationRow } from "./engine-population-storage.js";
 import type {
   ExecutionPublicationProjectionImage,
   ExecutionPublicationRepository,
 } from "./execution-publication-contracts.js";
+import { isFinal } from "./execution-publication-projection.js";
 import {
   applyFlowNodeOccurrencePage,
   canonicalBatchText,
@@ -53,6 +56,7 @@ export class SqliteFlowNodeOccurrenceRepository
     databaseFile: string,
     executions: Pick<ExecutionPublicationRepository, "get">,
     busyTimeoutMs: number = defaultBusyTimeoutMs,
+    private readonly now: () => number = Date.now,
   ) {
     requirePositive(busyTimeoutMs, "busyTimeoutMs");
     this.#executions = executions;
@@ -180,48 +184,64 @@ export class SqliteFlowNodeOccurrenceRepository
     status: Exclude<FlowNodeOccurrenceProjectionStatus, FlowNodeOccurrenceProjectionStatus.Healthy>,
     askedFrom?: number,
   ): Promise<boolean> {
-    const processInstanceId = registration.instance.processInstanceId;
+    return this.#transaction(() => this.#mark(registration, status, askedFrom));
+  }
+
+  async loseEnded(registration: OperateProcessRegistration, askedFrom: number, firstRunId: string): Promise<boolean> {
     return this.#transaction(() => {
-      this.#requireRegistration(registration);
-      // Read here and not before: another call may store meanwhile that the instance is over.
-      const positive = this.#hasPositiveHead(processInstanceId);
-      const execution = positive ? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId) : null;
-      if (positive && execution === null) throw new FlowNodeOccurrenceAuthorityNotReadyError();
-      const identity = occurrenceIdentityFromRegistration(registration);
-      const prior = readSqliteOccurrences(this.#database, processInstanceId, execution);
-      if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
-        return status === FlowNodeOccurrenceProjectionStatus.Gap;
-      }
-      if (prior?.status === FlowNodeOccurrenceProjectionStatus.Lost) return status === FlowNodeOccurrenceProjectionStatus.Lost;
-      if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
-      if (execution !== null && isFinalWith(prior, execution)) return false;
-      if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
-        return true;
-      }
-      if (prior === null) {
-        this.#writeHeader({
-          ...createEmptyFlowNodeOccurrenceProjection(identity),
-          status,
-        });
-      } else if (prior.status !== status) {
-        const changes = this.#database.prepare(`
-          UPDATE flow_node_occurrence_publications
-          SET status = ?
-          WHERE process_instance_id = ?
-        `).run(status, registration.instance.processInstanceId).changes;
-        if (changes !== 1) {
-          throw new FlowNodeOccurrenceIntegrityError(
-            "occurrence status classification lost its retained row",
-          );
-        }
-      }
-      if (status === FlowNodeOccurrenceProjectionStatus.Lost) {
-        settleSqliteStepContribution(this.#database, registration.instance,
-          execution ?? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId),
-          { ...prior ?? createEmptyFlowNodeOccurrenceProjection(identity), status });
-      }
-      return true;
+      const { known } = readEnginePopulationRow(this.#database.prepare(`SELECT revision, ${enginePopulationColumns} FROM engine_population`).get());
+      if (!tellsWhatIsGone(known, firstRunId, this.now())) return false;
+      const execution = SqliteExecutionPublicationRepository.readFrom(this.#database, registration.instance.processInstanceId);
+      return execution !== null && isFinal(execution) && this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Lost, askedFrom);
     });
+  }
+
+  /** What `mark` does, within the transaction of its caller. */
+  #mark(
+    registration: OperateProcessRegistration,
+    status: Exclude<FlowNodeOccurrenceProjectionStatus, FlowNodeOccurrenceProjectionStatus.Healthy>,
+    askedFrom?: number,
+  ): boolean {
+    const processInstanceId = registration.instance.processInstanceId;
+    this.#requireRegistration(registration);
+    // Read here and not before: another call may store meanwhile that the instance is over.
+    const positive = this.#hasPositiveHead(processInstanceId);
+    const execution = positive ? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId) : null;
+    if (positive && execution === null) throw new FlowNodeOccurrenceAuthorityNotReadyError();
+    const identity = occurrenceIdentityFromRegistration(registration);
+    const prior = readSqliteOccurrences(this.#database, processInstanceId, execution);
+    if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
+      return status === FlowNodeOccurrenceProjectionStatus.Gap;
+    }
+    if (prior?.status === FlowNodeOccurrenceProjectionStatus.Lost) return status === FlowNodeOccurrenceProjectionStatus.Lost;
+    if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
+    if (execution !== null && isFinalWith(prior, execution)) return false;
+    if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
+      return true;
+    }
+    if (prior === null) {
+      this.#writeHeader({
+        ...createEmptyFlowNodeOccurrenceProjection(identity),
+        status,
+      });
+    } else if (prior.status !== status) {
+      const changes = this.#database.prepare(`
+        UPDATE flow_node_occurrence_publications
+        SET status = ?
+        WHERE process_instance_id = ?
+      `).run(status, registration.instance.processInstanceId).changes;
+      if (changes !== 1) {
+        throw new FlowNodeOccurrenceIntegrityError(
+          "occurrence status classification lost its retained row",
+        );
+      }
+    }
+    if (status === FlowNodeOccurrenceProjectionStatus.Lost) {
+      settleSqliteStepContribution(this.#database, registration.instance,
+        execution ?? SqliteExecutionPublicationRepository.readFrom(this.#database, processInstanceId),
+        { ...prior ?? createEmptyFlowNodeOccurrenceProjection(identity), status });
+    }
+    return true;
   }
 
   close(): void {

@@ -33,6 +33,10 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
         SELECT process_instance_id, population_ordinal AS place
         FROM (${failedItemsSql(family, maximumCountedHistories)}) AS failed
         JOIN ${processes} ON process_instance_id = failed.item_key
+        WHERE NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.operate_execution_publications AS execution
+          WHERE execution.process_instance_id = failed.item_key AND execution.status = 'released'
+        )
       ), late AS (
         SELECT history_read_at_epoch_ms AS read_at
         FROM ${processes} AS process

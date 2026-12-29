@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 
 import {
   OperatePostgresqlRecoveryFamily, PostgresqlEnginePopulationRepository, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep, PostgresqlFlowNodeMetricsReader,
-  PostgresqlInstanceReleaseRepository, PostgresqlOperateRecoveryCandidateSource, PostgresqlOperateRecoveryFenceError, PostgresqlProcessInstanceRepository, readPostgresqlHistoryLosses,
+  PostgresqlFlowNodeOccurrenceRecoveryStep, PostgresqlInstanceReleaseRepository, PostgresqlOperateRecoveryCandidateSource, PostgresqlOperateRecoveryFenceError, PostgresqlProcessInstanceRepository, readPostgresqlHistoryLosses,
 } from "@bpmn-lean/platform-operate";
 import type { InstanceReleaseWritten } from "@bpmn-lean/platform-operate";
 
@@ -63,6 +63,7 @@ if (baseUrl === undefined) {
       const [row] = await ask("SELECT instances::int, with_gap::int, released::int, without_steps::int FROM bpmn_platform.operate_step_population_totals WHERE definition_version = $1", version);
       return row === undefined ? [0, 0, 0, 0] : Object.values(row).map(Number);
     },
+    damage: async (id) => { await ask("UPDATE bpmn_platform.operate_process_instances SET public_identity_json = '{}' WHERE process_instance_id = $1", Buffer.from(id)); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
     stored: async (id) => {
       const execution = await readExecution(runtime, id);
@@ -165,6 +166,66 @@ if (baseUrl === undefined) {
     assert.equal((await repository.release(write(["one"]))).kind, "released");
     await assert.rejects(runtime.transaction(steps));
     assert.deepEqual(await store.totals(1), [1, 1, 1, 0]);
+  });
+
+  test("the steps of an ended instance that Temporal deleted are given up once the engine was found for an hour, and the statistics are told again", async () => {
+    await store.register("ended");
+    await observeExecution(runtime, await exact("ended"), pageOf(firstPage(), "ended"));
+    await observeOccurrence(runtime, await exact("ended"), pageOf(occurrenceFirstPage(), "ended"));
+    await observeExecution(runtime, await exact("ended"), pageOf(completedPage(), "ended"));
+    const now = await store.now();
+    const engine = { ...knownEngine, sameSinceEpochMs: now - 2 * hour };
+    const step = async () => {
+      const { known } = await population.read();
+      const prepared = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+        runtime, gateway: { observe: async () => ({ kind: "notFound" }) },
+        population: { look: async () => ({ look: "same", bound: true, known: { ...engine, firstRunId: known!.firstRunId }, failure: null }) },
+      }).prepare(candidateKey(await exact("ended")));
+      await runtime.transaction(prepared.kind === "undecided" && prepared.apply !== undefined ? prepared.apply : assert.fail(prepared.kind));
+      return (await store.stored("ended")).slice(3);
+    };
+    for (const early of [{ ...engine, sameSinceEpochMs: now - hour + 60_000 }, { ...engine, sameSinceEpochMs: null }, { ...engine, olderSinceEpochMs: now }]) {
+      await store.engine(early);
+      assert.deepEqual(await step(), ["healthy", 2]);
+    }
+    const metrics = async () => {
+      const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(registration.instance.definition);
+      return answer.kind === "available" && answer.read.value.kind === "available" ? answer.read.value.snapshot.population.withGap : "unavailable";
+    };
+    await ask("UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET last_complete_observed_at_epoch_ms = 1");
+    assert.equal(await metrics(), "unavailable");
+    await store.engine(engine);
+    assert.deepEqual(await step(), ["lost", 2]);
+    assert.equal(await metrics(), 1);
+    assert.deepEqual(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10), []);
+  });
+
+  test("an instance whose history was given up is named until its end is stored, and once it is unknown it can be released", async () => {
+    await lost(["given-up", "ended", "beside"]);
+    await store.observe("ended", "finished");
+    for (const id of ["given-up", "ended"]) {
+      await store.unknown(id, null, null);
+      await ask("INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
+        OperatePostgresqlRecoveryFamily.CommittedExecution, Buffer.from(id));
+    }
+    try {
+      assert.deepEqual(await repository.givenUp(10), ["given-up"]);
+      const before = await store.now();
+      await repository.noteUnknown(["given-up", "ended"]);
+      const { readings } = await repository.held(["given-up", "ended"]);
+      const noted = readings.get("given-up");
+      assert.ok(noted?.kind === "unknown" && noted.unknownSinceEpochMs >= before);
+      assert.deepEqual(readings.get("ended"), { kind: "ended" });
+      await store.unknown("given-up", before - 2 * hour, null);
+      await repository.noteUnknown(["given-up"]);
+      assert.deepEqual((await repository.held(["given-up"])).readings.get("given-up"), { kind: "unknown", unknownSinceEpochMs: before - 2 * hour, lastReadAtEpochMs: null });
+      const givenUp = async () => (await readPostgresqlHistoryLosses(runtime, hour)).recovery!.givenUp.first.map(({ processInstanceId }) => processInstanceId).toSorted();
+      assert.deepEqual(await givenUp(), ["ended", "given-up"]);
+      assert.equal((await repository.release(write(["given-up"]))).kind, "released");
+      assert.deepEqual([await repository.givenUp(10), await givenUp()], [[], ["ended"]]);
+    } finally {
+      await ask("DELETE FROM bpmn_platform.recovery_leases");
+    }
   });
 
   test("the statistics of a version that an instance closed for good are told again after its release, with the gap, and its history stays readable", async () => {

@@ -16,6 +16,7 @@ import {
   WorkflowExecutionAlreadyStartedError,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
+  isGrpcServiceError,
   type Client,
   type WorkflowHandle,
   type WorkflowUpdateHandle,
@@ -35,6 +36,7 @@ import { pendingSteps } from "./pending-steps.js";
 import { PageKind } from "./publication.js";
 import type { JsonValue } from "./port.js";
 import { ChainState, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { saysNotFound } from "./status-detail.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
@@ -221,6 +223,20 @@ async function notTaken<Told, Answer>(client: Client, workflowId: string, firstR
     throw new Error(`the input committed and its answer is still owed: ${workflowId} did not take it again (${code})`);
   }
   throw new NotTakenError(code);
+}
+
+/**
+ * Whether the server itself says that it holds no chain `workflowId`. The SDK's handle makes one error of every not-found and keeps
+ * no detail, so the service's own call is asked: only the server's typed detail tells an absence, and a proxy that found nothing has none.
+ */
+async function saysNoChain(client: Client, workflowId: string): Promise<boolean> {
+  try {
+    await client.workflowService.describeWorkflowExecution({ namespace: client.options.namespace, execution: { workflowId } });
+    return false;
+  } catch (error) {
+    if (isGrpcServiceError(error) && saysNotFound(error.metadata.get("grpc-status-details-bin"))) return true;
+    throw error;
+  }
 }
 
 /** The Run of the chain `workflowId` that is current now, a closed one included, `null` when Temporal holds none. */
@@ -449,7 +465,7 @@ export class ProcessClient implements ProcessHost {
         failing: chain === ChainState.Running ? failingReason(description.searchAttributes) : null,
       };
     } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return null;
+      if (error instanceof WorkflowNotFoundError && await saysNoChain(this.client, workflowId)) return null;
       throw error;
     }
   }

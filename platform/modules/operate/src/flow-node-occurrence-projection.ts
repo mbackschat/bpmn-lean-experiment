@@ -83,6 +83,11 @@ export interface FlowNodeOccurrenceRepository {
     status: Exclude<FlowNodeOccurrenceProjectionStatus, FlowNodeOccurrenceProjectionStatus.Healthy>,
     askedFrom?: number,
   ): Promise<boolean>;
+  /**
+   * Marks the steps after `askedFrom` as `Lost`, and answers whether it did: only of an instance whose execution is stored to its end,
+   * and only while the engine `firstRunId` tells what is gone (`tellsWhatIsGone`), all judged in the transaction of the mark.
+   */
+  loseEnded(registration: OperateProcessRegistration, askedFrom: number, firstRunId: string): Promise<boolean>;
 }
 
 export interface FlowNodeOccurrenceGateway {

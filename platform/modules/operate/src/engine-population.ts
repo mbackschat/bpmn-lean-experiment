@@ -15,6 +15,18 @@ export type KnownEnginePopulation = Readonly<{
   olderSinceEpochMs: number | null;
 }>;
 
+/** For how long the engine must have been found before the platform gives up what Temporal does not know. */
+export const goneAfterMs = 3_600_000;
+
+/**
+ * Whether the engine `firstRunId` is the known one and has been found for `goneAfterMs` without showing an older state, so that an
+ * instance it does not know is gone. A shorter time could be a wrong address or a server that was only just put right.
+ */
+export function tellsWhatIsGone(known: KnownEnginePopulation | null, firstRunId: string, nowEpochMs: number): boolean {
+  return known !== null && known.firstRunId === firstRunId && known.olderSinceEpochMs === null &&
+    known.sameSinceEpochMs !== null && nowEpochMs - known.sameSinceEpochMs >= goneAfterMs;
+}
+
 /** What Temporal tells of the ingress at the engine's address. */
 export type EngineSightingReading =
   | Readonly<{ kind: "running"; firstRunId: string; runStartedMs: number; historyLength: number }>

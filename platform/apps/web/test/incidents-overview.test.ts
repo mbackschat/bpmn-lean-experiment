@@ -50,7 +50,7 @@ test("instances without a record keep the page from calling itself empty and sta
 });
 
 test("unknown instances and released ones that run again stand before the incidents, and past releases behind them", () => {
-  const none = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], releases: [], runningAgain: nobody };
+  const none = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], runningAgain: nobody };
   const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "operator", recordedAt: "2026-12-28T10:00:00.000Z", instances: 1, temporalPutBack: false };
   for (const quiet of [null, "unknown", none, { ...none, releases: [release] }]) assert.match(render({ unknown: quiet }), /No current incidents\./u);
   for (const unknown of [{ ...none, population: "other", withoutEnd: 1, unknown: 1 }, { ...none, runningAgain: one }]) {

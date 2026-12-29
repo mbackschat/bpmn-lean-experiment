@@ -1,8 +1,8 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
-import { decodeUnknownInstanceCause } from "@bpmn-lean/platform-contracts";
+import { decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import type { FoundProcessInstance } from "./contracts.js";
-import type { InstanceEndReading, UnknownInstanceReading } from "./instance-release.js";
+import type { InstanceEndReading, UnknownInstanceReading, UnknownInstancesReading } from "./instance-release.js";
 import { decodeStoredProcessInstanceIdentity } from "./process-instance-values.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -17,7 +17,21 @@ export function heldKind(
   return unknownSinceEpochMs === null ? { kind: "known" } : { kind: "unknown", unknownSinceEpochMs, lastReadAtEpochMs };
 }
 
-export function readUnknownInstance(row: Row): UnknownInstanceReading {
+/** The instances of `rows`. One row that is damaged leaves out only its own, so that the others can still be released. */
+export function readUnknownInstances(rows: readonly Readonly<{ processInstanceId: string; row: Row }>[]): Pick<UnknownInstancesReading, "instances" | "unreadable"> {
+  const instances: UnknownInstanceReading[] = [];
+  const unreadable: DiagnosedFailure[] = [];
+  for (const { processInstanceId, row } of rows) {
+    try {
+      instances.push(readUnknownInstance(row));
+    } catch (cause: unknown) {
+      unreadable.push(new DiagnosedFailure(FailureDiagnosis.InstanceIdentityUnreadable, { processInstanceId, cause }));
+    }
+  }
+  return { instances, unreadable };
+}
+
+function readUnknownInstance(row: Row): UnknownInstanceReading {
   return {
     instance: decodeStoredProcessInstanceIdentity(text(row.public_identity_json)),
     unknownSinceEpochMs: whole(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.last_read_at_epoch_ms),

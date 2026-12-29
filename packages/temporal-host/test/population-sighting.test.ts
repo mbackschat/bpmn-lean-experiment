@@ -11,7 +11,7 @@ import { config, hosted, ingressId } from "./fixtures/standing-host.ts";
 import { detailOf } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
+const { PopulationClient, ProcessClient } = await load("client") as typeof import("../src/client.ts");
 
 type Host = Awaited<ReturnType<typeof hosted>>;
 const sight = ({ settled, calling, population }: Host) => settled(calling(() => population.sighting()));
@@ -55,4 +55,15 @@ test("only the server's own word tells an absence, for a Namespace as for a Work
     host.temporal.says(details);
     await assert.rejects(asked(), /workflow not found/u);
   }
+});
+
+test("a chain is gone only by the server's own word too, and a bare not-found is thrown", async () => {
+  const host = await hosted();
+  const asked = (workflowId: string) => host.settled(host.calling(() => new ProcessClient(host.temporal.client(), "queue").describe(workflowId)));
+  assert.equal(await asked("never created"), null);
+  for (const details of [[], [detailOf(grpcNotFound, "PermissionDeniedFailure", new Uint8Array())], [detailOf(grpcNotFound, "NamespaceNotFoundFailure", new Uint8Array())]]) {
+    host.temporal.says(details);
+    await assert.rejects(asked("never created"), /workflow not found/u);
+  }
+  assert.equal((await asked(ingressId))?.workflowId, ingressId, "one that is there needs no second question");
 });

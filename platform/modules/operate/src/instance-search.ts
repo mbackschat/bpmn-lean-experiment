@@ -142,7 +142,7 @@ export interface InstanceSearchEngine {
   }>>;
   instanceStart(processInstanceId: string, committed: boolean, sendBeforeEpochMs: number): Promise<
     | Readonly<{ status: "committed"; directIntent: InstanceToTakeUp["directIntent"]; ended: boolean }>
-    | Readonly<{ status: "notCommitted" | "undecided" | "missing" }>
+    | Readonly<{ status: "notCommitted" | "undecided" | "missing" | "otherInstance" }>
   >;
   deployedSource(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; sourceSha256: string }> | null>;
 }
@@ -180,7 +180,7 @@ type InstanceSearchServiceOptions = Readonly<{
   /** Records the instance as one that the platform found and says whether it is recorded; it may be asked again after a part was done. */
   takeUp(found: InstanceToTakeUp): Promise<boolean>;
   /** Looks for the released instances (`InstanceReleaseService`), each time a round came to its rest. */
-  askReleased?(sendBeforeEpochMs: number): Promise<InstanceSearchStep["failure"]>;
+  askSetAside?(sendBeforeEpochMs: number): Promise<InstanceSearchStep["failure"]>;
 }>;
 
 /** What came of one step: whether another one is due at once, and what kept the engine from answering or an instance from being recorded. */
@@ -210,7 +210,7 @@ export class InstanceSearchService {
       : await this.#shortRound(state, shortRestsUntilEpochMs, nowEpochMs, resting ? deadlineEpochMs : halfwayTo(deadlineEpochMs));
     if (resting) return { again: false, failure };
     const step = await this.#longStep(revision, state, nowEpochMs, deadlineEpochMs);
-    const told = step.again ? null : await this.options.askReleased?.(halfwayTo(deadlineEpochMs)) ?? null;
+    const told = step.again ? null : await this.options.askSetAside?.(halfwayTo(deadlineEpochMs)) ?? null;
     return { ...step, failure: step.failure ?? failure ?? told };
   }
 
@@ -497,6 +497,8 @@ export class InstanceSearchService {
         }
         case "undecided": answered.push({ processInstanceId, committed, asksAtEpochMs: nextRound }); break;
         case "notCommitted": settled.push(processInstanceId); break;
+        // The instance that was found is gone from its address either way.
+        case "otherInstance":
         case "missing": {
           // What was begun is brought to its end, or an instance would stay in one list and lack its start's record for good.
           const version = begun ? await versionOf(definition, deploymentId) : null;

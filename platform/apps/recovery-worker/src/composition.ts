@@ -306,7 +306,7 @@ function createDomainRecoveryBindings(
   });
   const instanceReleases = new InstanceReleaseService({ repository: releases, population: enginePopulation, engine: engine.processOperations });
   const instanceSearch = new InstanceSearchService({
-    askReleased: async (sendBeforeEpochMs) => await instanceReleases.askReleased(sendBeforeEpochMs),
+    askSetAside: async (sendBeforeEpochMs) => await instanceReleases.askSetAside(sendBeforeEpochMs),
     repository: new PostgresqlInstanceSearchRepository(database),
     engine: engine.processOperations,
     population: enginePopulation,
@@ -364,6 +364,7 @@ function createDomainRecoveryBindings(
   const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({
     runtime: database,
     gateway: engine.processFlowNodeOccurrences,
+    population: enginePopulation,
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotRecoveryStep({
     runtime: database,

@@ -20,6 +20,10 @@ import { firstPage, headOnlyPage, headPageWithoutCurrent, registration, secondPa
 import { occurrenceFirstPage, occurrenceSecondPage } from "./flow-node-occurrence-fixture.ts";
 import { storedExecution, storedOccurrences, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
 
+/** The stored row of an engine that was found. */
+const storedEngine = {
+  revision: "1", first_run_id: "run-1", recorded_at_epoch_ms: "1", same_since_epoch_ms: "1", seen_run_started_at_epoch_ms: "1", seen_history_length: "1", seen_at_epoch_ms: "1", older_since_epoch_ms: null,
+};
 const key = new TextEncoder().encode(registration.instance.processInstanceId);
 const whole = storedExecution(firstPage());
 const retained = storedOccurrences(occurrenceFirstPage(), whole);
@@ -91,6 +95,38 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
   assert.ok(await apply(caughtUp) > 0);
   assert.ok(await apply(caughtUp, { observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
   assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
+});
+
+test("the steps of an ended instance that Temporal deleted are lost once the engine of the store was found for an hour", async () => {
+  const now = 10 * 3_600_000;
+  const over = storedExecution(firstPage(3), { ...secondPage(), current: { ...secondPage().current!, stopped: "endedOutsideEngine" } });
+  const found = { firstRunId: "run-1" };
+  const attempt = async ({ look = "same", execution = over, row = {} }: Readonly<{ look?: string; execution?: ExecutionPublicationProjectionImage; row?: object }>) => {
+    const asked: string[] = [];
+    const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+      runtime: { query: async () => ({ rows: [storedPairRow(execution, retained)] }) } as never,
+      gateway: { observe: async () => (asked.push("steps"), { kind: "notFound" }) },
+      population: { look: async () => (asked.push("engine"), { look, bound: true, known: found, failure: null } as never) },
+    }).prepare(key);
+    const written: unknown[] = [];
+    if ("apply" in result && result.apply !== undefined) await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
+      if (text.includes("operate_engine_population")) {
+        assert.match(text, /FOR SHARE$/u);
+        return { rows: [{ ...storedEngine, same_since_epoch_ms: String(now - 3_600_000), now_epoch_ms: String(now), ...row }], rowCount: 1 };
+      }
+      if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
+      if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
+      return { rows: [storedPairRow(execution, retained)], rowCount: 1 };
+    } } as never);
+    return [result.kind, "cause" in result && result.cause?.error instanceof DiagnosedFailure ? result.cause.error.diagnosis : null, asked, written.length];
+  };
+  const unknown = ["undecided", FailureDiagnosis.ExecutionHistoryUnknown, ["steps", "engine"]];
+  assert.deepEqual(await attempt({}), [...unknown, 1]);
+  for (const look of ["other", "absent", "ended", "unanswered"]) assert.deepEqual(await attempt({ look }), [...unknown, 0], look);
+  for (const row of [
+    { same_since_epoch_ms: String(now - 3_599_999) }, { same_since_epoch_ms: null }, { older_since_epoch_ms: "1" }, { first_run_id: "run-2" },
+  ]) assert.deepEqual(await attempt({ row }), [...unknown, 0], JSON.stringify(row));
+  assert.deepEqual(await attempt({ execution: whole }), ["undecided", null, ["steps"], 0], "of one that is not over the release decides");
 });
 
 test("the step marks, once, that the steps of an ended instance can be read no more, and goes on asking", async () => {

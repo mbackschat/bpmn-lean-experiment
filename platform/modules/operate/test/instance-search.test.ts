@@ -96,7 +96,7 @@ function platform({ pageSize = 500 } = {}) {
       },
       unregistered: async () => at.unregistered,
     },
-    askReleased: async (sendBefore) => { at.askedReleased.push(sendBefore); return at.releasedFailure; },
+    askSetAside: async (sendBefore) => { at.askedReleased.push(sendBefore); return at.releasedFailure; },
     takeUp: async (found) => {
       if (at.refused.has(found.instance.processInstanceId)) throw error;
       at.taken.push(found);

@@ -561,6 +561,8 @@ type PublicUnknownInstances = DeepReadonly<{
     lastReadAt: string | null;
     releasableFrom: string;
   }[];
+  /** How many are left out of `instances` because their stored identity cannot be read. The log of the platform server names each. */
+  unreadable: number;
   releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
   runningAgain: PublicHistoryInstances;
 }>;
@@ -582,14 +584,18 @@ Where one does not hold, the answer is 409 with `refused` and its reason: `unkno
 
 A release is final for the platform and sends nothing to Temporal:
 
-- The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays `indeterminate` and is sent no more.
-- What was read of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read there is no history to show.
+- The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays as it is and is sent no more, also when its user asks again.
+- What was read whole of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read, or that was not read to its last known step, there is no history to show.
 - The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps.
 - The list of instances and the page of the instance say that Temporal did not know it, and when it was released. Who released it stands in the section and in the [operator history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) of the instance.
 
-For 30 days the platform asks Temporal once a day for each released instance. One that runs there after all is named in the section until it has ended, and stays released: the platform does not show its tasks. An operator has to end it in Temporal.
+For 30 days the platform asks Temporal once a day for each released instance, and again after an hour where no answer came. One that runs there after all is named in the section until it has ended, and stays released: the platform does not show its tasks. An operator has to end it in Temporal.
 
-One case has no remedy: an instance whose execution was read to its end, but not its steps, before Temporal deleted it. Its end is known, so it cannot be released, no page counts it, and the step metrics of its version stay unavailable. The log of the recovery Worker names it.
+An instance whose end was read, but not all its steps, before Temporal deleted it cannot be released, since its end is known, and needs no release. Once the engine has been found for an hour, the platform gives up the missing steps by itself. A look right after the answer has to show the engine again, and while Temporal shows an older state nothing is given up. The instance then counts in `withGap`, and the step metrics of its version are available again if nothing else keeps them back.
+
+An instance whose history was [given up](#incomplete-histories) is asked for as well: every ten minutes each recovery Worker asks for up to 100 of them, chosen at random. One that Temporal does not know can be released like the others an hour later.
+
+One case has no remedy: an ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones, so the step metrics of its version stay unavailable. The log names it.
 
 ### Cancelling an instance
 

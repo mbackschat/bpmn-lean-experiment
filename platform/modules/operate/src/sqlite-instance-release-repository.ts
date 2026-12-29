@@ -9,9 +9,9 @@ import { ExecutionPublicationProjectionStatus } from "./execution-publication-co
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityFromRegistration, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import { readingNotedWithinMs, refusedRelease, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
+import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstance, whole, wholeOrNull } from "./instance-release-storage.js";
+import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
 import { decodeStoredProcessInstanceIdentity } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
@@ -52,7 +52,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     return this.#transaction("DEFERRED", () => {
       const withoutEnd = this.#count(`SELECT count(*) AS count FROM (SELECT 1 ${instances} WHERE ${hasStoredEndSql} IS NOT TRUE LIMIT ${String(maximumCountedHistories)})`);
       const unknown = this.#database.prepare(`
-        SELECT process.public_identity_json, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
+        SELECT process.process_instance_id, process.public_identity_json, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
           COALESCE(reading.unknown_since_epoch_ms - reading.read_at_epoch_ms <= ? + ${String(readingNotedWithinMs)}, 1) AS too_early
         ${instances}
         WHERE reading.unknown_since_epoch_ms IS NOT NULL AND ${hasStoredEndSql} IS NOT TRUE
@@ -64,7 +64,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       `).all();
       return {
         withoutEnd, unknown: unknown.length, tooEarly: unknown.filter((row) => row.too_early === 1).length,
-        instances: unknown.slice(0, maximumReleasedInstances).map(readUnknownInstance),
+        ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row }))),
         releases: this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all().map(readReleaseRow),
         runningAgain: { count: again.length, first: again.slice(0, maximumNamedHistories).map((row) => decodeStoredProcessInstanceIdentity(String(row.public_identity_json))) },
       };
@@ -145,12 +145,23 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     `).all(nowEpochMs, nowEpochMs - releasedAskedForMs, limit).map((row) => String(row.process_instance_id));
   }
 
-  async noteReleased(asked: readonly string[], runningAgain: readonly string[]): Promise<void> {
+  async noteReleased(asked: readonly string[], runningAgain: readonly string[], undecided: readonly string[]): Promise<void> {
     const nowEpochMs = this.now();
     this.#transaction("IMMEDIATE", () => {
       const note = this.#database.prepare("UPDATE released_instances SET asks_at_epoch_ms = ?, running_since_epoch_ms = CASE WHEN ? = 1 THEN coalesce(running_since_epoch_ms, ?) END WHERE process_instance_id = ?");
       for (const id of asked) note.run(nowEpochMs + releasedAskedEveryMs, runningAgain.includes(id) ? 1 : 0, nowEpochMs, id);
+      const putOff = this.#database.prepare("UPDATE released_instances SET asks_at_epoch_ms = ? WHERE process_instance_id = ?");
+      for (const id of undecided) putOff.run(nowEpochMs + releasedAskedAgainMs, id);
     });
+  }
+
+  /** Local mode gives no history up: it reads one whenever somebody asks for it. */
+  async givenUp(): Promise<readonly string[]> {
+    return [];
+  }
+
+  async noteUnknown(processInstanceIds: readonly string[]): Promise<void> {
+    if (processInstanceIds.length > 0) throw new Error("local mode gave no history up");
   }
 
   #stored(releaseId: string): StoredInstanceRelease | null {

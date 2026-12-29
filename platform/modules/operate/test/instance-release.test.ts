@@ -8,12 +8,13 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 
-import { firstPage, pageOf, registration } from "./execution-publication-fixture.ts";
+import { completedPage, firstPage, pageOf, registration } from "./execution-publication-fixture.ts";
+import { occurrenceFirstPage } from "./flow-node-occurrence-fixture.ts";
 import { knownEngine } from "./support/engine-population-repository-contract.ts";
 import { day, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId } from "./support/instance-release-repository-contract.ts";
 import { sqliteInstanceReleaseStore } from "./support/sqlite-instance-release-store.ts";
 
-type Answer = "missing" | "running" | "ended" | "undecided";
+type Answer = "missing" | "running" | "ended" | "undecided" | "otherInstance";
 
 /** Local mode with an engine found for two hours that does not know "a" and "b" for as long. */
 async function platform() {
@@ -30,7 +31,7 @@ async function platform() {
     await store.register(id);
     await store.unknown(id, at.now - 2 * hour, null);
   }
-  const service = new InstanceReleaseService({
+  const options: ConstructorParameters<typeof InstanceReleaseService>[0] = {
     repository: store.repository,
     population: { look: async () => {
       // The last one stays.
@@ -46,14 +47,15 @@ async function platform() {
         const told = engine.answers.get(id) ?? "missing";
         const answer = typeof told === "function" ? told() : told;
         await engine.meanwhile();
-        return answer === "missing" || answer === "undecided" ? { status: answer } : { status: "committed", directIntent: { protocol: "direct", intentSha256: "1".repeat(64) }, ended: answer === "ended" };
+        return answer === "missing" || answer === "undecided" || answer === "otherInstance" ? { status: answer } : { status: "committed", directIntent: { protocol: "direct", intentSha256: "1".repeat(64) }, ended: answer === "ended" };
       },
     },
-  });
+  };
+  const service = new InstanceReleaseService(options);
   const release = async (ids: readonly string[], { actor = "operator", id = releaseId(1), ...request }: { actor?: string; id?: string; temporalPutBack?: true } = {}) =>
     await service.release(actor, id, { processInstanceIds: [...ids], ...request });
   const untouched = async () => (await Promise.all(["a", "b"].map(store.stored))).every(([observation, status]) => observation === "active" && status === undefined);
-  return { ...local, known, engine, service, release, untouched };
+  return { ...local, known, engine, options, service, release, untouched };
 }
 const changed = (...entries: readonly (readonly [string, string])[]) =>
   ({ kind: "refused", refused: { reason: "unknownInstancesChanged", changed: entries.map(([processInstanceId, why]) => ({ processInstanceId, why })) } });
@@ -133,8 +135,10 @@ test("an instance that Temporal knows again, ended or not, keeps the others from
     assert.equal((await release(["a"])).kind, "released");
   }
   const { engine, release, untouched, store } = await platform();
-  engine.answers.set("b", "undecided");
-  assert.deepEqual([(await release(["a", "b"])).kind, await untouched()], ["unanswered", true]);
+  for (const answer of ["undecided", "otherInstance"] as const) {
+    engine.answers.set("b", answer);
+    assert.deepEqual([(await release(["a", "b"])).kind, await untouched()], ["unanswered", true], answer);
+  }
   engine.answers.set("b", () => { throw new Error("no connection"); });
   await assert.rejects(release(["a", "b"]), /no connection/u);
   assert.deepEqual([await untouched(), (await store.repository.read(day)).unknown], [true, 2]);
@@ -155,12 +159,60 @@ test("an instance that comes back, or is released by another operator, while the
   assert.equal((await same.store.repository.read(day)).releases.length, 1);
 });
 
+test("a request that another one with its ID overtakes gets the answer of that one", async () => {
+  const { options, release, store, at } = await platform();
+  let first = true;
+  // The second request finds no release of its ID, and the first commits before the second reads what is held.
+  const overtaken = new InstanceReleaseService({
+    ...options,
+    repository: new Proxy(store.repository, { get: (target, name) => {
+      const member: unknown = Reflect.get(target, name);
+      if (typeof member !== "function") return member;
+      return async (...values: unknown[]) => {
+        if (name === "held" && first) {
+          first = false;
+          assert.equal((await release(["a", "b"])).kind, "released");
+        }
+        return await (member as (...given: unknown[]) => unknown).apply(target, values);
+      };
+    } }),
+  });
+  assert.deepEqual(await overtaken.release("operator", releaseId(1), { processInstanceIds: ["b", "a"] }), { kind: "released", recordedAtEpochMs: at.now });
+  assert.equal((await store.repository.read(day)).releases.length, 1);
+});
+
+test("an instance whose history was given up is noted as unknown or known, some of them every ten minutes", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: 1 });
+  const { options, engine, store } = await platform();
+  const noted: unknown[] = [];
+  const repository = new Proxy(store.repository, { get: (target, name) => {
+    if (name === "givenUp") return async () => ["gone", "back", "silent"];
+    if (name === "noteUnknown" || name === "noteKnown") return async (ids: readonly string[]) => { noted.push([name, ids]); };
+    const member: unknown = Reflect.get(target, name);
+    return typeof member === "function" ? (member as (...given: unknown[]) => unknown).bind(target) : member;
+  } });
+  const asking = new InstanceReleaseService({ ...options, repository });
+  engine.answers.set("back", "running").set("silent", "undecided");
+  engine.looks = [{ look: "other" }];
+  await asking.askSetAside(Date.now() + 1_000);
+  assert.deepEqual([noted, engine.asked], [[], []], "a wrong server knows none of them");
+  engine.looks = [];
+  await asking.askSetAside(Date.now() + 1_000);
+  const once = [["noteUnknown", ["gone"]], ["noteKnown", ["back"]]];
+  assert.deepEqual(noted, once);
+  await asking.askSetAside(Date.now() + 1_000);
+  assert.deepEqual(noted, once);
+  context.mock.timers.tick(600_000);
+  await asking.askSetAside(Date.now() + 1_000);
+  assert.deepEqual(noted, [...once, ...once]);
+});
+
 test("a released instance is looked for once a day for a month, and one that runs again is told and changes nothing", async () => {
   const { service, engine, release, store, at } = await platform();
   await release(["a", "b"]);
   const ask = async () => {
     engine.asked.length = 0;
-    const failure = await service.askReleased(Date.now() + 1_000);
+    const failure = await service.askSetAside(Date.now() + 1_000);
     return [failure === null, engine.asked.toSorted()];
   };
   assert.deepEqual(await ask(), [true, []]);
@@ -172,8 +224,10 @@ test("a released instance is looked for once a day for a month, and one that run
   engine.looks = [];
   engine.answers.set("a", "undecided");
   assert.deepEqual(await ask(), [true, ["a", "b"]]);
+  assert.deepEqual(await ask(), [true, []], "the one without an answer does not stand before the others");
+  at.now += hour;
   engine.answers.set("a", "running");
-  assert.deepEqual(await ask(), [true, ["a"]], "the one without an answer is due still");
+  assert.deepEqual(await ask(), [true, ["a"]], "and is asked for after an hour");
   const { runningAgain } = await store.repository.read(day);
   assert.deepEqual([runningAgain.count, runningAgain.first.map(({ processInstanceId }) => processInstanceId)], [1, ["a"]]);
   assert.deepEqual((await store.stored("a")).slice(0, 2), ["closed", "released"]);
@@ -181,6 +235,11 @@ test("a released instance is looked for once a day for a month, and one that run
   at.now += day;
   assert.deepEqual(await ask(), [true, ["a", "b"]]);
   assert.equal((await store.repository.read(day)).runningAgain.count, 1, "one that has ended needs nobody");
+  engine.answers.set("a", "otherInstance");
+  at.now += day;
+  assert.deepEqual(await ask(), [true, ["a", "b"]]);
+  assert.equal((await store.repository.read(day)).runningAgain.count, 1, "no answer changes nothing");
+  engine.answers.set("a", "running");
   at.now += 28 * day;
   assert.deepEqual(await ask(), [true, ["a"]], "one that runs is asked for until it ended");
   engine.answers.set("a", "ended");
@@ -233,6 +292,57 @@ test("the statistics of a version that an unknown instance closed are told again
     const exact = (await instances.getRegistration("a"))!;
     assert.equal((await executions.applyPage(exact, { ...pageOf(firstPage(), "a") })).status, "released");
     assert.equal((await reconciliation.rebuild("a")).kind, "available");
+  } finally {
+    statistics.close();
+  }
+});
+
+test("the steps of an ended instance that Temporal deleted are given up once its engine was found for an hour, and the statistics are told again", async () => {
+  const { store, engine, options, instances, executions, occurrences, databaseFile, at, known } = await platform();
+  await store.register("ended");
+  const exact = (await instances.getRegistration("ended"))!;
+  await executions.applyPage(exact, pageOf(firstPage(), "ended"));
+  await occurrences.applyPage(exact, pageOf(occurrenceFirstPage(), "ended"));
+  await executions.applyPage(exact, pageOf(completedPage(), "ended"));
+  for (const id of ["a", "b"]) await store.repository.noteKnown([id]);
+  let steps = "notFound";
+  const reconciliation = new ExecutionPublicationReconciliationService({ registrations: instances, publications: executions, gateway: { observe: async () => ({ kind: "unavailable" }) } });
+  const service = new FlowNodeOccurrenceReconciliationService({
+    publications: occurrences, gateway: { observe: async () => ({ kind: steps } as never) },
+    population: options.population,
+  });
+  const statistics = new SqliteStepStatisticsRepository(databaseFile);
+  const metrics = async () => {
+    const answer = await new FlowNodeMetricsAggregationService({
+      definitions: { get: async () => registration.instance.definition }, statistics, executions: reconciliation, occurrences: service,
+    }).get({ processId: "Process_1", version: 1 });
+    return answer?.kind === "available" ? answer.snapshot.population.withGap : answer?.kind;
+  };
+  const status = async () => (await occurrences.get("ended"))?.status;
+  try {
+    assert.equal((await store.repository.release({ releaseId: releaseId(9), actorId: "operator", request: { processInstanceIds: ["ended"] }, firstRunId: known.firstRunId, retentionMs: day })).kind, "refused");
+    for (const [looks, stored] of [
+      [[{ look: "other" }], known], [[{ look: "absent" }], known], [[{ look: "unanswered" }], known], [[], { ...known, sameSinceEpochMs: at.now - hour + 1 }],
+      [[], { ...known, sameSinceEpochMs: null }], [[], { ...known, olderSinceEpochMs: 1 }], [[], { ...known, firstRunId: "run-2" }],
+    ] as const) {
+      engine.looks = [...looks];
+      await store.engine(stored);
+      assert.equal((await service.reconcile(exact, 3)).kind, "unavailable");
+      assert.notEqual(await status(), "lost", JSON.stringify([looks, stored]));
+    }
+    engine.looks = [];
+    await store.engine(known);
+    steps = "unavailable";
+    assert.equal((await service.reconcile(exact, 3)).kind, "unavailable");
+    assert.notEqual(await status(), "lost", "an engine that has no answer does not say that it does not know it");
+    steps = "notFound";
+    assert.equal((await service.reconcile((await instances.getRegistration("a"))!)).kind, "unavailable", "of one that is not over the release decides");
+    assert.equal((await service.reconcile(exact, 3)).kind, "lost");
+    assert.deepEqual([await status(), (await occurrences.get("ended"))?.headRevision, (await store.totals(1)).slice(0, 2)], ["lost", 2, [1, 1]]);
+    for (const id of ["a", "b"]) {
+      await store.observe(id, "finished");
+    }
+    assert.equal(await metrics(), 1);
   } finally {
     statistics.close();
   }

@@ -22,7 +22,7 @@ export function sqliteInstanceReleaseStore() {
   const repository = new SqliteInstanceReleaseRepository(databaseFile, now);
   const instances = new SqliteProcessInstanceRepository(databaseFile);
   const executions = new SqliteExecutionPublicationRepository(databaseFile, 5_000, now);
-  const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+  const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions, 5_000, now);
   const population = new SqliteEnginePopulationRepository(databaseFile, now);
   after(() => {
     for (const opened of [repository, instances, executions, occurrences, population]) opened.close();
@@ -63,6 +63,7 @@ export function sqliteInstanceReleaseStore() {
       const [row] = ask("SELECT instances, with_gap, released, without_steps FROM step_population_totals WHERE definition_version = ?", version);
       return row === undefined ? [0, 0, 0, 0] : Object.values(row).map(Number);
     },
+    damage: async (id) => { ask("UPDATE process_instances SET public_identity_json = '{}' WHERE process_instance_id = ?", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
     stored: async (id) => {
       const execution = await executions.get(id);

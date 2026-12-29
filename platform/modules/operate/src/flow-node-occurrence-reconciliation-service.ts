@@ -1,11 +1,13 @@
 import {
   decodeFlowNodeOccurrencePublicationResult,
   DiagnosedFailure,
+  EnginePopulationLook,
   FailureDiagnosis,
   FlowNodeOccurrencePublicationResultKind,
 } from "@bpmn-lean/platform-contracts";
 import type { FlowNodeOccurrencePage, ProcessStop } from "@bpmn-lean/platform-contracts";
 
+import type { EnginePopulationService } from "./engine-population.js";
 import {
   areWholeAt,
   FlowNodeOccurrenceAuthorityNotReadyError,
@@ -54,6 +56,8 @@ type IncompleteReconciliation = Readonly<{
 export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
   publications: FlowNodeOccurrenceRepository;
   gateway: FlowNodeOccurrenceGateway;
+  /** Looks for the engine of the store where the steps of an ended instance are gone; without it nothing is given up. */
+  population?: Pick<EnginePopulationService, "look">;
   maxPagesPerReconciliation?: number;
   /** How long after its beginning a reconciliation still asks for a further page; without an end when absent. */
   reconciliationMs?: number;
@@ -66,7 +70,8 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
  * execution cannot admit the page yet the answer is `unavailable`, and nothing is marked, so that a later call goes on.
  * A retained `unavailable` is a passing failure or a history longer than one call takes, so the next call goes on from the
  * retained head. A retained `gap` may be a contradiction, which only a rebuild settles, so it is answered without asking.
- * So are steps that can no longer be reached, which the engine's `gap` tells of.
+ * So are steps that can no longer be reached, which the engine's `gap` tells of, or for an instance known to be over that it does not
+ * know the instance any more.
  *
  * Two calls may read one instance at once. A page is judged against what is retained when it is applied, so there a gap is
  * a contradiction. An answer without a page to compare is a gap only while the retained head is still the one it was asked
@@ -75,7 +80,7 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
  * are the answer. A rebuild asks from revision 0 and judges its pages by one another, so no other call makes it late.
  */
 export class FlowNodeOccurrenceReconciliationService {
-  readonly #options: Required<FlowNodeOccurrenceReconciliationServiceOptions>;
+  readonly #options: Required<Omit<FlowNodeOccurrenceReconciliationServiceOptions, "population">> & Pick<FlowNodeOccurrenceReconciliationServiceOptions, "population">;
 
   constructor(options: FlowNodeOccurrenceReconciliationServiceOptions) {
     this.#options = {
@@ -106,7 +111,7 @@ export class FlowNodeOccurrenceReconciliationService {
         return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained };
       }
     }
-    return await this.#reconcile(registration, false, beganAtMs + this.#options.reconciliationMs);
+    return await this.#reconcile(registration, false, beganAtMs + this.#options.reconciliationMs, finalRevision !== undefined);
   }
 
   rebuild(
@@ -119,6 +124,7 @@ export class FlowNodeOccurrenceReconciliationService {
     registration: OperateProcessRegistration,
     rebuild: boolean,
     untilMs: number,
+    isOver = false,
   ): Promise<FlowNodeOccurrenceReconciliationResult> {
     const pages: FlowNodeOccurrencePage[] = [];
     let afterRevision = 0;
@@ -186,6 +192,10 @@ export class FlowNodeOccurrenceReconciliationService {
           break;
         }
         case FlowNodeOccurrencePublicationResultKind.NotFound:
+          if (isOver && await this.#loseGone(registration, afterRevision)) {
+            const retained = await this.#options.publications.get(registration.instance.processInstanceId);
+            if (retained !== null) return lost(retained);
+          }
           return await this.#withoutPage(registration, askedFrom, {});
         case FlowNodeOccurrencePublicationResultKind.Unavailable:
           return await this.#withoutPage(registration, askedFrom, result);
@@ -231,6 +241,13 @@ export class FlowNodeOccurrenceReconciliationService {
     } catch (error: unknown) {
       return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable, cause: error };
     }
+  }
+
+  /** Gives the steps after `askedFrom` up where Temporal shows the engine of the store, which does not know the instance. */
+  async #loseGone(registration: OperateProcessRegistration, askedFrom: number): Promise<boolean> {
+    const found = await this.#options.population?.look();
+    return found?.look === EnginePopulationLook.Same && found.known !== null &&
+      await this.#options.publications.loseEnded(registration, askedFrom, found.known.firstRunId);
   }
 
   /** What is retained of the instance's steps, without asking the engine. */

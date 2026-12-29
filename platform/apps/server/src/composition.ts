@@ -272,6 +272,8 @@ async function createLocalPlatformServer(
       new SqliteFlowNodeOccurrenceRepository(
         processInstanceDatabaseFile,
         executionPublicationRepository,
+        undefined,
+        now,
       );
     resources.push(flowNodeOccurrenceRepository);
     const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile);
@@ -333,6 +335,7 @@ async function createLocalPlatformServer(
       new FlowNodeOccurrenceReconciliationService({
         publications: flowNodeOccurrenceRepository,
         gateway: engineRuntime.processFlowNodeOccurrences,
+        population: enginePopulation,
         reconciliationMs: answerLimitMs * historyShare,
         now,
       });
@@ -349,8 +352,9 @@ async function createLocalPlatformServer(
       incidentActions,
       incidentAuditRepository,
     );
+    const isReleased = async (processInstanceId: string) => await instanceReleases.audit(processInstanceId) !== null;
     const incidentMutations = new IncidentMutationService({
-      isReleased: async (processInstanceId) => await instanceReleases.audit(processInstanceId) !== null,
+      isReleased,
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
       aggregation: incidents,
       repository: incidentActions,
@@ -392,7 +396,7 @@ async function createLocalPlatformServer(
       work,
     });
     const instanceSearch = new InstanceSearchService({
-      askReleased: async (sendBeforeEpochMs) => await instanceReleaseService.askReleased(sendBeforeEpochMs),
+      askSetAside: async (sendBeforeEpochMs) => await instanceReleaseService.askSetAside(sendBeforeEpochMs),
       repository: instanceSearchRepository,
       engine: engineRuntime.processOperations,
       population: enginePopulation,
@@ -610,6 +614,7 @@ async function createLocalPlatformServer(
       details: workDetails,
       actors,
       repository: work,
+      isReleased,
       gateway: engineRuntime.processWork,
       outbox: auditOutbox,
       auditEvents: new AuditEventFactory({
