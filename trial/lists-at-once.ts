@@ -1,0 +1,399 @@
+/**
+ * Trial, never to land. The shipped evaluation distribution (engine Worker, server, recovery Worker, PostgreSQL, Temporal on one machine)
+ * holds 500 and then 980 open instances, 20 of them with about 1,000 Events; each has one task that a person can take. The ceiling of
+ * the lists is 1,000 here, so the few instances that have just ended and are not yet read as ended fit beside the 980. Beside the
+ * families that read the histories, a person's requests go on all the time: both lists, the page of an instance at random, a claim with its
+ * completion, and a start. In the middle the engine's Worker is restarted.
+ *
+ * This is the second run. In the first one every claim sent PostgreSQL all waiting items; now a batch orders them once and a claim offers at
+ * most eight. The jobs differ only in how many instances each list asks about at once: `one`, `two` or `four`.
+ *
+ * What the first run showed (29 December 2026). The whole installation read about 65 instances a second at 500 and 43 to 50 at 980, whichever
+ * the pace (derived from the lengths of the rounds and the share of missing pages). The containers alone used 3.1 of the 4 cores, so the machine was full, and the pace only
+ * divided what there was: `four` gave the two lists eight of ten questions and the two families behind the pages two. A list whose round
+ * takes R is there for (30 s - R) of each round; that gives 12 % for 26.8 s and 65 % for 18.2 s, and 15 % and 69 % were measured.
+ *
+ * Expected, written before the run (derived from this; the gain of the cure is taken as a sixth, from the time of a claim measured on
+ * 28 December without load: 1.5 ms with 50 waiting items, 3.2 ms with 500):
+ *
+ * | Job, 500 quiet | a list's round | lists there | pages there | a start, median |
+ * |---|---|---|---|---|
+ * | `one` | 21 to 24 s | 25 to 45 % | 85 to 100 % | 120 ms |
+ * | `two` | 18 to 21 s | 45 to 65 % | 60 to 80 % | 200 ms |
+ * | `four` | 14 to 17 s | 75 to 100 % | 30 to 45 % | 300 ms |
+ *
+ * At 980 no job holds the lists: a round of 48 to 55 s with `one` and 33 to 38 s with `four`, so they are there for 0 to 5 %. Pages: 20 to 35 %
+ * with `one` and 5 to 15 % with `four`.
+ * - If a round of `one` at 500 takes less than 18 s, the claims cost far more under load than alone, and the cure is worth more than a sixth.
+ * - Lists and pages both hold at 500 (95 % each) only where the installation reads about 105 instances a second, 67 for the lists and 36
+ *   for the pages. That is 1.6 times the first run, so I expect it of no job.
+ *
+ * Which result makes `one` the better choice: at 500 quiet, take of each job the smaller of two shares, that of the answered task lists and
+ * that of the answered pages. `one` is better if its smaller share is the largest, or lies less than ten points below the largest, since it is
+ * the setting of all other families and leaves a start the most room. It is also better if PostgreSQL is no longer among the first two
+ * processes, for then more questions only take from the engine's Worker what people's commands need. `four` is better only if its pages
+ * hold 95 % too.
+ *
+ * The times of the statements are elapsed times inside PostgreSQL, so they hold the waiting for a core, a lock and the disk. The driver, its
+ * calls of `psql` and Docker run on the same four cores.
+ */
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { availableParallelism, cpus, totalmem } from "node:os";
+import { setTimeout as pause } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const pace = process.argv[2] ?? "four";
+const origin = "http://127.0.0.1:3000";
+const sizes = [500, 980];
+const longOnes = 20;
+const quietMs = 150_000;
+const restartedMs = 150_000;
+const requestLimitMs = 30_000;
+const beganMs = performance.now();
+/** After this no phase begins, so that the tables are printed before the job is cut off. */
+const lastPhaseMs = 30 * 60_000;
+
+const execute = promisify(execFile);
+const docker = async (...args: string[]) => (await execute("docker", args, { maxBuffer: 64 * 1_024 * 1_024, timeout: 180_000 })).stdout;
+const told = (label: string, value: unknown = "") => { console.log(`${((performance.now() - beganMs) / 1_000).toFixed(1)} s ${label} ${typeof value === "string" ? value : JSON.stringify(value)}`); };
+const at = (values: readonly number[], share: number): number => {
+  const sorted = values.toSorted((left, right) => left - right);
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? Number.NaN;
+};
+const seconds = (ms: number) => Number.isFinite(ms) ? (ms / 1_000).toFixed(1) : "-";
+const whole = (value: number) => Number.isFinite(value) ? String(Math.round(value)) : "-";
+
+// ---- requests
+
+type Answer = Readonly<{ status: number; ms: number; bytes: number; ageMs: number | null; body: any }>;
+async function request(method: string, path: string, body?: Uint8Array | object, type = "application/json"): Promise<Answer> {
+  const from = performance.now();
+  const response = await fetch(new URL(path, origin), {
+    method, signal: AbortSignal.timeout(requestLimitMs),
+    headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": type }) },
+    ...(body === undefined ? {} : { body: body instanceof Uint8Array ? body as never : JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  const observedAfter = response.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms");
+  let parsed: unknown = null;
+  try { parsed = JSON.parse(text); } catch { /* an answer without JSON has its status */ }
+  return { status: response.status, ms: performance.now() - from, bytes: Buffer.byteLength(text), ageMs: observedAfter === null ? null : Date.now() - Number(observedAfter), body: parsed };
+}
+
+async function deploy(file: string): Promise<Readonly<{ processId: string; version: number }>> {
+  const answer = await request("POST", `/api/v1/definitions?sourceId=${file}.bpmn&semanticProfile=cibseven-2.2.0`,
+    new Uint8Array(await readFile(new URL(`./${file}.bpmn`, import.meta.url))), "application/bpmn+xml");
+  if (answer.status !== 201 || answer.body?.status !== "deployed") throw new Error(`${file} not deployed: ${String(answer.status)} ${JSON.stringify(answer.body).slice(0, 500)}`);
+  return answer.body.definition;
+}
+
+type Model = Awaited<ReturnType<typeof deploy>>;
+/** An answer without an instance is asked for again under the same start ID, as a client does. */
+async function start({ processId, version }: Model, initialVariables: readonly object[], refused: (told: string) => void = (told_) => { leftOut.push(told_); }): Promise<Readonly<{ id: string; ms: number }>> {
+  const path = `/api/v1/definitions/${processId}/versions/${String(version)}/starts/${randomUUID()}`;
+  const from = performance.now();
+  for (let asked = 1; ; asked += 1) {
+    const answer = await request("PUT", path, { initialVariables }).catch((error: unknown) => ({ status: 0, body: String(error) }) as Pick<Answer, "status" | "body">);
+    const id = answer.body?.instance?.processInstanceId;
+    if (answer.status >= 200 && answer.status < 300 && typeof id === "string") return { id, ms: performance.now() - from };
+    const what = `start of ${processId} answered ${String(answer.status)} ${JSON.stringify(answer.body).slice(0, 200)}`;
+    if (asked === 10) throw new Error(`${what} ten times`);
+    refused(`${what}, asked again`);
+    await pause(1_000);
+  }
+}
+
+// ---- one phase and what it saw
+
+interface Seen {
+  answered: number; refused: number; readonly codes: Record<string, number>; readonly ages: number[]; readonly times: number[]; bytes: number; entries: number;
+  /** How many answers said that some instance could not be read. */
+  withUnread: number;
+}
+const seen = (): Seen => ({ answered: 0, refused: 0, codes: {}, ages: [], times: [], bytes: 0, entries: 0, withUnread: 0 });
+function note(into: Seen, answer: Answer | null): void {
+  if (answer?.status !== 200) {
+    into.refused += 1;
+    const code = answer === null ? "no answer" : `${String(answer.status)} ${JSON.stringify(answer.body).slice(0, 80)}`;
+    into.codes[code] = (into.codes[code] ?? 0) + 1;
+    return;
+  }
+  into.answered += 1;
+  into.times.push(answer.ms);
+  if (answer.ageMs !== null) into.ages.push(answer.ageMs);
+  into.bytes = Math.max(into.bytes, answer.bytes);
+  into.entries = Math.max(into.entries, (answer.body.tasks ?? answer.body.incidents ?? []).length);
+  if (answer.body.unread !== undefined) into.withUnread += 1;
+}
+interface Phase {
+  readonly name: string; readonly tasks: Seen; readonly incidents: Seen; readonly page: Seen; readonly longPage: Seen;
+  readonly starts: number[]; readonly claims: number[]; readonly completions: number[]; readonly failed: Record<string, number>;
+  /** How often a person wanted to take a task, and how often the list was there, without which no task can be taken. */
+  turns: number; possible: number;
+  statements: readonly Statement[]; readonly statementTotals: Map<string, readonly [calls: number, ms: number]>;
+  /** By container, in microseconds, and the length of the time they were counted in. */
+  readonly used: Map<string, number>; readonly waitedForCore: Map<string, number>; countedMs: number; machineBusyMs: number;
+  /** Rounds that ended in the phase, by list: how long from the first reading to the last. */
+  readonly rounds: { readonly tasks: Map<string, number>; readonly incidents: Map<string, number> };
+  /** By sample: open instances whose page is older than 30 s or was never read, and the oldest one. */
+  readonly tooOld: number[]; readonly oldestPage: number[];
+  readonly memory: Map<string, number[]>; readonly processor: Map<string, number[]>; readonly busy: Map<string, number[]>;
+}
+type Statement = Readonly<{ calls: number; ms: number; planMs: number; rows: number; share: number; text: string }>;
+const phases: Phase[] = [];
+const leftOut: string[] = [];
+
+const waiting: string[] = [];
+const long: string[] = [];
+const pick = <T>(items: readonly T[]): T | undefined => items[Math.floor(Math.random() * items.length)];
+let taskList: any[] = [];
+/** Tasks a person has already taken, which the list may still show. */
+const taken = new Set<string>();
+
+const psql = async (sql: string) => (await docker("compose", "exec", "-T", "postgresql", "psql", "-U", "bpmn_admin", "-d", "bpmn_platform", "-AtF", "\t", "-c", sql)).trimEnd().split("\n").filter((line) => line !== "").map((line) => line.split("\t"));
+const roundsSql = ["work", "operate_incident"].map((list) => `SELECT '${list}', generation, round(extract(epoch FROM completed_at - observed_after_at) * 1000),
+  round(extract(epoch FROM completed_at) * 1000) FROM bpmn_platform.${list}_snapshot_generations WHERE state = 'completed' AND observed_after_at IS NOT NULL`).join(" UNION ALL ");
+const pagesSql = `SELECT count(*), count(*) FILTER (WHERE age IS NULL OR age > 30000), round(max(age)) FROM (
+  SELECT extract(epoch FROM clock_timestamp()) * 1000
+    - CASE WHEN e.last_complete_observed_at_epoch_ms IS NOT NULL AND o.last_complete_observed_at_epoch_ms IS NOT NULL
+      THEN least(e.last_complete_observed_at_epoch_ms, o.last_complete_observed_at_epoch_ms) END AS age
+  FROM bpmn_platform.operate_process_instances AS p
+  LEFT JOIN bpmn_platform.operate_execution_publications AS e ON e.process_instance_id = p.process_instance_id
+  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS o ON o.process_instance_id = p.process_instance_id
+  WHERE p.observation <> 'closed') AS pages`;
+const connectionsSql = "SELECT split_part(application_name, ':', 1), count(*) FILTER (WHERE state <> 'idle') FROM pg_stat_activity WHERE application_name LIKE 'bpmn-platform%' GROUP BY 1";
+
+// Only the platform keeps its data here; Temporal has a database of its own. `bpmn_admin` is this driver.
+const statementsFrom = `FROM pg_stat_statements AS s JOIN pg_roles AS r ON r.oid = s.userid`;
+const topSql = `SELECT s.calls, s.total_exec_time + s.total_plan_time, s.total_plan_time, s.rows,
+  100 * (s.total_exec_time + s.total_plan_time) / sum(s.total_exec_time + s.total_plan_time) OVER (), left(regexp_replace(s.query, '\\s+', ' ', 'g'), 6000)
+  ${statementsFrom} WHERE r.rolname <> 'bpmn_admin' ORDER BY 2 DESC LIMIT 5`;
+const statementTotalsSql = `SELECT r.rolname, sum(s.calls), sum(s.total_exec_time + s.total_plan_time) ${statementsFrom} GROUP BY 1`;
+
+/** The counters of a container's control group, read on the host so that the reading costs the container nothing. */
+async function counters(id: string): Promise<Readonly<{ used: number; waited: number }> | null> {
+  for (const folder of [`/sys/fs/cgroup/system.slice/docker-${id}.scope`, `/sys/fs/cgroup/docker/${id}`]) {
+    try {
+      const used = Number(/^usage_usec (\d+)$/mu.exec(await readFile(`${folder}/cpu.stat`, "utf8"))?.[1]);
+      const pressure = await readFile(`${folder}/cpu.pressure`, "utf8").catch(() => "");
+      return { used, waited: Number(/^some .*total=(\d+)$/mu.exec(pressure)?.[1] ?? Number.NaN) };
+    } catch { /* the other place, or a container that is just restarting */ }
+  }
+  return null;
+}
+const machineBusyMs = () => cpus().reduce((sum, { times }) => sum + times.user + times.nice + times.sys + times.irq, 0);
+const serviceOf = (container: string) => container.replace(/^bpmn-lean-evaluation-/u, "").replace(/-1$/u, "");
+
+const push = (map: Map<string, number[]>, key: string, value: number) => { map.set(key, [...map.get(key) ?? [], value]); };
+const megabytes = (text: string) => { const [, value, unit] = /^([\d.]+)([KMG]?)i?B$/u.exec(text) ?? []; return Number(value) * ({ K: 1 / 1_024, M: 1, G: 1_024 }[unit ?? ""] ?? 0); };
+
+async function phase(name: string, ms: number, during?: () => Promise<void>): Promise<void> {
+  if (performance.now() - beganMs > lastPhaseMs) { leftOut.push(`${name}: no time left`); return; }
+  told("phase", name);
+  const now: Phase = { name, tasks: seen(), incidents: seen(), page: seen(), longPage: seen(), starts: [], claims: [], completions: [], failed: {},
+    rounds: { tasks: new Map(), incidents: new Map() }, tooOld: [], oldestPage: [], memory: new Map(), processor: new Map(), busy: new Map(),
+    turns: 0, possible: 0, statements: [], statementTotals: new Map(), used: new Map(), waitedForCore: new Map(), countedMs: 0, machineBusyMs: 0 };
+  phases.push(now);
+  const containers = (await docker("ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}")).trimEnd().split("\n").map((line) => line.split("\t") as [string, string]);
+  const last = new Map<string, Awaited<ReturnType<typeof counters>>>();
+  const countProcessors = async () => {
+    for (const [id, container] of containers) {
+      const read = await counters(id);
+      if (read === null) continue;
+      const before = last.get(id);
+      last.set(id, read);
+      if (before == null) continue;
+      // A restarted container counts from zero again.
+      const since = (value: number, earlier: number) => value >= earlier ? value - earlier : value;
+      const service = serviceOf(container);
+      now.used.set(service, (now.used.get(service) ?? 0) + since(read.used, before.used));
+      now.waitedForCore.set(service, (now.waitedForCore.get(service) ?? 0) + since(read.waited, before.waited));
+    }
+  };
+  await psql("SELECT pg_stat_statements_reset()").catch((error: unknown) => { leftOut.push(`${name}, statements: ${String(error).slice(0, 200)}`); });
+  await countProcessors();
+  const [countedFrom, busyFrom] = [performance.now(), machineBusyMs()];
+  const fromEpochMs = Date.now();
+  const until = performance.now() + ms;
+  const count = (what: string) => { now.failed[what] = (now.failed[what] ?? 0) + 1; };
+  const failed = (what: string, { status, body }: Answer) => { count(`${what} ${String(status)} ${JSON.stringify(body).slice(0, 120)}`); };
+  const every = async (delayMs: number, work: () => Promise<void>) => {
+    while (performance.now() < until) {
+      const next = performance.now() + delayMs;
+      await work().catch((error: unknown) => { count(`a sampler: ${String(error).slice(0, 160)}`); });
+      await pause(Math.max(0, next - performance.now()));
+    }
+  };
+  const get = async (path: string) => await request("GET", path).catch(() => null);
+  const pageOf = async (id: string) => await get(`/api/v1/process-instances/${encodeURIComponent(id)}/execution?afterRevision=0`);
+  await Promise.all([
+    during?.().catch((error: unknown) => { leftOut.push(`${name}: ${String(error)}`); }),
+    every(2_000, async () => {
+      const [tasks, incidents] = await Promise.all([get("/api/v1/work-tasks"), get("/api/v1/incidents")]);
+      note(now.tasks, tasks);
+      note(now.incidents, incidents);
+      if (tasks?.status === 200) taskList = tasks.body.tasks;
+    }),
+    every(400, async () => { note(now.page, await pageOf(pick(waiting)!)); }),
+    every(3_000, async () => { note(now.longPage, await pageOf(pick(long)!)); }),
+    every(2_500, async () => { now.starts.push((await start(models.short, [], count)).ms); }),
+    every(2_000, countProcessors),
+    every(1_500, async () => {
+      now.turns += 1;
+      const entry = pick(taskList.filter(({ claim, task: { id } }) => claim === null && !taken.has(JSON.stringify(id)) && !long.includes(id.processInstanceId)));
+      if (entry === undefined) { count("no free task in the last list"); return; }
+      const { id } = entry.task;
+      taken.add(JSON.stringify(id));
+      const claimed = await request("PUT", `/api/v1/work-tasks/${encodeURIComponent(id.processInstanceId)}/${encodeURIComponent(id.elementId)}/${String(id.activation)}/claim`, { actionId: randomUUID(), expectedGeneration: entry.claimGeneration });
+      const listMissing = claimed.status === 503 && ["workSnapshotUnavailable", "listCeilingExceeded"].includes(claimed.body?.error?.code);
+      if (!listMissing) now.possible += 1;
+      if (claimed.status !== 200 && claimed.status !== 201) { failed("claim", claimed); return; }
+      now.claims.push(claimed.ms);
+      const from = performance.now();
+      const path = `/api/v1/work-task-completions/${randomUUID()}`;
+      for (;;) {
+        const done = await request("PUT", path, { taskId: id, expectedClaimGeneration: claimed.body.claim.generation, submittedValues: [{ key: "again", value: { kind: "boolean", value: true } }] });
+        if (done.body?.state === "committed") { now.completions.push(performance.now() - from); return; }
+        if ((done.status !== 200 && done.status !== 202) || done.body?.state === "rejected" || performance.now() - from > 20_000) { failed("completion", done); return; }
+        await pause(50);
+      }
+    }),
+    every(3_000, async () => {
+      for (const [list, generation, tookMs, completedMs] of await psql(roundsSql)) {
+        if (Number(completedMs) >= fromEpochMs) now.rounds[list === "work" ? "tasks" : "incidents"].set(generation!, Number(tookMs));
+      }
+      const [[, late, oldest] = []] = await psql(pagesSql);
+      now.tooOld.push(Number(late));
+      now.oldestPage.push(Number(oldest));
+    }),
+    every(700, async () => { for (const [application, busy] of await psql(connectionsSql)) push(now.busy, application!, Number(busy)); }),
+    every(8_000, async () => {
+      for (const line of (await docker("stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}")).trimEnd().split("\n")) {
+        const [container, usage, processor] = line.split("\t");
+        const service = serviceOf(container!);
+        push(now.memory, service, megabytes(usage!.split(" / ")[0]!));
+        push(now.processor, service, Number(processor!.replace("%", "")));
+      }
+    }),
+  ]);
+  await countProcessors();
+  [now.countedMs, now.machineBusyMs] = [performance.now() - countedFrom, machineBusyMs() - busyFrom];
+  try {
+    now.statements = (await psql(topSql)).map(([calls, ms_, planMs, rows, share, text]) => ({ calls: Number(calls), ms: Number(ms_), planMs: Number(planMs), rows: Number(rows), share: Number(share), text: text! }));
+    for (const [role, calls, ms_] of await psql(statementTotalsSql)) now.statementTotals.set(role!, [Number(calls), Number(ms_)]);
+    for (const { text } of now.statements) told("statement", text);
+  } catch (error: unknown) { leftOut.push(`${name}, statements: ${String(error).slice(0, 200)}`); }
+  told("codes", { tasks: now.tasks.codes, incidents: now.incidents.codes, page: now.page.codes, longPage: now.longPage.codes, failed: now.failed });
+  told("rounds in ms", { tasks: [...now.rounds.tasks.values()], incidents: [...now.rounds.incidents.values()], pagesTooOld: now.tooOld });
+}
+
+// ---- the run
+
+const cores = availableParallelism();
+told("machine", { pace, cores, memoryGb: Math.round(totalmem() / 2 ** 30) });
+await psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements").catch((error: unknown) => { leftOut.push(`statements: ${String(error).slice(0, 200)}`); });
+const models = { waiting: await deploy("waiting"), long: await deploy("long"), short: await deploy("short") };
+
+async function startMany(count: number, model: Model, variables: readonly object[], into: string[]): Promise<void> {
+  const from = performance.now();
+  let left = count;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (left > 0) {
+      left -= 1;
+      into.push((await start(model, variables)).id);
+    }
+  }));
+  told(`${String(count)} instances of ${model.processId} started in s`, seconds(performance.now() - from));
+}
+async function until(label: string, limitMs: number, holds: () => Promise<boolean>): Promise<void> {
+  const from = performance.now();
+  while (!await holds().catch(() => false)) {
+    if (performance.now() - from > limitMs) { leftOut.push(`${label}: not within ${seconds(limitMs)} s`); return; }
+    await pause(1_000);
+  }
+  told(`${label} after s`, seconds(performance.now() - from));
+}
+/** The number of Events in the history of an instance's Workflow. */
+async function eventsOf(id: string): Promise<number> {
+  const workflow = `bpmn-process-sha256:${createHash("sha256").update(JSON.stringify(["semanticProcessInstance", "bpmn-semantic", id])).digest("hex")}`;
+  const described = JSON.parse(await docker("compose", "exec", "-T", "temporal", "temporal", "workflow", "describe", "--address", "127.0.0.1:7233", "--namespace", "bpmn-evaluation", "--workflow-id", workflow, "-o", "json"));
+  return Number(described.workflowExecutionInfo?.historyLength);
+}
+
+await startMany(longOnes, models.long, [{ name: "n", value: { kind: "integer", value: 0 } }], long);
+for (const size of sizes) {
+  await startMany(size - longOnes - waiting.length, models.waiting, [{ name: "again", value: { kind: "boolean", value: true } }], waiting);
+  await until(`the list of tasks holds all ${String(size)}`, 180_000, async () => {
+    const { status, body } = await request("GET", "/api/v1/work-tasks");
+    return status === 200 && body.tasks.length >= size && body.unread === undefined;
+  });
+  if (size === sizes[0]) told("Events of three long histories", await Promise.all(long.slice(0, 3).map(eventsOf)).catch(String));
+  // The round this list came from began while instances were still being started.
+  await pause(20_000);
+  await phase(`${String(size)} quiet`, quietMs);
+  await phase(`${String(size)} after a restart`, restartedMs, async () => {
+    const from = performance.now();
+    await docker("compose", "restart", "bpmn-worker");
+    while ((await docker("compose", "ps", "--format", "{{.Health}}", "bpmn-worker")).trim() !== "healthy") await pause(500);
+    told("the engine's Worker was back after s", seconds(performance.now() - from));
+  });
+}
+
+// How long the recovery Worker takes to stop in the middle of a round, and a start without any round.
+const stopping = performance.now();
+await docker("compose", "stop", "--timeout", "60", "platform-recovery-worker").catch((error: unknown) => { leftOut.push(`stop: ${String(error)}`); });
+const stoppedAfter = seconds(performance.now() - stopping);
+const alone: number[] = [];
+for (let count = 0; count < 40; count += 1) {
+  alone.push((await start(models.short, [])).ms);
+  await pause(250);
+}
+
+// ---- the tables
+
+const pair = (values: readonly number[], share: number) => `${whole(at(values, 0.5))}, ${whole(at(values, share))}`;
+console.log(`\n## ${pace}: is it there, and how old\n`);
+console.log("| Phase | What | Answered | Oldest line, median s | most s | Answer ms, median, p95 | KB | Lines | Answers with unread instances |\n|---|---|---|---|---|---|---|---|---|");
+for (const each of phases) for (const [what, of] of [["tasks", each.tasks], ["incidents", each.incidents], ["page", each.page], ["page, long", each.longPage]] as const) {
+  console.log(`| ${each.name} | ${what} | ${String(of.answered)} of ${String(of.answered + of.refused)} | ${seconds(at(of.ages, 0.5))} | ${seconds(at(of.ages, 1))} | ${pair(of.times, 0.95)} | ${whole(of.bytes / 1_024)} | ${String(of.entries)} | ${String(of.withUnread)} |`);
+}
+console.log(`\n## ${pace}: rounds and commands\n`);
+console.log("| Phase | Task rounds: number, median s, longest s | Incident rounds | Pages over 30 s, median, most | Oldest page, s | Start ms, median, p95 | Claims: wanted, possible, done | Claim ms | Completions | Completion ms |\n|---|---|---|---|---|---|---|---|---|---|");
+for (const each of phases) {
+  const round = (from: Map<string, number>) => `${String(from.size)}, ${seconds(at([...from.values()], 0.5))}, ${seconds(at([...from.values()], 1))}`;
+  console.log(`| ${each.name} | ${round(each.rounds.tasks)} | ${round(each.rounds.incidents)} | ${pair(each.tooOld, 1)} | ${seconds(at(each.oldestPage, 1))} | ${pair(each.starts, 0.95)} | ${String(each.turns)}, ${String(each.possible)}, ${String(each.claims.length)} | ${pair(each.claims, 0.95)} | ${String(each.completions.length)} | ${pair(each.completions, 0.95)} |`);
+}
+console.log(`| without the recovery Worker | - | - | - | - | ${pair(alone, 0.95)} | - | - | - | - |`);
+console.log(`\nThe recovery Worker stopped in ${stoppedAfter} s.`);
+console.log(`\n## ${pace}: processes\n`);
+console.log("| Phase | Process | Memory MB, median, most | Processor %, median, most | Busy connections, median, most |\n|---|---|---|---|---|");
+for (const each of phases) for (const [service, memory] of each.memory) {
+  const busy = each.busy.get({ "platform-api": "bpmn-platform-api", "platform-recovery-worker": "bpmn-platform-recovery-worker" }[service] ?? "");
+  console.log(`| ${each.name} | ${service} | ${pair(memory, 1)} | ${pair(each.processor.get(service) ?? [], 1)} | ${busy === undefined ? "-" : pair(busy, 1)} |`);
+}
+console.log(`\n## ${pace}: who had the ${String(cores)} cores\n`);
+console.log("| Phase | Process | Cores used, mean | Share of the machine % | Wanted a core and had none, % of the time |\n|---|---|---|---|---|");
+for (const each of phases) {
+  const line = (process_: string, usedCores: number, waited: number) => { console.log(`| ${each.name} | ${process_} | ${usedCores.toFixed(2)} | ${whole(100 * usedCores / cores)} | ${whole(waited)} |`); };
+  const sum = [...each.used.values()].reduce((all, one) => all + one, 0) / 1_000 / each.countedMs;
+  const busy = each.machineBusyMs / each.countedMs;
+  for (const [service, usec] of [...each.used].toSorted(([, left], [, right]) => right - left)) line(service, usec / 1_000 / each.countedMs, 100 * (each.waitedForCore.get(service) ?? Number.NaN) / 1_000 / each.countedMs);
+  line("this driver, psql's start and Docker", busy - sum, Number.NaN);
+  line("nobody", cores - busy, Number.NaN);
+}
+console.log(`\n## ${pace}: the five most expensive statements of the platform\n`);
+console.log("| Phase | Statement | Tables | Calls | Time, s | of it planning, s | Share % | ms each | Rows each |\n|---|---|---|---|---|---|---|---|---|");
+for (const each of phases) {
+  for (const { text, calls, ms, planMs, rows, share } of each.statements) {
+    const tables = [...new Set([...text.matchAll(/bpmn_platform(?:_meta)?\.(\w+)/gu)].map(([, table]) => table))].slice(0, 5).join(", ");
+    console.log(`| ${each.name} | ${text.slice(0, 110).replaceAll("|", "/")} | ${tables} | ${String(calls)} | ${seconds(ms)} | ${seconds(planMs)} | ${whole(share)} | ${(ms / calls).toFixed(2)} | ${(rows / calls).toFixed(1)} |`);
+  }
+  for (const [role, [calls, ms]] of each.statementTotals) console.log(`| ${each.name} | all of ${role === "bpmn_admin" ? "this driver" : role} | - | ${String(calls)} | ${seconds(ms)} | - | - | ${(ms / calls).toFixed(2)} | - |`);
+}
+console.log("\nLeft out or failed:");
+for (const line of leftOut) console.log(`- ${line}`);
+for (const each of phases) for (const [what, count] of Object.entries(each.failed)) console.log(`- ${each.name}: ${String(count)} x ${what}`);
+told("end");
+process.exit(phases.length === 2 * sizes.length ? 0 : 1);

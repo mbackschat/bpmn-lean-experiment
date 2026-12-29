@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_Short" targetNamespace="urn:bpmn-lean:trial:short">
+  <process id="Short" name="Ends at once" isExecutable="true"><startEvent id="S"/><endEvent id="E"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/></process>
+</definitions>

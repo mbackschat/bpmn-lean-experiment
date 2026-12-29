@@ -1,0 +1,4 @@
+# PostgreSQL counts its statements; the extension belongs to the image. With `track_planning` the time to plan them is counted as well.
+services:
+  postgresql:
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track_planning=on"]
