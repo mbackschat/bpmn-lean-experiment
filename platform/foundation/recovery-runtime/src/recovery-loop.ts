@@ -185,7 +185,7 @@ export class RecoveryLoop {
     while (!signal.aborted) {
       const { run, familyFailure, storeFailure } = await this.#runBatch();
       failuresInARow = familyFailure === null ? 0 : run.claimed > 0 ? 1 : failuresInARow + 1;
-      await observeRun({ ...run }, storeFailure);
+      await observeRun({ ...run }, storeFailure, familyFailure);
       if (!signal.aborted) {
         const { pollingDelayMs, retryDelayMs } = this.#options;
         try {

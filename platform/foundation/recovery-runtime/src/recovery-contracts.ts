@@ -182,11 +182,13 @@ export type RecoveryLoopRun = Readonly<{
 
 /**
  * `run.errors` counts how often something failed and the store then turned out to be none to work with (`confirmStore`), and
- * `storeFailure` is the first error that told so. No family can go on then.
+ * `storeFailure` is the first error that told so. No family can go on then. `familyFailure` is the error of the family's list or
+ * of a claim, which ended the batch.
  */
 export type RecoveryLoopObserver = (
   run: RecoveryLoopRun,
   storeFailure: RecoveryCause,
+  familyFailure: RecoveryCause,
 ) => void | Promise<void>;
 
 /** An item that no Worker takes again. The same item has no second one, unless its stored failure is removed by hand. */

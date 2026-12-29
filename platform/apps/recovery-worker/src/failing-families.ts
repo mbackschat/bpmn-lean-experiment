@@ -1,0 +1,34 @@
+import { writeFileSync } from "node:fs";
+
+import type { RecoveryWorkerFamily } from "./family-loops.js";
+
+/**
+ * Keeps in a file which families cannot list or claim their items, and since when, for the health check of a deployment: the
+ * worker lives on while other families work, so that nothing else shows it outside the log. The file is there once the worker's
+ * start has succeeded, and it is empty while every family works.
+ */
+export class FailingFamilies {
+  readonly #path: string;
+  readonly #since = new Map<RecoveryWorkerFamily, string>();
+  #written = "";
+
+  constructor(path: string) {
+    this.#path = path;
+    writeFileSync(path, "");
+  }
+
+  /** What a family's last batch showed. */
+  note(family: RecoveryWorkerFamily, isFailing: boolean): void {
+    if (!isFailing) this.#since.delete(family);
+    else if (!this.#since.has(family)) this.#since.set(family, new Date().toISOString());
+    let text = "";
+    for (const [failing, since] of this.#since) text += `${failing} cannot list or claim its items since ${since}\n`;
+    if (text === this.#written) return;
+    try {
+      writeFileSync(this.#path, text);
+      this.#written = text;
+    } catch {
+      // A full disk is no reason to end the families that work. The next batch writes it.
+    }
+  }
+}

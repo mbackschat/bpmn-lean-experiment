@@ -169,6 +169,27 @@ test("evaluation distribution has the closed healthy topology", async () => {
   assert.doesNotMatch(serviceBlock(compose, "temporal"), /^\s+ports:/mu);
 });
 
+test("the recovery Worker's health check fails before its start succeeded and while a family fails, and names the family", async () => {
+  const block = serviceBlock(await readFile(composePath, "utf8"), "platform-recovery-worker");
+  const [command, ...args] = (JSON.parse(/^ {6}test: (?<test>\[.+\])$/mu.exec(block)?.groups?.["test"] ?? "[]") as string[]).slice(1);
+  assert.equal(command, "node");
+  assert.match(block, /PLATFORM_RECOVERY_WORKER_HEALTH_FILE: \/tmp\//u);
+  const directory = await mkdtemp(path.join(os.tmpdir(), "recovery-worker-health-"));
+  const file = path.join(directory, "health");
+  const check = () => spawnSync(process.execPath, args, { encoding: "utf8", env: { PLATFORM_RECOVERY_WORKER_HEALTH_FILE: file } });
+  try {
+    assert.equal(check().status, 1);
+    await writeFile(file, "");
+    assert.equal(check().status, 0);
+    await writeFile(file, "work.audit cannot list or claim its items since 2026-12-29T10:00:00.000Z\n");
+    const { status, stdout } = check();
+    assert.equal(status, 1);
+    assert.match(stdout, /^work\.audit cannot list or claim its items since 2026-/u);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the API and the recovery Worker read one engine deployment, the repository's profile catalog", async () => {
   const compose = await readFile(composePath, "utf8");
   const anchor = /^x-engine-deployment: &engine-deployment '(?<json>[^'\n]+)'$/mu.exec(compose);

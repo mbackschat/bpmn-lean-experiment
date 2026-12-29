@@ -115,6 +115,7 @@ import {
 import type {
   RecoveryWorkerReadinessOptions,
 } from "./readiness.js";
+import { FailingFamilies } from "./failing-families.js";
 import { createRecoveryFailureReporter } from "./recovery-failure-reporter.js";
 import type { RecoveryFailureFamily } from "./recovery-failure-reporter.js";
 import {
@@ -162,11 +163,13 @@ export async function createRecoveryWorker(
       store,
       reportFailure,
     );
+    const failing = config.healthFile === null ? null : new FailingFamilies(config.healthFile);
     return new RecoveryWorkerRuntime(
       loops,
       engine,
       database,
       overrides.report,
+      (family, isFailing) => failing?.note(family, isFailing),
     );
   } catch (error: unknown) {
     await closeOwners(engine === null ? [database] : [engine, database]);

@@ -302,12 +302,12 @@ test("a list or a claim that fails stays in its family, which tries again ever l
       listCandidateKeys: async () => { if (failing === "listCandidateKeys") await fails(); return [Uint8Array.of(1)] as never; },
       confirmStore: async () => { if (storeIsGone) throw gone; },
       reportFailure: (error) => { reported.push(error); },
-    })).runUntilAborted(controller.signal, ({ completed, errors }, storeFailure) => {
-      runs.push([completed, errors, storeFailure?.error ?? null]);
+    })).runUntilAborted(controller.signal, ({ completed, errors }, storeFailure, familyFailure) => {
+      runs.push([completed, errors, storeFailure?.error ?? null, familyFailure?.error ?? null]);
       if (completed === 1) storeIsGone = true;
       if (errors > 0) controller.abort();
     });
-    assert.deepEqual(runs, [[0, 0, null], [0, 0, null], [0, 0, null], [1, 0, null], [0, 1, gone]], failing);
+    assert.deepEqual(runs, [[0, 0, null, slow], [0, 0, null, slow], [0, 0, null, slow], [1, 0, null, null], [0, 1, gone, slow]], failing);
     assert.deepEqual(reported, [slow, slow, slow, slow, gone], failing);
     const pauses = askedAt.slice(1).map((at, index) => at - askedAt[index]!);
     [19, 39, 79].forEach((least, index) => assert.ok(pauses[index]! >= least, `${failing}: pause ${String(index)} of ${String(pauses[index])} ms`));
