@@ -9,13 +9,14 @@ import type {
   PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
 import {
-  countStoredInstance,
   decodeOperateRecoveryCandidateKey,
   FlowNodeOccurrenceStoredValueError,
   PostgresqlOperateRecoveryFailureCode,
   PostgresqlOperateRecoveryFailureEvidence,
   PostgresqlOperateRecoveryStepKind,
+  prepareStoredCount,
 } from "@bpmn-lean/platform-operate";
+import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   deleteReplacedSnapshots,
   LeaseMutationResult,
@@ -214,8 +215,8 @@ export async function handleIncidentActionRecovery(
 }
 
 /**
- * Deletes one portion of a list's replaced snapshots; the family's next poll goes on. It is done within the attempt, where an
- * error or a lack of time is retried, and not as its outcome's write, whose error ends the whole worker.
+ * Deletes one portion of a list's replaced snapshots; the family's next poll goes on. It is done within the attempt, whose
+ * deadline then holds for it, as it does not for the write of an outcome.
  */
 export async function handleReplacedSnapshots(tables: SnapshotTables, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
   await context.applyWhileOwned(async (session) => { await deleteReplacedSnapshots(session, tables); });
@@ -226,10 +227,12 @@ export async function handleReplacedSnapshots(tables: SnapshotTables, context: R
  * Counts one instance that was stored before the step statistics were, within the attempt as `handleReplacedSnapshots` does.
  * Damage in what is stored of it fails this instance alone.
  */
-export async function handleStepStatistics(itemKey: Uint8Array, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
+export async function handleStepStatistics(
+  runtime: PostgresqlSession, itemKey: Uint8Array, context: RecoveryHandlerContext,
+): Promise<RecoveryHandlerOutcome> {
   const processInstanceId = decodeOperateRecoveryCandidateKey(itemKey);
   try {
-    await context.applyWhileOwned(async (session) => { await countStoredInstance(session, processInstanceId); });
+    await context.applyWhileOwned(await prepareStoredCount(runtime, processInstanceId));
   } catch (error: unknown) {
     if (!(error instanceof FlowNodeOccurrenceStoredValueError)) throw error;
     return failure({

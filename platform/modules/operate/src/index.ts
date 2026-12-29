@@ -68,7 +68,7 @@ export { SqliteFlowNodeOccurrenceRepository } from "./sqlite-flow-node-occurrenc
 export { SqliteStepStatisticsRepository } from "./sqlite-step-statistics-repository.js";
 export { replaceStepContribution, stepContribution } from "./step-contribution.js";
 export type { StepContribution, StepStatisticsTables } from "./step-contribution.js";
-export { countStoredInstance } from "./postgresql-step-statistics.js";
+export { prepareStoredCount } from "./postgresql-step-statistics.js";
 export {
   FlowNodeOccurrenceReconciliationKind,
   FlowNodeOccurrenceReconciliationService,

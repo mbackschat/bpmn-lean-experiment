@@ -10,7 +10,7 @@ import {
   isCompleteExecution,
   reachesRetainedState,
 } from "./flow-node-occurrence-projection.js";
-import type { FlowNodeOccurrenceProjectionImage, ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
+import type { FlowNodeOccurrenceHead, FlowNodeOccurrenceProjectionImage, ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
 
 /** How often one step of a diagram was reached and has not ended, was completed, and was cancelled. */
 export type StepCounts = readonly [elementId: string, open: number, completed: number, cancelled: number];
@@ -46,6 +46,16 @@ export function stepContribution(
   execution: ExecutionPublicationHead | null,
   occurrences: FlowNodeOccurrenceProjectionImage | null,
 ): StepContribution | null {
+  return stepContributionOfHeads(processInstanceId, execution, occurrences, () => occurrences?.occurrences ?? []);
+}
+
+/** `stepContribution` from the two heads. It asks for the `steps` behind `occurrences` only where the contribution depends on them. */
+export function stepContributionOfHeads(
+  processInstanceId: string,
+  execution: ExecutionPublicationHead | null,
+  occurrences: FlowNodeOccurrenceHead | null,
+  steps: () => readonly ProjectedFlowNodeOccurrence[],
+): StepContribution | null {
   if (execution === null) return null;
   if (execution.status === ExecutionPublicationProjectionStatus.Released) return releasedContribution(execution.headRevision);
   if (occurrences?.status === FlowNodeOccurrenceProjectionStatus.Lost) {
@@ -59,12 +69,12 @@ export function stepContribution(
     };
   }
   const { headRevision } = execution;
-  const retained = reachesRetainedState(occurrences, execution) ? stepCounts(processInstanceId, occurrences.occurrences) : null;
+  const retained = reachesRetainedState(occurrences, execution) ? stepCounts(processInstanceId, steps()) : null;
   if (execution.status === ExecutionPublicationProjectionStatus.EndedOutside) {
     return { headRevision, final: true, stopped: ProcessStop.EndedOutsideEngine, steps: retained };
   }
   if (occurrences !== null && isBehind(occurrences, execution)) {
-    return { headRevision: occurrences.headRevision, final: false, stopped: null, steps: stepCounts(processInstanceId, occurrences.occurrences) };
+    return { headRevision: occurrences.headRevision, final: false, stopped: null, steps: stepCounts(processInstanceId, steps()) };
   }
   if (!isCompleteExecution(execution)) return null;
   const stopped = execution.current?.stopped ?? null;
@@ -72,12 +82,12 @@ export function stepContribution(
     return { headRevision, final: true, stopped, steps: retained };
   }
   if (occurrences?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside || !areWholeAt(occurrences, headRevision)) return null;
-  const final = isFinal(execution) && (stopped !== null || occurrences.occurrences.every(({ terminal }) => terminal !== null));
+  const final = isFinal(execution) && (stopped !== null || steps().every(({ terminal }) => terminal !== null));
   return { headRevision, final, stopped, steps: retained };
 }
 
 /** Whether `occurrences` are whole at a revision after which `execution` retains more. */
-function isBehind(occurrences: FlowNodeOccurrenceProjectionImage, execution: ExecutionPublicationHead): boolean {
+export function isBehind(occurrences: FlowNodeOccurrenceHead, execution: ExecutionPublicationHead): boolean {
   return execution.status === ExecutionPublicationProjectionStatus.Healthy &&
     occurrences.status !== FlowNodeOccurrenceProjectionStatus.EndedOutside &&
     occurrences.headRevision < execution.headRevision && areWholeAt(occurrences, occurrences.headRevision);

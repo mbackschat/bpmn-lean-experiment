@@ -97,7 +97,7 @@ The [backup and restore guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) says w
 
 ### Long histories
 
-The time for one reading of a stored history grew with the square of its length: a Timer that fired 2,000 times took ten seconds of processor time (measured on 2026-12-29), and the recovery Worker reads the history again for each new page. It now grows with the length. The steps of an instance that takes an input every few seconds are now read as well, up to its stored execution; until now they waited for a moment without an input. A statement that takes too long, or fails in another way, no longer ends the recovery Worker: [only its item or its family is tried again](../recovery-worker/README.md#when-the-worker-ends), and a database connection that PostgreSQL cuts in the middle of a transaction no longer ends a server or a recovery Worker. No migration belongs to this.
+The time for one reading of a stored history grew with the square of its length: a Timer that fired 2,000 times took ten seconds of processor time (measured on 2026-12-29), and the recovery Worker reads the history again for each new page. It now grows with the length. The steps of an instance that takes an input every few seconds are now read as well, up to its stored execution; until now they waited for a moment without an input. A statement that takes too long, or fails in another way, no longer ends the recovery Worker: [only its item or its family is tried again](../recovery-worker/README.md#when-the-worker-ends), and a database connection that PostgreSQL cuts in the middle of a transaction no longer ends a server or a recovery Worker. The end of a long instance is stored whatever its length. No migration belongs to this.
 
 ## Tests
 
