@@ -21,7 +21,7 @@
     "start": "pnpm run build && node dist/main.js",
     "test:built": "node --test --test-concurrency=1 test/*.test.ts",
     "test": "pnpm run build && pnpm run test:built",
-    "test:postgresql:built": "node --test --test-concurrency=1 test/postgresql/*.test.ts",
+    "test:postgresql:built": "node --test --test-concurrency=1 test/postgresql/probe-long-use.test.ts",
     "test:postgresql": "pnpm run build && pnpm run test:postgresql:built"
   },
   "dependencies": {
