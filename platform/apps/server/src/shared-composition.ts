@@ -179,7 +179,7 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
 
 /**
  * How long one reading of the open tasks or incidents serves all who look. A page looks every 5 seconds, and checking 10,000 stored
- * tasks takes the one thread about 0.7 s (measured on 2026-12-29), so without it seven open pages would keep it busy for good.
+ * tasks takes the one thread about 0.6 s (measured on 2026-12-29), so without it nine open pages would keep it busy for good.
  */
 const listReadingSharedForMs = 2_000;
 
