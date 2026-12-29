@@ -186,7 +186,7 @@ if (baseUrl === undefined) {
     assert.equal(await metrics(), "unavailable");
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
     assert.equal((await reader.page("ended", { afterRevision: 0 })).kind, "unavailable");
-    assert.equal((await readPostgresqlHistoryLosses(runtime, hour)).recovery!.unknown.count, 1);
+    assert.equal((await repository.read(day)).unknown, 1);
 
     assert.equal((await repository.release(write(["ended"]))).kind, "released");
     assert.deepEqual(await metrics(), { processInstances: 2, withoutSteps: 0, withGap: 1, notYetCounted: 0, released: 1, stopped: [0, 0, 0], steps: 2 });
@@ -195,7 +195,8 @@ if (baseUrl === undefined) {
     assert.deepEqual([page.read.value.headRevision, page.read.value.current?.released, page.read.value.current?.state.status], [2, true, "running"]);
     const exported = await reader.export("ended");
     assert.equal(exported.kind === "available" && exported.read.value.current?.released, true);
-    assert.equal((await readPostgresqlHistoryLosses(runtime, hour)).recovery!.unknown.count, 0);
+    assert.equal((await repository.read(day)).unknown, 0);
+    assert.equal((await readPostgresqlHistoryLosses(runtime, hour)).recovery!.atRisk.instances, 0);
     const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
     for (const family of [OperatePostgresqlRecoveryFamily.CommittedExecution, OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, OperatePostgresqlRecoveryFamily.StepStatistics]) {
       assert.deepEqual(await source.listCandidateKeys(family, 10), [], family);

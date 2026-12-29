@@ -8,6 +8,7 @@ import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
+  PostgresqlInstanceReleaseRepository,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
@@ -228,11 +229,10 @@ if (baseUrl === undefined) {
     await copy("operate_execution_publications", { process_instance_id: name });
     await runtime.query({ text: `INSERT INTO bpmn_platform.operate_execution_history_gaps
       SELECT convert_to('copy-' || copy, 'UTF8'), 0, 1, copy, false FROM generate_series(1, 10001) AS copy` });
-    const { withGap, recovery } = await losses();
-    for (const { count, first } of [withGap, recovery!.unknown]) {
-      assert.equal(recovery!.unknown.sinceEpochMs, 1, "the first of all, also of those that are not counted");
-      assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
-    }
+    const { withGap: { count, first } } = await losses();
+    assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
+    const { withoutEnd, unknown, instances } = await new PostgresqlInstanceReleaseRepository(runtime).read(86_400_000);
+    assert.deepEqual([withoutEnd, unknown, instances.length, instances[0]!.instance.processInstanceId, instances[199]!.instance.processInstanceId], [10_000, 10_000, 200, "copy-1", "copy-200"]);
   });
 
   test("steps that lie behind an execution the engine no longer reaches stop there without a gap in it", async () => {

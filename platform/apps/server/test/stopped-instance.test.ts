@@ -7,9 +7,18 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  decodeCanonicalOperatorAuditExport,
   decodeFlowNodeMetricsResult,
+  decodeProcessInstanceSearchPage,
+  decodePublicUnknownInstances,
   decodeWorkTaskSnapshot,
   definitionVersionStartPath,
+  executionPublicationExportPath,
+  incidentActionPath,
+  instanceReleasePath,
+  operatorAuditExportPath,
+  processInstancesPath,
+  unknownInstancesPath,
   workTaskPath,
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
@@ -30,11 +39,12 @@ const source = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100
 type Engine = "open" | "endedOutside" | "forgotten" | "endedUnreadable" | "silent";
 
 type Platform = Readonly<{
+  clock: { now: number };
   engine: (answers: Engine) => void;
   send: (method: string, path: string, body?: string, contentType?: string) => Promise<Readonly<{ status: number; body: unknown }>>;
   start: () => Promise<string>;
   /** The population and the counts of `Review` in the version's statistics, `null` where they are unavailable. */
-  metrics: () => Promise<Readonly<{ population: object; review: object }> | null>;
+  metrics: () => Promise<Readonly<{ population: object; review: object | null }> | null>;
 }>;
 
 /** Runs `use` over a local server with one deployed definition whose instances wait at `Review`. */
@@ -43,7 +53,8 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-stopped-instance-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
-  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
+  const clock = { now: Date.now() };
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
   const { processes } = memory.host;
   let retained: Engine = "open";
   const engineHostRuntime = { ...memory, host: { ...memory.host, processes: {
@@ -72,7 +83,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     temporalAddress: "127.0.0.1:7233", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "bpmn-semantic", temporalConnectTimeoutMs: 5_000,
     engineDeployment: { profiles: { [profile.id]: profile.bpmn.relationships }, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
     fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
-  }, { engineHostRuntime });
+  }, { engineHostRuntime, now: () => clock.now, writeEngineLine: () => undefined });
   const send: Platform["send"] = async (method, path, body, contentType = "application/json") => {
     const response = await fetch(`${origin}${path}`, {
       method,
@@ -87,6 +98,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
     const { definition } = deployed.body as Readonly<{ definition: DeployedDefinitionVersion }>;
     await use({
+      clock,
       engine: (answers) => { retained = answers; },
       send,
       start: async () => {
@@ -100,7 +112,9 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
         const result = decodeFlowNodeMetricsResult(read.body, definition);
         if (result.kind !== "available") return assert.fail(JSON.stringify(read));
         const { population: { label: _label, ...population }, flowNodes } = result.snapshot;
-        const { elementId: _element, completedDuration: _duration, ...review } = flowNodes.find(({ elementId }) => elementId === "Review")!;
+        const found = flowNodes.find(({ elementId }) => elementId === "Review");
+        if (found === undefined) return { population, review: null };
+        const { elementId: _element, completedDuration: _duration, ...review } = found;
         return { population, review };
       },
     });
@@ -149,6 +163,43 @@ test("an instance that was ended and can be read no more keeps no statistics fro
     engine("open");
     assert.deepEqual(await metrics(), { population: { processInstances: 2, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 }, review: review({ frequency: 2, running: 2 }) },
       "a later reading replaces the mark");
+  });
+});
+
+test("instances the engine lost are released after an hour, and with them the tasks, the lists and the statistics go on", async () => {
+  await withPlatform(async ({ clock, engine, send, start, metrics }) => {
+    const [read, unread] = [await start(), await start()];
+    assert.notEqual(await metrics(), null);
+    engine("forgotten");
+    assert.equal(await metrics(), null, "what became of them is not known");
+    for (const id of [read, unread]) assert.equal((await send("GET", executionPublicationExportPath(id))).status, 503, "local mode notices one when somebody reads it");
+    const unknown = async () => decodePublicUnknownInstances((await send("GET", unknownInstancesPath())).body);
+    const { population, withoutEnd, instances } = await unknown();
+    assert.deepEqual([population, withoutEnd, instances.map(({ instance, cause }) => [instance.processInstanceId, cause]).toSorted()], ["same", 2, [[read, "tooEarly"], [unread, "tooEarly"]].toSorted()]);
+    const release = async (releaseId: string) => await send("PUT", instanceReleasePath(releaseId), JSON.stringify({ processInstanceIds: [read, unread] }));
+    const early = await release(crypto.randomUUID());
+    assert.deepEqual([early.status, early.body], [409, { refused: { reason: "unknownInstancesChanged", changed: [read, unread].map((processInstanceId) => ({ processInstanceId, why: "tooRecent" })) } }]);
+    clock.now += 3_600_000;
+    const releaseId = crypto.randomUUID();
+    const recordedAt = new Date(clock.now).toISOString();
+    for (const answer of [await release(releaseId), await release(releaseId)]) assert.deepEqual([answer.status, answer.body], [200, { releaseId, recordedAt, released: 2 }]);
+
+    const left = { population: { processInstances: 2, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 2, released: 2 }, review: null };
+    assert.deepEqual(await metrics(), left);
+    assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, []);
+    const page = decodeProcessInstanceSearchPage((await send("GET", processInstancesPath({}))).body);
+    assert.deepEqual(page.released.map(({ processInstanceId, releasedAt }) => [processInstanceId, releasedAt]).toSorted(), [[read, recordedAt], [unread, recordedAt]].toSorted());
+    const { instance } = instances.find((one) => one.instance.processInstanceId === read)!;
+    const audit = await send("GET", operatorAuditExportPath(read));
+    assert.deepEqual(decodeCanonicalOperatorAuditExport(new TextEncoder().encode(JSON.stringify(audit.body)), instance).release, { releaseId, actorId: "demo-user", recordedAt, cause: "tooEarly", temporalPutBack: false });
+    const cancelled = await send("PUT", incidentActionPath(crypto.randomUUID()), JSON.stringify({ kind: "cancelInstance", processInstanceId: read }));
+    assert.equal(cancelled.status, 409, "a released instance takes no new action");
+    const told = await unknown();
+    assert.deepEqual([told.withoutEnd, told.unknown, told.releases], [0, 0, [{ releaseId, actorId: "demo-user", recordedAt, instances: 2, temporalPutBack: false }]]);
+
+    engine("open");
+    assert.deepEqual(await metrics(), left);
+    assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, [], "one that comes back is not opened again");
   });
 });
 
