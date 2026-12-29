@@ -56,13 +56,17 @@ async function started(profile: string, body: string, initialVariables: readonly
     const answer = await work.completeWork({ ...at, stimulus: { kind: "completeUserTaskInstance", commandId: `c${String(commands += 1)}`, taskId, submittedValues: [] } }, Infinity);
     return answer.kind === "semantic" ? answer.reason ?? answer.outcome : answer.kind;
   };
-  return { tasks: compiled.userTasks, open, complete, refused };
+  const values = async (taskId: Awaited<ReturnType<typeof open>>[number], ...inputVariableNames: string[]) => {
+    const read = await work.readWorkDetail({ ...at, taskId, inputVariableNames });
+    return read.status === "found" ? read.detail.inputVariables.map(({ name, value }) => [name, "value" in value ? value.value : value.kind]) : read.status;
+  };
+  return { tasks: compiled.userTasks, open, complete, refused, values };
 }
 
 for (const profile of [cib, standard]) {
   test(`${profile}: a task without entries is completed once`, async () => {
     const { tasks, open, complete } = await started(profile, process("P", straight("")));
-    assert.deepEqual(tasks, [{ elementId: "T", namesGroup: true, expectedEntries: null }]);
+    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null }]);
     const [only, ...others] = await open();
     assert.ok(only !== undefined && others.length === 0);
     assert.equal(await complete(only), "committed");
@@ -82,7 +86,10 @@ for (const profile of [cib, standard]) {
 
   test(`${profile}: a task with a Data Output is refused, stays open and is known beforehand`, async () => {
     const { tasks, open, complete, refused } = await started(profile, process("P", straight(output, result)));
-    assert.deepEqual(tasks, [{ elementId: "T", namesGroup: true, expectedEntries: { names: ["Out"], fromInstance: profile === cib } }]);
+    assert.deepEqual(tasks, [{
+      elementId: "T", claimHindrance: null,
+      expectedEntries: { names: ["Out"], standIns: profile === cib ? [{ from: "Out", to: "Result", isCovered: false }] : null },
+    }]);
     const before = await open();
     assert.equal(await complete(before[0]!), CompletionRefusalReason.EntriesExpected);
     assert.deepEqual(await open(), before);
@@ -92,7 +99,7 @@ for (const profile of [cib, standard]) {
   test(`${profile}: whether a variable of the instance stands in for the Data Output is told alike`, async () => {
     const { tasks, open, complete } = await started(profile, process("P", straight(output, result)), [{ name: "Out", value: { kind: "string", value: "known" } }]);
     const [only] = await open();
-    assert.equal(await complete(only!) === "committed", tasks[0]?.expectedEntries?.fromInstance);
+    assert.equal(await complete(only!) === "committed", tasks[0]?.expectedEntries?.standIns !== null);
   });
 }
 
@@ -122,8 +129,59 @@ test("a task in an Event Sub-Process is completed once", async () => {
   assert.deepEqual(await open(), []);
 });
 
-test("a definition says which of its tasks name no group, in whatever process of the file and however they are assigned", async () => {
-  const body = `<bpmn:startEvent id="S"/><bpmn:userTask id="A" camunda:assignee="mary"/><bpmn:userTask id="B" camunda:candidateGroups="\${group}"/><bpmn:userTask id="C"/>${flow("S", "A")}${flow("A", "B")}${flow("B", "C")}`;
-  const { tasks } = await started(cib, process("P", body));
-  assert.deepEqual(tasks.map(({ elementId, namesGroup }) => [elementId, namesGroup]), [["A", false], ["B", true], ["C", false]]);
+/** `P` with the task `T`, which copies `Out` to `Result`, and a task after it that shows what became of `Result`. */
+const twoTasks = (inside: string) => `${result}<bpmn:startEvent id="Start"/>${task("T", `${inside}${output}`)}${task("U")}<bpmn:endEvent id="End"/>${flow("Start", "T")}${flow("T", "U")}${flow("U", "End")}`;
+const held = [{ name: "Out", value: { kind: "string", value: "old value" } }, { name: "Result", value: { kind: "string", value: "entered by Anna" } }] as const;
+
+test("the variable that stands in for a Data Output replaces what its target holds, and both are known beforehand", async () => {
+  const { tasks, open, complete, values } = await started(cib, process("P", twoTasks("")), held);
+  assert.deepEqual(tasks[0]?.expectedEntries?.standIns, [{ from: "Out", to: "Result", isCovered: false }]);
+  const [first] = await open();
+  assert.deepEqual(await values(first!, "Out", "Result"), [["Out", "old value"], ["Result", "entered by Anna"]]);
+  assert.equal(await complete(first!), "committed");
+  const [next] = await open();
+  assert.deepEqual(await values(next!, "Result"), [["Result", "old value"]]);
+});
+
+test("an input of the task that has the target's name hides what is replaced, and is told to", async () => {
+  const input = '<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="Result">its own</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements>';
+  const { tasks, open, values } = await started(cib, process("P", twoTasks(input)), held);
+  assert.deepEqual(tasks[0]?.expectedEntries?.standIns, [{ from: "Out", to: "Result", isCovered: true }]);
+  assert.deepEqual(await values((await open())[0]!, "Result"), [["Result", "its own"]]);
+});
+
+test("a called process with a Data Output is refused or takes over like any other, though its caller's definition says nothing of it", async () => {
+  const calling = (profile: string, passed: string, variables: Parameters<typeof started>[2] = []) => started(profile, process("P",
+    `<bpmn:startEvent id="Start"/><bpmn:callActivity id="Call" calledElement="Called">${passed}</bpmn:callActivity><bpmn:endEvent id="End"/>${flow("Start", "Call")}${flow("Call", "End")}`) +
+    process("Called", straight(output, result).replaceAll("Start", "Begin").replaceAll("End", "Finish")), variables);
+  for (const profile of [cib, standard]) {
+    const { open, complete } = await calling(profile, "");
+    const [only] = await open();
+    assert.equal(await complete(only!), CompletionRefusalReason.EntriesExpected, profile);
+    assert.deepEqual(await open(), [only]);
+  }
+  const { open, complete } = await calling(cib, '<bpmn:extensionElements><camunda:in source="Out" target="Out"/></bpmn:extensionElements>', held);
+  assert.equal(await complete((await open())[0]!), "committed");
+});
+
+test("a definition says why nobody can claim a task, in whatever process of the file, and what only an expression decides", async () => {
+  const reasonsOf = async (attributes: string, inside = "") => {
+    const { tasks } = await started(cib, process("P", `<bpmn:startEvent id="S"/><bpmn:userTask id="A" ${attributes}>${inside}</bpmn:userTask>${flow("S", "A")}`), ["group", "person"].map((name) => ({ name, value: { kind: "string", value: name } })));
+    return tasks[0]?.claimHindrance;
+  };
+  const group = 'camunda:candidateGroups="reviewers"';
+  const fields = (...ids: string[]) => `<bpmn:extensionElements><camunda:formData>${ids.map((id) => `<camunda:formField id="${id}" type="string"/>`).join("")}</camunda:formData></bpmn:extensionElements>`;
+  const noGroup = { reason: "noGroup", always: true };
+  assert.deepEqual(await Promise.all([
+    reasonsOf(group), reasonsOf('camunda:candidateGroups="${group}"'), reasonsOf(group, fields("a")),
+    reasonsOf(""), reasonsOf('camunda:candidateGroups=""'), reasonsOf('camunda:assignee="mary"'),
+    reasonsOf(`${group} camunda:assignee="mary"`), reasonsOf(`${group} camunda:candidateUsers="mary,john"`), reasonsOf(`${group} camunda:formKey="app:form"`),
+    reasonsOf('camunda:candidateGroups="reviewers,managers"'), reasonsOf(group, fields("a", "b")),
+    reasonsOf(`${group} camunda:assignee="\${person}"`), reasonsOf('camunda:candidateGroups="${group}" camunda:candidateUsers="${person}"'), reasonsOf('camunda:assignee="${person}"'),
+  ]), [
+    null, null, null, noGroup, noGroup, noGroup,
+    { reason: "assignee", always: true }, { reason: "candidateUsers", always: true }, { reason: "formKey", always: true },
+    { reason: "severalGroups", always: true }, { reason: "severalFormFields", always: true },
+    { reason: "assignee", always: false }, { reason: "candidateUsers", always: false }, noGroup,
+  ]);
 });

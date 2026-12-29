@@ -15,6 +15,7 @@ import type {
 import {
   catalogIdentityFor,
   readBoundHumanTaskDefinitionByIdentity,
+  readListedHumanTaskDefinition,
 } from "./human-task-catalog-reader.js";
 import type {
   ActorVisibleSystemWorkTask,
@@ -25,7 +26,7 @@ import type {
   WorkTaskCandidateReader,
   WorkExactTaskDetailReader,
 } from "./work-service.js";
-import { unreadableTasks, WorkSnapshotUnavailableError, WorkTaskNotKnownError } from "./work-service.js";
+import { formOrFailure, unreadableTasks, WorkSnapshotUnavailableError, WorkTaskNotKnownError } from "./work-service.js";
 import { projectEngineOpenWorkTask, projectVisibleSystemWorkTask } from "./work-task-projection.js";
 
 export type ExactCurrentWorkTaskGateway = Readonly<{
@@ -77,11 +78,7 @@ export class ExactCurrentWorkTaskReader
     identity: HumanTaskCatalogBindingIdentityV1,
     elementId: string,
   ): Promise<BoundHumanTaskDefinitionV1 | null> {
-    return readBoundHumanTaskDefinitionByIdentity(
-      this.options.catalogs,
-      structuredClone(identity),
-      elementId,
-    );
+    return await formOrFailure(readBoundHumanTaskDefinitionByIdentity(this.options.catalogs, structuredClone(identity), elementId));
   }
 
   async #read(
@@ -91,13 +88,16 @@ export class ExactCurrentWorkTaskReader
     const candidate = await this.options.candidates.findTaskCandidate(structuredClone(taskId));
     if (candidate === null) return null;
     const namesFor = (item: SystemWorkTask) => includeInputVariables ? inputVariableNamesFor(item) : [];
-    let item = candidate.task === null ? null : candidate;
+    let item = candidate.task === null ? null : includeInputVariables ? await this.#withItsForm(candidate) : candidate;
     const asked = item === null ? [] : namesFor(item);
     let detail = await this.#ask(candidate, taskId, asked);
     if (detail === null) return null;
     if (item === null || !sameTask(detail.task, item.task)) {
       // Nothing was stored of the task, or it has changed since: the engine's own word stands for it.
-      item = await this.#currentItem(candidate, detail.task);
+      const task = this.#currentTask(candidate, detail.task);
+      item = item !== null ? { ...item, task }
+        : includeInputVariables ? await this.#withItsForm({ ...candidate, task, structuredTask: null })
+        : { ...candidate, task, structuredTask: await readListedHumanTaskDefinition(this.options.catalogs, candidate.registration.instance, task.id) };
       const needed = namesFor(item);
       if (JSON.stringify(needed) !== JSON.stringify(asked)) {
         detail = await this.#ask(candidate, taskId, needed);
@@ -132,18 +132,19 @@ export class ExactCurrentWorkTaskReader
     }
   }
 
-  async #currentItem(candidate: WorkTaskCandidate, current: PublicWorkTask["task"]): Promise<SystemWorkTask> {
-    const { registration, claim } = candidate;
-    let task: SystemWorkTask["task"];
+  #currentTask({ registration }: WorkTaskCandidate, current: PublicWorkTask["task"]): SystemWorkTask["task"] {
     try {
-      task = projectEngineOpenWorkTask(current, registration.instance);
+      return projectEngineOpenWorkTask(current, registration.instance);
     } catch (cause: unknown) {
       throw unreadableTasks(registration, cause);
     }
-    const structuredTask = candidate.task === null
-      ? await readBoundHumanTaskDefinitionByIdentity(this.options.catalogs, catalogIdentityFor(registration.instance), task.id.elementId)
-      : candidate.structuredTask;
-    return { registration, claim, task, structuredTask };
+  }
+
+  /** A stored task without a form may be one whose catalog could not be read for the list (`readListedHumanTaskDefinition`). */
+  async #withItsForm(item: SystemWorkTask): Promise<SystemWorkTask> {
+    const { registration: { instance }, task: { id }, structuredTask } = item;
+    if (structuredTask !== null || id.processInstanceId !== instance.processInstanceId) return item;
+    return { ...item, structuredTask: await this.readStructuredTask(catalogIdentityFor(instance), id.elementId) };
   }
 }
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
 import type { DefinitionDecisionFilesResponse, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
@@ -211,7 +212,18 @@ test("a form field that allows more text than the engine stores is told with the
 
 test("a task without a group is told with what becomes of an instance there and what to do", () => {
   const html = deployedWorkspace([{ code: "platform.taskWithoutGroup", element: "Review", detail: "candidateGroups" }]);
-  assert.match(html, /<li>Task <code>Review<\/code>: no group is named for it, so nobody can claim it in Tasks\. An instance that reaches it waits there until somebody cancels it or a program completes the task\. Name a candidate group and deploy the file again[^<]*<\/li>/u);
+  assert.match(html, /<li>Task <code>Review<\/code>: no group is named for it, so nobody can claim it in Tasks\. The instance then waits there until a program completes the task or an operator cancels the instance\. For people to do it in Tasks, it needs exactly one candidate group, no assignee, no candidate users, no form key and at most one form field[^<]*<\/li>/u);
+});
+
+test("a task that has a group and cannot be claimed all the same is told with the reason, and with every condition for a claim", () => {
+  for (const reason of Object.values(UnsupportedTaskReason)) {
+    if (reason === UnsupportedTaskReason.FormWithoutGroup) continue;
+    const always = deployedWorkspace([{ code: "platform.taskNotClaimable", element: "Review", detail: reason }]);
+    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs exactly one candidate group, no assignee/u);
+    assert.doesNotMatch(always, /no group is named|undefined|its \w+ is not supported/u);
+  }
+  assert.match(deployedWorkspace([{ code: "platform.taskPerhapsNotClaimable", element: "Review", detail: "assignee" }]),
+    /it is assigned to one person if an expression says so as the task opens, and then nobody can claim it in Tasks\./u);
 });
 
 test("an explicit start that was not followed after a loss is told so, and only then", () => {

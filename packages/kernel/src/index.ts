@@ -51,7 +51,7 @@ export {
 } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
+  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, candidateSplit, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
   keptDouble, programElement, programFramesElement, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, utf8ByteSize,
   valueSourceLiteral,
 } from "./il/types.js";

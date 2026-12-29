@@ -1,10 +1,18 @@
 /** What a stored definition version says of its User Tasks, read from its exact bytes, since no stored row holds it. */
 import type { EngineDefinitionUserTask, EngineResourceSelection, EngineSourceOverlaySelection } from "@bpmn-lean/engine-api";
+import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
 
+import { unsupportedTaskReason } from "./entry-facts.js";
 import type { GatewayContext } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
-export type DefinitionUserTask = EngineDefinitionUserTask;
+/** Why nobody can claim a task in Tasks: always, or only where an expression gives the fact as the task opens. */
+export type ClaimHindrance = Readonly<{ reason: UnsupportedTaskReason | "noGroup"; always: boolean }>;
+
+export type DefinitionUserTask = Pick<EngineDefinitionUserTask, "elementId" | "expectedEntries"> & Readonly<{
+  /** The first reason found, `null` where the definition gives none. */
+  claimHindrance: ClaimHindrance | null;
+}>;
 
 export type DefinitionUserTasksRequest = Readonly<{
   bytes: Uint8Array;
@@ -24,6 +32,23 @@ export class BpmnDefinitionUserTaskGateway {
   async describeUserTasks({ bytes, sourceOverlay, resources, definition }: DefinitionUserTasksRequest): Promise<readonly DefinitionUserTask[]> {
     const resolution = await recompileStoredDefinition(this.#context, bytes, sourceOverlay, resources, definition);
     if (resolution.kind === "integrityFailure") throw new Error(resolution.evidence);
-    return resolution.compilation.userTasks;
+    return resolution.compilation.userTasks.map(definitionUserTask);
   }
+}
+
+export function definitionUserTask({ elementId, expectedEntries, written, computed }: EngineDefinitionUserTask): DefinitionUserTask {
+  return { elementId, expectedEntries, claimHindrance: claimHindrance(written, computed) };
+}
+
+function claimHindrance(written: EngineDefinitionUserTask["written"], computed: EngineDefinitionUserTask["computed"]): ClaimHindrance | null {
+  if (written.candidateGroups.length === 0 && !computed.includes("candidateGroups")) return { reason: "noGroup", always: true };
+  const always = unsupportedTaskReason({
+    kind: "userTask", name: null, dueDate: null, followUpDate: null, priority: null, inputs: [], ...written,
+    // Nobody knows yet which groups an expression gives, so it stands for one that can be presented.
+    candidateGroups: computed.includes("candidateGroups") ? ["computed"] : written.candidateGroups,
+  });
+  if (always !== null) return { reason: always, always: true };
+  if (computed.includes("assignee")) return { reason: UnsupportedTaskReason.Assignee, always: false };
+  if (computed.includes("candidateUsers")) return { reason: UnsupportedTaskReason.CandidateUsers, always: false };
+  return computed.includes("formKey") ? { reason: UnsupportedTaskReason.FormKey, always: false } : null;
 }

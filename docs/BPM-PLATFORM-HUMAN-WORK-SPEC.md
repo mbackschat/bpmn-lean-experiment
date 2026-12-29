@@ -196,8 +196,16 @@ type PublicFormField =
 type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
   form: null | { fields: readonly [PublicFormField] } | PublicStructuredTaskFormV1;
-  expectsEntries?: true;
+  emptyCompletion?: PublicEmptyCompletion;
 }>;
+
+/** There only beside `form: null`; without it, completing the task asks for nothing and takes over nothing. */
+type PublicEmptyCompletion =
+  | DeepReadonly<{ kind: "refused" }>
+  | DeepReadonly<{ kind: "takesOver"; values: readonly [PublicTakenOverValue, ...PublicTakenOverValue[]]; version: string }>
+  | DeepReadonly<{ kind: "notKnown" }>;
+
+type PublicTakenOverValue = DeepReadonly<{ from: string; value: PublicFormValue; to: string; replaced: PublicFormValue }>;
 ```
 
 Absence, semantic null, Boolean false, and string `"false"` remain distinct. A string field renders as a text field. A Boolean field renders as an unselected `true` or `false` choice when the current value is absent or null, rather than as an unchecked checkbox that would silently convert absence to false.
@@ -210,9 +218,15 @@ E2 metadata is passive, so the observed value may disagree with the declared fie
 
 A task that names a candidate group and has neither kind of form asks for no entries. Its page says so and offers the completion, whose request has an empty list of values; the server takes the empty list only while the task has no form of either kind (`formValueIncompatible` otherwise). A task with a form key stays among the `unsupportedTasks`: its form belongs to another application, which alone knows the entries that later steps read, so a completion without them could lead the instance astray.
 
-A User Task with a Data Output has no form here either, and the engine refuses its completion without a value (`output-unavailable`); it writes no null and keeps the task open. Under `cibseven-2.2.0` a variable of that name which the task sees stands in for the value, and under `bpmn-2.0.2` nothing does. The open task does not tell its Data Outputs, so the detail reads them from the stored definition version, compiled once per server and version, and says `expectsEntries` where the engine would refuse. The page then offers no completion and says whom to tell, and the server refuses one with `formValueIncompatible`. The detail does not say it for a task of a called Process, whose definition it cannot name, nor where the version cannot be compiled, which the platform reports; there the engine refuses and the answer has the reason `entriesExpected`.
+A User Task with a Data Output has no form here either, and the engine refuses its completion without a value (`output-unavailable`); it writes no null and keeps the task open. Under `bpmn-2.0.2` nothing stands in for the value. Under `cibseven-2.2.0` a variable of that name which the task sees does, and its value then replaces what the target of the Data Output Association holds ([CIB-LIM-0013](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0013-pinned-cib-ignores-the-data-input-and-output-associations-of-an-activity-or-a-catch-event)). The open task does not tell its Data Outputs, so the detail reads them from the stored definition version, compiled once per server and version, and says in `emptyCompletion` what the page tells before the completion:
 
-A deployment answers with the notice `platform.taskWithoutGroup` for each User Task that names no candidate group, because nobody can claim it. That is no refusal: another program may complete the task.
+- `refused`: a value is missing. The page offers no completion and says whom to tell, a claim from the list is not sent, and the server refuses a completion with `formValueIncompatible`.
+- `takesOver`: each value with the variable it comes from, the one it goes to and what it replaces there. The completion sends the `version` it was shown as `shownVersion`; where the values are others by now, nothing is completed and the page shows the new ones.
+- `notKnown`: the task belongs to a called Process, whose definition nothing here names, or the version cannot be compiled. The page says that it cannot tell, and leaves the decision to the engine, which refuses a missing value with the reason `entriesExpected`. A failed compilation is reported once and not tried again for ten minutes.
+
+While the engine does not answer, or the form catalog of the version cannot be read, the detail is no answer at all (503) instead of a wrong one. The list goes on without the catalog's priority, and the task can still be claimed and released.
+
+A deployment answers with a notice for each User Task that nobody can claim: `platform.taskWithoutGroup` where it names no candidate group, `platform.taskNotClaimable` where another fact keeps it out of Tasks, such as an assignee, candidate users, a form key or several groups, and `platform.taskPerhapsNotClaimable` where only an expression decides that. That is no refusal: another program may complete the task.
 
 ### Structured Human Work extension
 

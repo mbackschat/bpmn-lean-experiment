@@ -346,13 +346,32 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "platform.formTextLimited":
       return <>Task <code>{element}</code>: its form field <code>{detail}</code> allows more text than the engine stores, which is {engineTextMaximumBytes.toLocaleString("en-US")} plain letters and fewer with letters such as ä or é. The form says while one types how much still fits, and takes no more. For longer texts, spread them over several fields.</>;
     case "platform.taskWithoutGroup":
-      return <>Task <code>{element}</code>: no group is named for it, so nobody can claim it in Tasks. An instance that reaches it waits there until somebody cancels it or a program completes the task. Name a candidate group and deploy the file again if people are to do it here.</>;
+      return <>Task <code>{element}</code>: no group is named for it, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
+    case "platform.taskNotClaimable":
+      return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`}, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
+    case "platform.taskPerhapsNotClaimable":
+      return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`} if an expression says so as the task opens, and then nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
 }
+
+/** What keeps a task out of Tasks for good, by `UnsupportedTaskReason`. */
+const claimHindrances: Readonly<Record<string, string>> = {
+  assignee: "it is assigned to one person",
+  candidateUsers: "it names candidate users",
+  formFieldKey: "the name of its form field is not supported",
+  formFieldType: "the type of its form field is not supported",
+  formKey: "it uses a form key, which names a form of another application",
+  groupName: "the name of its candidate group is not supported",
+  severalFormFields: "its form has several fields",
+  severalGroups: "it names several candidate groups",
+};
+
+/** True of every task that nobody can claim, whatever else keeps it out of Tasks besides the reason that the notice names. */
+const unclaimedTaskText = "The instance then waits there until a program completes the task or an operator cancels the instance. For people to do it in Tasks, it needs exactly one candidate group, no assignee, no candidate users, no form key and at most one form field (camunda:formField), of type string or boolean.";
 
 /** The most findings shown of a refusal, since a large DMN file can have a hundred. */
 const shownFindings = 20;

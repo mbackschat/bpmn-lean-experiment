@@ -10,6 +10,7 @@ import type {
 import { completesWithoutEntries, structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
+import { changedNeedsMessage } from "./work-refusal-without-entries.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
 export const WorkCompletionViewKind = {
@@ -136,7 +137,10 @@ function createCompletionRequest(
   }
   if (submission.kind === "none") {
     if (form !== null) throw new Error("Only a task without a form is completed without entries.");
-    return Object.freeze({ taskId, expectedClaimGeneration, submittedValues: Object.freeze([] as const) });
+    return Object.freeze({
+      taskId, expectedClaimGeneration, submittedValues: Object.freeze([] as const),
+      ...(detail.emptyCompletion?.kind === "takesOver" ? { shownVersion: detail.emptyCompletion.version } : {}),
+    });
   }
   if (form === null || "schemaVersion" in form) {
     throw new Error("A legacy completion requires the legacy task form.");
@@ -215,6 +219,8 @@ export function resolveCompletionError(
     closeDetail: false,
     view: error.code === "formValidationFailed"
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
+      : error.status === 422 && completesWithoutEntries(operation.request)
+      ? { kind: WorkCompletionViewKind.NotAccepted, message: changedNeedsMessage, submitAgain: true }
       : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 || error.status === 413 },
   };
 }

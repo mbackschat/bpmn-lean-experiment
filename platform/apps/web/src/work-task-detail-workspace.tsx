@@ -174,7 +174,7 @@ export function WorkTaskForm({
   onComplete,
   onReadAgain,
 }: WorkTaskFormProps) {
-  if (detail.expectsEntries === true) return <MissingForm />;
+  if (detail.emptyCompletion?.kind === "refused") return <MissingForm isClaimed={detail.workTask.claim !== null} />;
   if (detail.workTask.claim === null) {
     return <p role="alert">Claim this task before completing it.</p>;
   }
@@ -205,6 +205,7 @@ export function WorkTaskForm({
       <>
         {outdatedNotice}
         <TaskWithoutEntries
+          meaning={detail.emptyCompletion}
           isDisabled={blocked}
           isPending={completionView.kind === WorkCompletionViewKind.Submitting}
           onComplete={() => { onComplete({ kind: "none" }); }}

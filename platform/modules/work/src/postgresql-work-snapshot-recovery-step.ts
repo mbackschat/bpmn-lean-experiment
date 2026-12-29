@@ -9,7 +9,7 @@ import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
-import { readBoundHumanTaskDefinition } from "./human-task-catalog-reader.js";
+import { readListedHumanTaskDefinition } from "./human-task-catalog-reader.js";
 import {
   PostgresqlWorkSnapshotStoredValueError,
   recordUnansweredWorkSnapshotItem,
@@ -196,7 +196,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         seen.add(identity);
         tasks.push({
           task,
-          structuredTask: await readBoundHumanTaskDefinition(
+          structuredTask: await readListedHumanTaskDefinition(
             this.#options.catalogs,
             prepared.currentRegistration.instance,
             task.id,

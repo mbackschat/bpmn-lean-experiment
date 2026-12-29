@@ -1,5 +1,6 @@
 import {
   structuredTaskFormSchemaVersion,
+  type PublicEmptyCompletion,
   type PublicFormField,
   type PublicFormValue,
   type PublicTaskDetail,
@@ -9,6 +10,7 @@ import {
 
 import { publicFormValueOf } from "./engine-form-value.js";
 import type { EngineInputVariable } from "./engine-form-value.js";
+import { catalogIdentityFor } from "./human-task-catalog-reader.js";
 import {
   readStructuredCurrentFieldValues,
 } from "./structured-form-computation.js";
@@ -16,13 +18,14 @@ import {
   type ActorVisibleSystemWorkTask,
   type ExactCurrentActorVisibleWorkTask,
   type WorkExactTaskDetailReader,
+  type WorkStructuredTaskReader,
   type WorkVisibleTaskReader,
   unreadableTasks,
   WorkSnapshotUnavailableError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 
-type WorkDetailGatewayPort = Readonly<{
+export type WorkDetailGatewayPort = Readonly<{
   readWorkDetail(request: Readonly<{
     locator: string;
     hostingProcessInstanceId: string;
@@ -42,10 +45,10 @@ type WorkDetailGatewayPort = Readonly<{
 }>;
 
 type WorkTaskDetailServiceOptions = Readonly<{
-  work: WorkVisibleTaskReader | WorkExactTaskDetailReader;
+  work: (WorkVisibleTaskReader & WorkStructuredTaskReader) | WorkExactTaskDetailReader;
   gateway: WorkDetailGatewayPort;
-  /** Whether the model of this task, which has no form, expects values of it; without it none is said to. */
-  expectsEntries?: (task: ActorVisibleSystemWorkTask) => Promise<boolean>;
+  /** What completing this task, which has no form, means beyond its end (`emptyCompletion`); without it nobody can tell. */
+  emptyCompletion?: (task: ActorVisibleSystemWorkTask) => Promise<PublicEmptyCompletion | undefined>;
 }>;
 
 export type ActorVisibleWorkTaskDetail = ActorVisibleSystemWorkTask & Readonly<{
@@ -78,8 +81,9 @@ export class WorkTaskDetailService {
       current = withoutInputVariables(exact);
       inputVariables = exact.inputVariables;
     } else {
-      const visible = await this.#options.work.findVisibleTask(structuredClone(taskId));
-      if (visible === null) return null;
+      const listed = await this.#options.work.findVisibleTask(structuredClone(taskId));
+      if (listed === null) return null;
+      const visible = await withItsForm(listed, this.#options.work);
       const result = await this.#readDetail(visible, inputVariableNamesFor(visible));
       if (result === null) return null;
       current = visible;
@@ -107,13 +111,11 @@ export class WorkTaskDetailService {
       if (inputVariables.length !== 0) {
         throw new WorkSnapshotUnavailableError(new TypeError("a task without a form has input variables"));
       }
+      const { emptyCompletion: meaningOf } = this.#options;
+      const emptyCompletion = meaningOf === undefined ? { kind: "notKnown" } as const : await meaningOf(current);
       return {
         ...current,
-        detail: {
-          workTask: current.publicTask,
-          form: null,
-          ...(await this.#options.expectsEntries?.(current) === true ? { expectsEntries: true as const } : {}),
-        },
+        detail: { workTask: current.publicTask, form: null, ...(emptyCompletion === undefined ? {} : { emptyCompletion }) },
       };
     }
     const field = metadata.form.fields[0];
@@ -154,8 +156,20 @@ export class WorkTaskDetailService {
   }
 }
 
+/** A listed task without a form may be one whose catalog could not be read for the list (`readListedHumanTaskDefinition`). */
+async function withItsForm(listed: ActorVisibleSystemWorkTask, work: WorkStructuredTaskReader): Promise<ActorVisibleSystemWorkTask> {
+  const { registration: { instance }, task: { id }, publicTask } = listed;
+  if (listed.structuredTask !== null || id.processInstanceId !== instance.processInstanceId) return listed;
+  const structuredTask = await work.readStructuredTask(catalogIdentityFor(instance), id.elementId);
+  return structuredTask === null ? listed : {
+    ...listed,
+    structuredTask,
+    publicTask: { ...publicTask, catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } },
+  };
+}
+
 function isExactTaskDetailReader(
-  reader: WorkVisibleTaskReader | WorkExactTaskDetailReader,
+  reader: (WorkVisibleTaskReader & WorkStructuredTaskReader) | WorkExactTaskDetailReader,
 ): reader is WorkExactTaskDetailReader {
   return "findVisibleTaskDetail" in reader;
 }

@@ -27,9 +27,13 @@ export function refusalWithoutEntries({ outcome, reason }: SemanticRefusal): str
   }
 }
 
-/** The engine's code names no element, so the text claims none. */
+/** The engine's code names no element, so the text claims none; in a called Process the model may even have a form that this page does not show. */
 export const entriesExpectedMessage =
-  `The process model expects a value at this point that this page has no field for. ${unchanged} Tell whoever maintains the process model.`;
+  `The engine expects a value at this point that this page has no field for. ${unchanged} Completing it here again gives the same. An operator can cancel the Process instance under Operations, Process instances. Release the task, so that it does not wait under your name, and tell whoever maintains the process model.`;
+
+/** The server found that the task needs or takes over something else than the page showed; the page then reads the task again. */
+export const changedNeedsMessage =
+  "The task was not completed, and nothing was sent: what it asks for or takes over has changed since this page showed it. Compare what the page shows now, then complete it again.";
 
 function outcomeMessage(outcome: SemanticRefusal["outcome"]): string {
   switch (outcome) {

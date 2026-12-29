@@ -2,6 +2,7 @@ import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom } from 
 import type {
   FormValidationIssue,
   LegacyWorkCompletionRequest,
+  PublicEmptyCompletion,
   PublicFormField,
   PublicWorkTaskId,
   WorkAuditAction,
@@ -108,7 +109,7 @@ export class WorkCompletionService {
         },
       };
     } else if (completesWithoutEntries(request)) {
-      if (visible.detail.form !== null || visible.detail.expectsEntries === true) return { kind: "formValueIncompatible" };
+      if (visible.detail.form !== null || !mayCompleteEmpty(visible.detail.emptyCompletion, request.shownVersion)) return { kind: "formValueIncompatible" };
       binding = {
         actionId,
         actorId,
@@ -221,6 +222,12 @@ export class WorkCompletionService {
       action,
     });
   }
+}
+
+/** Where nobody can tell what the completion does, the engine decides. A caller that was shown nothing compares nothing. */
+function mayCompleteEmpty(means: PublicEmptyCompletion | undefined, shownVersion: string | undefined): boolean {
+  if (means?.kind === "refused") return false;
+  return shownVersion === undefined || (means?.kind === "takesOver" && means.version === shownVersion);
 }
 
 /** An action whose claim has passed on is refused like a request that names a claim the actor no longer holds. */

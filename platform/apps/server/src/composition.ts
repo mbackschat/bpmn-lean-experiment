@@ -109,7 +109,7 @@ import {
   WorkMutationService,
   WorkService,
   WorkTaskDetailService,
-  expectedEntries,
+  emptyCompletion,
   workSqliteStore,
 } from "@bpmn-lean/platform-work";
 
@@ -642,14 +642,16 @@ async function createLocalPlatformServer(
       hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     });
-    const definitionTasks = new DefinitionUserTaskService({ repository, artifacts, host: engineRuntime.userTasks });
+    const definitionTasks = new DefinitionUserTaskService({
+      repository, artifacts, host: engineRuntime.userTasks,
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
+    });
     const workDetails = new WorkTaskDetailService({
       work: workService,
       gateway: engineRuntime.processWork,
-      expectsEntries: expectedEntries({
+      emptyCompletion: emptyCompletion({
         userTask: async (definition, elementId) => await definitionTasks.userTask(definition, elementId),
         gateway: engineRuntime.processWork,
-        reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
       }),
     });
     const workMutations = new WorkMutationService({

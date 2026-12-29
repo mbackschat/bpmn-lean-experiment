@@ -17,10 +17,10 @@ import type {
   LegacyWorkCompletionRequest,
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
-import type { WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
+import type { PublicEmptyCompletion, WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 
 export { completesWithoutEntries } from "./work-completion-without-form.js";
-export type { WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
+export type { PublicEmptyCompletion, PublicTakenOverValue, WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 export type {
   FormValidationIssue,
   FormValidationIssueTarget,
@@ -142,11 +142,8 @@ export type PublicFormField =
 export type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
   form: PublicTaskForm;
-  /**
-   * There only beside `form: null`: the process model expects values of this task, as by a Data Output, that no form asks
-   * for, so the engine refuses a completion without entries.
-   */
-  expectsEntries?: true;
+  /** There only beside `form: null`, where completing the task does not simply mean that nothing was asked and nothing is written. */
+  emptyCompletion?: PublicEmptyCompletion;
 }>;
 
 export type WorkClaimRequest = DeepReadonly<{

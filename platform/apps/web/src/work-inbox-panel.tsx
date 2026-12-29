@@ -35,6 +35,7 @@ import type {
 } from "./work-completion-operation";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
+import { claimUnlessHopeless } from "./work-task-without-form.tsx";
 import styles from "./work-inbox.module.css";
 import { NewInstances, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -124,10 +125,7 @@ export function WorkInboxPanel({
     ]);
   };
   const claim = useMutation({
-    mutationFn: (task: PublicWorkTask) => api.claim(task.task.id, {
-      actionId: createActionId(),
-      expectedGeneration: task.claimGeneration,
-    }),
+    mutationFn: (task: PublicWorkTask) => claimUnlessHopeless(api, task, createActionId()),
     onSuccess: refresh,
   });
   const release = useMutation({
@@ -303,7 +301,7 @@ export function WorkInboxPanel({
       <div className={styles.heading}>
         <div>
           <h2 id="human-work-heading" ref={collectionHeadingRef} tabIndex={-1}>Tasks</h2>
-          <p>Claim a task, then choose Edit task to open its form. Nothing is submitted until you complete the form.</p>
+          <p>Claim a task, then choose Edit task to open it. Nothing is submitted until you complete the task.</p>
         </div>
         <Button onPress={() => { void tasks.refetch(); }} isPending={tasks.isFetching}>
           Refresh

@@ -13,8 +13,9 @@ const flow = (from: string, to: string) => `<bpmn:sequenceFlow id="${from}_${to}
 const model = (task: string, before = "") => `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions" targetNamespace="urn:without-form">
   <bpmn:process id="P" isExecutable="true">${before}<bpmn:startEvent id="Start"/>${task}<bpmn:endEvent id="End"/>${flow("Start", "Review")}${flow("Review", "End")}</bpmn:process></bpmn:definitions>`;
 const grouped = (inside = "") => `<bpmn:userTask id="Review" camunda:candidateGroups="reviewers">${inside}</bpmn:userTask>`;
-const withOutput = model(grouped(`<bpmn:ioSpecification><bpmn:dataOutput id="Out"/><bpmn:inputSet/><bpmn:outputSet><bpmn:dataOutputRefs>Out</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>
-  <bpmn:dataOutputAssociation><bpmn:sourceRef>Out</bpmn:sourceRef><bpmn:targetRef>Result</bpmn:targetRef></bpmn:dataOutputAssociation>`), '<bpmn:property id="Result"/>');
+const outputTask = grouped(`<bpmn:ioSpecification><bpmn:dataOutput id="Out"/><bpmn:inputSet/><bpmn:outputSet><bpmn:dataOutputRefs>Out</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>
+  <bpmn:dataOutputAssociation><bpmn:sourceRef>Out</bpmn:sourceRef><bpmn:targetRef>Result</bpmn:targetRef></bpmn:dataOutputAssociation>`);
+const withOutput = model(outputTask, '<bpmn:property id="Result"/>');
 
 /** Starts version 1 of `P`, claims its one task and answers its detail and its completion with no entries. */
 async function claimed({ send }: SilenceableServer, initialVariables: readonly object[] = []) {
@@ -27,7 +28,7 @@ async function claimed({ send }: SilenceableServer, initialVariables: readonly o
   assert.equal((await json("PUT", workTaskClaimPath(id), { actionId: "claim-1", expectedGeneration: 0 })).status, 201);
   return {
     detail: decodePublicTaskDetail((await json("GET", workTaskPath(id))).body),
-    complete: async () => await json("PUT", workTaskCompletionPath("complete-1"), { taskId: id, expectedClaimGeneration: 1, submittedValues: [] }),
+    complete: async (shown: object = {}) => await json("PUT", workTaskCompletionPath("complete-1"), { taskId: id, expectedClaimGeneration: 1, submittedValues: [], ...shown }),
     left: async () => decodeWorkTaskSnapshot((await json("GET", workTasksPath())).body).tasks.length,
     outcomes: async () => decodeWorkAuditPage((await json("GET", workAuditPath())).body).events.map(({ action }) => action.outcome),
   };
@@ -38,7 +39,7 @@ for (const profile of ["cibseven-2.2.0", "bpmn-2.0.2"]) {
     await withSilenceableServer(async (server) => {
       await server.deploy("p.bpmn", profile, model(grouped()));
       const { detail, complete, left, outcomes } = await claimed(server);
-      assert.deepEqual([detail.form, detail.expectsEntries], [null, undefined]);
+      assert.deepEqual([detail.form, detail.emptyCompletion], [null, undefined]);
       const answer = await complete();
       assert.deepEqual([answer.status, (answer.body as { state: string }).state], [200, "committed"]);
       assert.equal(((await complete()).body as { state: string }).state, "committed");
@@ -52,7 +53,7 @@ for (const profile of ["cibseven-2.2.0", "bpmn-2.0.2"]) {
     await withSilenceableServer(async (server) => {
       await server.deploy("p.bpmn", profile, withOutput);
       const { detail, complete, left, outcomes } = await claimed(server);
-      assert.deepEqual([detail.form, detail.expectsEntries], [null, true]);
+      assert.deepEqual([detail.form, detail.emptyCompletion], [null, { kind: "refused" }]);
       assert.equal((await complete()).status, 422);
       assert.equal(await left(), 1);
       assert.deepEqual(await outcomes(), ["claimed"]);
@@ -60,13 +61,33 @@ for (const profile of ["cibseven-2.2.0", "bpmn-2.0.2"]) {
   });
 }
 
-test("a task whose expected value the instance has already is completed", async () => {
+test("a task whose expected value the instance has already tells what it takes over and replaces, and is completed as told", async () => {
   await withSilenceableServer(async (server) => {
     await server.deploy("p.bpmn", "cibseven-2.2.0", withOutput);
-    const { detail, complete, left } = await claimed(server, [{ name: "Out", value: { kind: "string", value: "known" } }]);
-    assert.equal(detail.expectsEntries, undefined);
-    assert.equal(((await complete()).body as { state: string }).state, "committed");
+    const known = (name: string, value: string) => ({ name, value: { kind: "string", value } });
+    const { detail, complete, left } = await claimed(server, [known("Out", "old value"), known("Result", "entered by Anna")]);
+    const { emptyCompletion } = detail;
+    assert.ok(emptyCompletion?.kind === "takesOver");
+    assert.deepEqual(emptyCompletion.values, [{ from: "Out", value: { kind: "string", value: "old value" }, to: "Result", replaced: { kind: "string", value: "entered by Anna" } }]);
+    assert.equal((await complete({ shownVersion: "another" })).status, 422);
+    assert.equal(await left(), 1);
+    assert.equal(((await complete({ shownVersion: emptyCompletion.version })).body as { state: string }).state, "committed");
     assert.equal(await left(), 0);
+  });
+});
+
+test("a task of a called process whose model expects a value says that nobody can tell, is refused by the engine and stays open", async () => {
+  await withSilenceableServer(async (server) => {
+    const calling = model('<bpmn:callActivity id="Review" calledElement="Called"/>').replace("</bpmn:definitions>", `<bpmn:process id="Called" isExecutable="true"><bpmn:property id="Result"/>
+      <bpmn:startEvent id="Begin"/>${outputTask.replace('"Review"', '"Check"')}<bpmn:endEvent id="Finish"/>${flow("Begin", "Check")}${flow("Check", "Finish")}</bpmn:process></bpmn:definitions>`);
+    await server.deploy("p.bpmn", "cibseven-2.2.0", calling);
+    const { detail, complete, left, outcomes } = await claimed(server);
+    assert.deepEqual([detail.form, detail.emptyCompletion], [null, { kind: "notKnown" }]);
+    const { status, body } = await complete();
+    assert.equal(status, 200);
+    assert.deepEqual((body as { engineResult: unknown }).engineResult, { kind: "semantic", outcome: "rejected", reason: "entriesExpected" });
+    assert.equal(await left(), 1);
+    assert.deepEqual(await outcomes(), ["claimed", "reserved", "rejected"]);
   });
 });
 

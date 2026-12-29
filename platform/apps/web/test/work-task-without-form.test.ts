@@ -4,19 +4,21 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
-import type { PublicTaskDetail, WorkCompletionResult } from "@bpmn-lean/platform-contracts";
+import type { PublicFormValue, PublicTakenOverValue, PublicTaskDetail, PublicWorkTask, WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
-import { createRetainedCompletionOperation, resolveCompletionResult, WorkCompletionViewKind } from "../src/work-completion-operation.ts";
+import { createRetainedCompletionOperation, resolveCompletionError, resolveCompletionResult, WorkCompletionViewKind } from "../src/work-completion-operation.ts";
 import type { WorkCompletionView } from "../src/work-completion-operation.ts";
 import { rejectedCompletionMessage } from "../src/work-completion-refusal.ts";
+import { WorkApiError } from "../src/work-tasks-api.ts";
 import type { WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 
 const { WorkTaskForm } = await load<{ WorkTaskForm: ComponentType<WorkTaskFormProps> }>("work-task-detail-workspace.tsx");
+const { claimUnlessHopeless } = await load<Pick<typeof import("../src/work-task-without-form.tsx"), "claimUnlessHopeless">>("work-task-without-form.tsx");
 const { UnsupportedTasks, UnsupportedIncidents } = await load<Record<"UnsupportedTasks" | "UnsupportedIncidents", ComponentType<{ entries: readonly unknown[] }>>>("unsupported-entries.tsx");
 
 const taskId = { processInstanceId: "process-1", elementId: "Review", activation: 1 } as const;
@@ -52,10 +54,61 @@ test("it cannot be completed twice or while it is outdated", () => {
 
 test("a task whose model expects entries says before the claim that nobody can complete it here, and whom to tell", () => {
   for (const detail of [claimed, unclaimed]) {
-    const html = render({ ...detail, expectsEntries: true });
+    const html = render({ ...detail, emptyCompletion: { kind: "refused" } });
     assert.match(html, /The process model expects a value from this task and names no form for it, so nobody can complete it here\. Tell whoever maintains the process model/u);
     assert.doesNotMatch(html, />Complete task<|asks for no entries|Claim this task/u);
+    assert.equal(/Release the task/u.test(html), detail === claimed);
   }
+});
+
+const text = (value: string) => ({ kind: "string", value }) as const;
+const takingOver = (...values: PublicTakenOverValue[]): PublicTaskDetail =>
+  ({ ...claimed, emptyCompletion: { kind: "takesOver", values: values as [PublicTakenOverValue], version: "v1" } });
+
+test("a completion that takes over a value names it, the variable it goes to and what it replaces there", () => {
+  const taken = { from: "Out", value: text("old value"), to: "Result" };
+  const html = (replaced: PublicFormValue) => render(takingOver({ ...taken, replaced }));
+  assert.match(html(text("entered by Anna")), /Result gets the value of Out, “old value”\. This replaces what Result holds now, “entered by Anna”\./u);
+  assert.match(html({ kind: "absent" }), /<li>Result gets the value of Out, “old value”\.<\/li>/u);
+  assert.match(html(text("old value")), /That is what Result holds already\./u);
+  assert.match(html({ kind: "unsupported" }), /Whatever Result holds now is replaced, and this page cannot show it\./u);
+  assert.match(html({ kind: "absent" }), />Complete task</u);
+  const long = render(takingOver({ ...taken, value: text(`${"a".repeat(300)}b`), replaced: { kind: "stringList", value: ["x", "y"] } }));
+  assert.match(long, /…” \(301 characters\)\. This replaces what Result holds now, “x” and “y”\./u);
+});
+
+test("where nobody can tell what the model expects, the page says so and not that the task asks for no entries", () => {
+  const html = render({ ...claimed, emptyCompletion: { kind: "notKnown" } });
+  assert.match(html, /cannot tell whether the process model expects a value from it, or whether completing it replaces a value/u);
+  assert.doesNotMatch(html, /asks for no entries/u);
+  assert.match(html, />Complete task</u);
+});
+
+test("a completion sends which values the person was shown, and one refused because they changed can be sent again", () => {
+  const operation = createRetainedCompletionOperation(takingOver({ from: "Out", value: text("a"), to: "Result", replaced: { kind: "absent" } }), { kind: "none" }, () => "action-1");
+  assert.deepEqual(operation.request, { taskId, expectedClaimGeneration: 3, submittedValues: [], shownVersion: "v1" });
+  const { view } = resolveCompletionError(operation, new WorkApiError(422, "formValueIncompatible", "changed"));
+  assert.ok(view.kind === WorkCompletionViewKind.NotAccepted && view.submitAgain);
+  assert.match(view.message, /nothing was sent: what it asks for or takes over has changed/u);
+});
+
+test("a task that nobody can complete here is not claimed, and any other is", async () => {
+  const claims: unknown[] = [];
+  const unread = new Error("no detail now");
+  const claiming = async (emptyCompletion: PublicTaskDetail["emptyCompletion"] | Error, task: object = {}) => await claimUnlessHopeless({
+    getTask: async () => {
+      if (emptyCompletion instanceof Error) throw emptyCompletion;
+      return { ...unclaimed, ...(emptyCompletion === undefined ? {} : { emptyCompletion }) } as PublicTaskDetail;
+    },
+    claim: async (id, request) => { claims.push(request); return { taskId: id, claim: { actorId: "demo-user", generation: 1 } }; },
+  }, { ...unclaimed.workTask, claimGeneration: 0, ...task } as PublicWorkTask, "claim-1");
+  await assert.rejects(claiming({ kind: "refused" }), /^Error: Review was not claimed\. The process model expects a value from this task and names no form for it/u);
+  assert.deepEqual(claims, []);
+  await claiming(undefined);
+  await claiming({ kind: "notKnown" });
+  await claiming(unread);
+  await claiming({ kind: "refused" }, { catalogPresentation: { worklistPriority: 50 } });
+  assert.deepEqual(claims, Array.from({ length: 4 }, () => ({ actionId: "claim-1", expectedGeneration: 0 })));
 });
 
 test("its completion sends an empty list, and only for a task without a form", () => {
@@ -82,7 +135,7 @@ test("a refusal never asks a person who entered nothing for other entries, and n
     assert.doesNotMatch(message, /entries|you entered|horter|horten|undefined/u);
     assert.equal(/tell whoever/iu.test(message), message.includes("Name action 7f3a to them"));
   }
-  assert.match(semantic("rejected", "entriesExpected"), /^The process model expects a value at this point that this page has no field for\. Nothing was changed, and the task stays open\. Tell whoever maintains the process model/u);
+  assert.match(semantic("rejected", "entriesExpected"), /^The engine expects a value at this point that this page has no field for\. Nothing was changed, and the task stays open\..* can cancel the Process instance .*\. Release the task, .* and tell whoever maintains the process model\. Name action/u);
   assert.match(semantic("rejected", "taskNotOpen"), /^This task is no longer open/u);
   assert.match(semantic("rolledBack"), /because a later step failed/u);
 });

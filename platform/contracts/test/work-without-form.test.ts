@@ -22,20 +22,28 @@ const workTask = (form: object = {}) => ({
 
 test("a completion without entries has an empty list, and nothing beside it", () => {
   assert.deepEqual(decodeWorkCompletionRequest(request), request);
+  assert.deepEqual(decodeWorkCompletionRequest({ ...request, shownVersion: "v" }), { ...request, shownVersion: "v" });
   const value = { key: "approved", value: { kind: "boolean", value: true } };
   for (const refused of [
     { ...request, submittedValues: [value, value] }, { ...request, submittedValues: null }, { ...request, submittedValues: undefined },
-    { ...request, shownVersions: [] }, { ...request, expectedClaimGeneration: 0 },
+    { ...request, shownVersions: [] }, { ...request, shownVersion: "" }, { ...request, shownVersion: 1 }, { ...request, expectedClaimGeneration: 0 },
   ]) assert.throws(() => decodeWorkCompletionRequest(refused), TypeError, JSON.stringify(refused));
 });
 
-test("only the detail of a task without a form says that the model expects entries", () => {
+test("only the detail of a task without a form says what its completion means", () => {
   const detail = { workTask: workTask(), form: null };
   assert.deepEqual(decodePublicTaskDetail(detail), detail);
-  assert.deepEqual(decodePublicTaskDetail({ ...detail, expectsEntries: true }), { ...detail, expectsEntries: true });
-  assert.throws(() => decodePublicTaskDetail({ ...detail, expectsEntries: false }), TypeError);
+  const taken = { from: "Out", value: { kind: "string", value: "old" }, to: "Result", replaced: { kind: "absent" } };
+  const takesOver = { kind: "takesOver", values: [taken], version: "v" };
+  for (const emptyCompletion of [{ kind: "refused" }, { kind: "notKnown" }, takesOver]) {
+    assert.deepEqual(decodePublicTaskDetail({ ...detail, emptyCompletion }), { ...detail, emptyCompletion });
+  }
+  for (const emptyCompletion of [
+    undefined, true, {}, { kind: "other" }, { kind: "refused", values: [] }, { ...takesOver, values: [] }, { ...takesOver, version: "" },
+    { ...takesOver, values: [{ ...taken, to: "" }] }, { ...takesOver, values: [{ from: "Out", value: taken.value, to: "Result" }] },
+  ]) assert.throws(() => decodePublicTaskDetail({ ...detail, emptyCompletion }), TypeError, JSON.stringify(emptyCompletion));
   assert.throws(() => decodePublicTaskDetail({
-    workTask: workTask({ form: { fields: [{ key: "approved", type: "boolean" }] } }), expectsEntries: true,
+    workTask: workTask({ form: { fields: [{ key: "approved", type: "boolean" }] } }), emptyCompletion: { kind: "refused" },
     form: { fields: [{ key: "approved", type: "boolean", currentValue: { kind: "absent" }, compatibility: "compatible" }] },
   }), /public fields/u);
 });
