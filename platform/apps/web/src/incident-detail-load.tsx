@@ -3,9 +3,9 @@ import { useEffect, useRef } from "react";
 import type { PublicEffectIncidentId, PublicIncident } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
-import { incidentKey } from "./incident-collection.tsx";
-import type { NamedIncident } from "./incident-collection.tsx";
 import { IncidentDetailWorkspace } from "./incident-detail-workspace.tsx";
+import { incidentKey } from "./incident-key.ts";
+import type { NamedIncident } from "./incident-key.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { LatestRequest } from "./latest-request.ts";
