@@ -34,8 +34,9 @@ function store() {
   const reader = new PostgresqlIncidentSnapshotReader({
     runtime: { query: async ({ text }: { text: string }) => {
       if (!text.includes("incident_json")) {
-        const ended = [...state.ended].map((id) => ({ served_generation: state.generation, process_instance_id: Buffer.from(id) }));
-        return { rows: ended.length === 0 ? [{ served_generation: state.generation, process_instance_id: null }] : ended };
+        // One whose stored identity is damaged keeps nobody from the list.
+        const ended = [null, Buffer.of(0xff), ...[...state.ended].map((id) => Buffer.from(id))];
+        return { rows: ended.map((id) => ({ served_generation: state.generation, process_instance_id: id })) };
       }
       state.readings += 1;
       if (state.isAway) throw new Error("the store is away");
