@@ -45,6 +45,7 @@ test("what a family still has under way when its attempt ends sends the engine n
     concurrency: 1,
     pollingDelayMs: 1_000,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
+    confirmStore: async () => undefined,
     reportFailure: () => undefined,
   });
   await Promise.all(loops.map((loop) => loop.runUntilAborted(stop.signal, async () => {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+
+import type { RecoveryLoopObserver } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   createRecoveryWorker,
@@ -61,6 +65,44 @@ test("readiness failure attempts both owner closes", async () => {
     /not ready/u,
   );
   assert.deepEqual(events, ["close:engine", "close:postgresql"]);
+});
+
+test("the health file is there once the start succeeded, and names a family from its first failed list to its next batch that came right", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "recovery-worker-health-"));
+  const healthFile = join(directory, "health");
+  const run = { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
+  const slow = { error: new Error("canceling statement due to statement timeout") };
+  const seen: string[] = [];
+  const read = async () => { seen.push(await readFile(healthFile, "utf8")); };
+  const [first, second] = recoveryWorkerFamilies;
+  const overrides = (steps: (observe: RecoveryLoopObserver) => Promise<void>) => ({
+    createPostgresqlRuntime: () => ({ close: async () => undefined }) as never,
+    createEngineRuntime: () => ({ close: async () => undefined }) as never,
+    checkReadiness: async () => { await assert.rejects(readFile(healthFile), { code: "ENOENT" }); },
+    createLoops: () => recoveryWorkerFamilies.map((family) => ({
+      family, runUntilAborted: async (_signal: AbortSignal, observe: RecoveryLoopObserver) => { if (family === second) await steps(observe); },
+    })),
+    report: async () => undefined,
+  });
+  try {
+    const runtime = await createRecoveryWorker({ ...config, healthFile }, overrides(async (observe) => {
+      for (const failure of [slow, slow, null, slow]) {
+        await observe(run, null, failure);
+        await read();
+      }
+    }));
+    await read();
+    await assert.rejects(runtime.run(), /infrastructure failure/u, "a loop that ends without a word ends the worker");
+    const named = /^(\S+) cannot list or claim its items since (\S+)\n$/u;
+    assert.deepEqual(seen.map((text) => named.exec(text)?.[1] ?? text), ["", second, second, "", second]);
+    assert.equal(seen[1], seen[2], "since its first failure");
+    assert.ok(Math.abs(Date.parse(named.exec(seen[1]!)![2]!) - Date.now()) < 60_000);
+    assert.equal(seen.some((text) => text.includes(String(first)) || text.includes("timeout")), false);
+    await rm(healthFile);
+    await assert.rejects(createRecoveryWorker({ ...config, healthFile: join(directory, "missing", "health") }, overrides(async () => undefined)), { code: "ENOENT" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("binds every closed recovery family", async () => {

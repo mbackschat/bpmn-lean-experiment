@@ -215,13 +215,14 @@ test("replaced snapshots are deleted within the attempt, where a failure is only
 
 test("one instance is counted within the attempt, and only damage in what is stored of it fails it for good", async () => {
   const damage = new FlowNodeOccurrenceStoredValueError(new TypeError("unreadable"));
-  const failed = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw damage; }));
+  const nothingStored = { query: async () => ({ rows: [], rowCount: 0 }) };
+  const failed = await handleStepStatistics({ query: async () => { throw damage; } }, encoder.encode("one"), handlerContext(async () => assert.fail("read before the write")));
   assert.ok(failed.kind === RecoveryHandlerOutcomeKind.Fail);
   assert.deepEqual([failed.failureCode, failed.cause], ["storedCorruption", { error: damage }]);
-  const lost = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
+  const lost = await handleStepStatistics(nothingStored, encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
   const timeout = new Error("canceling statement due to lock timeout");
-  await assert.rejects(handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw timeout; })), (error) => error === timeout);
+  await assert.rejects(handleStepStatistics(nothingStored, encoder.encode("one"), handlerContext(async () => { throw timeout; })), (error) => error === timeout);
 });
 
 test("every outcome of a family's step reaches the loop as the same outcome with its apply and its cause", async () => {
@@ -434,6 +435,7 @@ function loopOptions() {
     concurrency: 1,
     pollingDelayMs: 250,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
+    confirmStore: async () => undefined,
     reportFailure: () => undefined,
   };
 }

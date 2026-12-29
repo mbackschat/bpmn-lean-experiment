@@ -6,6 +6,7 @@ import { LeaseMutationResult } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   checkRecoveryWorkerReadiness,
+  requireRecoveryWorkerStore,
 } from "../dist/readiness.js";
 import { reportRecoveryWorkerFailure } from "../dist/runtime.js";
 
@@ -72,6 +73,17 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
   }, LeaseMutationResult.LeaseLost);
   await assert.rejects(checkRecoveryWorkerReadiness(fixture.options), /readiness lease/u);
   assert.equal(fixture.engineCalls(), 0);
+});
+
+test("a store that answers but takes no write, or not of this worker, is none to work with", async () => {
+  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 42 };
+  await requireRecoveryWorkerStore(readinessFixture(row).options);
+  for (const code of ["53100", "25006", "42501"]) {
+    const refused = Object.assign(new Error("refused"), { code });
+    const { options } = readinessFixture(row);
+    await assert.rejects(requireRecoveryWorkerStore({ ...options, leaseStore: { ...options.leaseStore, claimCandidates: async () => { throw refused; } } as never }), (error) => error === refused);
+    await assert.rejects(requireRecoveryWorkerStore({ ...options, leaseStore: { ...options.leaseStore, complete: async () => { throw refused; } } as never }), (error) => error === refused);
+  }
 });
 
 test("says that the engine refused the connection and which settings to look at, and shows nothing of the cause's text", async () => {

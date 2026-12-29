@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import pg from "pg";
 
@@ -156,3 +157,30 @@ async function withProbeRuntime(
     await admin.end();
   }
 }
+
+test("a transaction that PostgreSQL ends for standing idle fails with that cause, and the runtime goes on", {
+  skip: baseUrl === undefined ? "BPMN_TEST_POSTGRES_URL is not set" : false,
+}, async () => {
+  const runtime = createPostgresqlRuntime({
+    connectionString: baseUrl!,
+    applicationName: "bpmn-postgresql-runtime-idle-test",
+    maxConnections: 1,
+    connectionTimeoutMs: 2_000,
+    idleTimeoutMs: 2_000,
+    queryTimeoutMs: 2_000,
+    statementTimeoutMs: 2_000,
+    lockTimeoutMs: 2_000,
+    idleInTransactionSessionTimeoutMs: 100,
+  });
+  try {
+    await assert.rejects(runtime.transaction(async (session) => {
+      await session.query({ text: "SELECT 1" });
+      // Without a listener the error of this pause would end the process of the test.
+      await wait(1_000);
+      await session.query({ text: "SELECT 2" });
+    }), { code: "25P03" });
+    assert.deepEqual((await runtime.query({ text: "SELECT 3 AS answer" })).rows, [{ answer: 3 }]);
+  } finally {
+    await runtime.close();
+  }
+});
