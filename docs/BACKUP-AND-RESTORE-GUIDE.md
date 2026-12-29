@@ -27,6 +27,30 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 - **The write-ahead log of PostgreSQL grows faster than the database,** by 5 to 9 KB for each step (measured on 2026-12-29). Plan for it where you archive it.
 - **A Timer or loop that runs often in one instance** costs the most. A longer interval saves the space.
 
+### How long the action history takes
+
+Every look at **Action history**, at the operator history of an instance and at its export compares all recorded actions of its kind with a second copy, so that none can be missing or changed unnoticed. It therefore takes longer with every action ever recorded, whoever looks and whatever the filter. **Once it needs more than five seconds, it is refused,** for everybody: nothing is lost and the rest of Product 2 goes on, but the history cannot be read. It cannot be prevented yet, only put off.
+
+A task that somebody claims and completes is two actions. The numbers were measured on 2026-12-29 with a disk that reads about 0.8 GB a second; the years are derived from them.
+
+| Actions recorded | First look, read from the disk | Next look, from memory |
+|---|---|---|
+| 7,000 | 0.03 s | 0.02 s |
+| 70,000 | 0.2 s | 0.15 s |
+| 700,000 | 2 s | 1.1 s |
+
+| Actions a day | 2 seconds after | Refused after |
+|---|---|---|
+| 200 | 9 years | 24 years |
+| 2,000 | 11 months | 2.4 years |
+| 20,000 | 1 month | 3 months |
+
+- **It depends on the disk above all.** A look reads about 1.6 GB for 700,000 actions. A disk that reads 125 MB a second needs about 13 seconds for that, and the refusal comes at about 260,000 actions: after 3.6 years, 4 months or 13 days.
+- **What puts the day off:** memory that holds what a look reads, about 1.6 GB for 700,000 actions, so that the disk is not needed, or a faster disk. The limit of five seconds cannot be changed.
+- **Try it early.** Restart the computer the database runs on, since a restart of PostgreSQL alone leaves the files in memory. Then open **Action history** and note the time. `SELECT head FROM bpmn_platform.audit_work_sink_head;` tells how many events are recorded, about three for two actions. The time grows in proportion.
+- **When the day has come,** actions are still recorded, and a query of the database reads them: `SELECT event_json FROM bpmn_platform.audit_work_events ORDER BY ordinal DESC LIMIT 100;`
+- **An action is shown a moment after it was taken,** once the recovery Worker has delivered it. A look waits up to two seconds for it. If looks are refused while the history is short, read the server's log: it names an action that was not delivered in time, and then the recovery Worker does not run or reports why it fails. Without that line, the look took too long or something is damaged.
+
 ## What may be put back
 
 | What was lost | What to put back |

@@ -1,26 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   AuditStoredValueError,
+  AuditStreamUnavailableError,
   IncidentAuditStoredValueError,
+  IncidentAuditStreamUnavailableError,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
-import type { StoredIncidentAuditEvent } from "@bpmn-lean/platform-audit";
-import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
-import {
-  createPostgresqlRuntime,
-} from "@bpmn-lean/platform-postgresql-runtime";
-import type {
-  PostgresqlRuntime,
-  PostgresqlSession,
-} from "@bpmn-lean/platform-postgresql-runtime";
-import {
-  runPostgresqlMigrations,
-} from "@bpmn-lean/platform-postgresql-runtime/migrations";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
   incidentItem,
@@ -30,6 +20,7 @@ import {
 import type {
   AuditRepositoryHarness,
 } from "../support/audit-repository-contract.ts";
+import { createHarness, createTestRuntime, migrateAuditDatabase } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const incidentGenerationsMigration = new URL(
@@ -45,17 +36,7 @@ if (baseUrl === undefined) {
   const runtime = createTestRuntime(baseUrl);
 
   before(async () => {
-    await runPostgresqlMigrations({
-      connectionString: baseUrl,
-      migrationDirectories: [
-        fileURLToPath(new URL("../../../artifact-store/migrations", import.meta.url)),
-        fileURLToPath(new URL("../../../../modules/definitions/migrations", import.meta.url)),
-        fileURLToPath(new URL("../../../../modules/operate/migrations", import.meta.url)),
-        fileURLToPath(new URL("../../../../modules/work/migrations", import.meta.url)),
-        fileURLToPath(new URL("../../migrations", import.meta.url)),
-        fileURLToPath(new URL("../../../recovery-runtime/migrations", import.meta.url)),
-      ],
-    });
+    await migrateAuditDatabase(baseUrl);
   });
 
   after(async () => {
@@ -119,25 +100,49 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("reads fail closed while either exact source stream is ahead", async () => {
+  test("a look waits for the delivery of what was stored before it and shows nothing stored meanwhile", async () => {
     const harness = await createHarness(runtime);
-    try {
-      const work = workItem(1);
-      const incident = incidentItem(1);
-      await harness.publishWork(work);
-      await harness.publishIncident(incident);
-      await assert.rejects(
-        harness.work.search({ actorId: "actor", limit: 10 }),
-        /unavailable/u,
-      );
-      await assert.rejects(harness.incident.search({ limit: 10 }), /unavailable/u);
-      await harness.work.record(work);
-      await harness.incident.record(incident);
-      assert.equal((await harness.work.search({ actorId: "actor", limit: 10 })).length, 1);
-      assert.equal((await harness.incident.search({ limit: 10 })).length, 1);
-    } finally {
-      await harness.dispose();
+    await harness.publishWork(workItem(1));
+    await harness.publishIncident(incidentItem(1));
+    let answers = 0;
+    const counting = {
+      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
+        const answer = await runtime.query<Row>(query);
+        answers += 1;
+        return answer;
+      },
+      transaction: async () => assert.fail("a look opens no transaction"),
+    };
+    const work = new PostgresqlAuditRepository(counting);
+    const incident = new PostgresqlIncidentAuditRepository(counting);
+    const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
+    const looks = Promise.all([
+      work.search({ actorId: "actor", limit: 10 }).then((items) => items.map(({ event }) => event.eventId)),
+      work.snapshotHostingProcessInstance("host", limits).then(({ events }) => events.map(({ eventId }) => eventId)),
+      incident.search({ limit: 10 }).then((items) => items.map(({ event }) => event.eventId)),
+      incident.snapshotHostingProcessInstance("host", limits).then(({ events }) => events.map(({ eventId }) => eventId)),
+    ]);
+    for (let tries = 0; answers < 4 && tries < 1_000; tries += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+    await harness.publishWork(workItem(2));
+    await harness.publishIncident(incidentItem(2));
+    for (const ordinal of [1, 2]) {
+      await harness.work.record(workItem(ordinal));
+      await harness.incident.record(incidentItem(ordinal));
     }
+    assert.deepEqual(await looks, [["work-event-1"], ["work-event-1"], ["incident-event-1"], ["incident-event-1"]]);
+    assert.ok(answers > 4, String(answers));
+  });
+
+  test("a look is unavailable while the delivery keeps failing, and complete after it", async () => {
+    const harness = await createHarness(runtime, { limitMs: 200, intervalMs: 50 });
+    await harness.publishWork(workItem(1));
+    await harness.publishIncident(incidentItem(1));
+    await assert.rejects(harness.work.search({ actorId: "actor", limit: 10 }), AuditStreamUnavailableError);
+    await assert.rejects(harness.incident.search({ limit: 10 }), IncidentAuditStreamUnavailableError);
+    await harness.work.record(workItem(1));
+    await harness.incident.record(incidentItem(1));
+    assert.equal((await harness.work.search({ actorId: "actor", limit: 10 })).length, 1);
+    assert.equal((await harness.incident.search({ limit: 10 })).length, 1);
   });
 
   test("applied retries revalidate both retained producer rows", async () => {
@@ -466,194 +471,5 @@ if (baseUrl === undefined) {
     } finally {
       await harness.dispose();
     }
-  });
-}
-
-function createTestRuntime(connectionString: string): PostgresqlRuntime {
-  return createPostgresqlRuntime({
-    connectionString,
-    applicationName: "bpmn-platform-audit-test",
-    maxConnections: 24,
-    connectionTimeoutMs: 2_000,
-    idleTimeoutMs: 2_000,
-    queryTimeoutMs: 4_000,
-    statementTimeoutMs: 4_000,
-    lockTimeoutMs: 2_000,
-    idleInTransactionSessionTimeoutMs: 4_000,
-  });
-}
-
-async function createHarness(runtime: PostgresqlRuntime): Promise<AuditRepositoryHarness> {
-  await resetDatabase(runtime);
-  return {
-    work: new PostgresqlAuditRepository(runtime),
-    incident: new PostgresqlIncidentAuditRepository(runtime),
-    publishWork: async (item) => await publishWork(runtime, item),
-    publishIncident: async (item) => await publishIncident(runtime, item),
-    dispose: async () => undefined,
-  };
-}
-
-async function publishWork(
-  runtime: PostgresqlRuntime,
-  item: ReturnType<typeof workItem>,
-): Promise<void> {
-  await runtime.transaction(async (session) => {
-    await requireAndAdvanceSourceHead(
-      session,
-      "work_audit_source_head",
-      item.ordinal,
-      async () => {
-        await session.query({
-          text: `
-            INSERT INTO bpmn_platform.work_audit_outbox (
-              ordinal, event_id, action_id, action_outcome, event_json, delivered
-            ) VALUES ($1, $2, $3, $4, $5, false)
-          `,
-          values: [
-            item.ordinal,
-            Buffer.from(item.event.eventId),
-            Buffer.from(item.event.action.actionId),
-            item.event.action.outcome,
-            JSON.stringify(item.event),
-          ],
-        });
-      },
-    );
-  });
-}
-
-async function publishIncident(
-  runtime: PostgresqlRuntime,
-  item: StoredIncidentAuditEvent,
-): Promise<void> {
-  await runtime.transaction(async (session) => {
-    const event = item.event;
-    const subject = incidentAuditSubjectColumns(event);
-    const bytes = (value: string | null) => value === null ? null : Buffer.from(value);
-    const control = await session.query({
-      text: `
-        SELECT population_head
-        FROM bpmn_platform.operate_incident_snapshot_control
-        WHERE singleton = true
-        FOR UPDATE
-      `,
-    });
-    const populationHead = Number(control.rows[0]?.population_head);
-    assert.equal(Number.isSafeInteger(populationHead) && populationHead >= 0, true);
-    const nextPopulationOrdinal = populationHead + 1;
-    const inserted = await session.query({
-      text: `
-        INSERT INTO bpmn_platform.operate_process_instances (
-          process_instance_id, process_id, definition_version, source_sha256,
-          public_identity_json, process_locator, observation, population_ordinal
-        ) VALUES ($1, $2, 1, $3, $4, $5, 'active', $6)
-        ON CONFLICT (process_instance_id) DO NOTHING
-        RETURNING population_ordinal
-      `,
-      values: [
-        Buffer.from(event.hostingProcessInstanceId),
-        Buffer.from("process"),
-        "a".repeat(64),
-        JSON.stringify({ processInstanceId: event.hostingProcessInstanceId }),
-        Buffer.from(`locator:${event.hostingProcessInstanceId}`),
-        nextPopulationOrdinal,
-      ],
-    });
-    if (inserted.rowCount === 1) {
-      const changed = await session.query({
-        text: `
-          UPDATE bpmn_platform.operate_incident_snapshot_control
-          SET population_head = $1
-          WHERE singleton = true AND population_head = $2
-        `,
-        values: [nextPopulationOrdinal, populationHead],
-      });
-      assert.equal(changed.rowCount, 1);
-    }
-    await session.query({
-      text: `
-        INSERT INTO bpmn_platform.operate_incident_actions (
-          action_id, actor_id, hosting_process_instance_id,
-          incident_process_instance_id, incident_element_id,
-          incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
-          binding_json, state, result_json
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '{}', 'reserved', NULL)
-      `,
-      values: [
-        Buffer.from(event.actionId),
-        Buffer.from(event.actorId),
-        Buffer.from(event.hostingProcessInstanceId),
-        bytes(subject.incident_process_instance_id),
-        bytes(subject.incident_element_id),
-        subject.incident_activation,
-        subject.incident_generation,
-        bytes(subject.held_step_life),
-        subject.held_step_number,
-        event.actionKind,
-      ],
-    });
-    await requireAndAdvanceSourceHead(
-      session,
-      "operate_incident_action_audit_source_head",
-      item.ordinal,
-      async () => {
-        await session.query({
-          text: `
-            INSERT INTO bpmn_platform.operate_incident_action_audit_outbox (
-              ordinal, event_id, action_id, action_outcome, event_json, delivered
-            ) VALUES ($1, $2, $3, $4, $5, false)
-          `,
-          values: [
-            item.ordinal,
-            Buffer.from(event.eventId),
-            Buffer.from(event.actionId),
-            event.outcome,
-            JSON.stringify(event),
-          ],
-        });
-      },
-    );
-  });
-}
-
-async function requireAndAdvanceSourceHead(
-  session: PostgresqlSession,
-  table: string,
-  ordinal: number,
-  insert: () => Promise<void>,
-): Promise<void> {
-  const head = await session.query<Readonly<Record<string, unknown>> & Readonly<{ head: string }>>({
-    text: `SELECT head::text AS head FROM bpmn_platform.${table} WHERE singleton = true FOR UPDATE`,
-  });
-  assert.equal(Number(head.rows[0]?.head) + 1, ordinal);
-  await insert();
-  const advanced = await session.query({
-    text: `UPDATE bpmn_platform.${table} SET head = $1 WHERE singleton = true AND head = $2`,
-    values: [ordinal, ordinal - 1],
-  });
-  assert.equal(advanced.rowCount, 1);
-}
-
-async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
-  await runtime.query({
-    text: `
-      TRUNCATE
-        bpmn_platform.audit_work_events,
-        bpmn_platform.audit_incident_events,
-        bpmn_platform.work_audit_outbox,
-        bpmn_platform.operate_incident_action_audit_outbox,
-        bpmn_platform.operate_incident_actions,
-        bpmn_platform.operate_process_instances
-      CASCADE
-    `,
-  });
-  await runtime.query({
-    text: `
-      UPDATE bpmn_platform.audit_work_sink_head SET head = 0 WHERE singleton = true;
-      UPDATE bpmn_platform.audit_incident_sink_head SET head = 0 WHERE singleton = true;
-      UPDATE bpmn_platform.work_audit_source_head SET head = 0 WHERE singleton = true;
-      UPDATE bpmn_platform.operate_incident_action_audit_source_head SET head = 0 WHERE singleton = true
-    `,
   });
 }

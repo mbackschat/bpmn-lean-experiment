@@ -30,12 +30,15 @@ export type StoredIncidentAuditEvent = Readonly<{
 
 export interface IncidentAuditRepository {
   record(item: StoredIncidentAuditEvent): Promise<number>;
+  /** `signal` ends a wait for the delivery of events, and the read with it. */
   search(
     query: IncidentAuditRepositoryQuery,
+    signal?: AbortSignal,
   ): Promise<ReadonlyArray<StoredIncidentAuditEvent>>;
   snapshotHostingProcessInstance(
     hostingProcessInstanceId: string,
     limits: AuditSnapshotLimits,
+    signal?: AbortSignal,
   ): Promise<AuditStreamSnapshot<IncidentAuditEvent>>;
 }
 

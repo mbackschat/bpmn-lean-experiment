@@ -20,6 +20,7 @@ export class IncidentAuditSearchService {
 
   async search(
     request: NormalizedIncidentAuditSearchRequest,
+    signal?: AbortSignal,
   ): Promise<IncidentAuditPage> {
     const decoded = decodeIncidentAuditRequest(request);
     const limit = requireLimit(decoded.limit);
@@ -39,7 +40,7 @@ export class IncidentAuditSearchService {
       ...(decoded.order === undefined ? {} : { order: decoded.order }),
       ...(afterOrdinal === undefined ? {} : { afterOrdinal }),
       limit: limit + 1,
-    });
+    }, signal);
     const hasNext = rows.length > limit;
     const page = hasNext ? rows.slice(0, limit) : rows;
     const last = page.at(-1);

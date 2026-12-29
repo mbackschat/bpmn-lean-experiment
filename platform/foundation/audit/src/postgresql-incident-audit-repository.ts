@@ -24,13 +24,9 @@ import type {
   IncidentAuditRepositoryQuery,
   StoredIncidentAuditEvent,
 } from "./incident-audit-contracts.js";
-import {
-  auditPageSql,
-  contradictsFiltersSql,
-  hostingProcessInstanceFilter,
-  incidentAuditFilters,
-  selectsByFiltersSql,
-} from "./audit-filter.js";
+import { hostingProcessInstanceFilter, incidentAuditFilters } from "./audit-filter.js";
+import { defaultAuditDeliveryWait, readPostgresqlAuditStream } from "./postgresql-audit-stream.js";
+import type { AuditDeliveryWait, AuditStreamSelection, PostgresqlAuditStream } from "./postgresql-audit-stream.js";
 import {
   decodeAuditInteger,
   decodeAuditText,
@@ -57,27 +53,15 @@ type IncidentRow = Readonly<Record<string, unknown>> & Readonly<{
   event_json: unknown;
 }>;
 
-type ReadRow = IncidentRow & Readonly<{
-  source_head: unknown;
-  sink_head: unknown;
-  source_count: unknown;
-  sink_count: unknown;
-  source_first: unknown;
-  source_last: unknown;
-  sink_first: unknown;
-  sink_last: unknown;
-  exact_coverage: unknown;
-  filter_contradicted: unknown;
-  event_count?: unknown;
-  stored_bytes?: unknown;
-}>;
-
 /** Strict source-ordinal incident-action audit sink over a caller-owned PostgreSQL runtime. */
 export class PostgresqlIncidentAuditRepository implements IncidentAuditRepository {
   readonly #database: Pick<PostgresqlRuntime, "query" | "transaction">;
 
-  constructor(database: Pick<PostgresqlRuntime, "query" | "transaction">) {
+  readonly #wait: AuditDeliveryWait;
+
+  constructor(database: Pick<PostgresqlRuntime, "query" | "transaction">, wait: AuditDeliveryWait = defaultAuditDeliveryWait) {
     this.#database = database;
+    this.#wait = wait;
   }
 
   async record(item: StoredIncidentAuditEvent): Promise<number> {
@@ -172,114 +156,59 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
 
   async search(
     query: IncidentAuditRepositoryQuery,
+    signal?: AbortSignal,
   ): Promise<ReadonlyArray<StoredIncidentAuditEvent>> {
     requireQuery(query);
     const incidentId = query.incidentId === undefined
       ? undefined
       : decodePublicEffectIncidentId(query.incidentId, "incident audit query incidentId");
-    const filters = incidentAuditFilters({ ...query, ...(incidentId === undefined ? {} : { incidentId }) });
-    const values: unknown[] = [];
-    const parameter = numbered(values);
-    const selects = selectsByFiltersSql(filters, parameter);
-    const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
-    const page = auditPageSql(query, parameter);
-    const limit = parameter(query.limit, "limit");
-    const result = await this.#database.query<ReadRow>({
-      text: `${coverageSql}
-        SELECT status.*, ${contradictedSql(contradicts)}, selected.*
-        FROM status
-        LEFT JOIN LATERAL (
-          SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, event_id, actor_id,
-            hosting_process_instance_id, incident_process_instance_id,
-            incident_element_id, incident_activation::text AS incident_activation,
-            incident_generation::text AS incident_generation, held_step_life,
-            held_step_number::text AS held_step_number, action_kind,
-            action_id, outcome, event_json
-          FROM bpmn_platform.audit_incident_events
-          WHERE ${selects} AND ${page.begins}
-          ORDER BY audit_incident_events.ordinal ${page.direction}
-          LIMIT ${limit}
-        ) selected ON true
-        ORDER BY selected.order_ordinal ${page.direction} NULLS LAST
-      `,
-      values,
-    });
-    requireAvailable(result.rows);
-    requireFilterAgreement(result.rows);
-    return result.rows[0]?.ordinal === null ? [] : result.rows.map(decodeRow);
+    const rows = await this.#read({
+      filters: incidentAuditFilters({ ...query, ...(incidentId === undefined ? {} : { incidentId }) }),
+      ...(query.order === undefined ? {} : { order: query.order }),
+      ...(query.afterOrdinal === undefined ? {} : { afterOrdinal: query.afterOrdinal }),
+      limit: query.limit,
+    }, signal);
+    return rows.map(decodeRow);
   }
 
   async snapshotHostingProcessInstance(
     hostingProcessInstanceId: string,
     limits: AuditSnapshotLimits,
+    signal?: AbortSignal,
   ): Promise<AuditStreamSnapshot<IncidentAuditEvent>> {
-    const host = encodeAuditText(hostingProcessInstanceId, "hostingProcessInstanceId");
+    encodeAuditText(hostingProcessInstanceId, "hostingProcessInstanceId");
     requireAuditLimits(limits);
-    const values: unknown[] = [host];
-    const contradicts = contradictsFiltersSql([hostingProcessInstanceFilter(hostingProcessInstanceId)], numbered(values), "strpos");
-    const result = await this.#database.query<ReadRow>({
-      text: `${coverageSql}, host_status AS (
-          SELECT COUNT(*)::text AS event_count,
-            COALESCE(SUM(octet_length(event_json)), 0)::text AS stored_bytes
-          FROM bpmn_platform.audit_incident_events
-          WHERE hosting_process_instance_id = $1
-        )
-        SELECT status.*, host_status.*, ${contradictedSql(contradicts)}, selected.*
-        FROM status CROSS JOIN host_status
-        LEFT JOIN LATERAL (
-          SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, event_id, actor_id,
-            hosting_process_instance_id, incident_process_instance_id,
-            incident_element_id, incident_activation::text AS incident_activation,
-            incident_generation::text AS incident_generation, held_step_life,
-            held_step_number::text AS held_step_number, action_kind,
-            action_id, outcome, event_json
-          FROM bpmn_platform.audit_incident_events
-          WHERE hosting_process_instance_id = $1
-          ORDER BY audit_incident_events.ordinal ASC
-        ) selected ON true
-        ORDER BY selected.order_ordinal ASC NULLS LAST
-      `,
-      values,
-    });
-    requireAvailable(result.rows);
-    requireFilterAgreement(result.rows);
-    const first = result.rows[0];
-    if (first === undefined) throw new IncidentAuditStreamUnavailableError();
-    const eventCount = decodeAuditInteger(first.event_count, "incident audit event count");
-    const storedBytes = decodeAuditInteger(first.stored_bytes, "incident audit stored bytes");
-    if (eventCount > limits.maxEvents || storedBytes > limits.maxStoredBytes) {
+    const rows = await this.#read({
+      filters: [hostingProcessInstanceFilter(hostingProcessInstanceId)],
+      // One more than allowed tells that there are too many.
+      limit: limits.maxEvents + 1,
+    }, signal);
+    const storedBytes = rows.reduce((sum, { event_json: encoded }) => sum + Buffer.byteLength(String(encoded)), 0);
+    if (rows.length > limits.maxEvents || storedBytes > limits.maxStoredBytes) {
       throw new AuditSnapshotLimitError();
     }
-    const stored = first.ordinal === null ? [] : result.rows.map(decodeRow);
-    if (stored.length !== eventCount) throw new IncidentAuditStreamUnavailableError();
-    const events = stored.map(({ event }) => event);
+    const events = rows.map((row) => decodeRow(row).event);
     return { headEventId: events.at(-1)?.eventId ?? null, events };
+  }
+
+  async #read(selection: AuditStreamSelection, signal: AbortSignal | undefined): Promise<readonly IncidentRow[]> {
+    return await readPostgresqlAuditStream<IncidentRow>(this.#database, incidentStream, selection, this.#wait, signal);
   }
 }
 
-const coverageSql = `WITH status AS (
-  SELECT source_head.head::text AS source_head,
-    sink_head.head::text AS sink_head,
-    (SELECT COUNT(*) FROM bpmn_platform.operate_incident_action_audit_outbox)::text AS source_count,
-    (SELECT COUNT(*) FROM bpmn_platform.audit_incident_events)::text AS sink_count,
-    (SELECT MIN(ordinal)::text FROM bpmn_platform.operate_incident_action_audit_outbox) AS source_first,
-    (SELECT MAX(ordinal)::text FROM bpmn_platform.operate_incident_action_audit_outbox) AS source_last,
-    (SELECT MIN(ordinal)::text FROM bpmn_platform.audit_incident_events) AS sink_first,
-    (SELECT MAX(ordinal)::text FROM bpmn_platform.audit_incident_events) AS sink_last,
-    NOT EXISTS (
-      SELECT 1
-      FROM bpmn_platform.operate_incident_action_audit_outbox source
-      FULL JOIN bpmn_platform.audit_incident_events sink USING (ordinal)
-      WHERE source.ordinal IS NULL OR sink.ordinal IS NULL
-        OR source.event_id <> sink.event_id
-        OR source.action_id <> sink.action_id
-        OR source.action_outcome <> sink.outcome
-        OR source.event_json <> sink.event_json
-    ) AS exact_coverage
-  FROM bpmn_platform.operate_incident_action_audit_source_head source_head
-  CROSS JOIN bpmn_platform.audit_incident_sink_head sink_head
-  WHERE source_head.singleton = true AND sink_head.singleton = true
-)`;
+const incidentStream: PostgresqlAuditStream = {
+  name: "incident audit",
+  source: "bpmn_platform.operate_incident_action_audit_outbox",
+  sourceHead: "bpmn_platform.operate_incident_action_audit_source_head",
+  sink: "bpmn_platform.audit_incident_events",
+  sinkHead: "bpmn_platform.audit_incident_sink_head",
+  outcomeColumn: "outcome",
+  columnsSql: `event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+        incident_activation::text AS incident_activation, incident_generation::text AS incident_generation, held_step_life,
+        held_step_number::text AS held_step_number, action_kind, action_id, outcome, event_json`,
+  unavailable: (cause) => new IncidentAuditStreamUnavailableError(cause),
+  contradicted: (cause) => new IncidentAuditStoredValueError(cause),
+};
 
 type ExactItem = Readonly<{
   ordinal: number;
@@ -371,37 +300,6 @@ function decodeRow(row: IncidentRow): StoredIncidentAuditEvent {
   }
 }
 
-function requireAvailable(rows: readonly ReadRow[]): void {
-  const status = rows[0];
-  if (status === undefined) throw new IncidentAuditStreamUnavailableError();
-  try {
-    const sourceHead = decodeAuditInteger(status.source_head, "incident audit source head");
-    const sinkHead = decodeAuditInteger(status.sink_head, "incident audit sink head");
-    const sourceCount = decodeAuditInteger(status.source_count, "incident audit source count");
-    const sinkCount = decodeAuditInteger(status.sink_count, "incident audit sink count");
-    if (
-      status.exact_coverage !== true || sourceHead !== sinkHead ||
-      !exactPrefix(sourceHead, sourceCount, status.source_first, status.source_last) ||
-      !exactPrefix(sinkHead, sinkCount, status.sink_first, status.sink_last)
-    ) throw new TypeError("incident audit sink is not an exact source prefix");
-  } catch (error: unknown) {
-    throw new IncidentAuditStreamUnavailableError(error);
-  }
-}
-
-function exactPrefix(
-  head: number,
-  count: number,
-  first: unknown,
-  last: unknown,
-): boolean {
-  return head === 0
-    ? count === 0 && first === null && last === null
-    : count === head &&
-      requireAuditOrdinal(first, "incident audit first ordinal") === 1 &&
-      requireAuditOrdinal(last, "incident audit last ordinal") === head;
-}
-
 function requireQuery(query: IncidentAuditRepositoryQuery): void {
   requireAuditOrdinal(query.limit, "incident audit limit");
   if (query.afterOrdinal !== undefined) {
@@ -417,25 +315,6 @@ function requireQuery(query: IncidentAuditRepositoryQuery): void {
     default:
       throw new TypeError("incident audit actionKind is not public");
   }
-}
-
-/** Whether a stored event contradicts, about a filter of this read, the columns by which the read selects. */
-function contradictedSql(contradicts: string): string {
-  return `EXISTS (SELECT 1 FROM bpmn_platform.audit_incident_events WHERE ${contradicts}) AS filter_contradicted`;
-}
-
-function requireFilterAgreement(rows: readonly ReadRow[]): void {
-  if (rows[0]?.filter_contradicted !== false) {
-    throw new IncidentAuditStoredValueError(new TypeError("stored incident audit columns disagree with event JSON"));
-  }
-}
-
-/** Identity columns are bytea; the action kind is text, and so is what is searched for in the event. */
-function numbered(values: unknown[]): (value: string | number, column: string | null) => string {
-  return (value, column) => {
-    values.push(typeof value === "string" && column !== null && column !== "action_kind" ? encodeAuditText(value, column) : value);
-    return `$${values.length}`;
-  };
 }
 
 function nullable<Stored, Value>(value: Stored | null, decode: (value: Stored) => Value): Value | null {
