@@ -311,6 +311,14 @@ function opened(of: PublicStructuredTaskFormV1) {
     enter: (key: string, value: unknown) => { props(({ field, onChange }) => field?.key === key && onChange !== undefined).onChange!(value); page.draw(); },
     /** Takes the stored value in place of the entry that would replace it. */
     keep: () => { props(({ onKeep }) => onKeep !== undefined).onKeep!(); page.draw(); },
+    /** Presses a button that a note beside a field draws itself. */
+    choose: (label: string) => {
+      const note = props(({ reason }) => reason !== undefined);
+      const [, value] = [["Keep what is stored now", undefined], ["Remove the stored value", null], ["Replace what is stored now with my entry", note.entry]].find(([name]) => name === label)!;
+      assert.ok(renderToStaticMarkup(createElement("div", null, page.result)).includes(`>${label}</button>`));
+      note.onChange!(value);
+      page.draw();
+    },
     /** Puts characters into a field that the browser cannot read as its kind of value, and so reports as empty. */
     garble: (key: string) => {
       const wrapper = props((candidate) => candidate["data-validation-target"] === key);
@@ -320,7 +328,7 @@ function opened(of: PublicStructuredTaskFormV1) {
   };
 }
 
-type ElementProps = Readonly<{ children?: ReactNode; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
+type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
 
 /** The props of every element that a form returned, without drawing the components among them. */
 function elements(node: ReactNode): readonly ElementProps[] {
@@ -383,6 +391,100 @@ test("a value that changes again between the first stop and the second press sto
       assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [entered === undefined ? 6_000 : 700]);
     }
   }
+});
+
+test("a value that was changed and changed back holds nobody up, and says so with the value in between", () => {
+  for (const refusal of [undefined, [changedAmount]]) {
+    const page = opened(amount(500));
+    page.read(amount(5_000), refusal);
+    if (refusal === undefined) page.press("Approve");
+    page.read(amount(500));
+    assert.match(page.html, /Changed while you had this form open to 5,000, and back to 500\./u);
+    assert.doesNotMatch(page.html, /Compare the values/u);
+    page.press("Approve");
+    assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [500]);
+    page.read(amount(5_000));
+    page.press("Approve");
+    assert.equal(page.sent.length, 1, "the same change once more is news again");
+  }
+});
+
+test("a value that is back before the page has read it again is told as such", () => {
+  const page = opened(amount(500));
+  page.read(amount(500), [changedAmount]);
+  assert.match(page.html, /was changed while you had this form open, and is now again as you opened it\. Submit again\./u);
+  page.press("Approve");
+  assert.equal(page.sent.length, 1);
+});
+
+test("two values that read alike are shown where they differ, or with the reason why no difference is seen", () => {
+  const between = (from: PublicFormValue, to: PublicFormValue, key = "requestReference") => {
+    const page = opened(storing({ [key]: from }));
+    page.read(storing({ [key]: to }));
+    const [, before, now, remark] = /When you opened it: ([^<]*)\. Stored now: ([^<]*”)\.([^<]*)</u.exec(page.html) ?? assert.fail(page.html);
+    return { before, now, remark: remark!.trim() };
+  };
+  const text = (value: string): PublicFormValue => ({ kind: "string", value });
+  const alike = "a".repeat(300);
+  const long = between(text(`${alike}pay 500`), text(`${alike}pay 5000`));
+  assert.ok(long.before!.endsWith("aapay 500”") && long.now!.endsWith("aapay 5000”"), JSON.stringify(long));
+  assert.equal(long.remark, "Both begin alike and are shown from shortly before their first difference.");
+  assert.equal(between(text(alike), text(`${alike}!`)).now!.endsWith("a!”"), true, "one is the beginning of the other");
+  assert.equal(between(text("two words"), text("two  words")).remark, "They differ only in spaces, line breaks or characters that look alike.");
+  assert.equal(between(text("a\nb"), text("a b")).remark, "They differ only in spaces, line breaks or characters that look alike.");
+  assert.equal(between(text("low"), text("high")).remark, "");
+});
+
+test("two choices with one label are told apart by their own values, and no entry is called what is stored", () => {
+  const named = (value: string) => {
+    const of = storing({ costCenter: { kind: "string", value } });
+    const fields = of.taskDefinition.form.fields.map((field) => field.kind === "singleChoice" ? { ...field, options: field.options.map((option) => ({ ...option, label: "Office" })) } : field);
+    return { ...of, taskDefinition: { ...of.taskDefinition, form: { ...of.taskDefinition.form, fields } } } as PublicStructuredTaskFormV1;
+  };
+  const page = opened(named("sales"));
+  page.enter("costCenter", "sales");
+  page.read(named("engineering"));
+  assert.match(page.html, /When you opened it: “sales”\. Stored now: “engineering”\. Both have the same label/u);
+  assert.match(page.html, /Submitting replaces what is stored now with your entry\./u);
+});
+
+test("a change between two values that no form can show is submitted only after a choice at the field", () => {
+  const hidden = (version: string) => {
+    const of = storing({});
+    return { ...of, fields: of.fields.map((field) => field.key === "approvedAmount" ? { ...field, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field),
+      valueVersions: of.valueVersions.map((held, index) => of.fields[index]!.key === "approvedAmount" ? version : held) };
+  };
+  for (const [entered, label, submitted] of [
+    [undefined, "Keep what is stored now", "left out"], [undefined, "Remove the stored value", null], ["7", "Replace what is stored now with my entry", 7],
+  ] as const) {
+    const page = opened(hidden("1"));
+    if (entered !== undefined) page.enter("approvedAmount", entered);
+    page.read(hidden("2"));
+    page.press("Approve");
+    page.press("Approve");
+    assert.equal(page.sent.length, 0, "a second press is no comparison");
+    assert.match(page.html, /role="alert"[^]*this form can show neither value\. Choose at the field/u);
+    page.choose(label);
+    page.press("Approve");
+    assert.deepEqual(page.sent.map(({ fields }) => Object.hasOwn(fields, "approvedAmount") ? fields.approvedAmount : "left out"), [submitted]);
+  }
+});
+
+test("a press that brings a field into sight submits nothing, and the next one submits what was seen", () => {
+  const of = optional({ resolutionReason: { visibleForActions: ["request-changes"], defaultValue: "as agreed" } }, { resolutionReason: { kind: "absent" } });
+  const page = opened(of);
+  assert.doesNotMatch(page.html, /as agreed/u);
+  page.press("Request changes");
+  assert.equal(page.sent.length, 0);
+  assert.match(page.html, /role="status">Nothing was submitted yet\. Request changes also covers: Resolution reason\. Look at what is there, then choose Request changes again\./u);
+  assert.match(page.html, /as agreed/u);
+  assert.doesNotMatch(page.html, /role="alert"/u);
+  page.press("Request changes");
+  assert.deepEqual(page.sent.map(({ fields }) => fields.resolutionReason), ["as agreed"]);
+  const back = opened(of);
+  back.press("Request changes");
+  back.press("Approve");
+  assert.equal(back.sent.length, 1, "all that Approve covers was in sight at opening");
 });
 
 test("a person whose entry meets a changed value can take the stored one, and long texts are not cut into the choice", () => {

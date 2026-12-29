@@ -6,7 +6,7 @@ import type {
   WorkCompletionRequest,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
-import { structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
+import { FormValidationIssueCode, structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
@@ -60,12 +60,16 @@ export type RetainedCompletionOperation = Readonly<{
   actionId: string;
   request: WorkCompletionRequest;
   submittedBefore: boolean;
+  /** Whether an answer said that the server holds the action, so that nobody else may take its place. */
+  isHeld: boolean;
 }>;
 
 export type WorkCompletionResolution = Readonly<{
   operation: RetainedCompletionOperation | null;
   closeDetail: boolean;
   view: WorkCompletionView;
+  /** Whether the released action was sent before without an answer, and so may still complete the task. */
+  earlierMayComplete?: true;
 }>;
 
 /** Whether the completion ended without success, for whatever reason: the task's shown details may no longer tell it. */
@@ -109,7 +113,7 @@ export function createRetainedCompletionOperation(
     activation: detail.workTask.task.id.activation,
   });
   const request = createCompletionRequest(detail, submission, taskId, claim.generation);
-  return Object.freeze({ actionId, request, submittedBefore: false });
+  return Object.freeze({ actionId, request, submittedBefore: false, isHeld: false });
 }
 
 function createCompletionRequest(
@@ -182,18 +186,34 @@ export function resolveCompletionResult(
       };
     case "indeterminate":
       return {
-        operation: retainForRepeat(operation),
+        operation: Object.freeze({ ...retainForRepeat(operation), isHeld: true }),
         closeDetail: false,
         view: { kind: WorkCompletionViewKind.Indeterminate },
       };
   }
 }
 
-/** Releases the operation only when its first submission was refused; every other error keeps it retryable. */
+/**
+ * Releases the operation when its first submission was refused, or a repeat was stopped for a changed value; every other
+ * error keeps it retryable.
+ *
+ * The server compares the values only of an action it does not hold, so when it answered the repeat nothing of the earlier
+ * submission was carried out. One that arrives later is compared with the same old versions and stopped as well, unless
+ * the value was changed back; one that had been compared before the change, and was not stored yet, is still carried out.
+ * Either way the engine completes the task once, so the person may go on, told that the earlier submission can be first.
+ */
 export function resolveCompletionError(
   operation: RetainedCompletionOperation,
   error: unknown,
 ): WorkCompletionResolution {
+  if (error instanceof WorkApiError && operation.submittedBefore && !operation.isHeld && stopsForChanges(error)) {
+    return {
+      operation: null,
+      closeDetail: false,
+      view: { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues },
+      earlierMayComplete: true,
+    };
+  }
   if (!(error instanceof WorkApiError) || !refusesSubmission(error, operation.submittedBefore)) {
     return {
       operation: retainForRepeat(operation),
@@ -208,6 +228,11 @@ export function resolveCompletionError(
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
       : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 || error.status === 413 },
   };
+}
+
+function stopsForChanges({ status, code, issues }: WorkApiError): boolean {
+  return status === 422 && code === "formValidationFailed" && issues.length > 0 &&
+    issues.every((issue) => issue.code === FormValidationIssueCode.CurrentValueChanged);
 }
 
 function retainForRepeat(operation: RetainedCompletionOperation): RetainedCompletionOperation {

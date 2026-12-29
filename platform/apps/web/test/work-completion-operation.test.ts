@@ -110,6 +110,35 @@ for (const code of WorkApiErrorCodes) {
   }
 }
 
+const stopped = { status: 422, body: { error: { code: "formValidationFailed", message: "changed", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "approved" } }] } } } as const;
+
+test("a repeat of a submission that never arrived is released where a value was changed meanwhile, and says that the first one may still come", async () => {
+  const { settle, sent } = answering("lost", "lost", stopped);
+  const first = await settle(begin());
+  const released = await settle(requireRetained(await settle(requireRetained(first))));
+  assert.deepEqual([released.operation, released.closeDetail, released.earlierMayComplete], [null, false, true]);
+  assert.ok(released.view.kind === "validationFailed" && released.view.issues[0]?.code === "currentValueChanged");
+  assert.equal(outdatesTaskDetail(released), true, "the values of the form are read again");
+  assert.deepEqual(sent, [sent[0], sent[0], sent[0]]);
+});
+
+test("a first submission that is stopped leaves nothing on its way", async () => {
+  const { settle } = answering(stopped);
+  const resolution = await settle(begin());
+  assert.deepEqual([resolution.operation, resolution.earlierMayComplete], [null, undefined]);
+});
+
+test("a repeat is kept where the server held the action, or where a value is wrong as well", async () => {
+  const mixed = { status: 422, body: { error: { ...stopped.body.error, issues: [...stopped.body.error.issues, { code: "requiredFieldMissing", target: { kind: "field", key: "approved" } }] } } };
+  for (const [uncertain, answer] of [[completion(202, "indeterminate"), stopped], ["lost", mixed]] as const) {
+    const { settle } = answering(uncertain, "lost", answer);
+    const repeat = await settle(requireRetained(await settle(begin())));
+    const kept = await settle(requireRetained(repeat));
+    assert.equal(kept.view.kind, "transportFailed");
+    assert.notEqual(kept.operation, null);
+  }
+});
+
 for (const [name, answer] of [
   ["whose status disagrees with its code", errorAnswer(500, "conflict")],
   ["whose code disagrees with its status", errorAnswer(409, "internalFailure")],

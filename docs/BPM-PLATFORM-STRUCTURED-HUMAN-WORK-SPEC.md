@@ -194,6 +194,10 @@ Existing retained-action precedence also remains unchanged. For an already known
 
 The public error is `formValidationFailed` with an ordered non-empty list of field or action issues. Each issue contains a stable code and either one field key, the action selector, or the complete form. It contains no Zod issue object, regex implementation, source XML, stack, host identity, or submitted secret value.
 
+#### A field that only another action shows
+
+The form opens with the fields of its first action. A press of another action brings its fields into sight; as long as one of them was never shown, that press submits nothing, names the new fields and asks for the same action again. Otherwise an optional comment could not be given, and a proposed value would be stored without anybody having seen it.
+
 #### An emptied field
 
 A field that the action does not require is blank again when a person erases what is in it, and it then submits null, as if nothing had been entered. Two values are not blank: an empty choice of several, and an empty text in a field whose `minLength` is 0; each is submitted as itself where the form opened with a value in the field, and as null where it opened blank. A stored value that does not fit its field stays when the entry over it is erased, and goes only by "Remove the stored value". In a field that the action requires, an erased entry is refused at the field. Characters that are no number or no complete date are refused as well: the browser reports such a field as empty, so the page asks it whether something unreadable is in it and never takes that for a blank.
@@ -206,7 +210,11 @@ A visible field is different, since the person answers for what is shown: keepin
 - An entered value stays in its field, and the page names the choice by both values: "Submitting replaces 5,000 with 600." beside the button "Keep 5,000", which gives the entry up. Where one of the two is longer than 60 characters it says "Submitting replaces what is stored now with your entry.", because two long texts may differ only where a sentence would cut them. It is stopped as well, because the person decided to replace the value they saw and not the later one; without the stop the other person's change would be lost just as silently.
 - A field that the action hides stops nothing, since its value is kept.
 - The page reads a task again by itself too, for example when its window comes back to the front. A change found that way is told at the field at once, and the next submission is still stopped once, so that nobody confirms a value that changed under their hand.
-- Each further change stops once more: whoever was told of 5,000 and submits while 6,000 is stored is told of 6,000 first.
+- Each further change stops once more: whoever was told of 5,000 and submits while 6,000 is stored is told of 6,000 first. A value that is back at what it was when the form was opened stops nobody; the note then names the value in between.
+- Two different values never read alike without a reason. Long texts are shown from shortly before their first difference, two choices with one label by their own values, and where texts differ only in spaces, line breaks or characters that look alike, the note says so.
+- Where the form can show neither value, a second press is no comparison, so it stops until the person chooses at the field: keep what is stored now, remove it, or replace it by an entry. Each button says what it does.
+- A proposed value (`defaultValue`) and the same value stored are one version, so whoever stores what the form proposes anyway stops nobody.
+- A first submission without an answer is repeated by *Retry completion*. If its repeat is stopped for a changed value, the page releases the action and shows the change with the entries kept ([completion](BPM-PLATFORM-HUMAN-WORK-SPEC.md#user-interface-and-selected-stack)).
 - A repeat and a recovery of an action that Product 2 has accepted are never compared, since its own earlier write would stop them.
 - A caller that sends no versions is not compared, and a visible field it leaves out gets the value read when the completion arrives.
 

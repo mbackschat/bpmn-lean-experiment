@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { isPublicStringList } from "@bpmn-lean/platform-contracts";
-import type { PublicFormValue } from "@bpmn-lean/platform-contracts";
+import type { PublicFormValue, StructuredFieldV1 } from "@bpmn-lean/platform-contracts";
 
 /** Every kind of value the engine publishes. */
 type EngineValueKind =
@@ -54,12 +54,20 @@ export function publicFormValueOf(value: unknown): Exclude<PublicFormValue, { ki
 
 /**
  * The version of a field's value (`valueVersions`), which another value that a person can tell from it does not share: of
- * the engine's own `value` where the form cannot show it, and else of what the form shows. An item without a value and
- * one with null are told apart only where a default fills the first.
+ * the engine's own `value` where the form cannot show it, and else of what the form shows. An item without a value shows
+ * its field's default, so it has the version of that default as it would be stored, and without one that of null.
  */
-export function formValueVersion(shown: PublicFormValue, value: unknown, defaultValue: unknown = null): string {
-  const told = shown.kind === "unsupported" ? value : shown.kind === "absent" && defaultValue === null ? { kind: "null" } : shown;
+export function formValueVersion(shown: PublicFormValue, value: unknown, defaultValue: StructuredFieldV1["defaultValue"] = null): string {
+  const told = shown.kind === "unsupported" ? value : shown.kind === "absent" ? storedAs(defaultValue) : shown;
   return createHash("sha256").update(JSON.stringify(told)).digest("base64url").slice(0, 22);
+}
+
+function storedAs(value: StructuredFieldV1["defaultValue"]): Exclude<PublicFormValue, { kind: "absent" | "unsupported" }> {
+  if (value === null) return { kind: "null" };
+  if (typeof value === "string") return { kind: "string", value };
+  if (typeof value === "boolean") return { kind: "boolean", value };
+  if (typeof value === "number") return { kind: "integer", value };
+  return { kind: "stringList", value: [...value] };
 }
 
 function isText(value: unknown): value is string {

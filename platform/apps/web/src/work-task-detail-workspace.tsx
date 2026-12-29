@@ -28,11 +28,9 @@ import {
   ChangedValueNote,
   changedValueMessage,
   changedValuesRule,
-  enteredText,
   isLeftAlone,
   MisfitNote,
   ReplacementChoice,
-  storedValueText,
   useStoredValues,
 } from "./stored-value.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
@@ -244,11 +242,14 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
   const [entry, setEntry] = useState<string | boolean | null>();
   const [isStopped, setStopped] = useState(false);
   const stored = useStoredValues(form, issues, isDisabled);
-  const changedFrom = stored.changedFrom(field.key);
+  const change = stored.changeOf(field.key);
   const initial = initialFormValue(field);
   const isMisfit = field.compatibility === "incompatible";
-  const storedValue = storedValueText(field.currentValue);
   const isRefused = isStopped || issues.some(({ code }) => code === FormValidationIssueCode.CurrentValueChanged);
+  const enter = (value: unknown): void => {
+    setEntry(typeof value === "string" || typeof value === "boolean" || value === null ? value : undefined);
+    stored.decide(field.key);
+  };
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const stopped = stored.stopForChanges([field.key]).length > 0;
@@ -276,13 +277,13 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
   }
   return (
     <form className={styles.form} onSubmit={submit}>
-      {isRefused ? <p role="alert">{changedValueMessage(field.key)}</p> : null}
+      {isRefused ? <p role="alert">{changedValueMessage(field.key, change, !isDisabled)}</p> : null}
       {field.type === "string" ? (
         <WorkTextField
           label={field.key}
           name={field.key}
           value={typeof entry === "string" ? entry : initial.kind === "string" ? initial.value : ""}
-          onChange={setEntry}
+          onChange={enter}
           isDisabled={isDisabled}
         />
       ) : (
@@ -290,27 +291,28 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
           label={field.key}
           name={field.key}
           value={typeof entry === "boolean" ? entry : initial.kind === "boolean" ? initial.value : null}
-          onChange={setEntry}
+          onChange={enter}
           isDisabled={isDisabled}
           isRequired={!isMisfit}
         />
       )}
-      {changedFrom === undefined ? null : (
-        <ChangedValueNote from={storedValueText(changedFrom)} to={storedValue}>
-          {isMisfit || entry === undefined ? null : (
-            <ReplacementChoice entry={enteredText(entry)} isDisabled={isDisabled} onKeep={() => setEntry(undefined)} stored={storedValue} />
+      {change === undefined ? null : (
+        <ChangedValueNote change={change}>
+          {change.kind === "undone" || isMisfit || entry === undefined ? null : (
+            <ReplacementChoice entry={entry} isDisabled={isDisabled} onKeep={() => enter(undefined)} stored={field.currentValue} />
           )}
         </ChangedValueNote>
       )}
       {isMisfit ? (
         <MisfitNote
+          change={change}
           entry={entry}
-          entryText={enteredText(entry)}
           isDisabled={isDisabled}
           isRequired={false}
-          onChange={setEntry}
+          normalizedEntry={entry}
+          onChange={enter}
           reason={field.currentValue.kind === "unsupported" ? "." : field.type === "string" ? ", which is not a text." : ", which is neither true nor false."}
-          stored={storedValue}
+          stored={field.currentValue}
         />
       ) : null}
       <p className={styles.helpText}>{changedValuesRule}</p>

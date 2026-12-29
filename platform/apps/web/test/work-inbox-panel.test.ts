@@ -333,7 +333,12 @@ function generatedForm(field: PublicFormField, version = "1") {
   return {
     sent,
     get html() { return renderToStaticMarkup(page.result); },
-    read: (shown: PublicFormField, valueVersion: string) => { detail = detailOf(shown, valueVersion); page.draw(); },
+    read: (shown: PublicFormField, valueVersion: string) => {
+      detail = detailOf(shown, valueVersion);
+      page.draw();
+      // What an effect of the first drawing changed.
+      page.draw();
+    },
     enter: (value: unknown) => { props(({ name, onChange }) => name === field.key && onChange !== undefined).onChange!(value); page.draw(); },
     /** Chooses *Remove the stored value*, or with `undefined` to keep it after all. */
     decide: (value: null | undefined) => { props(({ reason }) => reason !== undefined).onChange!(value); page.draw(); },
@@ -381,6 +386,26 @@ test("the generated form names what an own entry replaces, and stops once more f
   assert.equal(page.sent.length, 0);
   page.press();
   assert.deepEqual(page.sent, [{ kind: "string", value: "mine" }]);
+});
+
+test("the generated form asks what becomes of a value that it can show neither before nor after its change", () => {
+  const hidden = { key: "decision", type: "string", currentValue: { kind: "unsupported" }, compatibility: "incompatible" } as const satisfies PublicFormField;
+  for (const [choose, submitted] of [
+    [(page: ReturnType<typeof generatedForm>) => { page.decide(undefined); }, { kind: "kept" }],
+    [(page: ReturnType<typeof generatedForm>) => { page.decide(null); }, { kind: "null" }],
+    [(page: ReturnType<typeof generatedForm>) => { page.enter("mine"); }, { kind: "string", value: "mine" }],
+  ] as const) {
+    const page = generatedForm(hidden);
+    page.read(hidden, "2");
+    assert.match(page.html, /neither the value it opened with nor the one stored now[^]*>Keep what is stored now<[^]*>Remove the stored value</u);
+    page.press();
+    page.press();
+    assert.equal(page.sent.length, 0, "a second press is no comparison");
+    assert.match(page.html, /role="alert">[^<]*Choose at the field what becomes of the one stored now/u);
+    choose(page);
+    page.press();
+    assert.deepEqual(page.sent, [submitted]);
+  }
 });
 
 test("a text that is entered in the generated form and then erased is submitted like one that stayed blank", () => {
@@ -610,7 +635,7 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
     },
   };
 
-  assert.deepEqual(resolution.operation, { ...operation, submittedBefore: true });
+  assert.deepEqual(resolution.operation, { ...operation, submittedBefore: true, isHeld: true });
   assert.equal(resolution.closeDetail, false);
   assert.equal(resolution.view.kind, WorkCompletionViewKind.Indeterminate);
   await submitRetainedCompletionOperation(api, operation);
@@ -712,6 +737,16 @@ test("a closed way back always comes with what resolves the completion, whatever
     assert.match(renderPage(completionViews[kind], null), />Retry completion</u);
   }
   assert.match(renderPage(completionViews.notAccepted, refreshedDetails.unclaimed!), /Not accepted\./u);
+});
+
+test("a page whose first submission may still come says so beside every later outcome", () => {
+  const page = (view: WorkCompletionView, earlierMayComplete: boolean) => renderToStaticMarkup(createElement(WorkTaskPage, {
+    completionView: view, earlierMayComplete, onBack: () => undefined, onRetry: () => undefined, children: null,
+  }));
+  for (const view of Object.values(completionViews)) {
+    assert.match(page(view, true), /it may still do so, with what you had entered then/u);
+    assert.doesNotMatch(page(view, false), /first submission/u);
+  }
 });
 
 test("a form that an ended completion outdated cannot be submitted before the task is read again", () => {

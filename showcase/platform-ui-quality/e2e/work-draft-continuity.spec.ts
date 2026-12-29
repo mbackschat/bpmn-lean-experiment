@@ -124,6 +124,58 @@ test("half a date is refused at its field and never sent as a blank one @respons
   expect(requests[0]!.body).toMatchObject({ fields: { due: null } });
 });
 
+test("a value that changes under an open form is shown before anything is submitted, also when the first submission was lost @responsive", async ({ page }) => {
+  const shown = structuredDetail(1);
+  const holding = (reference: string, version: string): PublicTaskDetail => {
+    const form = shown.form as PublicStructuredTaskFormV1;
+    return { ...shown, form: { ...form,
+      fields: form.fields.map((field) => field.key === "reference" ? { ...field, currentValue: { kind: "string", value: reference } } : field),
+      valueVersions: [version, ...form.valueVersions.slice(1)],
+    } } as PublicTaskDetail;
+  };
+  let detail = holding("Offer 500", "A".repeat(22));
+  const requests: { path: string; body: Readonly<{ taskId: unknown; shownVersions: readonly string[]; fields: unknown }> }[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (request.method() === "GET" && path === "/api/v1/work-tasks") return json({ tasks: [detail.workTask] });
+    if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) return json(detail);
+    if (request.method() !== "PUT") return json({ error: { code: "notFound", message: "Not in this fixture." } }, 404);
+    const body = request.postDataJSON() as typeof requests[number]["body"];
+    requests.push({ path, body });
+    if (requests.length === 1) return route.abort("connectionfailed");
+    return body.shownVersions[0] === detail.form?.valueVersions[0]
+      ? json({ state: "committed", actionId: decodeURIComponent(path.split("/").at(-1)!), taskId: body.taskId })
+      : json({ error: { code: "formValidationFailed", message: "The form was not accepted.", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "reference" } }] } }, 422);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  const reference = page.getByRole("textbox", { name: "Reference", exact: true });
+  await expect(reference).toHaveValue("Offer 500");
+  await page.getByRole("radio", { name: "False", exact: true }).press("Space");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry completion" })).toBeVisible();
+
+  detail = holding("Offer 5000", "B".repeat(22));
+  await page.getByRole("button", { name: "Retry completion" }).click();
+  await expect(page.getByRole("alert")).toContainText("Reference was changed while you had this form open. Compare the values, then submit again.");
+  await expect(page.getByText("When you opened it: “Offer 500”. Stored now: “Offer 5000”.")).toBeVisible();
+  await expect(page.getByText("Your first submission got no answer.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to tasks" })).toBeEnabled();
+  await expect(reference).toHaveValue("Offer 5000");
+  await expect(page.getByRole("radio", { name: "False", exact: true })).toBeChecked();
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests[2]!.path).not.toBe(requests[0]!.path);
+  expect(requests[2]!.body).toMatchObject({ fields: { reference: "Offer 5000", notify: false } });
+  expect(requests[2]!.body.shownVersions[0]).toBe("B".repeat(22));
+});
+
 test("retained completion makes radio and checkbox choices visibly unavailable @responsive", async ({ page }) => {
   await installWorkFixtures(page, [structuredDetail(1)]);
   await page.goto("/");

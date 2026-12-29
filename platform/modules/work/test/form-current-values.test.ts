@@ -6,13 +6,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import type { PublicStructuredTaskFormV1 } from "@bpmn-lean/platform-contracts";
+import type { PublicStructuredTaskFormV1, StructuredFieldV1 } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import {
   computeStructuredFormCompletion,
   WorkHttpRoutes,
   WorkTaskDetailService,
 } from "@bpmn-lean/platform-work";
+
+const { formValueVersion, publicFormValueOf } = await import(new URL("../dist/engine-form-value.js", import.meta.url).href) as typeof import("../src/engine-form-value.ts");
 
 type Tagged = Readonly<{ kind: string }>;
 type EngineValue = Tagged & Readonly<Record<string, unknown>>;
@@ -188,6 +190,18 @@ test("each other value that a person can tell apart has another version, also wh
   const told = (value: any) => value.kind === "null" ? "null" : value.kind === "integer" ? String(value.value) : JSON.stringify(value);
   assert.equal(versions.size, new Set(published.map(([value]) => told(value))).size);
   assert.equal(await versionOf(undefined), await versionOf({ kind: "null" }));
+});
+
+test("a proposed value has the version of the same value once it is stored", () => {
+  for (const [value, stored, other] of [
+    ["low", { kind: "string", value: "low" }, "high"], [5, { kind: "integer", value: 5 }, 6], [false, { kind: "boolean", value: false }, true],
+    [["high", "low"], { kind: "stringList", value: ["high", "low"] }, ["high"]],
+  ] as const) {
+    const proposed = formValueVersion({ kind: "absent" }, undefined, value as StructuredFieldV1["defaultValue"]);
+    assert.equal(proposed, formValueVersion(publicFormValueOf(stored), stored, value as StructuredFieldV1["defaultValue"]));
+    assert.notEqual(proposed, formValueVersion({ kind: "absent" }, undefined, other as StructuredFieldV1["defaultValue"]));
+    assert.notEqual(proposed, formValueVersion({ kind: "null" }, { kind: "null" }, value as StructuredFieldV1["defaultValue"]), "null is no proposal");
+  }
 });
 
 test("a damaged value is a reported failure of the platform and no incompatible field", async () => {

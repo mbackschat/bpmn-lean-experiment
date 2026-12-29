@@ -249,6 +249,45 @@ test("a value that changes again after the stop is stopped again, until the last
   }
 });
 
+test("a repeat that is stopped for a changed value was not carried out, and a first submission that arrives later is stopped too", async () => {
+  const harness = await createHarness({ inputVariables: [high] });
+  try {
+    await claim(harness);
+    const request = { ...structuredRequest("approve", { riskFlags: ["high"] }), shownVersions: await harness.versions() };
+    harness.store([{ name: "riskFlags", value: { kind: "stringList", value: ["low"] } }]);
+    for (const sent of ["the repeat", "the first one, late"]) {
+      assert.equal((await harness.service.completeTask("complete-1", request)).kind, "formValidationFailed", sent);
+      assert.equal(await harness.repository.getCompletionAction("complete-1"), null, sent);
+    }
+    assert.equal(harness.completionCalls, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a first submission that was compared before the change is still carried out after its repeat was stopped", async () => {
+  const harness = await createHarness({ inputVariables: [high] });
+  try {
+    await claim(harness);
+    const request = { ...structuredRequest("approve", { riskFlags: ["high"] }), shownVersions: await harness.versions() };
+    let go = (): void => undefined;
+    const reached = new Promise<void>((resolve) => {
+      harness.holdReservations(async () => { resolve(); await new Promise<void>((release) => { go = release; }); });
+    });
+    const first = harness.service.completeTask("complete-1", request);
+    await reached;
+    harness.store([{ name: "riskFlags", value: { kind: "stringList", value: ["low"] } }]);
+    assert.equal((await harness.service.completeTask("complete-1", request)).kind, "formValidationFailed");
+    harness.holdReservations(async () => undefined);
+    go();
+    const result = await first;
+    assert.equal(result.kind === "result" && result.result.state, "committed", "so no page may say that nothing is to come");
+    assert.equal(harness.completionCalls, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("a changed field that the action hides stops nothing and is kept", async () => {
   const harness = await createHarness({ inputVariables: [reason("first")] });
   try {
@@ -422,6 +461,7 @@ async function createHarness(options: Readonly<{
   const audit: WorkAuditEvent[] = [];
   let inputVariables = options.inputVariables ?? [];
   let isAnswerLost = false;
+  let beforeReservation = async (): Promise<void> => undefined;
   let completionCalls = 0;
   let lastSubmittedValues: readonly unknown[] = [];
   let eventOrdinal = 0;
@@ -432,6 +472,8 @@ async function createHarness(options: Readonly<{
       return audit.length;
     },
   });
+  const reconcileAll = outbox.reconcileAll.bind(outbox);
+  outbox.reconcileAll = async () => { await beforeReservation(); return await reconcileAll(); };
   const gateway = {
     observeOpenWork: async () => ({
       status: "open" as const,
@@ -495,6 +537,8 @@ async function createHarness(options: Readonly<{
     service,
     /** Another step of the instance stores `variables` in place of what the task's form showed. */
     store: (variables: readonly EngineInputVariable[]) => { inputVariables = variables; },
+    /** Holds each completion between its reading of the task and its reservation until `until` is over. */
+    holdReservations: (until: () => Promise<void>) => { beforeReservation = until; },
     loseAnswers: (isLost: boolean) => { isAnswerLost = isLost; },
     /** What a person who opens the form now sends back as the versions they saw. */
     versions: async () => {

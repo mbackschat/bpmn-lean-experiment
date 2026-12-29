@@ -28,7 +28,8 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
  * the server got no snapshot, or not which versions the engine has, and it needs either before it reserves or stores.
  *
  * Only a first submission can be refused. The answer to a repeat says nothing about the earlier submission, which may
- * still be on its way, or stored and no longer matched by the state the server judged now.
+ * still be on its way, or stored and no longer matched by the state the server judged now. A completion whose repeat is
+ * stopped for a changed value is released all the same, but not as refused (`resolveCompletionError`).
  */
 export function refusesSubmission(
   error: Readonly<{ status: number; code: PublicApiErrorCatalogCode }>,
