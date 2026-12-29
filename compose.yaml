@@ -114,6 +114,7 @@ services:
       PLATFORM_TEMPORAL_TLS: "off"
       PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
+      PLATFORM_TIMER_START_DEFAULT: ${BPMN_EVALUATION_TIMER_START_DEFAULT:-active}
       PLATFORM_WEB_ASSET_DIRECTORY: /app/platform-web
     depends_on:
       bpmn-worker:
