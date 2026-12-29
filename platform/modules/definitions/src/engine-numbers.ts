@@ -6,10 +6,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
-import type { DefinitionVersionRegistrar, RegisteredDefinitionVersion, RegisteredDefinitionVersions } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionVersionRegistrar, NumberedDefinition, RegisteredDefinitionVersion, RegisteredDefinitionVersions } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionEngineVersionsUntoldError } from "./contracts.js";
-import type { DefinitionMetadata, DefinitionNotice, DefinitionNumberRepository, StoredDecisionFile } from "./contracts.js";
+import type { DefinitionMetadata, DefinitionNotice, DefinitionNumberRepository, StoredDecisionFile, StoredNumbers } from "./contracts.js";
 
 /** What makes two versions of one number the same: everything the engine names a version by, and its DMN files. */
 export type VersionContent = Readonly<{
@@ -36,10 +36,27 @@ export function contentOf(
 
 /** What the engine registered, or `DefinitionEngineVersionsUntoldError` at `untilEpochMs`, whatever the question still waits for. */
 export async function engineVersions(engine: Pick<DefinitionVersionRegistrar, "registeredVersions">, untilEpochMs: number): Promise<RegisteredDefinitionVersions> {
+  return await toldBefore(untilEpochMs, engine.registeredVersions(untilEpochMs));
+}
+
+/**
+ * The first number after `above` under which the engine has no record of this file. It answers a version it recorded by that record
+ * for good, so under such a number nothing new would be deployed. Asked only where a deployment is unreadable: every readable one
+ * is under a number that is passed over anyway.
+ */
+export async function unrecordedNumber(
+  engine: Pick<DefinitionVersionRegistrar, "recordedVersion">, file: Omit<NumberedDefinition, "version">, above: number, untilEpochMs: number,
+): Promise<number> {
+  let version = above + 1;
+  while (await toldBefore(untilEpochMs, engine.recordedVersion({ ...file, version }, untilEpochMs)) !== null) version += 1;
+  return version;
+}
+
+async function toldBefore<Answer>(untilEpochMs: number, answer: Promise<Answer>): Promise<Answer> {
   const ended = new AbortController();
   try {
     return await Promise.race([
-      engine.registeredVersions(untilEpochMs),
+      answer,
       sleep(Math.max(0, untilEpochMs - Date.now()), undefined, { signal: ended.signal })
         .then((): never => { throw new Error("the engine did not tell its versions in time"); }),
     ]);
@@ -63,20 +80,21 @@ export type NumberPlan = Readonly<{
 /**
  * A lost version comes back by its file alone only where it has the highest number of all: every older file deployed again may mean
  * a new version, as a return to earlier rules does, so an older one comes back only under the number its sender names in `asVersion`.
+ * A version that the engine refused is none to compare with: it is never the current one, and its number stays used.
  * `null` where the engine has nothing like the file under that number.
  */
 export function planNumber(
-  sent: VersionContent, asVersion: number | null, registered: readonly RegisteredDefinitionVersion[], stored: ReadonlySet<number>,
+  sent: VersionContent, asVersion: number | null, registered: readonly RegisteredDefinitionVersion[], stored: StoredNumbers,
 ): NumberPlan | null {
   const own = registered.filter(({ processId }) => processId === sent.processId);
   const above = Math.max(0, ...own.map(({ version }) => version));
   const newest = own.at(-1);
-  const current = newest === undefined ? null : { version: newest.version, lost: !stored.has(newest.version) };
+  const current = newest === undefined ? null : { version: newest.version, lost: !stored.all.has(newest.version) };
   if (asVersion !== null) {
     return own.some((version) => version.version === asVersion && sameContent(version, sent)) ? { restore: asVersion, above, current } : null;
   }
   const highest = own.findLast(({ version }) => version === above);
-  const comesBack = highest !== undefined && above > Math.max(0, ...stored) && sameContent(highest, sent);
+  const comesBack = highest !== undefined && above > Math.max(0, ...[...stored.all].filter((version) => !stored.refused.has(version))) && sameContent(highest, sent);
   return { restore: comesBack ? above : null, above, current };
 }
 
@@ -105,7 +123,7 @@ export async function lostVersions(
   const newest = new Map(registered.map(({ processId, deploymentId }) => [processId, deploymentId]));
   const lost: LostDefinitionVersion[] = [];
   for (const [processId, current] of newest) {
-    const stored = await numbers.storedNumbers(processId);
+    const { all: stored } = await numbers.storedNumbers(processId);
     lost.push(...registered.filter((version) => version.processId === processId && !stored.has(version.version))
       .map((version) => ({ ...version, current: version.deploymentId === current })));
   }

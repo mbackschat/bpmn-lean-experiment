@@ -110,8 +110,8 @@ export function registerDefinitionsRepositoryContract(
       assert.deepEqual(back.map((stored) => stored?.version ?? null).sort(), [4, null], "one of two at a time gets it");
       assert.equal(await definitions.allocateAt(metadata(processId), null, [], 1), null);
       await definitions.recordEngineRegistration({ processId, version: 6 }, { state: "refused", code: "x" });
-      assert.deepEqual(await definitions.storedNumbers(processId), new Set([1, 4, 6, 7]), "pending and refused ones too");
-      assert.deepEqual(await definitions.storedNumbers("Nobody"), new Set());
+      assert.deepEqual(await definitions.storedNumbers(processId), { all: new Set([1, 4, 6, 7]), refused: new Set([6]) }, "pending and refused ones too");
+      assert.deepEqual(await definitions.storedNumbers("Nobody"), { all: new Set(), refused: new Set() });
       assert.equal((await definitions.allocateAt(metadata(processId), null, [], 9))?.version, 9);
       assert.equal((await definitions.allocateNext(metadata(processId), null, [])).version, 10);
       const first = await definitions.allocateAt(metadata("First_Is_Lost"), null, [], 3);

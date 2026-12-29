@@ -210,10 +210,13 @@ async function otherDecisionFiles(host: EngineHost, deploymentId: number, files:
 }
 
 /**
- * What the engine registered as `deploymentId`: the definition version it was named, the digests of its DMN files in ascending order,
- * and the Run that a Temporal put back to an older state does not give to another one (`LabelledDeployment`).
+ * What the engine registered as `deploymentId`: the definition version it was named and the digests of its DMN files in ascending
+ * order, `null` where its label names no version, and the Run that a Temporal put back to an older state does not give to another
+ * one (`LabelledDeployment`).
  */
-export type EngineDeployedVersion = Readonly<{ deploymentId: number; runId: string; definition: EngineDefinitionIdentity; decisionFiles: readonly string[] }>;
+export type EngineDeployedVersion = Readonly<{
+  deploymentId: number; runId: string; registered: Readonly<{ definition: EngineDefinitionIdentity; decisionFiles: readonly string[] }> | null;
+}>;
 
 /** The label a version registers with. Its request identifier and its digest say the same, but nobody can read a version out of them. */
 function deploymentLabel({ compilation: { definition, resources } }: CompiledDefinition): JsonValue {
@@ -225,10 +228,7 @@ export async function engineDeploymentIds(host: EngineHost, sendBeforeEpochMs: n
   return await sendingBefore(sendBeforeEpochMs, () => host.population.deploymentIds());
 }
 
-/**
- * The version behind such an ordinal, `null` where nobody can tell it any more: its Workflow is lost, or it was registered with no
- * label that names a version. A question without an answer is thrown.
- */
+/** What is behind such an ordinal, `null` where its Workflow is lost. A question without an answer is thrown. */
 export async function engineDeployedVersion(host: EngineHost, deploymentId: number, sendBeforeEpochMs: number): Promise<EngineDeployedVersion | null> {
   const held = await sendingBefore(sendBeforeEpochMs, () => host.population.labelled(deploymentId));
   if (held === null) return null;
@@ -236,8 +236,19 @@ export async function engineDeployedVersion(host: EngineHost, deploymentId: numb
   const [definition, decisionFiles] = [member(label, "definition"), member(label, "decisionFiles")];
   const ref = member(definition, "ref");
   if (typeof member(ref, "definitionKey") !== "string" || !Number.isSafeInteger(member(ref, "version")) || typeof member(ref, "sha256") !== "string" ||
-      typeof member(definition, "profile") !== "string" || !Array.isArray(decisionFiles)) return null;
-  return { deploymentId, runId, definition: definition as EngineDefinitionIdentity, decisionFiles: decisionFiles as readonly string[] };
+      typeof member(definition, "profile") !== "string" || !Array.isArray(decisionFiles)) return { deploymentId, runId, registered: null };
+  return { deploymentId, runId, registered: { definition: definition as EngineDefinitionIdentity, decisionFiles: decisionFiles as readonly string[] } };
+}
+
+/**
+ * What the engine recorded for `definition`, which needs neither the deployment's label nor its Workflow: the ordinal it registered
+ * the version under, or `null` for one it refused. Without a record the answer is `null`. A registration of the same version is
+ * answered by this record for good, whatever DMN files it brings. A question without an answer is thrown.
+ */
+export async function engineRecordedVersion(host: EngineHost, definition: EngineDefinitionIdentity, sendBeforeEpochMs: number):
+  Promise<Readonly<{ deploymentId: number | null }> | null> {
+  const record = await sendingBefore(sendBeforeEpochMs, () => host.population.deployment(engineDeploymentRequestId(definition)));
+  return record === null ? null : { deploymentId: "deploymentId" in record.answer ? record.answer.deploymentId : null };
 }
 
 /** The result of a registration the population decided. */

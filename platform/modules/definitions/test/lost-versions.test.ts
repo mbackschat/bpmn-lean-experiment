@@ -9,7 +9,7 @@ import { test } from "node:test";
 import {
   DefinitionDeployStatus, PublicApiErrorCode, decodeDefinitionDeployResult, decodeLostDefinitionVersionsResponse, lostDefinitionVersionsPath,
 } from "@bpmn-lean/platform-contracts";
-import { DefinitionDeploymentService, DefinitionEngineVersionsUntoldError, DefinitionHttpRoutes, DefinitionNotRestorableError } from "@bpmn-lean/platform-definitions";
+import { DefinitionDeploymentService, DefinitionEngineRegistrationError, DefinitionEngineVersionsUntoldError, DefinitionHttpRoutes, DefinitionNotRestorableError } from "@bpmn-lean/platform-definitions";
 import type { DefinitionNotice } from "@bpmn-lean/platform-definitions";
 
 import { byMessage, decisionPlatform, files, profile, ruleProcess, sha256, table, text } from "./support/decision-file-platform.ts";
@@ -29,7 +29,7 @@ async function send(platform: Platform, bytes: Uint8Array, asVersion: number | n
   return [result.definition.version, ...result.notices.map(({ code, detail }: DefinitionNotice) => `${code} ${detail}`)];
 }
 
-const numbers = async (platform: Platform): Promise<readonly number[]> => [...await platform.definitions.storedNumbers("P")].sort();
+const numbers = async (platform: Platform): Promise<readonly number[]> => [...(await platform.definitions.storedNumbers("P")).all].sort();
 const deployments = async ({ host }: Platform): Promise<readonly number[]> => await host.population.deploymentIds();
 
 /** A platform that lost everything over an engine that has the versions `one`, `two` and `three` of `P`. */
@@ -55,6 +55,19 @@ test("an older lost file is a new version unless its sender names the number, ho
   assert.deepEqual(await send(platform, file("one"), 1), [1, "platform.versionRestoredNotCurrent 3"]);
   assert.deepEqual([await numbers(platform), await deployments(platform)], [[1, 2, 3], [1, 2, 3]]);
   assert.deepEqual(await send(platform, file("one")), [4], "without a number it is a return to the older file");
+});
+
+test("a version that the engine refused does not keep the highest lost one from coming back", async () => {
+  const before = decisionPlatform();
+  for (const name of ["one", "two", "three"]) await send(before, file(name));
+  await send(before, byMessage);
+  const platform = decisionPlatform(before.host);
+  const named = text(new TextDecoder().decode(byMessage).replace(`<process id="ByMessage"`, `<process id="P"`));
+  await assert.rejects(send(platform, named), DefinitionEngineRegistrationError);
+  assert.deepEqual(await numbers(platform), [4], "the refused one keeps its number");
+  assert.deepEqual(await send(platform, file("three")), [3, "platform.versionRestored 3"]);
+  assert.deepEqual((await platform.deployment.listLatestDefinitions()).map(({ processId, version }) => [processId, version]), [["P", 3]]);
+  assert.deepEqual([await send(platform, file("three")), await deployments(platform)], [[5], [1, 2, 3, 4, 5]]);
 });
 
 test("a return to an older file while a newer version is lost becomes the current one, and says what it replaced", async () => {
@@ -159,6 +172,21 @@ test("two servers over one store give no number to two files and leave the curre
   assert.deepEqual(await agreed(later, names), { ...lost, 4: "three" });
 });
 
+test("a version that another server deploys while the engine is asked is no lost one", async () => {
+  for (const sent of ["one", "two"]) {
+    const platform = decisionPlatform();
+    const first = Object.assign(Object.create(platform.engine) as typeof platform.engine, {
+      compileDefinition: platform.engine.compileDefinition.bind(platform.engine), registerDefinitionVersion: platform.engine.registerDefinitionVersion.bind(platform.engine),
+      registeredVersions: async (sendBeforeEpochMs: number) => {
+        await send(platform, file("one"));
+        return await platform.engine.registeredVersions(sendBeforeEpochMs);
+      },
+    });
+    assert.deepEqual(await send({ ...platform, deployment: new DefinitionDeploymentService(first, platform.artifacts, platform.definitions) }, file(sent)), [2], sent);
+    assert.deepEqual(await agreed(platform, ["one", "two"]), { 1: "one", 2: sent });
+  }
+});
+
 test("without the engine's answer nothing is stored, and the wait for it ends", async () => {
   const platform = decisionPlatform();
   const engine = Object.assign(Object.create(platform.engine) as typeof platform.engine, {
@@ -205,6 +233,34 @@ test("a deployment that registered without a label is told by its number", async
   await platform.host.population.registerDeployment({ deploymentRequestId: "an earlier release's", label: null, digest: "d", program });
   assert.deepEqual(await send(platform, file("two")), [2, "platform.deploymentUnreadable 2"]);
   assert.deepEqual((await platform.deployment.listLostVersions()).unreadable, [2]);
+});
+
+test("no new version gets a number under which the engine registered its file already, though nobody can read that deployment", async () => {
+  const platform = await restored();
+  assert.deepEqual(await send(platform, file("one"), 1), [1, "platform.versionRestoredNotCurrent 3"]);
+  const { labelled } = platform.host.population;
+  platform.host.population.labelled = async (deploymentId) => deploymentId === 2 || deploymentId === 3 ? null : await labelled(deploymentId);
+  // The engine answers this file under 2 with what it registered then and would go on by its version 3.
+  assert.deepEqual(await send(platform, file("two")), [3, "platform.deploymentUnreadable 2 and 3"]);
+  assert.deepEqual([await numbers(platform), await deployments(platform)], [[1, 3], [1, 2, 3, 4]]);
+  assert.equal((await platform.engine.registeredVersions(Infinity)).versions.at(-1)?.sourceSha256, sha256(file("two")), "it is the one the engine starts by");
+});
+
+test("a number that another server takes while the engine is asked for its record is passed over", async () => {
+  const platform = await restored("one");
+  platform.host.population.labelled = async () => null;
+  const { recordedVersion } = platform.engine;
+  let taken = false;
+  platform.engine.recordedVersion = async (version, sendBeforeEpochMs) => {
+    const recorded = await recordedVersion.call(platform.engine, version, sendBeforeEpochMs);
+    if (!taken) {
+      taken = true;
+      await send(platform, file("four"));
+    }
+    return recorded;
+  };
+  assert.deepEqual(await send(platform, file("five")), [2, "platform.deploymentUnreadable 1"]);
+  assert.deepEqual(await numbers(platform), [1, 2]);
 });
 
 test("each refusal of a number has its own code and says that nothing was stored", async () => {

@@ -272,10 +272,12 @@ export interface DefinitionDeploymentNumberRepository {
   unregisteredVersion(processId: string, sourceSha256: string): Promise<UnregisteredVersion | null>;
 }
 
+export type StoredNumbers = Readonly<{ all: ReadonlySet<number>; refused: ReadonlySet<number> }>;
+
 /** The numbers of a process's stored versions, and the way back for one that the store lost, as a restored one did. */
 export interface DefinitionNumberRepository {
-  /** Every number stored, a pending and a refused version's too, but none that no version can have. */
-  storedNumbers(processId: string): Promise<ReadonlySet<number>>;
+  /** Every number stored, a pending and a refused version's too, but none that no version can have, and which of them the engine refused. */
+  storedNumbers(processId: string): Promise<StoredNumbers>;
   /** Stores a version under `version`, or answers `null` where one is stored under it. */
   allocateAt(
     metadata: NewDefinitionMetadata,

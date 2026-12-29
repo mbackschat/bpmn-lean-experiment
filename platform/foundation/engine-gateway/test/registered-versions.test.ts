@@ -11,8 +11,8 @@ const label = (version: number) => ({
   definition: { ref: { definitionKey: "P", version, sha256: "a".repeat(64) }, profile: "profile", sourceOverlay: null }, decisionFiles: [],
 });
 
-/** An engine with `count` deployments, whose reads are recorded; `lost` ones nobody can tell. */
-function engine(count: number, lost: readonly number[] = []) {
+/** An engine with `count` deployments, whose reads are recorded; the Workflows of `lost` ones are gone, and `unlabelled` ones name no version. */
+function engine(count: number, lost: readonly number[] = [], unlabelled: readonly number[] = []) {
   const state = { count, run: "first", hidden: false, deployed: new Map<number, string>(), asked: [] as number[], atOnce: 0, most: 0 };
   const { host } = createMemoryEngineHostRuntime();
   const population: EngineHost["population"] = {
@@ -27,13 +27,13 @@ function engine(count: number, lost: readonly number[] = []) {
       state.most = Math.max(state.most, state.atOnce += 1);
       await new Promise(setImmediate);
       state.atOnce -= 1;
-      return lost.includes(deploymentId) || deploymentId > state.count ? null : { deploymentId, runId: state.deployed.get(deploymentId) ?? state.run, label: label(deploymentId) };
+      return lost.includes(deploymentId) || deploymentId > state.count ? null : { deploymentId, runId: state.deployed.get(deploymentId) ?? state.run, label: unlabelled.includes(deploymentId) ? null : label(deploymentId) };
     },
   };
   return { state, versions: new RegisteredVersions({ ...host, population }) };
 }
 
-test("a deployment is read once, at most ten at a time, and one that nobody can tell each time", async () => {
+test("a deployment is read once, at most ten at a time, and one whose Workflow is gone each time", async () => {
   const { state, versions } = engine(25, [7]);
   const { versions: told, unreadable } = await versions.all(Infinity);
   assert.deepEqual([told.length, told.at(-1), unreadable, state.most],
@@ -42,6 +42,14 @@ test("a deployment is read once, at most ten at a time, and one that nobody can 
   state.asked = [];
   assert.equal((await versions.all(Infinity)).versions.length, 25);
   assert.deepEqual(state.asked, [25, 7, 26], "the newest one proves the others");
+});
+
+test("a deployment that names no version is read once too, and proves the others where it is the newest", async () => {
+  const { state, versions } = engine(3, [], [1, 3]);
+  assert.deepEqual((await versions.all(Infinity)).unreadable, [1, 3]);
+  state.asked = [];
+  const { versions: told, unreadable } = await versions.all(Infinity);
+  assert.deepEqual([told.map(({ version }) => version), unreadable, state.asked], [[2], [1, 3], [3]]);
 });
 
 test("nothing remembered is told of a Temporal put back to an older state, although it is the same engine", async () => {

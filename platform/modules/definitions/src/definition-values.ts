@@ -10,6 +10,7 @@ import type {
   DefinitionSourceIdentity,
   DefinitionStartCapabilities,
   PendingDefinitionReference,
+  StoredNumbers,
 } from "./contracts.js";
 import {
   cloneDefinitionStartCapabilities,
@@ -20,6 +21,19 @@ import {
 export function storedVersionNumber(stored: unknown): number | null {
   const version = Number(stored);
   return Number.isSafeInteger(version) && version > 0 ? version : null;
+}
+
+/** The numbers in `rows` of a version and the state of its registration, without those that no version can have. */
+export function storedNumbersOf(rows: readonly Readonly<Record<string, unknown>>[]): StoredNumbers {
+  const all = new Set<number>();
+  const refused = new Set<number>();
+  for (const { version, state } of rows) {
+    const number = storedVersionNumber(version);
+    if (number === null) continue;
+    all.add(number);
+    if (state === "refused") refused.add(number);
+  }
+  return { all, refused };
 }
 
 /**

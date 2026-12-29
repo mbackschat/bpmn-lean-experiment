@@ -70,7 +70,7 @@ test("what the engine began by itself in a lost version is told with the file to
   ] });
   for (const text of ["The platform found 3 instances that it has no record of and cannot show", "9 instances that the platform found in the engine are still to be taken up.",
     `2 instances run a version of Order_Process that the platform does not have. Deploy the file with the checksum <code>${checksum}</code> again, together with the DMN files it had, if any, as the version that it was, unless somebody else deployed it to the same engine. The engine has it under the number 7.`,
-    "One instance runs a version that the platform does not have, and nobody told yet which file it is. The engine has it under the number 8.",
+    "One instance runs a version that the platform could not match with one of its own yet: nobody told which file it is. The engine has it under the number 8.",
     "Bring the versions back before you deploy anything new of the same process"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(render({ ...nothing, deployments: [{ number: 8, processId: null, sourceSha256: null, instances: 1 }] }), /Deploy/u);
 });

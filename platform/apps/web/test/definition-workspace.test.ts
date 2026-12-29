@@ -170,11 +170,14 @@ test("what a deployment did to a lost version is said before the notices about t
     { code: "platform.lostVersionReplaced", element: "Order", detail: "3" }, { code: "reader.valueListIgnored", element: "Task_Rate", detail: "Input_1" },
     { code: "platform.deploymentUnreadable", element: "Order", detail: "7 and 9" },
   ]);
-  assert.match(html, /<p>Version 3 of Order, which this platform does not have, was the current one and is replaced by this one\. What it had scheduled has ended[^<]*<\/p><p>The engine has deployments whose process and version nobody can read\. Its own numbers for them: 7 and 9\.[^<]*<\/p><p id="[^"]+"><strong>1 notice about this model/u);
+  assert.match(html, /<p>Version 3 of Order, which this platform does not have, was the last readable one and is replaced by this one\. What it had scheduled has ended[^<]*<\/p><p>The engine has deployments whose process and version nobody can read\. Its own numbers for them: 7 and 9\.[^<]*<\/p><p id="[^"]+"><strong>1 notice about this model/u);
   const back = deployedWorkspace([{ code: "platform.versionRestoredNotCurrent", element: "Order", detail: "3" }]);
-  assert.match(back, /<p>The version has come back under its number\. It is not the current one: the engine starts Order by version 3, as before\.<\/p>/u);
+  assert.match(back, /<p>The version has come back under its number\. It is not the current one: the engine has a later one of Order, version 3\.<\/p>/u);
   assert.doesNotMatch(back, /about this model/u);
-  assert.match(deployedWorkspace([{ code: "platform.versionRestored", element: "Order", detail: "3" }]), /had this file as version 3 of Order, which this platform had lost/u);
+  const restored = { code: "platform.versionRestored", element: "Order", detail: "3" };
+  assert.match(deployedWorkspace([restored]), /had this file as version 3 of Order, which this platform had lost\. It has come back under that number\. The engine had it as the current version\.<\/p>/u);
+  assert.match(deployedWorkspace([restored, { code: "platform.deploymentUnreadable", element: "Order", detail: "7" }]), /come back under that number\.<\/p>/u, "an unreadable one can be the current one");
+  assert.match(deployedWorkspace([{ ...restored, code: "platform.lostVersionReplaced" }]), /was the current one and is replaced/u);
 });
 
 test("the form offers to restore a version only while lost ones are known", () => {
