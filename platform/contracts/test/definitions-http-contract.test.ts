@@ -257,6 +257,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "startFailing",
     "versionNotRestorable",
     "engineVersionsUnavailable",
+    "engineDeploymentsFull",
     "engineUnanswered",
   ]);
 });
@@ -282,6 +283,7 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.CorrelationUnavailable,
     PublicApiErrorCode.VersionNotRestorable,
     PublicApiErrorCode.EngineVersionsUnavailable,
+    PublicApiErrorCode.EngineDeploymentsFull,
     PublicApiErrorCode.ListCeilingExceeded,
     PublicApiErrorCode.StartFailing,
   ];

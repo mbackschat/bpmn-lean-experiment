@@ -309,7 +309,7 @@ The command targets the exact incident-gated hosting root. It does not expose a 
 
 ## 10. Inspect Action history
 
-Return to the top-level Operations collection and open **Action history**. Your task claims and completions appear under **Your task actions**; retries and cancellations appear under **Operator actions**. Use **Activity type** to narrow the view, optionally enter an exact **Process instance ID**, then **Apply filters**. **Refresh history** requests new first pages; each list has its own **Load more** control. Successful incident outcomes read **Completed successfully**. **View process** opens the selected instance’s full Operator history.
+Return to the top-level Operations collection and open **Action history**. Your task claims and completions appear under **Your task actions**; retries and cancellations appear under **Operator actions**. Use **Activity type** to narrow the view, optionally enter an exact **Process instance ID**, then **Apply filters**. Each list begins with what was recorded last, and its own **Load more** control leads back to earlier actions. **Refresh history** shows what was recorded since. Successful incident outcomes read **Completed successfully**. **View process** opens the selected instance’s full Operator history.
 
 Each audit stream is Product 2 evidence with its own source order. Task search shows only your actions; incident search follows Operations permissions. The streams remain distinct from semantic History and are not merged into one timeline. Expand **Show details** to read the selected record below its summary; technical payloads do not occupy a narrow table column.
 

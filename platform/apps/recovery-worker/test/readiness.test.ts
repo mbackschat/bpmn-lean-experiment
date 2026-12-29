@@ -7,7 +7,7 @@ import type { ClaimFirstInput, EnqueueCandidatesInput } from "@bpmn-lean/platfor
 
 import {
   checkRecoveryWorkerReadiness,
-  requireRecoveryWorkerStore,
+  confirmRecoveryWorkerStore,
 } from "../dist/readiness.js";
 import { reportRecoveryWorkerFailure } from "../dist/runtime.js";
 
@@ -73,14 +73,31 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
   assert.equal(fixture.engineCalls(), 0);
 });
 
-test("a store that answers but takes no write, or not of this worker, is none to work with", async () => {
+test("a store that PostgreSQL refuses is none to work with, and one that is slow, cut or away is one to wait for, though no start succeeds with it", async () => {
   const row = { server_major: 18, epoch_rows: 1, schema_epoch: 44 };
-  await requireRecoveryWorkerStore(readinessFixture(row).options);
-  for (const code of ["53100", "25006", "42501"]) {
-    const refused = Object.assign(new Error("refused"), { code });
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+  await confirmRecoveryWorkerStore(readinessFixture(row).options);
+  await assert.rejects(confirmRecoveryWorkerStore(readinessFixture({ ...row, schema_epoch: 43 }).options), /contract/u);
+  const failing = (failure: Error) => {
     const { options } = readinessFixture(row);
-    for (const write of ["enqueueCandidates", "claimFirst", "complete"]) {
-      await assert.rejects(requireRecoveryWorkerStore({ ...options, leaseStore: { ...options.leaseStore, [write]: async () => { throw refused; } } as never }), (error) => error === refused);
+    const fails = async () => { throw failure; };
+    return [
+      { ...options, runtime: { query: fails } as never },
+      ...["enqueueCandidates", "claimFirst", "complete"].map((write) => ({ ...options, leaseStore: { ...options.leaseStore, [write]: fails } as never })),
+    ];
+  };
+  const refusals = ["53100", "25006", "42501", "28P01", "3D000", "42P01"].map(coded);
+  for (const refused of [...refusals, new AggregateError([coded("53100"), new Error("Query read timeout")], "both failed")]) {
+    for (const options of failing(refused)) await assert.rejects(confirmRecoveryWorkerStore(options), (error) => error === refused, refused.message);
+  }
+  const passing = [
+    ...["57014", "55P03", "25P03", "40P01", "57P01", "57P03", "53300", "08006", "ECONNREFUSED", "ECONNRESET", "EPIPE"].map(coded),
+    new Error("Query read timeout"), new Error("timeout exceeded when trying to connect"), new Error("Connection terminated unexpectedly"),
+  ];
+  for (const slow of passing) {
+    for (const options of failing(slow)) {
+      await confirmRecoveryWorkerStore(options);
+      await assert.rejects(checkRecoveryWorkerReadiness(options), (error) => error === slow, slow.message);
     }
   }
 });

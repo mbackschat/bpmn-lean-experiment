@@ -437,6 +437,9 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
     this.record = { ...judged, ...transition };
     return structuredClone(this.record);
   }
+  async remove(): Promise<boolean> {
+    throw new Error("not used");
+  }
   async requestCancellation(_reference: DefinitionScheduleReference) {
     if (this.record === null) {
       return null;

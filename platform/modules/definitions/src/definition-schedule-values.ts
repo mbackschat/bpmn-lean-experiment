@@ -15,9 +15,11 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionSchedule,
+  DefinitionScheduleBase,
   DefinitionScheduleRecord,
   DefinitionScheduleReference,
 } from "./definition-schedule-contracts.js";
@@ -28,6 +30,13 @@ export function isTerminalSchedule(state: DefinitionScheduleState): boolean {
     state === DefinitionScheduleState.Refused ||
     state === DefinitionScheduleState.Missed ||
     state === DefinitionScheduleState.Cancelled;
+}
+
+/** Only a row that somebody asked to cancel may be taken away; every other keeps its schedule's intent or outcome. */
+export function requireRemovableSchedule(record: DefinitionScheduleRecord): void {
+  if (record.state !== DefinitionScheduleState.Cancelling) {
+    throw new DefinitionScheduleIntegrityError(`a schedule in ${record.state} cannot be taken away`);
+  }
 }
 
 export function requireSameScheduleIntent(
@@ -59,12 +68,7 @@ export function requireCanonicalDueAt(value: string): string {
 export function projectDefinitionSchedule(
   record: DefinitionScheduleRecord,
 ): DefinitionSchedule {
-  const base = {
-    scheduleId: record.reference.scheduleId,
-    definition: cloneDefinitionMetadata(record.definition),
-    timerStart: { ...record.timerStart },
-    dueAt: record.dueAt,
-  };
+  const base = scheduleBase(record);
   switch (record.state) {
     case DefinitionScheduleState.Scheduled:
     case DefinitionScheduleState.Missed:
@@ -96,6 +100,20 @@ export function projectDefinitionSchedule(
     default:
       return assertNever(record.state);
   }
+}
+
+/** What the platform tells of a row whose outcome nobody can tell any more, whether its cancellation was asked for or not. */
+export function projectUnknownDefinitionSchedule(record: DefinitionScheduleRecord): DefinitionSchedule {
+  return { ...scheduleBase(record), status: definitionScheduleOutcomeUnknown, instance: null };
+}
+
+function scheduleBase(record: DefinitionScheduleRecord): DefinitionScheduleBase {
+  return {
+    scheduleId: record.reference.scheduleId,
+    definition: cloneDefinitionMetadata(record.definition),
+    timerStart: { ...record.timerStart },
+    dueAt: record.dueAt,
+  };
 }
 
 /** The row a store returned for `reference`; one stored under another identity may not be followed, moved or answered from. */

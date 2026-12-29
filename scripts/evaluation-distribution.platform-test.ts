@@ -169,6 +169,15 @@ test("evaluation distribution has the closed healthy topology", async () => {
   assert.doesNotMatch(serviceBlock(compose, "temporal"), /^\s+ports:/mu);
 });
 
+test("no service's log can fill the disk that PostgreSQL and Temporal write to", async () => {
+  const compose = await readFile(composePath, "utf8");
+  assert.match(compose, /^x-logging: &logging\n {2}driver: json-file\n {2}options:\n {4}max-size: 10m\n {4}max-file: "5"$/mu);
+  const services = compose.slice(compose.indexOf("\nservices:\n"), compose.indexOf("\nvolumes:\n"));
+  const names = [...services.matchAll(/^ {2}(?<name>[a-z][a-z-]*):$/gmu)].map((match) => match.groups!.name!);
+  assert.equal(names.length, 6);
+  for (const name of names) assert.match(serviceBlock(compose, name), /^ {4}logging: \*logging$/mu, name);
+});
+
 test("the recovery Worker's health check fails before its start succeeded and while a family fails, and names the family", async () => {
   const block = serviceBlock(await readFile(composePath, "utf8"), "platform-recovery-worker");
   const [command, ...args] = (JSON.parse(/^ {6}test: (?<test>\[.+\])$/mu.exec(block)?.groups?.["test"] ?? "[]") as string[]).slice(1);

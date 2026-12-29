@@ -8,14 +8,15 @@ import { OperatePostgresqlRecoveryFamily } from "./postgresql-operate-recovery-c
 
 const processes = "bpmn_platform.operate_process_instances";
 const gaps = "bpmn_platform.operate_execution_history_gaps";
-const family = OperatePostgresqlRecoveryFamily.CommittedExecution;
-const isGivenUp = isFailedItemSql(family, "process.process_instance_id");
+const { CommittedExecution, FlowNodeOccurrence } = OperatePostgresqlRecoveryFamily;
+const isExecutionGivenUp = isFailedItemSql(CommittedExecution, "process.process_instance_id");
 
 /**
  * Counts, each up to `maximumCountedHistories` and over an index that holds nothing else, the histories with a gap, the ones
  * given up and the ones last read whole more than `atRiskAfterMs` ago. So a request costs
  * little in every installation, and nothing where the recovery Workers keep up. An instance with several gaps counts once,
- * by its last one.
+ * by its last one, and so does one whose execution and steps were both given up. Where only the steps were, the execution is
+ * still read, so it can be at risk as well.
  */
 export async function readPostgresqlHistoryLosses(session: PostgresqlSession, atRiskAfterMs: number): Promise<HistoryLossesReading> {
   const { rows: [row] } = await session.query({
@@ -31,18 +32,23 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
         LIMIT ${maximumCountedHistories}
       ), refused AS (
         SELECT process_instance_id, population_ordinal AS place
-        FROM (${failedItemsSql(family, maximumCountedHistories)}) AS failed
+        FROM (
+          (${failedItemsSql(CommittedExecution, maximumCountedHistories)})
+          UNION
+          (${failedItemsSql(FlowNodeOccurrence, maximumCountedHistories)})
+        ) AS failed
         JOIN ${processes} ON process_instance_id = failed.item_key
         WHERE NOT EXISTS (
           SELECT 1 FROM bpmn_platform.operate_execution_publications AS execution
           WHERE execution.process_instance_id = failed.item_key AND execution.status = 'released'
         )
+        LIMIT ${maximumCountedHistories}
       ), late AS (
         SELECT history_read_at_epoch_ms AS read_at
         FROM ${processes} AS process
         WHERE history_read_at_epoch_ms < floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint - $1::bigint
           AND unknown_to_engine_since_epoch_ms IS NULL
-          AND NOT ${isGivenUp}
+          AND NOT ${isExecutionGivenUp}
         ORDER BY history_read_at_epoch_ms
         LIMIT ${maximumCountedHistories}
       )

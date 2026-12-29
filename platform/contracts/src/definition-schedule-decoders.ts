@@ -85,6 +85,7 @@ export function decodeDefinitionSchedule(
     case DefinitionScheduleStatus.Scheduled:
     case DefinitionScheduleStatus.Missed:
     case DefinitionScheduleStatus.Cancelled:
+    case DefinitionScheduleStatus.OutcomeUnknown:
       if (instance !== null) {
         throw new TypeError(`${status} schedule.instance must be null`);
       }

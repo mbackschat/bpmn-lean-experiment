@@ -18,7 +18,7 @@ The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which i
 
 The families `operate.incident-snapshot` and `work.snapshot` build the two lists. Each asks the engine about four open instances at a time, however low `PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY` is set for all families, and takes its whole round as one batch: a list is as old as its last round took, and an instance that does not answer holds up only one of the four questions.
 
-The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; each of their runs then says `completed: 1`. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
+The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; [the summary line](#what-the-worker-writes) then counts what they completed. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
 The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
@@ -28,7 +28,25 @@ The family `operate.instance-search` searches the engine every ten minutes for [
 
 The family `definitions.timer-start` brings the engine what is wanted of [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) and reads each of them again after five minutes at the latest. One item is one process with all its timers. An item that the engine cannot answer for is tried again for ever, after pauses that grow to five minutes. A version that the engine lost is reported once and not at each of these tries. The operations group sees its timer as `pending` where an order is open, or where the engine turned out to lack the version; otherwise the timer keeps its state, and `readAt` and the page tell how old that is.
 
-Standard output has one JSON line for each batch, with counts only, and [two lines about the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log): `engineRecorded` when this worker is the first to meet the engine the store then belongs to, which is to be checked before the first deployment, and `engineOther` when it finds another one than that. A server writes the same lines to its standard error. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
+### What the Worker writes
+
+Standard output has at most one JSON line in five minutes about the work, however many instances are open, and [two lines about the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log): `engineRecorded` when this worker is the first to meet the engine the store then belongs to, which is to be checked before the first deployment, and `engineOther` when it finds another one than that. A server writes the same lines to its standard error.
+
+The line about the work has the `event` `recoverySummary`, in `seconds` the time since the last such line or since the start, and in `families` what each family did in that time. A family that had nothing to do is not named, a count that is zero is left out, and a time in which nobody had work has no line. What was done since the last line is not told when the Worker ends.
+
+```json
+{"event":"recoverySummary","seconds":300,"families":{"operate.committed-execution":{"claimed":8200,"completed":8199,"retried":1},"work.snapshot":{"claimed":12,"completed":12}}}
+```
+
+| Count | Items that |
+|---|---|
+| `claimed` | the family took up; the same open instance is taken up again and again, several times a second |
+| `completed` | were done |
+| `retried` | are taken again later, after a failure or because the engine could not tell yet |
+| `permanentlyFailed` | are [given up for good](#items-given-up-for-good) |
+| `leaseLost` | another Worker took over meanwhile |
+
+No failure waits for this line. Standard error says at once why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 
 | `event` | When | Fields |
 |---|---|---|
@@ -36,21 +54,21 @@ Standard output has one JSON line for each batch, with counts only, and [two lin
 | `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
 | `recoveryWorkerFailure` | [the worker ends](#when-the-worker-ends), with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
 
-The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line.
+The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line of its own and only counts as `retried` in the summary.
 
 ### When the worker ends
 
-What fails stays where it fails, and the line above tells the cause. A failed write of one item leaves nothing of it stored, and the item is tried again after a pause that grows to five minutes. The pause stays short where another transaction only came first. A family that could not list or claim its items asks again after a pause of at most five seconds, so that its items are read soon after the fault is over. The worker ends only when no family can work: when the database does not answer, does not have the version and the schema epoch this worker is made for, or takes no lease, as when its disk is full, it can only be read or the worker lost its rights. It checks that at its start and after each such failure except a write that only came second. A family whose list fails every time does not end it, and the items of that family stay as they are meanwhile. Beside the log, the health check shows it: with `PLATFORM_RECOVERY_WORKER_HEALTH_FILE` set, the worker keeps a file at that path that names each such family and since when it fails. The file is there once the start succeeded, and empty while every family can list and claim. The [evaluation distribution](../../../compose.yaml) reads it, so `docker compose ps` calls the worker `unhealthy` after a minute of it, and `docker inspect` shows the family.
+What fails stays where it fails, and the line above tells the cause. A failed write of one item leaves nothing of it stored, and the item is tried again after a pause that grows to five minutes. The pause stays short where another transaction only came first. A family that could not list or claim its items asks again after a pause of at most five seconds, so that its items are read soon after the fault is over. The worker ends only when the database refuses it: when it does not have the version and the schema epoch this worker is made for, or takes no lease, as when its disk is full, it can only be read or the worker lost its rights. It checks that after each such failure except a write that only came second. A database that is slow, away or cuts the connection is waited for, however long that lasts, and each new attempt uses a new connection; only the start needs a database that answers at once. A family whose list fails every time does not end it, and the items of that family stay as they are meanwhile. Beside the log, the health check shows it: with `PLATFORM_RECOVERY_WORKER_HEALTH_FILE` set, the worker keeps a file at that path that names each such family and since when it fails. The file is there once the start succeeded, and empty while every family can list and claim. A family stays in it until its next batch is over, which can take minutes after a long fault. Two workers must not share a path, or one hides what the other says. The [evaluation distribution](../../../compose.yaml) reads it, so `docker compose ps` calls the worker `unhealthy` after a minute of it, and `docker inspect` shows the family.
 
 ### Items given up for good
 
-An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice that names the reason. The Incidents page [counts and names](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) the instances whose history was given up, the family `operate.committed-execution`; no page shows another item, and no readiness check any.
+An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice that names the reason. The Incidents page [counts and names](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) the instances whose execution or steps were given up, the families `operate.committed-execution` and `operate.flow-node-occurrence`; no page shows another item, and no readiness check any.
 
 | `reason` | Meaning |
 |---|---|
 | `storedCorruption` | a stored row contradicts itself or cannot be read |
 | `missingArtifact` | the stored files of a definition are missing or are not the ones registered |
-| `hostIntegrityFailure` | the engine holds another schedule than the stored one, or contradicts itself about it |
+| `hostIntegrityFailure` | the engine holds another schedule than the stored one, contradicts itself about it, or cannot tell any more whether it fired; then the `cause` says why |
 | `startIntegrityFailure` | the engine refused a start that was already accepted here, and the start's own row says `integrityFailure`; or it holds another one in its place, and the row says `addressTaken` |
 | `producerGap` | the stored history of the instance is marked as contradicting the engine's |
 | `impossibleAuthority` | the engine holds another instance, or another definition, under the id of a registered one |

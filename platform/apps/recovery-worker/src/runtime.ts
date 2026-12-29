@@ -10,6 +10,7 @@ import type {
   SupervisedRecoveryLoop,
 } from "./family-loops.js";
 import { recoveryWorkerFamilies } from "./family-loops.js";
+import { createRecoveryRunSummary } from "./run-summary.js";
 
 export type RecoveryRunReport = Readonly<{
   family: RecoveryWorkerFamily;
@@ -51,7 +52,7 @@ export class RecoveryWorkerRuntime {
     loops: readonly SupervisedRecoveryLoop[],
     engineOwner: CloseableOwner,
     postgresqlOwner: CloseableOwner,
-    report: RecoveryRunReporter = reportRecoveryRun,
+    report: RecoveryRunReporter = createRecoveryRunSummary(),
     noteFamily: FamilyNote = () => undefined,
   ) {
     this.#loops = snapshotLoops(loops);
@@ -126,21 +127,6 @@ export function reportRecoveryWorkerFailure(error: unknown, writeLine: (line: st
   }
   const family = error instanceof RecoveryWorkerInfrastructureError ? { family: error.family } : {};
   writeFailureLine({ event: "recoveryWorkerFailure", message: "The recovery worker ended", ...family }, error, writeLine);
-}
-
-/** Emits bounded domain counters only, never exception text or credentials. */
-export function reportRecoveryRun(report: RecoveryRunReport): void {
-  if (
-    report.run.claimed === 0 &&
-    report.run.completed === 0 &&
-    report.run.retried === 0 &&
-    report.run.permanentlyFailed === 0 &&
-    report.run.leaseLost === 0 &&
-    report.run.errors === 0
-  ) {
-    return;
-  }
-  process.stdout.write(`${JSON.stringify({ family: report.family, ...report.run })}\n`);
 }
 
 function snapshotLoops(

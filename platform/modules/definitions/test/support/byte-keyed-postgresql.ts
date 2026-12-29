@@ -1,5 +1,5 @@
 /**
- * The three lifecycles PostgreSQL stores for Definitions, in memory: rows are keyed by the exact bytes of their
+ * The three lifecycles PostgreSQL stores for Definitions and the leases of their recovery, in memory: rows are keyed by the exact bytes of their
  * identities, as `bytea` compares them, so the real repositories and recovery steps run over their own SQL and codecs.
  */
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -8,6 +8,7 @@ const primaryKeys: Readonly<Record<string, readonly string[]>> = {
   message_start_publications: ["publication_id"],
   definition_schedules: ["process_id", "version", "schedule_id"],
   confirmed_process_instances: ["process_instance_id"],
+  recovery_leases: ["family", "item_key"],
 };
 
 const literals: Readonly<Record<string, unknown>> = {

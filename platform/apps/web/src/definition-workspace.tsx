@@ -298,8 +298,8 @@ function DeployedTimer({ timer, choice }: Readonly<{ timer: PublicTimerStart; ch
 function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
   const allRead = !all.some(({ code }) => code === "platform.deploymentUnreadable");
-  const lost = all.map((notice) => lostVersionSentence(notice, allRead)).filter((sentence) => sentence !== null);
-  const notices = all.filter((notice) => lostVersionSentence(notice, allRead) === null);
+  const lost = all.map((notice) => platformSentence(notice, allRead)).filter((sentence) => sentence !== null);
+  const notices = all.filter((notice) => platformSentence(notice, allRead) === null);
   if (notices.length === 0) return lost.length === 0 ? null : <div className={styles.notices}>{lost.map((sentence) => <p key={sentence}>{sentence}</p>)}</div>;
   return (
     <div className={styles.notices}>
@@ -313,10 +313,11 @@ function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<D
 }
 
 /**
- * What the platform says of the versions that it lost and the engine has, and of no element of the model; `null` for any other notice.
+ * What the platform says of itself and its engine and of no element of the model, as of the versions that it lost and the engine has;
+ * `null` for any other notice.
  * Which version was the current one is known only where every deployment of the engine could be read (`allRead`).
  */
-function lostVersionSentence({ code, element, detail }: DeploymentNotice, allRead: boolean): string | null {
+function platformSentence({ code, element, detail }: DeploymentNotice, allRead: boolean): string | null {
   switch (code) {
     case "platform.versionRestored":
       return `The engine had this file as version ${detail} of ${element}, which this platform had lost. It has come back under that number.${allRead ? " The engine had it as the current version." : ""}`;
@@ -326,6 +327,8 @@ function lostVersionSentence({ code, element, detail }: DeploymentNotice, allRea
       return `Version ${detail} of ${element}, which this platform does not have, was the ${allRead ? "current" : "last readable"} one and is replaced by this one. What it had scheduled has ended and does not come back. Its instances go on, and the platform cannot show them until you restore that version.`;
     case "platform.deploymentUnreadable":
       return `The engine has deployments whose process and version nobody can read. Its own numbers for them: ${detail}. If one was a version that this platform lost, the version deployed now can have got its number.`;
+    case "platform.engineDeploymentsRunningOut":
+      return `The engine has taken ${detail} deployments that it can ever take. After the last one it refuses every new version, while the versions it has can still be started. Every deployment counts, also one of an unchanged file: deploy only what changed, and tell the operator of this installation.`;
     default:
       return null;
   }

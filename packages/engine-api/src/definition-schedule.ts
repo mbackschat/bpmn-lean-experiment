@@ -64,6 +64,8 @@ export enum EngineDefinitionScheduleStatus {
   Missed = "missed",
   /** The deployment does not serve now what the registered program needs, so nothing was created; it may serve it again. */
   Unserved = "unserved",
+  /** Nothing Temporal still holds tells whether the occurrence fired, and no instance of it is retained. */
+  OutcomeUnknown = "outcomeUnknown",
   Rejected = "rejected",
   IntegrityFailure = "integrityFailure",
 }
@@ -105,7 +107,8 @@ export type EngineDefinitionScheduleResult =
   | Readonly<{ status: EngineDefinitionScheduleStatus.Refused; paused: boolean; failure: EngineFailure }>
   | Readonly<{ status: EngineDefinitionScheduleStatus.Missed; paused: boolean }>
   | Readonly<{
-      status: EngineDefinitionScheduleStatus.Unserved | EngineDefinitionScheduleStatus.Rejected | EngineDefinitionScheduleStatus.IntegrityFailure;
+      status: EngineDefinitionScheduleStatus.Unserved | EngineDefinitionScheduleStatus.OutcomeUnknown |
+        EngineDefinitionScheduleStatus.Rejected | EngineDefinitionScheduleStatus.IntegrityFailure;
       failure: EngineFailure;
     }>;
 
@@ -335,9 +338,9 @@ async function create(host: EngineHost, prepared: PreparedSchedule, paused: bool
   });
 }
 
-async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPaused: boolean): Promise<EngineDefinitionScheduleResult> {
+async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult> {
   const stored = await host.schedules.describe(prepared.expected.scheduleId);
-  if (stored === null) return await startedInstance(host, prepared, expectedPaused) ?? scheduleMissing();
+  if (stored === null) return await startedInstance(host, prepared, paused) ?? scheduleMissing();
   const assessment = assessSchedule(stored, prepared.expected);
   switch (assessment.phase) {
     case SchedulePhase.Drift:
@@ -352,11 +355,11 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
     case SchedulePhase.Unwitnessed:
       break;
   }
-  if (assessment.paused !== expectedPaused) {
+  // Temporal pauses a Schedule whose firing failed (`pauseOnFailure`), so a pause says nothing against an action it took.
+  if (assessment.phase !== SchedulePhase.Started && assessment.paused !== paused) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase,
-      `The Schedule's paused state was not ${String(expectedPaused)}.`);
+      `The Schedule's paused state was not ${String(paused)}.`);
   }
-  const paused = assessment.paused;
   switch (assessment.phase) {
     case SchedulePhase.Pending:
       return { status: EngineDefinitionScheduleStatus.Pending, paused };
@@ -368,19 +371,19 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
       // Paused across its instant, the action was never missed: the Schedule was stopped before it could fire.
       return { status: paused ? EngineDefinitionScheduleStatus.Pending : EngineDefinitionScheduleStatus.Missed, paused };
     case SchedulePhase.Unwitnessed:
-      return await startedInstance(host, prepared, paused) ?? integrityFailure(EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed,
+      return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed,
         "The Schedule was created after Temporal may have forgotten an earlier one of its identifier, and no instance of the " +
         "occurrence is retained, so nothing tells whether it fired.");
     case SchedulePhase.Started: {
       const outcome = await host.schedules.firing(assessment.workflowId);
       if (outcome === null) {
-        return await startedInstance(host, prepared, paused) ?? integrityFailure(EngineDefinitionScheduleIntegrityCode.FiringUnanswered, "No firing Workflow of the action is retained.");
+        return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringUnanswered, "No firing Workflow of the action is retained.");
       }
       switch (outcome.kind) {
         case "running":
           return { status: EngineDefinitionScheduleStatus.Firing, paused };
         case "failed":
-          return integrityFailure(EngineDefinitionScheduleIntegrityCode.FiringUnanswered, outcome.evidence);
+          return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringFailed, outcome.evidence);
         case "answered":
           return fired(host.population.population, outcome.answer, paused);
       }
@@ -454,7 +457,11 @@ function refused(prepared: TimerStartRefusal): EngineDefinitionScheduleResult {
 }
 
 function scheduleMissing(): EngineDefinitionScheduleResult {
-  return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleMissing, "No Temporal Schedule holds the identifier.");
+  return outcomeUnknown(EngineDefinitionScheduleIntegrityCode.ScheduleMissing, "No Temporal Schedule holds the identifier.");
+}
+
+function outcomeUnknown(code: EngineDefinitionScheduleIntegrityCode, evidence: string): EngineDefinitionScheduleResult {
+  return { status: EngineDefinitionScheduleStatus.OutcomeUnknown, failure: { code, evidence } };
 }
 
 function integrityFailure(code: EngineDefinitionScheduleIntegrityCode, evidence: string): EngineDefinitionScheduleResult {

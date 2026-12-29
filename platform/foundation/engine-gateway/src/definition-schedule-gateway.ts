@@ -7,6 +7,7 @@
  */
 import {
   EngineDefinitionCompilationStatus,
+  EngineDefinitionScheduleIntegrityCode,
   EngineDefinitionScheduleStatus,
   EngineTimerStartOccurrencesStatus,
   compileStoredBpmnDefinition,
@@ -101,6 +102,8 @@ export const DefinitionScheduleHostPhase = {
   Missed: "missed",
   /** The deployment does not serve now what the version needs, so nothing was created; it may serve it again. */
   Unserved: "unserved",
+  /** Nothing the engine can still ask tells whether the occurrence fired. */
+  OutcomeUnknown: "outcomeUnknown",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -109,7 +112,12 @@ export type DefinitionScheduleHostResult =
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Started; processInstanceId: string; processLocator: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Refused; code: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed }>
-  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Unserved | typeof DefinitionScheduleHostPhase.IntegrityFailure; evidence: string }>;
+  /** `firingFailed`: Temporal still has the firing, which ended without an answer; otherwise nothing of it is left. */
+  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.OutcomeUnknown; evidence: string; firingFailed: boolean }>
+  | Readonly<{
+      phase: typeof DefinitionScheduleHostPhase.Unserved | typeof DefinitionScheduleHostPhase.IntegrityFailure;
+      evidence: string;
+    }>;
 
 export interface DefinitionScheduleHost {
   validateDefinition(request: DefinitionScheduleValidationRequest): Promise<DefinitionScheduleValidationResult>;
@@ -278,6 +286,12 @@ function mapHostResult(result: EngineDefinitionScheduleResult): DefinitionSchedu
       return { phase: DefinitionScheduleHostPhase.Missed };
     case EngineDefinitionScheduleStatus.Unserved:
       return { phase: DefinitionScheduleHostPhase.Unserved, evidence: result.failure.evidence };
+    case EngineDefinitionScheduleStatus.OutcomeUnknown:
+      return {
+        phase: DefinitionScheduleHostPhase.OutcomeUnknown,
+        evidence: result.failure.evidence,
+        firingFailed: result.failure.code === EngineDefinitionScheduleIntegrityCode.FiringFailed,
+      };
     case EngineDefinitionScheduleStatus.Rejected:
     case EngineDefinitionScheduleStatus.IntegrityFailure:
       return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: result.failure.evidence };

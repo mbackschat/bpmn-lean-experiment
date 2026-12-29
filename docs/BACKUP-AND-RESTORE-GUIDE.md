@@ -12,6 +12,20 @@ Two stores belong together. **Temporal** has the engine: every running instance 
 4. **Keep the files of every deployed version outside Product 2 as well:** the BPMN file, its source overlay and its DMN files, byte for byte, with the semantic profile it was deployed under. The engine tells their checksums, not the files.
 5. **Give each Product 2 database a Task Queue of its own.** Of two databases at one Task Queue, each takes the instances of the other for its own.
 
+## How much the database grows
+
+Product 2's database only grows. Temporal deletes an instance some time after its end, Product 2 never does: the instance, its whole history and the records of who did what stay for good, also those of a [released](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) one. Nothing removes old instances yet, neither a setting nor a command.
+
+| What runs | Space it takes, derived from the size of the rows (2026-12-29) |
+|---|---|
+| one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.3 KB; more with more steps or large variables |
+| 200 instances a day with 10 such inputs each | about 4.6 MB a day, 1.7 GB a year |
+| one instance with a Timer every minute | about 1.2 GB a year |
+
+- **Watch the size and plan the disk for years.** `SELECT pg_size_pretty(pg_database_size(current_database()));` tells it. Measure your own growth over a few weeks, since the numbers above are only a guide. Each backup and each restore takes longer with it.
+- **Never delete rows by hand,** not even those of instances that ended long ago. Rows of several tables belong together, and sums of them are stored beside them. A missing one makes the pages of the instance or the numbers of its version unavailable or wrong, and can let a repeated start begin a second instance.
+- **A Timer or loop that runs often in one instance** costs the most. A longer interval saves the space.
+
 ## What may be put back
 
 | What was lost | What to put back |
@@ -130,7 +144,20 @@ Do this under Operations, Timers, in this order. The page shows 100 timers at mo
 
 ### Single starts that somebody planned
 
-A single start that a user planned for a time stands in two places: as a Schedule in Temporal, and as a row in Product 2's database. One planned after the backup of Product 2 still fires, and nothing here shows it or can cancel it. Look in Temporal's Schedules for those that Product 2 no longer shows, and delete there what must not fire. A paused one was cancelled and fires no more.
+A single start that a user planned for a time stands in two places: as a Schedule in Temporal, and as a row in Product 2's database. One planned after the backup of Product 2 still fires, and nothing here shows it or can cancel it. Look in Temporal's Schedules for those that Product 2 no longer shows, and delete there what must not fire. A paused one was cancelled, or its firing failed, and fires no more.
+
+#### A start that was cancelled since the backup
+
+The database that was put back still has such a start as waiting, while Temporal has its Schedule stopped. The page of its version then cannot list the schedules, so it cannot show the start either. This query only reads; it names every start that waits by the database:
+
+```sql
+SELECT convert_from(process_id, 'UTF8') AS process, version, convert_from(schedule_id, 'UTF8') AS schedule, due_at
+FROM bpmn_platform.definition_schedules
+WHERE state = 'scheduled'
+ORDER BY process, version, due_at;
+```
+
+`due_at` is the planned time in UTC, by which you recognize the start. Send `DELETE` to its [HTTP route](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#http-surface) with the values of `process`, `version` and `schedule`, each percent-encoded. It answers with `cancelled`, and the version is listed again. If it still is not, another start of the version was cancelled too. Never send it for a start that is to fire. In local mode, stop the server, ask a copy of the file `definitions.sqlite` without `bpmn_platform.` and `convert_from`, and start the server again.
 
 ## What comes back by itself, and what never does
 
@@ -141,7 +168,7 @@ After Product 2's database alone was put back:
 | each instance that Temporal still has, with its open tasks, its incidents and its state, [once its version is here](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) | the versions deployed since, by their files | who started such an instance and when; its page says that it was found in the engine |
 | the history of such an instance, as far as Temporal still has it, with [a marked gap](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached) for the rest | the releases made since, once more | the claims of tasks, the operator history and the action history since the backup |
 | the state of each timer, active or held, as [the engine has it](#when-product-2s-database-alone-was-put-back) | the timer of a version deployed since, with that version | who held or released a timer since, who started an instance by hand beside it, and which dates without an instance were marked as done |
-| the end of a planned start that fired since, and its instance, if Temporal still has that; otherwise, and where it was cancelled since, its row says “scheduled” for good | a start planned since: it fires all the same, unless you [delete it in Temporal](#single-starts-that-somebody-planned) | the row of a start planned since |
+| the end of a planned start that fired since, and its instance, if Temporal still has that; otherwise it is told as [“Outcome no longer known”](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#unknown-outcome) once its date has passed, and can be removed. One cancelled since, whose stopped Schedule Temporal still has, keeps the schedules of its version from being listed until you [cancel it once more](#a-start-that-was-cancelled-since-the-backup) | a start planned since: it fires all the same, unless you [delete it in Temporal](#single-starts-that-somebody-planned) | the row of a start planned since |
 | the end of an instance that ended meanwhile, if Temporal still has it | a start that is [sent again with the same `startId`](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored): it finds its instance, as long as Temporal still has that | an instance that began after the backup and that Temporal has deleted by now: nothing here ever names it |
 
 Where the backup is older than the retention period, send no start again before you know from elsewhere that its instance never ran. The old `startId` finds an instance that Temporal still has, and begins a second one where Temporal has none any more. A new `startId` always begins another one.

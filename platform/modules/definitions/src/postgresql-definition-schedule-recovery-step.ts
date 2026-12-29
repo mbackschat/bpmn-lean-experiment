@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import { readRetainedDefinitionSource } from "./definition-artifacts.js";
 import type { RetainedDefinitionSource } from "./definition-artifacts.js";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
@@ -120,9 +121,9 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     const [answer] = await Promise.allSettled([this.#options.host[operation](request)]);
     const unanswered = answer.status === "rejected" ? { error: answer.reason } : null;
     const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
-    if (current !== null && isTerminalSchedule(current.state)) {
-      // The row was perhaps cleaned up before this call created a Schedule, answered or not, whether that is recorded yet or
-      // not; nobody else would remove it, and Temporal keeps a paused one for good.
+    if (current === null || isTerminalSchedule(current.state)) {
+      // The row was perhaps cleaned up or taken away before this call created a Schedule, answered or not, whether that is
+      // recorded yet or not; nobody else would remove it, and Temporal keeps a paused one for good.
       try {
         await this.#options.host.delete(request);
       } catch (error: unknown) {
@@ -204,6 +205,14 @@ function applyHostResult(
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
       return retryHostUnavailable(null);
+    case DefinitionScheduleHostPhase.OutcomeUnknown: {
+      const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
+      return failRecovery(
+        PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
+        PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+        { error: new DiagnosedFailure(diagnosis, { processInstanceId: record.identity.processInstanceId }) },
+      );
+    }
     case DefinitionScheduleHostPhase.IntegrityFailure:
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,

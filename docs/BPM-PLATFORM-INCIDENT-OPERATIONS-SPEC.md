@@ -401,6 +401,15 @@ A first version that was deployed at a wrong address ties the store to the wrong
 
 A version that the wrong engine registered is not known to the right one: deploy it again. Instances that were started at the wrong address stay there.
 
+#### How many deployments an engine takes
+
+**An engine takes 4,096 deployments in all** ([host restriction](kernel/ARCHITECTURE-SPEC.md#population-ingress) `host.population.deploymentCapacity`). It forgets none: a version that a newer one replaced still counts, and so do most that the engine refused itself, as for a Message name that another process has. A model that the platform's check rejects before (`422`) does not count. Every deployed BPMN file counts, also one that was deployed before unchanged, since that is a new version as well. So 10 deployments a day last for a little more than a year, and a build that deploys all of 30 models every day for less than five months.
+
+- **Only deploy what changed.** Nothing else delays the end, and the platform does not leave out an unchanged file by itself.
+- **From 3,277 deployments on**, four fifths of all, each deployment says how many the engine has taken: the page beside the new version, and the answer to a program as the notice `platform.engineDeploymentsRunningOut` with the detail `3277 of 4096`. The server's log warns without the number, in a `serviceFailure` line of the family `engine`, at most once in five minutes: a build that deploys 30 models in that time leaves one line, and the next line counts the other 29 as `repeated`. Only a deployment brings the end nearer, so nothing between two of them has to be looked at. The number is the engine's own for its latest deployment; refused ones after that one are not in it.
+- **After the last one** the engine refuses every new version for good, with 409 `engineDeploymentsFull`. The server's log has an `internalFailure` line for each refused deployment, which names the error `DefinitionEngineRegistrationError` and gives the reason in its `cause`. The versions it has can still be started, by hand, by a Message and by their timers, and running instances go on. A lost version still [comes back](#versions-lost-with-the-database), since the engine has it already.
+- **What to do then:** set up a second installation with a Task Queue and an empty database of its own, and deploy the current versions there. Send new starts and Messages to it, hold the timers of the first one, and let that one run until its last instance has ended. Nothing moves an instance or a list from one to the other, so begin with this before the limit is reached and not after. Do not give the first installation's database to a new engine: [it belongs to its own](#the-engine-of-this-environment).
+
 ### Instances without a record
 
 After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. What an operator does then, step by step, stands in the [backup and restore guide](BACKUP-AND-RESTORE-GUIDE.md). The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.
@@ -522,7 +531,7 @@ How far the search came stands in the same database. A restored database therefo
 
 ### Incomplete histories
 
-Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are not read on, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
+Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are no longer read whole, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
 
 ```ts
 /** How many instances there are, and the first 50 of them. */
@@ -538,7 +547,7 @@ type PublicHistoryLosses = DeepReadonly<{
       instances: number;
       oldestReadAt: string | null;
     };
-    /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
+    /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
@@ -550,7 +559,7 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
-`givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of such an instance and the step metrics of its definition version are not available. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
+`givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good): the execution of an instance, its steps, or both, and the instance counts once. Where only the steps were given up, the execution is still read, so the instance can stand in `atRisk` too, and in `withGap`. The history of an instance in `givenUp` may not be available, nor the step metrics of its definition version. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
 
 What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
@@ -617,7 +626,7 @@ An instance whose history was [given up](#incomplete-histories) is asked for as 
 
 Two cases have no remedy, and in both the step metrics of the version stay unavailable:
 
-- An ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones. The log names it.
+- An ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones. The instance stays in `givenUp`, and the log names the reason.
 - An instance whose history was given up and in whose place Temporal has another instance. Temporal does not answer that the instance is missing, so it never counts as unknown and cannot be released. It stays in `givenUp` and open in the lists.
 
 ### Cancelling an instance
@@ -771,6 +780,7 @@ type IncidentAuditRequest = DeepReadonly<{
   incidentActivation?: number;
   incidentGeneration?: number;
   actionKind?: "retryIncident" | "cancelIncidentProcess" | "cancelInstance" | "releaseHeldStep";
+  order?: "newestFirst";
   cursor?: string;
   limit?: number;
 }>;
@@ -781,7 +791,7 @@ type IncidentAuditPage = DeepReadonly<{
 }>;
 ```
 
-The four flattened `incidentProcessInstanceId`, `incidentElementId`, `incidentActivation`, and `incidentGeneration` fields are either all absent or all present and reconstruct one complete exact incident identity. Query keys are unique and emitted in the canonical order shown by the type. Actor, hosting Process, exact incident, and action kind are exact filters. The default limit is 50 and the maximum is 100. Results use private monotonically increasing insertion ordinal ascending; a cursor resumes exclusively after the last returned ordinal, so later insertion cannot duplicate or reorder an earlier page. The cursor is canonical `v1.` plus nonempty unpadded base64url and exposes no ordinal. `eventId` remains a globally unique opaque identity without public ordering. `recordedAt` is canonical UTC RFC 3339 with millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`. Unknown or duplicate keys, partial incident identity, malformed cursor, noncanonical integer, timestamp, or equivalent encoding are invalid.
+The four flattened `incidentProcessInstanceId`, `incidentElementId`, `incidentActivation`, and `incidentGeneration` fields are either all absent or all present and reconstruct one complete exact incident identity. Query keys are unique and emitted in the canonical order shown by the type. Actor, hosting Process, exact incident, and action kind are exact filters. The default limit is 50 and the maximum is 100. Results use a private, monotonically increasing insertion ordinal, ascending or, with `order` `newestFirst`, descending; a cursor resumes exclusively after the last returned ordinal in that order and is refused in the other one, so later insertion cannot duplicate or reorder an earlier page. The [rules of the two orders](BPM-PLATFORM-HUMAN-WORK-SPEC.md#audit-search) are those of the Work audit. The cursor is canonical `v1.` plus nonempty unpadded base64url and exposes no ordinal. `eventId` remains a globally unique opaque identity without public ordering. `recordedAt` is canonical UTC RFC 3339 with millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`. Unknown or duplicate keys, partial incident identity, malformed cursor, noncanonical integer, timestamp, or equivalent encoding are invalid.
 
 Wall-clock insertion order is platform audit order, never semantic execution order. Audit contains no private locator, Workflow or Run identity, Task Queue, Event History, Activity attempt, retry count, stack trace, inferred cause, or transport payload.
 

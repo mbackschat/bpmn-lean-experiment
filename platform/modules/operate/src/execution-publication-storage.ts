@@ -27,48 +27,57 @@ import type {
 } from "./execution-publication-contracts.js";
 import {
   projectionIdentityFromRegistration,
-  replayStoredExecutionPublication,
 } from "./execution-publication-projection.js";
+import type { ExecutionPublicationAddition } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
   requireObservation,
 } from "./incident-values.js";
 
-export type StoredExecutionPublication = Readonly<{
+export type StoredExecutionHead = Readonly<{
   registration: OperateProcessRegistration;
-  image: ExecutionPublicationProjectionImage | null;
+  head: ExecutionPublicationHead | null;
   /** Whether the engine did not know the instance when it was last asked (`noteUnknownToEngine`). */
   unknownToEngine: boolean;
 }>;
 
-/** Reads one registration and its complete publication prefix from one MVCC snapshot. */
-export async function readStoredExecutionPublication(
-  session: PostgresqlSession,
-  processInstanceId: string,
-): Promise<StoredExecutionPublication | null> {
-  const result = await session.query({
-    text: publicationReadSql,
-    values: [encodeByteText(processInstanceId)],
-  });
-  try {
-    return decodeStoredPublication(result.rows);
-  } catch (error: unknown) {
-    if (error instanceof ExecutionPublicationStoredValueError) throw error;
-    throw new ExecutionPublicationStoredValueError(error);
-  }
-}
-
-export type StoredExecutionHead = Omit<StoredExecutionPublication, "image"> & Readonly<{ head: ExecutionPublicationHead | null }>;
-
-/** `readStoredExecutionPublication` without the history, so that it costs the same however long that is. */
+/** Reads one registration and the head of its execution, which costs the same however long the history is. */
 export async function readStoredExecutionHead(session: PostgresqlSession, processInstanceId: string): Promise<StoredExecutionHead | null> {
   const { rows: [row] } = await session.query({ text: headReadSql, values: [encodeByteText(processInstanceId)] });
-  if (row === undefined) return null;
+  return row === undefined ? null : decodeStoredHead(row);
+}
+
+function decodeStoredHead(row: PostgresqlRow): StoredExecutionHead {
   try {
     const registration = decodeRegistration(row);
     return { registration, unknownToEngine: row.registration_unknown_since !== null, head: row.identity_json === null ? null : decodeHead(row, registration) };
   } catch (error: unknown) {
     throw new ExecutionPublicationStoredValueError(error);
+  }
+}
+
+/**
+ * `readStoredExecutionHead` for whoever goes on from there, which holds only where the stored history ends at the head. Damage
+ * before its last part is found by whoever reads that part.
+ */
+export async function readStoredExecutionEnd(session: PostgresqlSession, processInstanceId: string): Promise<StoredExecutionHead | null> {
+  const { rows: [row] } = await session.query({ text: endReadSql, values: [encodeByteText(processInstanceId)] });
+  if (row === undefined) return null;
+  const stored = decodeStoredHead(row);
+  try {
+    requireEnd(stored.head, [row.last_batch_revision, row.last_gap_revision]);
+  } catch (error: unknown) {
+    throw new ExecutionPublicationStoredValueError(error);
+  }
+  return stored;
+}
+
+function requireEnd(head: ExecutionPublicationHead | null, lastRevisions: readonly unknown[]): void {
+  const end = Math.max(0, ...lastRevisions.map((value) => value === null ? 0 : requirePositive(value, "last stored revision")));
+  const headRevision = head?.headRevision ?? 0;
+  const producerHeadRevision = head?.producerHeadRevision ?? 0;
+  if (end !== headRevision || producerHeadRevision < headRevision || (headRevision === 0 && producerHeadRevision > 0)) {
+    throw new TypeError("the stored publication history does not end at its head");
   }
 }
 
@@ -116,7 +125,7 @@ export async function closeFinishedRegistration(session: PostgresqlSession, proc
  * Notes until when the engine's history of the instance is read, under the caller's `lockProjectedInstance`. A running
  * instance is read about twice a minute and the time is asked for in hours, so one of the last ten minutes stays.
  */
-export async function noteHistoryRead(session: PostgresqlSession, image: ExecutionPublicationProjectionImage): Promise<void> {
+export async function noteHistoryRead(session: PostgresqlSession, image: ExecutionPublicationHead): Promise<void> {
   const nothingFollows = image.status === ExecutionPublicationProjectionStatus.EndedOutside;
   if (!nothingFollows && !isWhole(image)) return;
   await session.query({
@@ -160,7 +169,7 @@ export function sameRegistration(left: OperateProcessRegistration, right: Operat
 }
 
 /** Whether whoever wrote `image` saw the instance whole: up to its producer's head, with the state committed there. */
-function isWhole(image: ExecutionPublicationProjectionImage): boolean {
+function isWhole(image: ExecutionPublicationHead): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy &&
     image.current !== null &&
     image.headRevision === image.producerHeadRevision;
@@ -193,35 +202,31 @@ export function decodeExecutionGaps(value: unknown): readonly ExecutionHistoryGa
   });
 }
 
-/** Writes what one page made of `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+/** Writes what one page added to `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
 export async function writeAppliedExecutionPublication(
   session: PostgresqlSession,
-  prior: ExecutionPublicationProjectionImage,
-  next: ExecutionPublicationProjectionImage,
+  prior: ExecutionPublicationHead,
+  { head, gaps, batches }: ExecutionPublicationAddition,
 ): Promise<void> {
-  if (sameExecutionHead(prior, next) && !isWhole(next)) return;
-  await writeExecutionPublicationHeader(session, next);
-  for (const { afterRevision, throughRevision, noticedAtEpochMs, early } of next.gaps.slice(prior.gaps.length)) {
+  if (sameExecutionHead(prior, head) && !isWhole(head)) return;
+  await writeExecutionPublicationHeader(session, head);
+  for (const { afterRevision, throughRevision, noticedAtEpochMs, early } of gaps) {
     await session.query({
       text: `
         INSERT INTO bpmn_platform.operate_execution_history_gaps (
           process_instance_id, after_revision, through_revision, noticed_at_epoch_ms, early
         ) VALUES ($1, $2, $3, $4, $5)
       `,
-      values: [encodeByteText(next.identity.processInstanceId), afterRevision, throughRevision, noticedAtEpochMs, early === true],
+      values: [encodeByteText(head.identity.processInstanceId), afterRevision, throughRevision, noticedAtEpochMs, early === true],
     });
   }
-  await insertExecutionPublicationBatches(
-    session,
-    next.identity.processInstanceId,
-    next.batches.slice(prior.batches.length),
-  );
+  await insertExecutionPublicationBatches(session, head.identity.processInstanceId, batches);
 }
 
 /** Writes the header, stamped with the database's time exactly where `image` is whole. */
 export async function writeExecutionPublicationHeader(
   session: PostgresqlSession,
-  image: ExecutionPublicationProjectionImage,
+  image: ExecutionPublicationHead,
 ): Promise<void> {
   await session.query({
     text: `
@@ -350,44 +355,26 @@ const headReadSql = `${registrationSql}
       ON e.process_instance_id = r.process_instance_id
 `;
 
-const publicationReadSql = `${registrationSql}
+const endReadSql = `${registrationSql}
     SELECT ${headColumnsSql},
-      ${executionGapsSql("r.process_instance_id")} AS execution_gaps,
-      b.from_revision,
-      b.through_revision,
-      b.command_id,
-      b.batch_json,
-      x.revision,
-      x.batch_from_revision,
-      x.record_json
+      (
+        SELECT b.through_revision::text
+        FROM bpmn_platform.operate_execution_publication_batches b
+        WHERE b.process_instance_id = r.process_instance_id
+        ORDER BY b.from_revision DESC
+        LIMIT 1
+      ) AS last_batch_revision,
+      (
+        SELECT gap.through_revision::text
+        FROM bpmn_platform.operate_execution_history_gaps gap
+        WHERE gap.process_instance_id = r.process_instance_id
+        ORDER BY gap.after_revision DESC
+        LIMIT 1
+      ) AS last_gap_revision
     FROM registration r
     LEFT JOIN bpmn_platform.operate_execution_publications e
       ON e.process_instance_id = r.process_instance_id
-    LEFT JOIN bpmn_platform.operate_execution_publication_batches b
-      ON b.process_instance_id = e.process_instance_id
-    LEFT JOIN bpmn_platform.operate_execution_publication_records x
-      ON x.process_instance_id = b.process_instance_id
-      AND x.batch_from_revision = b.from_revision
-    ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST
 `;
-
-function decodeStoredPublication(
-  rows: readonly PostgresqlRow[],
-): StoredExecutionPublication | null {
-  const first = rows[0];
-  if (first === undefined) return null;
-  const registration = decodeRegistration(first);
-  const unknownToEngine = first.registration_unknown_since !== null;
-  if (first.identity_json === null) {
-    requireAllNull(first, [
-      "status", "head_revision", "producer_head_revision", "current_json", "from_revision",
-      "through_revision", "command_id", "batch_json", "revision",
-      "batch_from_revision", "record_json",
-    ]);
-    return { registration, image: null, unknownToEngine };
-  }
-  return { registration, image: decodeImage(rows, registration), unknownToEngine };
-}
 
 function decodeRegistration(row: PostgresqlRow): OperateProcessRegistration {
   const processInstanceId = decodeByteText(
@@ -423,17 +410,6 @@ function decodeRegistration(row: PostgresqlRow): OperateProcessRegistration {
     locator: decodeByteText(row.registration_locator, "registration_locator"),
     observation: requireObservation(row.registration_observation),
   };
-}
-
-function decodeImage(
-  rows: readonly PostgresqlRow[],
-  registration: OperateProcessRegistration,
-): ExecutionPublicationProjectionImage {
-  const first = rows[0]!;
-  const { identity, ...header } = decodeHead(first, registration);
-  const batches = decodeBatches(rows);
-  requireExactRecords(batches, rows);
-  return replayStoredExecutionPublication(identity, header, batches, decodeExecutionGaps(first.execution_gaps));
 }
 
 function decodeHead(row: PostgresqlRow, registration: OperateProcessRegistration): ExecutionPublicationHead {
@@ -490,63 +466,6 @@ export function decodeRetainedCurrent(
     current,
   }, { ...identity, afterRevision: headRevision, limit: 1 });
   return current;
-}
-
-function decodeBatches(rows: readonly PostgresqlRow[]): CommittedTransitionBatch[] {
-  const batches: CommittedTransitionBatch[] = [];
-  let priorFromRevision: number | null = null;
-  for (const row of rows) {
-    if (row.from_revision === null) continue;
-    const fromRevision = requireNonnegative(row.from_revision, "from_revision");
-    if (fromRevision === priorFromRevision) continue;
-    const batch = decodeExactJson(
-      requireText(row.batch_json, "batch_json"),
-      (value) => value as CommittedTransitionBatch,
-    );
-    if (
-      batch.fromRevision !== fromRevision ||
-      batch.throughRevision !== requirePositive(row.through_revision, "through_revision") ||
-      batch.commandId !== decodeByteText(row.command_id, "command_id")
-    ) {
-      throw new TypeError("stored publication batch columns disagree");
-    }
-    batches.push(batch);
-    priorFromRevision = fromRevision;
-  }
-  return batches;
-}
-
-function requireExactRecords(
-  batches: readonly CommittedTransitionBatch[],
-  rows: readonly PostgresqlRow[],
-): void {
-  const expected = batches.flatMap((batch) => batch.transitions.map((record) => ({
-    revision: record.revision,
-    batchFromRevision: batch.fromRevision,
-    encoded: canonicalText(record),
-  })));
-  const actual = rows.filter((row) => row.revision !== null);
-  if (expected.length !== actual.length) {
-    throw new TypeError("stored publication record count disagrees");
-  }
-  expected.forEach((record, index) => {
-    const row = actual[index];
-    if (
-      row === undefined ||
-      requirePositive(row.revision, "revision") !== record.revision ||
-      requireNonnegative(row.batch_from_revision, "batch_from_revision") !==
-        record.batchFromRevision ||
-      requireText(row.record_json, "record_json") !== record.encoded
-    ) {
-      throw new TypeError("stored publication record changed");
-    }
-  });
-}
-
-function requireAllNull(row: PostgresqlRow, names: readonly string[]): void {
-  for (const name of names) {
-    if (row[name] !== null) throw new TypeError("publication outer join is inconsistent");
-  }
 }
 
 function requireStatus(value: unknown): ExecutionPublicationProjectionStatus {

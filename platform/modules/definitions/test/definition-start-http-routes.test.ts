@@ -25,6 +25,7 @@ import {
   DefinitionDeploymentService,
   DefinitionHttpRoutes,
   DefinitionStartFailingError,
+  DefinitionStartUndecidedError,
   DefinitionStartService,
   InMemoryConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
@@ -133,6 +134,26 @@ test("a start the engine fails to carry on is told as such, and the cause goes t
     message: "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
   } });
   assert.equal(internal.reports[0]?.error, failing);
+});
+
+test("a start whose outcome is open is told as such, so that the same request is sent again", async () => {
+  const internal = recordingInternalFailures();
+  const undecided = new DefinitionStartUndecidedError(storedDefinition, { cause: new Error("private engine detail") });
+  const refused = async (): Promise<never> => { throw undecided; };
+  const routes = new DefinitionHttpRoutes(
+    {} as DefinitionDeploymentService,
+    { start: refused } as unknown as DefinitionStartService,
+    { maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
+  );
+
+  const response = await routes.handle(startRequest({ initialVariables: [] }));
+
+  assert.equal(response?.status, 500);
+  assert.deepEqual(await responseJson(response), { error: {
+    code: PublicApiErrorCode.InternalFailure,
+    message: "It is not known yet whether the instance was started. The same start sent again begins no second instance, and its answer tells the outcome once it is known.",
+  } });
+  assert.equal(internal.reports[0]?.error, undecided);
 });
 
 test("returns 404 for an unknown exact version without entering engine start", async () => {

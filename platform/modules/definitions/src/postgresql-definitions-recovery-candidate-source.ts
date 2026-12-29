@@ -9,6 +9,7 @@ import type {
   RecoveryCandidatePopulation,
 } from "@bpmn-lean/platform-recovery-runtime";
 
+import type { DefinitionScheduleReference } from "./definition-schedule-contracts.js";
 import { dueTimerProcessesSql } from "./postgresql-definition-timer-start-repository.js";
 
 export const DefinitionsRecoveryFamily = {
@@ -178,6 +179,20 @@ function recoveryPopulation(
 export function encodeDefinitionsRecoveryCandidateKey(
   candidate: DefinitionsRecoveryCandidate,
 ): Uint8Array {
+  const encoded = candidateKeyBytes(candidate);
+  if (encoded.byteLength > itemKeyByteLimit) {
+    throw new TypeError("Definitions recovery candidate key exceeds 4096 bytes");
+  }
+  return encoded;
+}
+
+/** The lease key of a schedule; `null` for one whose key is longer than a lease key may be, which no Worker ever recovers. */
+export function definitionScheduleLeaseKey(reference: DefinitionScheduleReference): Uint8Array | null {
+  const encoded = candidateKeyBytes({ family: DefinitionsRecoveryFamily.Schedule, reference });
+  return encoded.byteLength > itemKeyByteLimit ? null : encoded;
+}
+
+function candidateKeyBytes(candidate: DefinitionsRecoveryCandidate): Uint8Array {
   let value: readonly unknown[];
   switch (candidate.family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
@@ -207,11 +222,7 @@ export function encodeDefinitionsRecoveryCandidateKey(
     default:
       return assertNever(candidate);
   }
-  const encoded = encoder.encode(JSON.stringify(value));
-  if (encoded.byteLength > itemKeyByteLimit) {
-    throw new TypeError("Definitions recovery candidate key exceeds 4096 bytes");
-  }
-  return encoded;
+  return encoder.encode(JSON.stringify(value));
 }
 
 /** Decodes only the exact canonical form for the supplied closed family. */

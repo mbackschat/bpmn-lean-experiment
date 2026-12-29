@@ -157,6 +157,7 @@ test("decodes every closed public schedule status and reconstructs nested values
     scheduled,
     { ...scheduled, status: DefinitionScheduleStatus.Missed },
     { ...scheduled, status: DefinitionScheduleStatus.Cancelled },
+    { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown },
     { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "timer-start-superseded" },
     {
       ...scheduled,

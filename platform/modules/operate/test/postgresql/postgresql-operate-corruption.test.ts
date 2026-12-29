@@ -217,7 +217,7 @@ if (baseUrl === undefined) {
       values: [Buffer.from(processInstanceId, "utf8")],
     });
     await assert.rejects(readExecution(runtime, processInstanceId), {
-      name: "ExecutionPublicationStoredValueError",
+      name: "FlowNodeOccurrenceStoredValueError",
     });
     await runtime.query({
       text: `
@@ -236,7 +236,7 @@ if (baseUrl === undefined) {
       values: [Buffer.from("changed-command", "utf8"), Buffer.from(processInstanceId, "utf8")],
     });
     await assert.rejects(readExecution(runtime, processInstanceId), {
-      name: "ExecutionPublicationStoredValueError",
+      name: "FlowNodeOccurrenceStoredValueError",
     });
   });
 

@@ -134,6 +134,16 @@ test("publishes a refused firing with the engine's code and no instance", async 
   assert.deepEqual(await responseJson(response), refused);
 });
 
+test("publishes a schedule whose outcome nobody can tell any more", async () => {
+  const unknown = { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown } as const satisfies DefinitionSchedule;
+  const fixture = createFixture({ getResult: unknown });
+
+  const response = await fixture.routes.handle(scheduleRequest("GET"));
+
+  assert.equal(response?.status, 200);
+  assert.deepEqual(await responseJson(response), unknown);
+});
+
 test("returns 200 for an identical idempotent PUT retry", async () => {
   const fixture = createFixture({
     putResult: { created: false, schedule: structuredClone(scheduled) },

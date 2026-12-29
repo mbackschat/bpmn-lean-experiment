@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  ExecutionPublicationStoredValueError,
   FlowNodeOccurrenceStoredValueError,
   PostgresqlExecutionProjectionReader,
   PostgresqlExecutionRecoveryStep,
@@ -13,7 +12,6 @@ import {
   PostgresqlOperateRecoveryFenceError,
   prepareStoredCount,
   readPostgresqlOccurrenceSnapshot,
-  readStoredExecutionPublication,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
@@ -48,7 +46,7 @@ test("a stored history is judged as its pages were when they were first read, wh
     seed = seed * 48_271 % 2_147_483_647;
     return seed % below;
   };
-  const read = async (image: ExecutionPublicationProjectionImage) => (await readStoredExecutionPublication(session(executionRows(image), () => {}), id))?.image;
+  const read = async (image: ExecutionPublicationProjectionImage) => (await readPostgresqlOccurrenceSnapshot(session([storedPairRow(image, null)], () => {}), id))?.execution;
   for (let history = 0; history < 200; history += 1) {
     const image = pagedExecution(2 + choose(12), choose);
     assert.deepEqual(await read(image), image);
@@ -62,7 +60,7 @@ test("a stored history is judged as its pages were when they were first read, wh
       "the state is of an earlier revision": { current: { ...(image.current ?? longExecution(1).current!), revision: image.headRevision - 1 } },
     };
     for (const [name, change] of Object.entries(damaged)) {
-      if (image.batches.length > 1 || change.batches === undefined) await assert.rejects(read({ ...image, ...change }), ExecutionPublicationStoredValueError, `${name}: ${JSON.stringify(image)}`);
+      if (image.batches.length > 1 || change.batches === undefined) await assert.rejects(read({ ...image, ...change }), FlowNodeOccurrenceStoredValueError, `${name}: ${JSON.stringify(image)}`);
     }
   }
 });
@@ -193,13 +191,9 @@ test("no statement changes or removes a step or a gap that is stored, so that a 
 
 type Reading = (count: number, look: () => void) => Promise<() => Promise<unknown>>;
 const shared: Readonly<Record<string, Reading>> = {
-  "an execution, as each recovery step reads it": async (count, look) => {
-    const rows = executionRows(longExecution(count));
-    return async () => assert.equal((await readStoredExecutionPublication(session(rows, look), id))?.image?.headRevision, count);
-  },
   "an execution with a gap at every second step": async (count, look) => {
-    const rows = executionRows(withGaps(longExecution(count)));
-    return async () => assert.equal((await readStoredExecutionPublication(session(rows, look), id))?.image?.gaps.length, count / 2);
+    const row = storedPairRow(withGaps(longExecution(count)), null);
+    return async () => assert.equal((await readPostgresqlOccurrenceSnapshot(session([row], look), id))?.execution?.gaps.length, count / 2);
   },
   "an execution and its occurrences": async (count, look) => {
     const row = storedPairRow(longExecution(count), longOccurrences(count));

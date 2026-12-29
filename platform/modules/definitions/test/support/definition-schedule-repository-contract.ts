@@ -171,6 +171,27 @@ export function registerDefinitionScheduleRepositoryContract(
     });
   });
 
+  test(`${label}: only a schedule being cancelled is taken away, and only as it was judged`, async () => {
+    await usingFixture(createFixture, async ({ definitions, schedules }) => {
+      const definition = await definitions.allocateNext(timerMetadata(), null, []);
+      const [first, second] = [schedule(definition, "first", 1), schedule(definition, "second", 2)];
+      for (const { reference } of [(await schedules.reserve(first)).record, (await schedules.reserve(second)).record]) {
+        await schedules.compareAndSet(
+          await judgedIn(DefinitionScheduleState.Creating, schedules.get(reference)), { state: DefinitionScheduleState.CreatingHost });
+      }
+      const open = await judgedIn(DefinitionScheduleState.CreatingHost, schedules.get(first.reference));
+      await assert.rejects(schedules.remove(open), DefinitionScheduleIntegrityError);
+      const cancelling = await schedules.requestCancellation(first.reference);
+      assert(cancelling !== null);
+      assert.equal(await schedules.remove({ ...cancelling, dueAt: "2026-11-09T12:00:09.000Z" }), false);
+      assert.deepEqual(await schedules.get(first.reference), cancelling);
+      assert.equal(await schedules.remove(cancelling), true);
+      assert.equal(await schedules.remove(cancelling), false);
+      assert.equal(await schedules.get(first.reference), null);
+      assert.deepEqual((await schedules.listForDefinition(definition)).map(({ reference }) => reference.scheduleId), ["second"]);
+    });
+  });
+
   test(`${label}: one engine occurrence belongs to at most one public schedule identity`, async () => {
     await usingFixture(createFixture, async ({ definitions, schedules }) => {
       const definition = await definitions.allocateNext(timerMetadata(), null, []);

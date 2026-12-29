@@ -22,14 +22,14 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
   const instance = search.auditInstance ?? "";
   const filterKey = JSON.stringify([type, instance]);
   const readWork = useCallback(async (cursor?: string) => {
-    const page = await workApi.readAudit({ limit: 25,
+    const page = await workApi.readAudit({ order: "newestFirst", limit: 25,
       ...(instance === "" ? {} : { hostingProcessInstanceId: instance }),
       ...(cursor === undefined ? {} : { cursor }),
     });
     return { ...page, events: page.events.map(taskHistoryRow) };
   }, [workApi, instance]);
   const readIncidents = useCallback(async (cursor?: string) => {
-    const page = await incidentApi.readAudit({ limit: 25,
+    const page = await incidentApi.readAudit({ order: "newestFirst", limit: 25,
       ...(instance === "" ? {} : { hostingProcessInstanceId: instance }),
       ...(cursor === undefined ? {} : { cursor }),
     });
@@ -66,7 +66,7 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
       <label>Process instance ID<input name="instance" defaultValue={instance} maxLength={4096} placeholder="All process instances" /></label>
       <Button type="submit">Apply filters</Button>
     </form>
-    <p>Each list follows its own recording order. The two lists do not form a single timeline.</p>
+    <p>Each list begins with what was recorded last. Refresh history shows what was recorded since. The two lists do not form a single timeline.</p>
     <div key={`${filterKey}:${revision}`} className={styles.collections}>
       {type === "incidents" ? null : <ActionHistoryStream kind="task" read={readWork} />}
       {type === "tasks" ? null : <ActionHistoryStream kind="incident" read={readIncidents} />}

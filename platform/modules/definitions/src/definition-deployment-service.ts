@@ -12,6 +12,7 @@ import type {
   HumanTaskCatalogProjectionBinding,
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -47,7 +48,7 @@ import {
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
-import { contentOf, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
+import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -84,6 +85,7 @@ export class DefinitionDeploymentService {
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
   readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
+  readonly #reportFailure: (error: unknown) => void;
 
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
@@ -92,6 +94,8 @@ export class DefinitionDeploymentService {
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
     timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
+    /** Tells the operator what no answer to a sender should be the only place of: that the engine's deployments run out. */
+    reportFailure: (error: unknown) => void = () => undefined,
   ) {
     this.#compiler = compiler;
     this.#artifacts = artifacts;
@@ -99,6 +103,7 @@ export class DefinitionDeploymentService {
     this.#catalogProjector = catalogProjector;
     this.#wait = wait;
     this.#timerStarts = timerStarts;
+    this.#reportFailure = reportFailure;
   }
 
   async deploy(
@@ -166,7 +171,8 @@ export class DefinitionDeploymentService {
         const content = contentOf(metadata, decisionFiles);
         // The engine first: a version that another deployment stores and registers between the two questions is then in the store.
         const untilEpochMs = Math.min(toldByEpochMs, Date.now() + engineAskedMs);
-        const { versions, unreadable } = await engineVersions(this.#compiler, untilEpochMs);
+        const engineHas = await engineVersions(this.#compiler, untilEpochMs);
+        const { versions, unreadable } = engineHas;
         const stored = await this.#repository.storedNumbers(processId);
         const plan = planNumber(content, asVersion, versions, stored);
         if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
@@ -203,12 +209,15 @@ export class DefinitionDeploymentService {
         if (registration.state === "refused") {
           throw new DefinitionEngineRegistrationError(definition, registration.code);
         }
+        const runningOut = deploymentsRunningOut(processId, engineHas, definition.version === plan.restore ? 0 : 1);
+        if (runningOut !== null) this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineDeploymentsRunningOut));
         const followedTimer = await this.#timerStarts?.followRegistration(definition) ?? null;
         return {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: [...compilation.notices.map(cloneNotice), ...numberNotices(processId, definition.version, plan, unreadable)],
+          notices: [...compilation.notices.map(cloneNotice), ...numberNotices(processId, definition.version, plan, unreadable),
+            ...runningOut === null ? [] : [runningOut]],
           timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
         };

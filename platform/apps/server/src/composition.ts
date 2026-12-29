@@ -431,6 +431,7 @@ async function createLocalPlatformServer(
       { project: projectHumanTaskCatalog },
       undefined,
       timerStarts,
+      (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
     );
     // The search for instances looks for the engine too, but only once the server is composed.
     const { failure: unseen } = await enginePopulation.look();

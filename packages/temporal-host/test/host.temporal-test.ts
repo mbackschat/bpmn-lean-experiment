@@ -34,7 +34,7 @@ import {
   type HostSnapshot,
   type JsonValue,
 } from "@bpmn-lean/temporal-host/client";
-import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type StoredSchedule } from "@bpmn-lean/temporal-host/host";
+import { ScheduleCreation, SchedulePhase, assessSchedule, timerFiringWorkflowId, timerFiringWorkflowType, type CommandAnswer, type StoredSchedule } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
@@ -1081,6 +1081,31 @@ test("schedule superseded: a Schedule of a deployment a redeploy superseded fire
     const redeployed = await population.registerDeployment({ deploymentRequestId: "v2", label: null, digest: "v2", program });
     assert.ok("deploymentId" in redeployed && redeployed.deploymentId > deployment.deploymentId);
     assert.deepEqual((await firedAnswer(schedules, scheduleId)).resolution, { kind: "rejected", code: "timer-start-superseded" });
+    const instanceId = timerInstanceId(firing.deploymentId, firing.startEvent, firing.dueMs);
+    assert.equal(await client.describe(processInstanceWorkflowId(name, instanceId)), null);
+  } finally {
+    await schedules.delete(scheduleId);
+  }
+});
+
+test("schedule failed: a firing the population refuses before acceptance leaves its action taken and its Schedule paused", async () => {
+  const { name, config, deployments: [deployment] } = await timerPopulation("v1");
+  if (deployment === undefined) throw new Error("no deployment");
+  const schedules = new ScheduleClient(environment.client, taskQueue);
+  const scheduleId = workflowId("failed-firing");
+  // A caller under another configuration than the population's own is refused for good, so the firing Workflow fails.
+  const firing = firstFiring(name, { ...config, historyEventBudget: 5_000 }, deployment);
+  const memo = { witness: scheduleId };
+  assert.equal(await schedules.create({ scheduleId, firing, memo }), ScheduleCreation.Created);
+  try {
+    const stored = await until("the pause after the failure", () => schedules.describe(scheduleId), (read) => read?.paused === true);
+    assert.ok(stored !== null);
+    const assessment = assessSchedule(stored, {
+      scheduleId, dueAtEpochMs: firing.dueMs, taskQueue, memo,
+      workflowIdBase: timerFiringWorkflowId(name, firing.deploymentId, firing.startEvent, firing.dueMs),
+    });
+    assert.ok(assessment.phase === SchedulePhase.Started && assessment.paused, JSON.stringify(assessment));
+    assert.equal((await schedules.firing(assessment.workflowId))?.kind, "failed");
     const instanceId = timerInstanceId(firing.deploymentId, firing.startEvent, firing.dueMs);
     assert.equal(await client.describe(processInstanceWorkflowId(name, instanceId)), null);
   } finally {

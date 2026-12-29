@@ -135,6 +135,11 @@
   padding: var(--ui-space-3);
 }
 
+.list > li > .hint {
+  grid-column: 1 / -1;
+  order: 1;
+}
+
 .identity code,
 .facts code {
   overflow-wrap: anywhere;

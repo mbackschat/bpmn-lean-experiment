@@ -9,6 +9,7 @@ export {
   DefinitionRegistrationUndecidedError,
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
+  DefinitionStartUndecidedError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
 } from "./contracts.js";
@@ -144,6 +145,7 @@ export {
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 export type {
   DefinitionSchedule,

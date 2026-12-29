@@ -66,6 +66,13 @@ const directOf = async ({ instances, definition }: JudgedRowStore, id: string) =
   intent: { protocol: "direct-start-v1", intentSha256: "2".repeat(64) }, startCommandBytes,
 })).record;
 
+/**
+ * `confirmation_stored`, which the shared store alone has, may change under a judged Message start. It says of an accepted start
+ * whose confirmation is stored that recovery need not look at it, and is set in that state only. Neither write can carry it to
+ * another start: a move never leads back to `accepted`, and a take-over is refused for an accepted start and stores a new row,
+ * which begins without the mark.
+ */
+const message = { table: "message_start_publications", key: "publication_id", certain: "intent_sha256", free: ["confirmation_stored"] };
 const schedule = { table: "definition_schedules", key: "schedule_id", certain: "host_schedule_id" };
 const instance = { table: "confirmed_process_instances", key: "process_instance_id", certain: "work_locator" };
 
@@ -77,14 +84,14 @@ const publicationOf = ({ definition }: JudgedRowStore, id: string, intent: strin
 
 const writes: Readonly<Record<string, ConditionalWrite>> = {
   "a move of a Message start": {
-    table: "message_start_publications", key: "publication_id", certain: "intent_sha256",
+    ...message,
     judge: async (store, id) => {
       const { record } = await store.publications.reserve(publicationOf(store, id, "1"));
       return () => store.publications.compareAndSet(record, "starting");
     },
   },
   "the start that the engine holds, in the place of a wrong Message start": {
-    table: "message_start_publications", key: "publication_id", certain: "intent_sha256",
+    ...message,
     judge: async (store, id) => {
       const { record } = await store.publications.reserve(publicationOf(store, id, "1"));
       return async () => {

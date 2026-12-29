@@ -12,6 +12,8 @@ export const DefinitionScheduleStatus = {
   Refused: "refused",
   Missed: "missed",
   Cancelled: "cancelled",
+  /** The due instant has passed, and nothing the engine still holds tells whether an instance was started. */
+  OutcomeUnknown: "outcomeUnknown",
 } as const;
 
 export type DefinitionScheduleStatus =
@@ -54,6 +56,10 @@ export type DefinitionSchedule =
     }>)
   | (DefinitionScheduleBase & Readonly<{
       status: typeof DefinitionScheduleStatus.Cancelled;
+      instance: null;
+    }>)
+  | (DefinitionScheduleBase & Readonly<{
+      status: typeof DefinitionScheduleStatus.OutcomeUnknown;
       instance: null;
     }>);
 

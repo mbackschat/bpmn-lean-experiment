@@ -71,7 +71,8 @@ export async function recoverScheduleThroughWorker(
 
 const profile = "schedule-engine-change";
 const dueAt = new Date(2_000).toISOString();
-const scheduleId = "s";
+/** The one schedule of every contract that opens an `EngineChangeScheduleStore`. */
+export const contractScheduleId = "s";
 /** Where the platform stops after it reserved the row: before its host call, after it, or not at all. */
 type Interruption = "before" | "after" | "none";
 
@@ -190,7 +191,7 @@ async function scheduleFixture(
     }),
     locators: { canonicalLocator: () => assert.fail("a Schedule mints no locator") },
   });
-  const reference = { processId: definition.processId, version: definition.version, scheduleId };
+  const reference = { processId: definition.processId, version: definition.version, scheduleId: contractScheduleId };
   const interrupted: DefinitionScheduleHost = {
     validateDefinition: (request) => gateway.validateDefinition(request),
     occurrences: (request) => gateway.occurrences(request),

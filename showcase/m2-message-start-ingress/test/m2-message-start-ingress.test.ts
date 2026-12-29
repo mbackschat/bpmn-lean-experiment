@@ -66,8 +66,6 @@ const sourceUrl = new URL(
 
 test("M2 publishes one exact Message Start after response loss and replays", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-message-ingress-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m2-message-ingress-service-${process.pid}`,
@@ -76,6 +74,9 @@ test("M2 publishes one exact Message Start after response loss and replays", asy
     environmentStartupDeadlineMs,
     "M2 Message Start Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   // The Worker polls from the first deploy: registering a version and resolving a start's deployment both reach the
   // population ingress Workflow, which only a Worker answers.
   const namespace = environmentNamespace(environment);

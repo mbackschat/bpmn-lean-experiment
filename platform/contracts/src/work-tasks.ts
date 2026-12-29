@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import type { AuditOrder } from "./audit-cursor.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import type {
   PublicApiErrorCode as LegacyPublicApiErrorCode,
@@ -227,6 +228,8 @@ export type WorkAuditRequest = DeepReadonly<{
   taskProcessInstanceId?: string;
   hostingProcessInstanceId?: string;
   actionKind?: "claim" | "release" | "completion";
+  order?: AuditOrder;
+  /** Names the last event of a page read in the same order, and is refused in the other one. */
   cursor?: string;
   limit?: number;
 }>;

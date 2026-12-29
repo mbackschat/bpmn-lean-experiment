@@ -53,6 +53,31 @@ test("rejects a database clock value that is not an exact safe integer", async (
   );
 });
 
+test("a connection that left a query without an answer is asked nothing more and thrown away, and one whose query was refused is kept", async () => {
+  const refused = Object.assign(new Error("duplicate key"), { code: "23505" });
+  const timeout = new Error("Query read timeout");
+  const broken = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  for (const [failure, asked, thrownAway] of [
+    [refused, ["BEGIN", "SELECT", "ROLLBACK"], undefined], [timeout, ["BEGIN", "SELECT"], timeout], [broken, ["BEGIN", "SELECT"], broken],
+  ] as const) {
+    const texts: string[] = [];
+    const released: unknown[] = [];
+    const client = Object.assign(new EventEmitter(), {
+      query: async (text: string) => {
+        texts.push(text.split(" ")[0]!);
+        if (text.startsWith("SELECT")) throw failure;
+        return { rows: [], rowCount: null };
+      },
+      release: (error?: Error) => { released.push(error); },
+    });
+    const runtime = createPostgresqlRuntimeWithPool({
+      query: async () => ({ rows: [], rowCount: null }), connect: async () => client, end: async () => undefined,
+    });
+    await assert.rejects(runtime.transaction(async (session) => { await session.query({ text: "SELECT work" }); }), (error) => error === failure);
+    assert.deepEqual([texts, released], [asked, [thrownAway]], failure.message);
+  }
+});
+
 test("a connection that is cut while a transaction does other work fails the transaction with the cause, and not the process", async () => {
   const cut = Object.assign(new Error("terminating connection due to idle-in-transaction timeout"), { code: "25P03" });
   const client = Object.assign(new EventEmitter(), {

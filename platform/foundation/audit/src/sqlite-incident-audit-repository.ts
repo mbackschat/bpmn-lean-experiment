@@ -14,6 +14,7 @@ import {
   IncidentAuditStoredValueError,
 } from "./incident-audit-contracts.js";
 import {
+  auditPageSql,
   contradictsFiltersSql,
   hostingProcessInstanceFilter,
   incidentAuditFilters,
@@ -206,15 +207,16 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
       requireFilterAgreement(this.#database, filters);
       const parameters: SQLInputValue[] = [];
       const selects = selectsByFiltersSql(filters, positional(parameters));
-      parameters.push(query.afterOrdinal ?? 0, query.limit);
+      const page = auditPageSql(query, positional(parameters));
+      parameters.push(query.limit);
       const rows = this.#database.prepare(`
       SELECT ordinal, event_id, actor_id, hosting_process_instance_id,
         incident_process_instance_id, incident_element_id,
         incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
         action_id, outcome, event_json
       FROM incident_audit_events
-      WHERE ${selects} AND ordinal > ?
-      ORDER BY ordinal ASC
+      WHERE ${selects} AND ${page.begins}
+      ORDER BY ordinal ${page.direction}
       LIMIT ?
       `).all(...parameters).map(decodeRow);
       this.#database.exec("COMMIT");

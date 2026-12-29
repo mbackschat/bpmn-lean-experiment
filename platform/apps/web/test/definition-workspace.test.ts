@@ -197,6 +197,12 @@ test("what a deployment did to a lost version is said before the notices about t
   assert.match(deployedWorkspace([{ ...restored, code: "platform.lostVersionReplaced" }]), /was the current one and is replaced/u);
 });
 
+test("a deployment near the engine's limit says how many it has taken, beside the notices about the model", () => {
+  const html = deployedWorkspace([{ code: "platform.engineDeploymentsRunningOut", element: "Order", detail: "3277 of 4096" }]);
+  assert.match(html, /<p>The engine has taken 3277 of 4096 deployments that it can ever take\. After the last one it refuses every new version[^<]*<\/p>/u);
+  assert.doesNotMatch(html, /about this model/u);
+});
+
 test("an explicit start that was not followed after a loss is told so, and only then", () => {
   const at = "2026-12-29T02:00:00.000Z";
   const timer: PublicTimerStart = {

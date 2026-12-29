@@ -1,5 +1,6 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
+  AuditOrder,
   IncidentAuditActionKind,
   IncidentAuditEvent,
   IncidentAuditRequest,
@@ -16,6 +17,8 @@ export type IncidentAuditRepositoryQuery = Readonly<{
   hostingProcessInstanceId?: string;
   incidentId?: PublicEffectIncidentId;
   actionKind?: IncidentAuditActionKind;
+  order?: AuditOrder;
+  /** The page begins behind this ordinal in the order of the read, so in the named order with the event recorded before it. */
   afterOrdinal?: number;
   limit: number;
 }>;
