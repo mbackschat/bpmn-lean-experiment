@@ -262,6 +262,13 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
   };
 }
 
+/** `read` with `program` in place of its document's own, assembled with processes of other deployments. */
+export function withProgram(read: ReadDefinition, program: JsonValue): ReadDefinition {
+  const decoded = decodeProgram(program);
+  if (!decoded.ok) throw new TypeError(`an assembled program does not decode: ${decoded.refusal}`);
+  return { ...read, program, decoded: decoded.value };
+}
+
 /** The one coded refusal of a stage that stops at its first, so the report is not complete. */
 export function rejected(source: EngineSourceIdentity, code: string, element: string | null, evidence: string):
   EngineRejectedDefinitionCompilation {
