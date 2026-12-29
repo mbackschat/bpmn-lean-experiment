@@ -1,4 +1,5 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { RecoveryRaceLostError } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
 export const PostgresqlOperateRecoveryStepKind = {
@@ -70,7 +71,7 @@ export type PostgresqlOperateRecoveryStepResult = Readonly<{ cause: RecoveryCaus
 );
 
 /** Signals that the prepared cursor or identity lost its lease-fenced database image. */
-export class PostgresqlOperateRecoveryFenceError extends Error {
+export class PostgresqlOperateRecoveryFenceError extends RecoveryRaceLostError {
   constructor() {
     super("prepared Operate recovery step lost its exact database image");
     this.name = "PostgresqlOperateRecoveryFenceError";

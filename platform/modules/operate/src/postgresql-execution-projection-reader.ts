@@ -440,6 +440,8 @@ function decodeBatch(row: Pick<ExecutionReadRow, "from_revision" | "through_revi
 /** The batches of `rows`, each in the published form, at or before the head, and in agreement with its columns and records. */
 function decodeBatches(rows: readonly ExecutionReadRow[], identity: PublicationIdentity, headRevision: number): CommittedTransitionBatch[] {
   const batches: CommittedTransitionBatch[] = [];
+  const recordsFrom = Map.groupBy(rows.filter((row) => row.batch_from_revision !== null),
+    (row) => nonnegative(row.batch_from_revision, "record batch cursor"));
   const seen = new Set<number>();
   for (const row of rows) {
     if (row.from_revision === null) continue;
@@ -454,10 +456,7 @@ function decodeBatches(rows: readonly ExecutionReadRow[], identity: PublicationI
       batches: [batch],
       current: null,
     }, { ...identity, afterRevision: batch.fromRevision, limit: 1 });
-    const records = rows.filter((candidate) =>
-      candidate.batch_from_revision !== null &&
-      nonnegative(candidate.batch_from_revision, "record batch cursor") === fromRevision
-    );
+    const records = recordsFrom.get(fromRevision) ?? [];
     if (records.length !== batch.transitions.length) {
       throw new TypeError("execution record count drifted");
     }

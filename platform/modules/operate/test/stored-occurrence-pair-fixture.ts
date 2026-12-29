@@ -20,7 +20,7 @@ export function storedExecution(...pages: readonly ExecutionPublicationPage[]): 
 
 /** The occurrences that one page leaves stored under `execution`. */
 export function storedOccurrences(page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage): FlowNodeOccurrenceProjectionImage {
-  return applyFlowNodeOccurrencePage(createEmptyFlowNodeOccurrenceProjection(identity), page, execution, "mayBeAhead");
+  return applyFlowNodeOccurrencePage(createEmptyFlowNodeOccurrenceProjection(identity), page, execution, "mayDiffer");
 }
 
 /** The gaps as a statement reads them beside the batches. */
@@ -30,7 +30,7 @@ export function storedGaps(gaps: readonly ExecutionHistoryGap[] = []): readonly 
   }));
 }
 
-/** The row in which one statement reads an instance's registration, execution and occurrences. */
+/** The row in which one statement reads an instance's registration, execution and occurrences, with the columns of a statement that reads the head alone. */
 export function storedPairRow(
   execution: ExecutionPublicationProjectionImage | null,
   occurrence: FlowNodeOccurrenceProjectionImage | null,
@@ -42,7 +42,7 @@ export function storedPairRow(
   });
   const revision = (value: number | null | undefined) => value === null || value === undefined ? null : String(value);
   return {
-    registration_ordinal: String(registration.ordinal),
+    ...headColumns(execution, registration.observation, null),
     public_identity_json: JSON.stringify(registration.instance),
     process_locator: Buffer.from(registration.locator),
     observation: registration.observation,
@@ -50,6 +50,7 @@ export function storedPairRow(
     execution_status: execution?.status ?? null,
     execution_head_revision: revision(execution?.headRevision),
     execution_producer_head_revision: revision(execution?.producerHeadRevision),
+    execution_observed_at_epoch_ms: execution === null ? null : "1",
     execution_current_json: execution === null || execution.current === null ? null : canonical(execution.current),
     execution_gaps: storedGaps(execution?.gaps),
     execution_batches: (execution?.batches ?? []).map((batch) => ({ ...stored(batch), batch_json: canonical(batch) })),
@@ -68,5 +69,48 @@ export function storedPairRow(
       start_index: String(value.startIndex),
       occurrence_json: JSON.stringify(value),
     })),
+  };
+}
+
+/** The rows in which one statement reads the registration and `image`. */
+export function executionRows(
+  image: ExecutionPublicationProjectionImage | null, observation: string = registration.observation, unknownSince: string | null = null,
+): readonly Readonly<Record<string, unknown>>[] {
+  const header = headColumns(image, observation, unknownSince);
+  const none = {
+    from_revision: null, through_revision: null, command_id: null, batch_json: null,
+    revision: null, batch_from_revision: null, record_json: null,
+  };
+  return image === null ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
+    ...header,
+    from_revision: String(batch.fromRevision),
+    through_revision: String(batch.throughRevision),
+    command_id: Buffer.from(batch.commandId),
+    batch_json: canonical(batch),
+    revision: String(record.revision),
+    batch_from_revision: String(batch.fromRevision),
+    record_json: canonical(record),
+  })));
+}
+
+/** The columns of the registration and of the execution's head. */
+function headColumns(image: ExecutionPublicationProjectionImage | null, observation: string, unknownSince: string | null): Readonly<Record<string, unknown>> {
+  const { instance, locator, ordinal } = registration;
+  return {
+    registration_ordinal: String(ordinal),
+    registration_process_instance_id: Buffer.from(instance.processInstanceId),
+    registration_process_id: Buffer.from(instance.definition.processId),
+    registration_definition_version: String(instance.definition.version),
+    registration_source_sha256: instance.definition.source.sha256,
+    registration_identity_json: JSON.stringify(instance),
+    registration_locator: Buffer.from(locator),
+    registration_observation: observation,
+    registration_unknown_since: unknownSince,
+    identity_json: image === null ? null : canonical(image.identity),
+    status: image?.status ?? null,
+    head_revision: image === null ? null : String(image.headRevision),
+    producer_head_revision: image === null ? null : String(image.producerHeadRevision),
+    current_json: image === null || image.current === null ? null : canonical(image.current),
+    execution_gaps: storedGaps(image?.gaps),
   };
 }

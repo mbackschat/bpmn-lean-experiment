@@ -30,28 +30,13 @@ export type RecoveryWorkerReadinessOptions = Readonly<{
   leaseStore?: RecoveryLeaseStore;
 }>;
 
-/** Proves only bounded infrastructure health. It never discovers or counts domain work. */
-export async function checkRecoveryWorkerReadiness(
-  options: RecoveryWorkerReadinessOptions,
-): Promise<void> {
-  const result = await options.runtime.query<ReadinessRow>({
-    text: `
-      SELECT
-        current_setting('server_version_num')::integer / 10000 AS server_major,
-        count(*)::integer AS epoch_rows,
-        min(epoch)::integer AS schema_epoch
-      FROM bpmn_platform_meta.schema_epoch
-    `,
-  });
-  const row = exactlyOne(result.rows);
-  if (
-    decodeInteger(row.server_major) !== 18 ||
-    decodeInteger(row.epoch_rows) !== 1 ||
-    decodeInteger(row.schema_epoch) !== RECOVERY_WORKER_SCHEMA_EPOCH
-  ) {
-    throw new Error("recovery-worker PostgreSQL readiness contract is not satisfied");
-  }
-
+/**
+ * Throws unless the database answers with the version and the schema epoch that this Worker is made for, and takes a lease: one
+ * that is full, only read or not granted answers a question and yet no family can work with it. The lease is a row of its own, so
+ * that it waits for no other.
+ */
+export async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
+  await requireSchemaEpoch(options.runtime);
   const store = options.leaseStore ?? new PostgresqlRecoveryLeaseStore(options.runtime);
   const itemKey = snapshotNonemptyBytes(options.createReadinessItemKey());
   const leases = await store.claimCandidates({
@@ -69,6 +54,33 @@ export async function checkRecoveryWorkerReadiness(
   if (completed !== LeaseMutationResult.Applied) {
     throw new Error("recovery-worker readiness lease was lost");
   }
+}
+
+async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Promise<void> {
+  const result = await runtime.query<ReadinessRow>({
+    text: `
+      SELECT
+        current_setting('server_version_num')::integer / 10000 AS server_major,
+        count(*)::integer AS epoch_rows,
+        min(epoch)::integer AS schema_epoch
+      FROM bpmn_platform_meta.schema_epoch
+    `,
+  });
+  const row = exactlyOne(result.rows);
+  if (
+    decodeInteger(row.server_major) !== 18 ||
+    decodeInteger(row.epoch_rows) !== 1 ||
+    decodeInteger(row.schema_epoch) !== RECOVERY_WORKER_SCHEMA_EPOCH
+  ) {
+    throw new Error("recovery-worker PostgreSQL readiness contract is not satisfied");
+  }
+}
+
+/** Proves only bounded infrastructure health. It never discovers or counts domain work. */
+export async function checkRecoveryWorkerReadiness(
+  options: RecoveryWorkerReadinessOptions,
+): Promise<void> {
+  await requireRecoveryWorkerStore(options);
   await options.engineRuntime.ensureConnected().catch((cause: unknown): never => {
     throw new DiagnosedFailure(FailureDiagnosis.EngineConnection, { cause });
   });

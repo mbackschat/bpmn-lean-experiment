@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 
 import {
-  countStoredInstance,
   OperatePostgresqlRecoveryFamily,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlOperateRecoveryCandidateSource,
+  PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
+  prepareStoredCount,
 } from "@bpmn-lean/platform-operate";
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
@@ -102,7 +103,7 @@ if (baseUrl === undefined) {
   const counter = () => new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
     family: OperatePostgresqlRecoveryFamily.StepStatistics, workerId: Uint8Array.of(1), batchSize: 100, leaseDurationMs: 30_000, itemDeadlineMs: 29_999,
     retryDelayMs: 0, concurrency: 4, pollingDelayMs: 1, createLeaseToken: randomUUID, listCandidateKeys: candidates,
-    handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
+    handle: async (lease, context) => await handleStepStatistics(runtime, lease.itemKey, context),
     reportFailure: (error) => { failures.push(error); },
   });
 
@@ -151,21 +152,23 @@ if (baseUrl === undefined) {
     assert.deepEqual([await held(), await read()], [2, [2, { StartEvent_1: 2, Task_1: 2 }]]);
   });
 
-  test("the family and the writer of the last page meet at one instance, and whichever comes second finds it counted", async () => {
+  test("the family and the writer of the last page meet at one instance, which is counted once, and the family writes nothing after a page it did not read", async () => {
     for (const order of ["the page first", "the family first"] as const) {
       const page = await almostFinished(order);
-      const count = async (session: PostgresqlSession) => { await countStoredInstance(session, order); };
+      const count = await prepareStoredCount(runtime, order);
       await runtime.query({ text: "DELETE FROM bpmn_platform.operate_step_contributions WHERE process_instance_id = convert_to($1, 'UTF8')", values: [order] });
       const [first, second] = order === "the page first" ? [page, count] : [count, page];
       let secondDone = false;
       let running: Promise<void> | undefined;
       await runtime.transaction(async (session) => {
         await first(session);
-        running = runtime.transaction(second).then(() => { secondDone = true; });
+        running = runtime.transaction(second).finally(() => { secondDone = true; });
+        running.catch(() => undefined);
         await session.query({ text: "SELECT pg_sleep(0.3)" });
         assert.equal(secondDone, false, order);
       });
-      await running;
+      if (order === "the page first") await assert.rejects(running!, PostgresqlOperateRecoveryFenceError);
+      else await running;
     }
     assert.deepEqual([await held(), await read()], [2, [2, { StartEvent_1: 2, Task_1: 2 }]]);
   });
@@ -204,7 +207,7 @@ if (baseUrl === undefined) {
       const [key, ...others] = await new PostgresqlOperateRecoveryCandidateSource(earlier.runtime)
         .listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 10);
       assert.ok(key !== undefined && others.length === 0);
-      await earlier.runtime.transaction(async (session) => { await countStoredInstance(session, new TextDecoder().decode(key)); });
+      await earlier.runtime.transaction(await prepareStoredCount(earlier.runtime, new TextDecoder().decode(key)));
       assert.deepEqual(await stored(), [{ counted: true, versions: 1 }]);
       assert.deepEqual(await answer(), before);
     } finally {

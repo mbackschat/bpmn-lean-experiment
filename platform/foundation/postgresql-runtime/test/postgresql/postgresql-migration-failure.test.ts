@@ -14,6 +14,8 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 for (const [statement, expectedCode] of [
   ["SELECT 1 / 0;", "22012"],
   ["SELECT * FROM missing_migration_relation;", "42P01"],
+  // The server cuts the connection, which the driver tells the client and not only the statement.
+  ["SELECT pg_terminate_backend(pg_backend_pid());", "57P01"],
 ] as const) {
   test(`failed migration preserves SQLSTATE ${expectedCode} and closes its locked session`, {
     skip: baseUrl === undefined ? "BPMN_TEST_POSTGRES_URL is not set" : false,

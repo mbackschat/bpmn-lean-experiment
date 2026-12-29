@@ -16,6 +16,7 @@ import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
 import type {
+  ExecutionPublicationHead,
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
 import {
@@ -35,6 +36,7 @@ import {
   replayStoredFlowNodeOccurrences,
 } from "./flow-node-occurrence-projection.js";
 import type {
+  FlowNodeOccurrenceHead,
   FlowNodeOccurrenceProjectionImage,
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
@@ -44,6 +46,8 @@ export type PostgresqlOccurrenceSnapshot = Readonly<{
   registration: OperateProcessRegistration;
   execution: ExecutionPublicationProjectionImage | null;
   occurrence: FlowNodeOccurrenceProjectionImage | null;
+  /** When the stored execution was last seen whole; `null` where it is not, or was stored before that time was. */
+  executionSeenAtEpochMs: number | null;
 }>;
 
 /** Whether the execution of a coherent read can admit a page now; until then occurrence recovery waits. */
@@ -52,8 +56,58 @@ export function hasReadyExecutionAuthority(
 ): snapshot is PostgresqlOccurrenceSnapshot & Readonly<{
   execution: ExecutionPublicationProjectionImage;
 }> {
-  return isCompleteExecution(snapshot.execution) &&
-    snapshot.execution.headRevision >= (snapshot.occurrence?.headRevision ?? 0);
+  return admitsOccurrences(snapshot.execution, snapshot.occurrence);
+}
+
+/** `hasReadyExecutionAuthority` of two heads. */
+export function admitsOccurrences<Execution extends ExecutionPublicationHead>(
+  execution: Execution | null, occurrence: FlowNodeOccurrenceHead | null,
+): execution is Execution {
+  return isCompleteExecution(execution) && execution.headRevision >= (occurrence?.headRevision ?? 0);
+}
+
+/** The head of the occurrences stored of a registered instance, which costs the same however long its history is. */
+export async function readStoredOccurrenceHead(
+  session: PostgresqlSession, registration: OperateProcessRegistration,
+): Promise<FlowNodeOccurrenceHead | null> {
+  const { rows: [row] } = await session.query({
+    text: `
+      SELECT
+        identity_json AS occurrence_identity_json,
+        status AS occurrence_status,
+        head_revision::text AS occurrence_head_revision,
+        producer_head_revision::text AS occurrence_producer_head_revision
+      FROM bpmn_platform.operate_flow_node_occurrence_publications
+      WHERE process_instance_id = $1
+    `,
+    values: [encodePostgresqlText(registration.instance.processInstanceId)],
+  });
+  if (row === undefined) return null;
+  try {
+    return decodeOccurrenceHead(row, registration);
+  } catch (error: unknown) {
+    throw new FlowNodeOccurrenceStoredValueError(error);
+  }
+}
+
+/** As `sameExecutionHead`. */
+export function sameOccurrenceHead(left: FlowNodeOccurrenceHead | null, right: FlowNodeOccurrenceHead | null): boolean {
+  if (left === null || right === null) return left === right;
+  return occurrenceIdentityText(left.identity) === occurrenceIdentityText(right.identity) && left.status === right.status &&
+    left.headRevision === right.headRevision && left.producerHeadRevision === right.producerHeadRevision;
+}
+
+function decodeOccurrenceHead(row: PostgresqlRow, registration: OperateProcessRegistration): FlowNodeOccurrenceHead {
+  const identity = occurrenceIdentityFromRegistration(registration);
+  if (requireString(row, "occurrence_identity_json") !== occurrenceIdentityText(identity)) {
+    throw new TypeError("stored occurrence identity disagrees with registration");
+  }
+  return {
+    identity,
+    status: requireOccurrenceStatus(row),
+    headRevision: requireNonnegative(row, "occurrence_head_revision"),
+    producerHeadRevision: requireNullablePositive(row, "occurrence_producer_head_revision"),
+  };
 }
 
 /** Reads registration, occurrence state, and the retained E1, complete or not, in one statement snapshot. */
@@ -77,6 +131,7 @@ export async function readPostgresqlOccurrenceSnapshot(
         e.head_revision::text AS execution_head_revision,
         e.producer_head_revision::text AS execution_producer_head_revision,
         e.current_json AS execution_current_json,
+        e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms,
         COALESCE((
           SELECT jsonb_agg(jsonb_build_object(
             'from_revision', b.from_revision::text,
@@ -145,6 +200,7 @@ export function decodePostgresqlOccurrenceSnapshotRow(
     registration,
     execution,
     occurrence: decodeOccurrence(row, registration, execution),
+    executionSeenAtEpochMs: requireNullablePositive(row, "execution_observed_at_epoch_ms"),
   };
 }
 
@@ -262,19 +318,7 @@ function decodeOccurrence(
   execution: ExecutionPublicationProjectionImage | null,
 ): FlowNodeOccurrenceProjectionImage | null {
   if (row.occurrence_identity_json === null) return null;
-  const identity = occurrenceIdentityFromRegistration(registration);
-  if (
-    requireString(row, "occurrence_identity_json") !==
-      occurrenceIdentityText(identity)
-  ) {
-    throw new TypeError("stored occurrence identity disagrees with registration");
-  }
-  const status = requireOccurrenceStatus(row);
-  const headRevision = requireNonnegative(row, "occurrence_head_revision");
-  const producerHeadRevision = requireNullablePositive(
-    row,
-    "occurrence_producer_head_revision",
-  );
+  const { identity, status, headRevision, producerHeadRevision } = decodeOccurrenceHead(row, registration);
   const batches = decodeOccurrenceBatches(row);
   let image = createEmptyFlowNodeOccurrenceProjection(identity);
   if (headRevision > 0) {
