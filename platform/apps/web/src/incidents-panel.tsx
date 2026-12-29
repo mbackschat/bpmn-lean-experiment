@@ -31,13 +31,13 @@ import type { NamedIncident } from "./incident-key.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
-import { AgedReadings, awaitsNewInstances, NewInstances, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
+import { AgedReadings, lacksNewInstances, LostRecords, NewInstances, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
 /** As often as the inbox reads its tasks. */
-const newInstancesReadAgainAfterMs = 5_000;
+const listReadAgainAfterMs = 5_000;
 
 export type IncidentsPanelProps = Readonly<{
   api: IncidentOperationsApi;
@@ -58,6 +58,7 @@ export function IncidentsPanel({
   const [untaken, setUntaken] = useState<PublicUntakenSteps | null>(null);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [aged, setAged] = useState<PublicAgedReadings | null>(null);
+  const [lostRecords, setLostRecords] = useState<number | null>(null);
   const [omitted, setOmitted] = useState<OmittedCounts>({});
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
@@ -94,6 +95,7 @@ export function IncidentsPanel({
     setUntaken(snapshot.untakenSteps ?? null);
     setUnread(snapshot.unread ?? null);
     setAged(snapshot.aged ?? null);
+    setLostRecords(snapshot.lostRecords ?? null);
     setOmitted({ incidents: snapshot.omittedIncidents, heldSteps: snapshot.omittedHeldSteps });
   }, []);
 
@@ -160,9 +162,10 @@ export function IncidentsPanel({
     };
   }, [isActive, loadCollection, openIncident, routed]);
 
-  // The page reads its list when it is opened. Only while the list lacks new instances is it read again, so that what they have is added by itself.
+  // The page reads its list when it is opened. It is read again only while the next reading may tell more: while the list lacks new
+  // instances, whose entries are then added by themselves, and while it holds old readings.
   useEffect(() => {
-    if (!isActive || loading || detailSelection !== null || (routed && routeIncident !== undefined) || !awaitsNewInstances(unread)) return;
+    if (!isActive || loading || detailSelection !== null || (routed && routeIncident !== undefined) || (!lacksNewInstances(unread) && aged === null)) return;
     const timer = window.setTimeout(() => {
       const generation = requests.current.begin();
       void api.listIncidents().then((snapshot) => {
@@ -171,11 +174,13 @@ export function IncidentsPanel({
         setError(null);
       }, () => {
         // What is shown stays, and a new value begins the next wait.
-        if (requests.current.isCurrent(generation)) setUnread((shown) => shown && { ...shown });
+        if (!requests.current.isCurrent(generation)) return;
+        setUnread((shown) => shown && { ...shown });
+        setAged((shown) => shown && { ...shown });
       });
-    }, newInstancesReadAgainAfterMs);
+    }, listReadAgainAfterMs);
     return () => { window.clearTimeout(timer); };
-  }, [api, detailSelection, isActive, loading, routeIncident, routed, show, unread]);
+  }, [aged, api, detailSelection, isActive, loading, routeIncident, routed, show, unread]);
 
   useEffect(() => {
     if (!routed || !isActive || retainedAction.current) return;
@@ -277,7 +282,7 @@ export function IncidentsPanel({
 
   return (
     <IncidentsOverview
-      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} omitted={omitted} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} omitted={omitted} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
       loading={loading} shown={shown} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -306,6 +311,7 @@ type IncidentsOverviewProps = Readonly<{
   untaken: PublicUntakenSteps | null;
   unread: PublicUnreadInstances | null;
   aged: PublicAgedReadings | null;
+  lostRecords: number | null;
   omitted: OmittedCounts;
   failing: FailingInstancesView;
   losses: HistoryLossesView;
@@ -327,7 +333,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, aged, omitted, failing, losses, engine, search, unknown, instanceReleases, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  incidents, unsupported, held, untaken, unread, aged, lostRecords, omitted, failing, losses, engine, search, unknown, instanceReleases, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -354,8 +360,11 @@ export function IncidentsOverview({
       ]}>
         They are those of the Process instances that the platform has known longest. The others appear as these are dealt with.
       </OmittedEntries>
+      <LostRecords count={lostRecords} entries="incidents, held steps and untaken steps">
+        The instances themselves go on in the engine. Their records come back only with a backup of the platform’s database, as its backup and restore guide describes. Until then, what is missing here may still be open.
+      </LostRecords>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
+      {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>{aged === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}

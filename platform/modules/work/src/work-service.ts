@@ -82,6 +82,8 @@ export type SystemWorkSnapshot = Readonly<{
   unread: readonly PublicUnreadInstance[];
   /** One time for each unreadable instance whose registration is damaged, too, so that nobody can say which it is. */
   unnamedSinceEpochMs?: readonly number[];
+  /** How many instances have no registration any more, so that nothing is known of them. Present exactly when there are any. */
+  lostRecords?: number;
   /** Present exactly when an instance was read longer ago than the permitted age. */
   aged?: PublicAgedReadings;
 }>;

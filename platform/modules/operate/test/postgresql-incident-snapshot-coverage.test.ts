@@ -1,9 +1,10 @@
-/** That a list notices every instance it leaves out: the closed ones by their number, an open one by its registration. */
+/** That a list tells every instance it lacks: an open one by its registration, and those without one by their number. */
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   PostgresqlIncidentSnapshotGeneration,
   PostgresqlIncidentSnapshotReader,
@@ -43,19 +44,20 @@ async function step(answer: Readonly<{ through: string; inserted_count: string; 
   return written;
 }
 
-test("a step counts the closed instances it passed over, and fails when an ordinal is neither written nor passed over", async () => {
-  assert.deepEqual(await step({ through: "4", inserted_count: "1", closed_count: "2" }), [[2, 4, 2, 1]]);
-  assert.deepEqual(await step({ through: "3", inserted_count: "2", closed_count: "0" }), [[2, 3, 0, 1]]);
-  for (const [through, inserted_count, closed_count] of [["4", "1", "1"], ["4", "2", "2"], ["1", "0", "0"]] as const) {
-    await assert.rejects(step({ through, inserted_count, closed_count }), PostgresqlIncidentSnapshotStoredValueError);
+test("a step counts the ordinals it passed over, closed or lost, and fails when it wrote more than there are", async () => {
+  assert.deepEqual(await step({ through: "4", inserted_count: "1" }), [[2, 4, 2, 1]]);
+  assert.deepEqual(await step({ through: "3", inserted_count: "2" }), [[2, 3, 0, 1]]);
+  assert.deepEqual(await step({ through: "4", inserted_count: "0" }), [[2, 4, 3, 1]]);
+  for (const [through, inserted_count] of [["4", "4"], ["1", "0"]] as const) {
+    await assert.rejects(step({ through, inserted_count }), PostgresqlIncidentSnapshotStoredValueError);
   }
 });
 
-test("a list is told only when the rows of every registration are there", async () => {
+test("a list says how many registrations are lost, and is told only when its own rows are there", async () => {
   // Three instances that ended.
   const row = {
     sound: true, now_epoch_ms: 1_000, population_head: 3, served_generation: 1, target_population_head: 3, completed_at: new Date(999), registration_count: 3,
-    uncovered_count: 0, open_item_count: 0, not_read_yet_count: 0, not_read_yet: null, incident_count: 0, observed_after_at: new Date(999), last_reading_at: new Date(999),
+    open_item_count: 0, not_read_yet_count: 0, not_read_yet: null, incident_count: 0, observed_after_at: new Date(999), last_reading_at: new Date(999),
     told_population_ordinal: null, incident_json: null,
   };
   const read = async (over: object) => (await new PostgresqlIncidentSnapshotReader({
@@ -63,8 +65,11 @@ test("a list is told only when the rows of every registration are there", async 
     maxAgeMs: 1_000, shownEntries: 10, maxIncidentsPerProcess: 10, reportUnread: (failure) => { reported.push(failure); },
   }).read()).value;
   assert.deepEqual(await read({}), { incidents: [] });
+  reported.length = 0;
+  assert.deepEqual(await read({ registration_count: 1 }), { incidents: [], lostRecords: 2 });
+  assert.deepEqual(reported.map((failure) => (failure as DiagnosedFailure).diagnosis), [FailureDiagnosis.RecordsLost]);
   for (const over of [
-    { sound: false }, { sound: null }, { registration_count: 2 }, { uncovered_count: 1 }, { open_item_count: 1 }, { incident_count: 1 },
+    { sound: false }, { sound: null }, { registration_count: 4 }, { open_item_count: 1 }, { incident_count: 1 },
   ]) await assert.rejects(read(over), IncidentSnapshotUnavailableError, JSON.stringify(over));
 });
 
@@ -72,7 +77,7 @@ test("a list is told only when the rows of every registration are there", async 
 function newcomers(through: number, ...ordinals: readonly number[]) {
   return ordinals.map((ordinal) => ({
     sound: true, now_epoch_ms: 1_000, population_head: through + 2, served_generation: 1, completed_at: new Date(700), target_population_head: through, registration_count: through + 2,
-    uncovered_count: 0, open_item_count: 0, not_read_yet_count: ordinals.length, incident_count: 0, incident_json: null,
+    open_item_count: 0, not_read_yet_count: ordinals.length, incident_count: 0, incident_json: null,
     observed_after_at: null as Date | null, last_reading_at: null, told_population_ordinal: ordinal as number | null, item_state: null, not_read_yet: true as boolean | null,
     ordinal, process_instance_id: Buffer.from(`new-${String(ordinal)}`), process_id: Buffer.from("Order"), definition_version: 1, source_sha256: "a".repeat(64),
     public_identity_json: JSON.stringify(instance(`new-${String(ordinal)}`)), process_locator: Buffer.from("private"), observation: "active", current_population_ordinal: ordinal,
@@ -93,17 +98,17 @@ test("an instance registered after the list was read is told as not read yet, an
   }).read();
   for (const [observed, from] of [[new Date(900), 900], [null, 700]] as const) {
     const { value, freshness } = await read(newcomers(3, 4, 5).map((row) => ({ ...row, observed_after_at: observed })));
-    assert.deepEqual(value.unread?.instances, [4, 5].map((ordinal) => ({ hostingInstance: instance(`new-${String(ordinal)}`), cause: "notReadYet", sinceEpochMs: from })));
+    assert.deepEqual(value.unread, { causes: [{ cause: "notReadYet", processInstances: 2, sinceEpochMs: from }] });
     assert.equal(freshness?.observedAfterEpochMs, from);
   }
   // Of the two that came one has ended by now, or both have.
-  assert.equal(((await read(newcomers(3, 5))).value.unread?.instances)?.length, 1);
+  assert.equal((await read(newcomers(3, 5))).value.unread?.causes[0].processInstances, 1);
   const [row] = newcomers(3, 4);
   const ended = { ...row, not_read_yet_count: 0, not_read_yet: null, told_population_ordinal: null };
   assert.deepEqual((await read([ended])).value, { incidents: [] });
 
   for (const [damage, over] of [
-    ["a registration is missing", { registration_count: 4 }], ["one of the list has no item", { uncovered_count: 1 }], ["one is counted and not told", { not_read_yet_count: 2 }],
+    ["one too many is registered", { registration_count: 6 }], ["one is counted and not told", { not_read_yet_count: 2 }],
   ] as const) await assert.rejects(read([{ ...row, ...over }]), IncidentSnapshotUnavailableError, damage);
   for (const [damage, over] of [
     ["one that the list covers", { current_population_ordinal: 3 }], ["one with an item", { item_state: "succeeded" }], ["one that ended", { observation: "closed" }],

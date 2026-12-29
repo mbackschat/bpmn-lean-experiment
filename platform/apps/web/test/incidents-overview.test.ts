@@ -23,7 +23,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, omitted: {}, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, omitted: {}, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -47,6 +47,14 @@ test("instances without a record keep the page from calling itself empty and sta
   }
   const html = render({ search: nothing, incidents: [incident] });
   assert.ok(html.indexOf("Instances without a record") > html.indexOf("Charge"));
+});
+
+test("lost records are told before the incidents with what can be done, and keep the page from calling itself empty", () => {
+  const html = render({ lostRecords: 2, incidents: [incident] });
+  const line = html.indexOf("The platform has lost its record of 2 Process instances and cannot tell which. Where one of them is still running, its incidents, held steps and untaken steps are missing here.");
+  assert.ok(0 < line && line < html.indexOf("Charge"));
+  assert.match(html, /come back only with a backup of the platform’s database/u);
+  assert.doesNotMatch(render({ lostRecords: 1 }), /No current incidents\./u);
 });
 
 test("unknown instances and released ones that run again stand before the incidents, and past releases behind them", () => {

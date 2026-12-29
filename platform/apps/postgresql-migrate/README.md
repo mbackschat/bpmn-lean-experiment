@@ -129,6 +129,22 @@ Besides:
 - A statement that takes too long, or a database that is slow or away for a time, no longer ends a recovery Worker that has started: [only the item or the family is tried again](../recovery-worker/README.md#when-the-worker-ends), over a new connection, and it ends where the database refuses it. A database connection that PostgreSQL cuts in the middle of a transaction no longer ends a server or a recovery Worker either.
 - A family of the recovery Worker that cannot list its items is [named by the Worker's health check](../recovery-worker/README.md#when-the-worker-ends) where `PLATFORM_RECOVERY_WORKER_HEALTH_FILE` is set, as in the evaluation distribution.
 
+### Lists that are always there
+
+Neither the number of open instances nor the age of a reading takes the lists of tasks and incidents away any more, and lost rows do not either. No migration belongs to this. A strict reader of the former answers of `GET /api/v1/work-tasks` and `GET /api/v1/incidents` refuses the new optional fields:
+
+- `aged` says [how old a list is](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is), and `omittedTasks`, `omittedIncidents` and `omittedHeldSteps` how many entries [it does not show](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers). A caller that took an answer with 200 for a complete and recent list has to look at them.
+- `lostRecords` counts [instances whose record is gone](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) from the database, whose entries are missing.
+- `unread.instances` names only instances whose reading failed, at most 100 of them, and `unread.omittedInstances` counts the others. Instances with the cause `notReadYet` are only counted in `causes`.
+- The tasks come in the order in which they are to be worked on, and no longer in that of their identities.
+
+**Instances that the version before gave up.** Its recovery Workers gave the reading of an instance up for good where its stored rows were damaged, and the lists tell such an instance as unreadable also after the rows are repaired. This makes the Workers read it again; the diagnosis stays under the other name:
+
+```sql
+UPDATE bpmn_platform.recovery_leases SET family = family || '.earlier'
+WHERE family IN ('work.snapshot', 'operate.incident-snapshot') AND state = 'failed';
+```
+
 ## Tests
 
 The ordinary package loop is database-free:

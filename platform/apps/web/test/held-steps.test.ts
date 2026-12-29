@@ -69,10 +69,15 @@ test("after an unknown outcome the list tells what it shows, which may be older 
     assert.match((await told(list)).message, /not held in that way any more: the attempt was allowed, or the step went on or ended\./u);
   }
   const unread = (instances?: readonly object[]) => listOf([], { unread: { causes: [{}], ...(instances === undefined ? {} : { instances }) } });
-  for (const list of [unread(), unread([{ hostingInstance: held.hostingInstance }])]) {
+  const another = { hostingInstance: { processInstanceId: "another" } };
+  const incomplete = [
+    listOf([], { lostRecords: 1 }), listOf([], { unread: { causes: [{ cause: "notReadYet" }] } }),
+    ...[{ omittedInstances: 1 }, { unnamed: 1 }].map((more) => listOf([], { unread: { causes: [{}], instances: [another], ...more } })),
+  ];
+  for (const list of [unread(), unread([{ hostingInstance: held.hostingInstance }]), ...incomplete]) {
     assert.match((await told(list)).message, /whether the step is still held is not known\.$/u);
   }
-  assert.match((await told(unread([{ hostingInstance: { processInstanceId: "another" } }]))).message, /not held in that way any more/u);
+  assert.match((await told(unread([another]))).message, /not held in that way any more/u);
   assert.match((await told(null)).message, /could not be read again/u);
   assert.equal(still.resubmit, false, "an ended release is not submitted again");
 });

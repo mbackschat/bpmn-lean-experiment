@@ -47,7 +47,8 @@ export type IncidentSnapshotObservationKind =
 
 /**
  * Reads the item of an instance the present generation still asks, and its current registration, without a lock. The
- * present generation is the one being built, or else the complete one. `null` when another worker settled the item.
+ * present generation is the one being built, or else the complete one. `null` when another worker settled the item. One
+ * whose registration is gone is damaged and not settled: the list goes on without it, as without any it cannot read.
  */
 export async function readPreparedIncidentSnapshotItem(
   session: PostgresqlSession,
@@ -80,7 +81,7 @@ export async function readPreparedIncidentSnapshotItem(
       FROM bpmn_platform.operate_incident_snapshot_control AS control
       JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
         ON item.generation = COALESCE(control.building_generation, control.completed_generation)
-      JOIN bpmn_platform.operate_process_instances AS process
+      LEFT JOIN bpmn_platform.operate_process_instances AS process
         ON process.process_instance_id = item.process_instance_id
       WHERE control.singleton = true AND item.process_instance_id = $1
     `,

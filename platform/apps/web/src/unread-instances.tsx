@@ -41,8 +41,8 @@ function failed<Told extends { cause: UnreadCause }>(told: Told): told is Failed
   return told.cause !== UnreadCause.NotReadYet;
 }
 
-/** Whether a list lacks instances that its next reading may bring. */
-export function awaitsNewInstances(unread: PublicUnreadInstances | null | undefined): boolean {
+/** Whether a list lacks instances that no reading has come to yet. */
+export function lacksNewInstances(unread: PublicUnreadInstances | null | undefined): boolean {
   return unread?.causes.some(({ cause }) => cause === UnreadCause.NotReadYet) ?? false;
 }
 
@@ -102,6 +102,22 @@ export function UnrecordedInstances() {
   );
 }
 
+/**
+ * The line about instances of which the platform has lost its own record. It stands before the entries, because it lasts until
+ * the database is put back. Nothing here tells whether such an instance has ended.
+ */
+export function LostRecords({ count, entries, children }: Readonly<{
+  count: number | null | undefined; entries: "tasks" | "incidents, held steps and untaken steps"; children: ReactNode;
+}>) {
+  if (count === null || count === undefined) return null;
+  const which = count === 1 ? "If that one is still running, its" : "Where one of them is still running, its";
+  return (
+    <div className={styles.notices} data-ui="lost-records">
+      <p role="status">The platform has lost its record of {count === 1 ? "1 Process instance" : `${count} Process instances`} and cannot tell which. {which} {entries} are missing here. {children}</p>
+    </div>
+  );
+}
+
 /** Says that a list lacks the entries of instances whose reading failed, and which ones when the server tells it to this person. */
 export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances; entries: "Tasks" | "Incidents, held steps and untaken steps" }>) {
   const heading = "This list is incomplete";
@@ -122,6 +138,9 @@ export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUn
           <p>{unread.unnamed === 1 ? "The record of 1 of them is damaged, so that it cannot be named here." : `The records of ${unread.unnamed} of them are damaged, so that they cannot be named here.`}</p>
         )}
       </div>
+      {instances === undefined || unread.omittedInstances === undefined ? null : (
+        <p>{instances.length} of {instances.length + unread.omittedInstances} are named: those that could not be read for the longest time.</p>
+      )}
       {instances === undefined ? null : (
         <DataTable
           aria-label="Process instances that could not be read"

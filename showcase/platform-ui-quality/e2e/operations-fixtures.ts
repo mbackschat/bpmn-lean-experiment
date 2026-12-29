@@ -18,6 +18,7 @@ export enum FixtureIncidentCollectionState {
   Incomplete = "incomplete",
   NewInstance = "newInstance",
   Aged = "aged",
+  AgedForNow = "agedForNow",
 }
 
 export enum FixtureIncidentActionState {
@@ -241,6 +242,11 @@ async function fulfillIncidentCollection(
         "The current incident snapshot is unavailable.",
         "incidentSnapshotUnavailable",
       ), 503);
+    case FixtureIncidentCollectionState.AgedForNow:
+      return json(route, !isNew() ? { incidents: [primaryIncident, secondaryIncident] } : {
+        incidents: [secondaryIncident],
+        aged: { processInstances: 1, ofProcessInstances: 1, oldestEpochMs: 1_798_372_800_000, nothingReadSinceEpochMs: 1_798_372_800_000 },
+      });
     case FixtureIncidentCollectionState.Aged:
       return json(route, {
         incidents: [primaryIncident, secondaryIncident], omittedIncidents: 40,

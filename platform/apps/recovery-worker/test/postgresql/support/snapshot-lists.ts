@@ -1,4 +1,5 @@
 /** The incident and the Work list over one database, as the Workers build them and the servers read them. */
+import { publicUnreadInstances } from "@bpmn-lean/platform-contracts";
 import {
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
@@ -57,7 +58,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await incidentReader.read();
-      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.instances ?? [], aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }, {
     name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
@@ -67,7 +68,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await workReader.read();
-      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread, aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: publicUnreadInstances(value.unread)?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }] as const;
 }

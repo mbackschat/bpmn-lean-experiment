@@ -77,6 +77,8 @@ export type PublicIncident = DeepReadonly<{
  * `heldSteps` is present exactly when an open instance has a held step.
  * `untakenSteps` is present exactly when no Worker has taken a step of an open instance, or when that is not known of one that was read.
  * `unread` is present exactly when an open instance could not be read, so its incidents, held steps and untaken steps are missing here.
+ * `lostRecords` counts the instances whose own record the platform has lost, ended ones included; it is present exactly when
+ * there are any, and what they have is missing here without a name.
  * `aged` is present exactly when an instance was read longer ago than the permitted age.
  * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
  * of the instances registered first.
@@ -87,6 +89,7 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
   unread?: PublicUnreadInstances;
+  lostRecords?: number;
   aged?: PublicAgedReadings;
   omittedIncidents?: number;
   omittedHeldSteps?: number;

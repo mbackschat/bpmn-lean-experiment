@@ -56,8 +56,9 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
  * What is open is decided by the registrations as this statement sees them, not as the generation found them: an instance
  * that ended since is not delivered. Every other one is either read or told as missing, never left out unnoticed: one that
  * the generation has not come to as not read yet, and one whose stored rows are damaged as unreadable, whose damage takes
- * no other from the list. Closed is final, so an open registration whose item says closed is such damage. Only where rows
- * themselves are gone, so that nobody could say what is missing, there is no list.
+ * no other from the list. Closed is final, so an open registration whose item says closed is such damage. Registrations that
+ * are gone are counted, since the population head says how many there were. Only where rows of the generation itself are
+ * gone there is no list until the next one is complete.
  */
 export class PostgresqlIncidentSnapshotReader {
   readonly #options: PostgresqlIncidentSnapshotReaderOptions;
@@ -106,12 +107,14 @@ const incidentSnapshotReadSql = `
   not_read_yet AS MATERIALIZED (
     SELECT process.population_ordinal, process.process_instance_id
     FROM bpmn_platform.operate_incident_snapshot_control AS control
-    JOIN bpmn_platform.operate_incident_snapshot_generations AS generation
-      ON generation.generation = COALESCE(control.completed_generation, control.building_generation)
     JOIN bpmn_platform.operate_process_instances AS process
-      ON process.population_ordinal > generation.materialized_through
+      ON process.observation IN ('active', 'indeterminate')
     WHERE control.singleton = true
-      AND process.observation <> 'closed'
+      AND NOT EXISTS (
+        SELECT 1 FROM bpmn_platform.operate_incident_snapshot_generation_items AS covering
+        WHERE covering.generation = COALESCE(control.completed_generation, control.building_generation)
+          AND covering.population_ordinal = process.population_ordinal
+      )
   ),
   context AS MATERIALIZED (
     SELECT
@@ -123,14 +126,6 @@ const incidentSnapshotReadSql = `
       (SELECT count(*) FROM open_items) AS open_item_count,
       (SELECT count(*) FROM not_read_yet) AS not_read_yet_count,
       (SELECT count(*) FROM bpmn_platform.operate_process_instances) AS registration_count,
-      (SELECT count(*) FROM bpmn_platform.operate_process_instances AS process
-        WHERE process.observation IN ('active', 'indeterminate')
-          AND process.population_ordinal <= generation.materialized_through AND NOT EXISTS (
-          SELECT 1 FROM bpmn_platform.operate_incident_snapshot_generation_items AS covering
-          WHERE covering.generation = generation.generation
-            AND covering.population_ordinal = process.population_ordinal
-            AND covering.process_instance_id = process.process_instance_id
-        )) AS uncovered_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
         JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
         WHERE counted.generation = generation.generation) AS incident_count,
@@ -228,9 +223,9 @@ function decodeRead(
   // Before recovery has begun a first generation there is nothing to tell of any instance. That is no failure to report.
   if (first === undefined || first.served_generation === null) throw new IncidentSnapshotUnavailableError();
   const populationHead = safeCount(first.population_head);
-  if (first.sound !== true || safeCount(first.registration_count) !== populationHead || safeCount(first.uncovered_count) !== 0) {
-    throw new TypeError("snapshot generation lacks rows");
-  }
+  if (first.sound !== true) throw new TypeError("snapshot generation lacks rows");
+  const lostRecords = populationHead - safeCount(first.registration_count);
+  if (lostRecords < 0) throw new TypeError("more instances are registered than the population head says");
   const nowEpochMs = safeCount(first.now_epoch_ms);
   const observedAfterEpochMs = Math.min(nowEpochMs, first.observed_after_at !== null
     ? epochMs(first.observed_after_at)
@@ -255,6 +250,8 @@ function decodeRead(
   const unnamedSinceEpochMs: number[] = [];
   const readings: number[] = [];
   const damaged = new Map<string, DiagnosedFailure>();
+  // Reported again when more are lost.
+  if (lostRecords > 0) damaged.set(`lost ${String(lostRecords)}`, new DiagnosedFailure(FailureDiagnosis.RecordsLost));
   for (const [ordinal, [row, ...others]] of instances) {
     try {
       const instance = decodeInstance([row!, ...others], ordinal, nowEpochMs, observedAfterEpochMs, maxIncidentsPerProcess);
@@ -279,7 +276,7 @@ function decodeRead(
     lastReadingEpochMs: first.last_reading_at === null ? observedAfterEpochMs : epochMs(first.last_reading_at),
     nowEpochMs, maxAgeMs,
   });
-  const value = decodePublicIncidentSnapshot(currentIncidentList({ read, unread, unnamedSinceEpochMs, aged }, shownEntries));
+  const value = decodePublicIncidentSnapshot(currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords, aged }, shownEntries));
   return {
     read: { value: structuredClone(value), freshness: { observedAfterEpochMs, maxAgeMs } },
     damaged,
@@ -485,7 +482,6 @@ type SnapshotReadRow = SnapshotIncidentRow & Readonly<{
   open_item_count: unknown;
   not_read_yet_count: unknown;
   registration_count: unknown;
-  uncovered_count: unknown;
   incident_count: unknown;
   observed_after_at: unknown;
   last_reading_at: unknown;

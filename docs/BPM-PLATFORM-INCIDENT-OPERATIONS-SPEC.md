@@ -134,8 +134,15 @@ type PublicIncidentSnapshot = DeepReadonly<{
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
+  unread?: PublicUnreadInstances;
+  lostRecords?: number;
+  aged?: PublicAgedReadings;
+  omittedIncidents?: number;
+  omittedHeldSteps?: number;
 }>;
 ```
+
+`unread` and `lostRecords` say [what the list lacks](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), and the last two [how many entries it does not show](#how-much-a-list-covers).
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
@@ -158,7 +165,8 @@ One instance that cannot be read keeps neither the incident list nor the work li
 | Field | Content | Told to |
 |---|---|---|
 | `causes` | for each cause the number of instances and the time since when | everyone who may read the list |
-| `instances` | for each instance its public identity, the cause and the time since when | the operations group |
+| `instances` | for each instance whose reading failed its public identity, the cause and the time since when; at most 100, those that failed the longest ago | the operations group |
+| `omittedInstances` | how many more instances failed than are named; absent where there is none | the operations group |
 | `unnamed` | how many of the unreadable instances cannot be named, because the stored record of their identity is damaged too; absent where there is none | the operations group |
 
 | Cause | Meaning |
@@ -168,9 +176,11 @@ One instance that cannot be read keeps neither the incident list nor the work li
 | `unknown` | the engine does not know the instance |
 | `unreadable` | the engine answered, and the answer does not follow its published schema; or what the platform stored of the instance is damaged, or could not be stored; or more than one attempt to read it ended with its Worker |
 
-The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine stops answering for everybody, the list stays [as it was](#how-old-a-list-is). It is unavailable as a whole only where nothing was ever read, or where stored rows are gone, so that nobody could say what is missing.
+The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine stops answering for everybody, the list stays [as it was](#how-old-a-list-is). It is unavailable as a whole only where nothing was ever read, or where rows of the stored list itself are gone, and then until the next round is complete.
 
-Instances that were not read yet are no failure, so the pages tell them apart from the others: one line behind the entries says how many instances have not been read, and that what they have is added by itself. It names no instance and is not announced to assistive technology, because it can change with every reading. The inbox reads its tasks every 5 seconds as always. The Incidents page, which else reads its list when it is opened, reads it again every 5 seconds while that line stands, without another sign of loading.
+Instances that were not read yet are no failure, so the pages tell them apart from the others: one line behind the entries says how many instances have not been read, and that what they have is added by itself. It names no instance and is not announced to assistive technology, because it can change with every reading. The inbox reads its tasks every 5 seconds as always. The Incidents page, which else reads its list when it is opened, reads it again every 5 seconds while that line stands or the list holds [old readings](#how-old-a-list-is), without another sign of loading.
+
+**Lost records.** In shared mode the platform counts the instances it registers. Where registrations are gone from its database, by a failing disk or because somebody deleted rows, both lists go on with the others and carry `lostRecords`, the number that is gone. Everyone who may read the list is told it. Whether such an instance has ended or still has a task, and which one it is, nobody can tell from what is left there, so the page says in one line above the entries that something may be missing, never calls the list empty, and says to operators what they can do: [put back a backup](BACKUP-AND-RESTORE-GUIDE.md#if-records-of-instances-are-lost). The server's log names the loss once, and again when more is lost. The number does not go down by itself. Local mode does not count its instances and cannot notice such a loss.
 
 A local list asks the instances of [one look](#how-much-a-list-covers) at the same time and stops waiting when no answer has come for 5 seconds, so several silent instances cost one wait and a slow engine that goes on answering is not cut off. The value is a judgement and not a measurement: a recovery attempt of the shared mode waits 7.5 seconds, and here a person waits. The cause, its time and the last readings are kept in memory and begin anew after a restart. The rules of a shared list are in the [persistence proposal](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-a-snapshot-could-not-read).
 
@@ -185,7 +195,7 @@ The work list and the incident list cover every registration that is not known t
 
 `PLATFORM_MAX_WORK_PROCESSES` changes the 100 of the local work list. An instance that ended is dropped from a shared list as soon as its registration says so, and from a local list when it is asked again.
 
-Each list shows at most 500 of each kind of its entries, that is of tasks, of incidents and of held steps, and counts the others in `omittedTasks`, `omittedIncidents` and `omittedHeldSteps`. The page says how many of how many it shows. `PLATFORM_MAX_WORK_TASKS` changes the number of tasks. An entry that is only counted appears when others before it are done. Until then nobody finds it here, because the lists have no search; whoever has its link can open it and act on it. Notices and the instances that could not be read are shown without a limit.
+Each list shows at most 500 of each kind of its entries, that is of tasks, of incidents and of held steps, and counts the others in `omittedTasks`, `omittedIncidents` and `omittedHeldSteps`. The page says how many of how many it shows. `PLATFORM_MAX_WORK_TASKS` changes the number of tasks. An entry that is only counted appears when others before it are done. Until then nobody finds it here, because the lists have no search; whoever has its link can open it and act on it. Notices are shown without a limit. Of the instances that could not be read [at most 100](#instances-a-list-could-not-read) are named.
 
 Which entries are shown:
 
@@ -202,9 +212,9 @@ Whoever opens one task or one incident, claims, releases or completes the task, 
 - **Not stored, but the instance is registered.** The engine is asked once for that one instance. Local mode, which stores no entries, always does this.
 - **An instance of a Call Activity.** It has no registration, and a task or a held step may belong to it. In shared mode the stored entry tells which instance hosts it. Local mode looks through the readings of its list, asks the instances that it has not read yet, 100 at a time, until the entry is found or all are read, and then asks the instance that has the entry once more.
 
-**Gone is said only where it is certain**: the instance is over, the engine answered without the entry, or, for an instance nobody has registered, the list holds a reading of every open instance without the entry, none of them older than permitted, and no [instance without a record](#instances-without-a-record) existed before that list was read. Then a detail or a task action answers 404 and an incident action 409. In every other case, also when the engine is silent, the answer is 503 and says that it is not known at the moment and to try again.
+**Gone is said only where it is certain**: the instance is over, the engine answered without the entry, or, for an instance nobody has registered, the list holds a reading of every open instance without the entry, none of them older than permitted, no [instance without a record](#instances-without-a-record) existed before that list was read, and [no record is lost](#instances-a-list-could-not-read). Then a detail or a task action answers 404 and an incident action 409. In every other case, also when the engine is silent, the answer is 503 and says that it is not known at the moment and to try again.
 
-For an entry of an instance of a Call Activity only the list can say it. Where one open instance cannot be read, or a round over all of them takes longer than the permitted age, an entry that is done therefore never becomes certainly gone. The answer is 503 then too, and says that the entry was not found and is probably done, and why that is not certain. The pages link such an entry from the list alone, so whoever follows a link had it from a reading that is no newer than the one it is missing from, and is not told too early that it is gone. A program that knows the identity from elsewhere can be, until the next reading.
+For an entry of an instance of a Call Activity only the list can say it. Where one open instance cannot be read, a record is lost, or a round over all of them takes longer than the permitted age, an entry that is done therefore never becomes certainly gone. The answer is 503 then too, and says that the entry was not found and is probably done, and why that is not certain. The pages link such an entry from the list alone, so whoever follows a link had it from a reading that is no newer than the one it is missing from, and is not told too early that it is gone. A program that knows the identity from elsewhere can be, until the next reading.
 
 ### How old a list is
 

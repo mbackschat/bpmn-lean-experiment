@@ -38,11 +38,11 @@ if (baseUrl === undefined) {
       await runtime.transaction(result.apply);
     }
   };
-  /** The instances with an entry, and those that the list lacks, each of which must be one that was not read yet. */
+  /** The instances with an entry, and how many the list lacks, each of which must be one that was not read yet. */
   const read = async (list: List) => {
     const { told, unread, from } = await list.read();
     for (const { cause, sinceEpochMs } of unread) assert.deepEqual([cause, sinceEpochMs], ["notReadYet", from], list.name);
-    return { told: told.toSorted(), missing: unread.map(({ hostingInstance }) => hostingInstance.processInstanceId).toSorted(), from };
+    return { told: told.toSorted(), missing: unread[0]?.processInstances ?? 0, from };
   };
   const names = async (list: List) => {
     const { told, missing } = await read(list);
@@ -60,21 +60,21 @@ if (baseUrl === undefined) {
   for (const index of [0, 1] as const) {
     const list = lists()[index];
 
-    test(`${list.name}: whoever starts while the list is read or after it is named until it is read, and one that ended by then is not`, async () => {
+    test(`${list.name}: whoever starts while the list is read or after it is counted until it is read, and one that ended by then is not`, async () => {
       await start("old");
       await turn(list);
-      assert.deepEqual(await names(list), [["old"], []]);
+      assert.deepEqual(await names(list), [["old"], 0]);
       await start("during");
-      assert.deepEqual(await names(list), [["old"], ["during"]]);
+      assert.deepEqual(await names(list), [["old"], 1]);
       const asked = await list.list();
       assert.equal(asked.length, 2);
       await start("after", "ended");
       await list.end("ended");
-      assert.deepEqual(await names(list), [["old"], ["after", "during"]]);
+      assert.deepEqual(await names(list), [["old"], 2]);
       await answer(list, asked);
-      assert.deepEqual(await names(list), [["during", "old"], ["after"]]);
+      assert.deepEqual(await names(list), [["during", "old"], 1]);
       await turn(list);
-      assert.deepEqual(await names(list), [["after", "during", "old"], []]);
+      assert.deepEqual(await names(list), [["after", "during", "old"], 0]);
     });
 
     test(`${list.name}: a reading that never ends leaves the list, which says from its age on how old it is, and further starts do not renew it`, async () => {
@@ -83,12 +83,12 @@ if (baseUrl === undefined) {
       await start("new");
       assert.equal((await list.list()).length, 2);
       await pass(list, 30_000);
-      assert.deepEqual(await names(list), [["old"], ["new"]]);
+      assert.deepEqual(await names(list), [["old"], 1]);
       await pass(list, 31_000);
       const { from, aged } = await list.read();
       assert.deepEqual([aged?.processInstances, aged?.ofProcessInstances, aged?.oldestEpochMs], [1, 2, from]);
       await start("newer");
-      assert.deepEqual(await names(list), [["old"], ["new", "newer"]]);
+      assert.deepEqual(await names(list), [["old"], 2]);
       const later = await list.read();
       assert.deepEqual([later.aged?.oldestEpochMs, later.aged?.ofProcessInstances], [from, 3]);
     });
@@ -98,17 +98,17 @@ if (baseUrl === undefined) {
       await list.end("ended");
       await turn(list);
       await pass(list, 3_600_000);
-      assert.deepEqual(await names(list), [[], []]);
+      assert.deepEqual(await names(list), [[], 0]);
       await start("first");
       const { missing, from } = await read(list);
-      assert.deepEqual(missing, ["first"]);
+      assert.equal(missing, 1);
       await start("second");
       const again = await read(list);
-      assert.deepEqual([again.missing, again.from], [["first", "second"], from]);
+      assert.deepEqual([again.missing, again.from], [2, from]);
       await pass(list, 61_000);
       assert.equal((await read(list)).from, from - 61_000);
       await turn(list);
-      assert.deepEqual(await names(list), [["first", "second"], []]);
+      assert.deepEqual(await names(list), [["first", "second"], 0]);
     });
 
     test(`${list.name}: starts that come faster than they are read leave the list readable, and its age moves on`, async () => {
@@ -125,7 +125,7 @@ if (baseUrl === undefined) {
           await answer(list, [key]);
         }
         const now = await read(list);
-        assert.deepEqual(now.missing, [`late-${String(round)}`]);
+        assert.equal(now.missing, 1);
         assert.equal(now.told.length, 2 * round);
         assert.ok(now.from > from, "a list that is read again is younger");
         from = now.from;

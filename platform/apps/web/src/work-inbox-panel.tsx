@@ -40,7 +40,7 @@ import { LinkedWorkTask } from "./linked-work-task.tsx";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskIdOfRow, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
-import { AgedReadings, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, LostRecords, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -354,7 +354,8 @@ export function WorkInboxPanel({
       </OmittedEntries>
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
-      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined
+      <LostRecords count={tasks.data?.lostRecords} entries="tasks">Operators find on the Incidents page what can be done.</LostRecords>
+      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
         ? <p>{tasks.data.aged === undefined ? "No current tasks." : "There were no open tasks then."}</p>
         : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (

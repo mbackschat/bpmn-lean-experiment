@@ -64,9 +64,11 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   const omits = Object.hasOwn(value, "omittedTasks");
   const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
   const hasUnread = Object.hasOwn(value, "unread");
+  const lostRecords = Object.hasOwn(value, "lostRecords");
   const lacksUnrecorded = Object.hasOwn(value, "unrecordedInstances");
   requireExactKeys(value, "Work task snapshot", [
     ...(hasAged ? ["aged"] : []),
+    ...(lostRecords ? ["lostRecords"] : []),
     ...(omits ? ["omittedTasks"] : []),
     "tasks",
     ...(hasUnread ? ["unread"] : []),
@@ -89,6 +91,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   return {
     tasks,
     ...(omits ? { omittedTasks: requirePositiveSafeInteger(readOwn(value, "omittedTasks"), "Work task snapshot.omittedTasks") } : {}),
+    ...(lostRecords ? { lostRecords: requirePositiveSafeInteger(readOwn(value, "lostRecords"), "Work task snapshot.lostRecords") } : {}),
     ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "Work task snapshot.aged") } : {}),
     ...(hasUnsupported
       ? { unsupportedTasks: decodePublicUnsupportedEntries(

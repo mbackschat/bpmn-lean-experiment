@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 
 import {
   OperatePostgresqlRecoveryFamily,
+  PostgresqlIncidentLookup,
   PostgresqlIncidentSnapshotReader,
   PostgresqlIncidentSnapshotRecoveryStep,
   PostgresqlOperateRecoveryCandidateSource,
@@ -228,6 +229,50 @@ if (baseUrl === undefined) {
     assert.equal(value.unread?.unnamed, 2);
   });
 
+  test("lost registrations take the list from nobody, which counts them and calls no entry gone until they are back", async () => {
+    await reset();
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    for (const id of ["ended", "good", "lost"]) await repository.recordConfirmed(processPublication(id));
+    await repository.recordObservation("ended", "closed");
+    const lookup = new PostgresqlIncidentLookup({ runtime, maxAgeMs: 60_000 });
+    const gone = { kind: "releaseHeldStep", heldStepId: { life: "life", number: 1, occurrence: { processInstanceId: "called", elementId: "Step", activation: 1 } } } as const;
+    const absent = async () => await lookup.isKnownAbsent(gone);
+    const told = async () => {
+      const { value } = await new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => undefined }).read();
+      return [value.lostRecords, value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])];
+    };
+    const completed = async () => (await runtime.query({ text: "SELECT completed_generation AS generation FROM bpmn_platform.operate_incident_snapshot_control" })).rows[0]?.generation;
+
+    // One is lost while the first round has it already, so its item is still pending.
+    await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
+    const { rows } = await runtime.query({ text: `
+      WITH gone AS (DELETE FROM bpmn_platform.operate_process_instances WHERE process_instance_id <> convert_to('good', 'UTF8') RETURNING *)
+      SELECT to_jsonb(gone)::text AS row_json FROM gone
+    ` });
+    const loop = worker(() => readNothing, 60_000);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    assert.deepEqual([await completed(), await told()], [null, [2, [["unreadable", 1]]]]);
+    await letTimePass(runtime, unansweredGraceMs + 1);
+    await loop.runOnce();
+    const first = await completed();
+    assert.notEqual(first, null, "the round ends without it");
+
+    await letTimePass(runtime, 60_001);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    assert.notEqual(await completed(), first, "a round over the rest ends as well");
+    assert.deepEqual([await told(), await absent()], [[2, undefined], false]);
+
+    for (const { row_json: row } of rows) {
+      await runtime.query({
+        text: "INSERT INTO bpmn_platform.operate_process_instances OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::bpmn_platform.operate_process_instances, $1::jsonb)", values: [row],
+      });
+    }
+    assert.deepEqual([await told(), await absent()], [[undefined, [["notReadYet", 1]]], false]);
+    await letTimePass(runtime, 60_001);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    assert.deepEqual([await told(), await absent()], [[undefined, undefined], true]);
+  });
+
   test("one Worker that ends says nothing of its instance, a second one that it cannot be read, and the engine's silence replaces that", async () => {
     await reset();
     const repository = new PostgresqlProcessInstanceRepository(runtime);
@@ -235,7 +280,7 @@ if (baseUrl === undefined) {
     const list = async () => await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
     const told = async () => {
       const { value } = await new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => assert.fail("no stored row is damaged") }).read();
-      return (value.unread?.instances ?? []).map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]).toSorted();
+      return value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]);
     };
     await list();
     await runtime.query({ text: `
@@ -243,14 +288,14 @@ if (baseUrl === undefined) {
       VALUES ($1, convert_to('one', 'UTF8'), 'leased', $2, 'dead', clock_timestamp() - interval '1 second', 1)
     `, values: [family, randomUUID()] });
     await list();
-    assert.deepEqual(await told(), [["good", "notReadYet"], ["one", "notReadYet"]]);
+    assert.deepEqual(await told(), [["notReadYet", 2]]);
     await runtime.query({ text: "UPDATE bpmn_platform.recovery_leases SET attempt_count = 2 WHERE family = $1", values: [family] });
     await list();
-    assert.deepEqual(await told(), [["good", "notReadYet"], ["one", "unreadable"]]);
+    assert.deepEqual(await told(), [["notReadYet", 1], ["unreadable", 1]]);
     const loop = worker((id) => id === "one" ? silent : readNothing, 60_000);
     await loop.runOnce();
     await loop.runOnce();
-    assert.deepEqual(await told(), [["one", "unanswered"]]);
+    assert.deepEqual(await told(), [["unanswered", 1]]);
   });
 
   test("an instance that stays silent beyond the attempt is marked by the worker's own loop", async () => {

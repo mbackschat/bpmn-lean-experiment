@@ -62,9 +62,9 @@ export class PostgresqlIncidentLookup {
 
   /**
    * Whether the newest complete generation proves that no open instance has the entry: it is within the permitted age, holds
-   * a reading of every instance that is open now, and none of them has it. One statement, so that no newer generation can
-   * bring the entry between the two questions. It looks at every open instance, so only an absent entry of an unregistered
-   * instance is worth it.
+   * a reading of every instance that is open now, none of them has it, and no registration is lost. One statement, so that no
+   * newer generation can bring the entry between the two questions. It looks at every open instance, so only an absent entry
+   * of an unregistered instance is worth it.
    */
   async isKnownAbsent(interaction: PublishedInteraction): Promise<boolean> {
     const { rows } = await this.#runtime.query({
@@ -173,6 +173,8 @@ const knownAbsentSql = ({ table, named }: StoredEntries) => `
       -- A generation that asked for nobody holds ended instances only, which stay ended; one that came since has no item.
       ELSE true
     END
+    -- An instance whose registration is gone may have it.
+    AND control.population_head = (SELECT count(*) FROM bpmn_platform.operate_process_instances)
     AND NOT EXISTS (
       SELECT 1
       FROM bpmn_platform.operate_process_instances AS process

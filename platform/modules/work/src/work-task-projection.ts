@@ -68,6 +68,7 @@ export function projectWorkTaskSnapshot(
   return {
     tasks: tasks.slice(0, shownTasks),
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
+    ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
     ...(system.aged === undefined ? {} : { aged: system.aged }),
     ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
     ...(unread === null ? {} : { unread: permitted ? unread : { causes: unread.causes } }),

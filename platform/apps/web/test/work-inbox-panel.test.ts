@@ -438,6 +438,9 @@ test("an incomplete inbox says so beside its tasks, and never that it is empty; 
   const operations = render({ tasks: [task], unread: { causes, instances } });
   assert.match(operations, /Process instances that could not be read.*host-1.*It does not answer/su);
   assert.ok(operations.indexOf("This list is incomplete") < operations.indexOf("Current tasks"), "the note stands above the tasks");
+  assert.doesNotMatch(operations, /are named/u);
+  assert.ok(render({ tasks: [], unread: { causes, instances, omittedInstances: 2 } }).replaceAll("<!-- -->", "")
+    .includes("1 of 3 are named: those that could not be read for the longest time."));
 });
 
 test("new instances that were not read yet are told in a line behind the tasks, without alarm, table or time", () => {
@@ -453,15 +456,28 @@ test("new instances that were not read yet are told in a line behind the tasks, 
   const empty = render({ tasks: [], unread: { causes: [yet(1)] } });
   assert.ok(empty.includes(one));
   assert.doesNotMatch(empty, /No current tasks|incomplete|role="(?:status|alert)"|<time/u);
-  const operations = render({ tasks: [task], unread: { causes: [yet(2)], instances: [{ hostingInstance: task.hostingInstance, cause: "notReadYet", sinceEpochMs }] } });
+  const operations = render({ tasks: [task], unread: { causes: [yet(2)] } });
   assert.ok(operations.indexOf("Current tasks") < operations.indexOf(some), "the tasks stay in their place when the line comes and goes");
   assert.doesNotMatch(operations, /incomplete|could not be read/u);
-  const both = render({ tasks: [task], unread: { causes: [yet(1), { cause: "unanswered", processInstances: 1, sinceEpochMs }], instances: [
-    { hostingInstance: { ...task.hostingInstance, processInstanceId: "new-1" }, cause: "notReadYet", sinceEpochMs }, { hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs },
-  ] } });
+  const both = render({ tasks: [task], unread: {
+    causes: [yet(1), { cause: "unanswered", processInstances: 1, sinceEpochMs }], instances: [{ hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs }],
+  } });
   assert.match(both, /This list is incomplete[\s\S]*1 Process instance does not answer/u);
   assert.ok(both.includes(one));
-  assert.doesNotMatch(both, /new-1/u);
+});
+
+test("an inbox whose platform lost records says how many above its tasks, and does not call itself empty", () => {
+  const render = (snapshot: object) => {
+    const client = new QueryClient();
+    client.setQueryData(["work", "tasks"], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
+  };
+  const line = "The platform has lost its record of 1 Process instance and cannot tell which. If that one is still running, its tasks are missing here. Operators find on the Incidents page what can be done.";
+  const empty = render({ tasks: [], lostRecords: 1 });
+  assert.ok(empty.includes(line));
+  assert.doesNotMatch(empty, /No current tasks/u);
+  const html = render({ tasks: [task], lostRecords: 1 });
+  assert.ok(html.indexOf(line) < html.indexOf("Current tasks"));
 });
 
 test("an inbox that lacks instances without a record says so above its tasks, sends nobody to a page, and does not call itself empty", () => {

@@ -114,6 +114,16 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 - **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version stay unavailable as well. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
+## If records of instances are lost
+
+A failing disk, or rows deleted by hand, can also take the record of an instance itself. The task list and the Incidents page then say that the platform has lost its record of so many instances, and the server's log has a line about it. The lists go on with all other instances. The instances themselves run on in the engine.
+
+Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is told as probably done, never as certainly done. Where the record is gone from the table of the operations, the history pages of all instances and the step metrics of all versions are not available either.
+
+1. **Check the disk and copy the database as it is now** before anything else.
+2. **Find out which instances they are.** Each instance has a record in two tables. Where one of them is lost, the other one still names it: `SELECT convert_from(process_instance_id, 'UTF8') FROM bpmn_platform.operate_process_instances EXCEPT SELECT convert_from(process_instance_id, 'UTF8') FROM bpmn_platform.work_processes;` names those that the task list lacks. With the two tables exchanged it names those that the Incidents page lacks.
+3. **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the loss. Nothing else brings the records back or makes the notice go. This is for the whole database and loses what the backup lacks, so weigh it against the instances found.
+
 ## Timer starts
 
 A version with a Timer start [begins instances by itself](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) at each date of its timer, unless the timer is held. The engine keeps the dates and makes the starts. Product 2 keeps what is wanted of each timer and shows it under Operations, Timers. So it depends on what was put back whether a timer is right afterwards.
