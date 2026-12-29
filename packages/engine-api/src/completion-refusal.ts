@@ -21,8 +21,9 @@ export const engineTooMuchDataCodes: readonly string[] =
   [CapacityBound.State, CapacityBound.Continuation, CapacityBound.EffectRequest].map(capacityCode);
 
 /**
- * The completion would run more steps at once than the engine publishes or runs. A publication holds steps and occurrences and
- * no value of a variable, so no shorter text helps, and the host does not say whether the steps would ever have ended.
+ * The completion would run more steps at once than the engine publishes or runs. A publication holds steps, occurrences and the
+ * business key given to each called process, but no value of a variable: of all texts only a shorter key can help. The host does
+ * not say whether the steps would ever have ended.
  */
 export const engineTooManyStepsCodes: readonly string[] = [capacityCode(CapacityBound.PublicationBatch), "closure-bound"];
 

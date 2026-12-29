@@ -27,11 +27,11 @@ function reasonMessage(reason: CompletionRefusalReason): string {
     case CompletionRefusalReason.ValueTooLarge:
       return "What you entered is too long for the engine to store. Nothing was changed. Shorten the longest texts, then complete the task again.";
     case CompletionRefusalReason.ResultNotStorable:
-      return "The task was not completed, because a later step computes something from these entries that the engine cannot store. Nothing was changed, and the task stays open. Shorter texts or smaller numbers can help; if they do not, tell whoever maintains the process model.";
+      return "The task was not completed, because a later step computes something from the instance's data that the engine cannot compute or store. Nothing was changed, and the task stays open. Shorter texts or smaller numbers can help; if they do not, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooMuchData:
       return "With these entries the Process instance would hold or pass on more data at once than the engine can take. Nothing was changed, and the task stays open. Shorter texts can help; if they do not, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooManySteps:
-      return "After this task the Process would run more steps at once than the engine can take, as in a loop that does not end. Nothing was changed, and the task stays open. Check your entries, since another choice may lead past it; if they are right, tell whoever maintains the process model.";
+      return "After this task the Process would run more steps at once than the engine can take, as in a loop that does not end, or would pass long business keys to many called Processes. Nothing was changed, and the task stays open. Check your entries, since another choice may lead past it, and shorten a business key among them; if that does not help, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooManyTimers:
       return "After this task the Process instance would wait for more Timers at once than the engine can keep. Nothing was changed, and the task stays open. Complete it again once other waiting steps of the instance are over; if that does not help, tell whoever maintains the process model.";
   }
