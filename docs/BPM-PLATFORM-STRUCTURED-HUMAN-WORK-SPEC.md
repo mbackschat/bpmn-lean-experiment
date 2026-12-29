@@ -79,6 +79,8 @@ Every list is source-ordered, every identifier is non-empty and unique in its ow
 
 Catalog bytes use the existing Product 2 canonical JSON primitive: exact UTF-8; object keys ordered by Unicode scalar value; arrays retained in contract order; the established minimal JSON escapes; safe integers rendered in decimal; and no leading, trailing, or insignificant whitespace. The canonical catalog serializer emits only those bytes, and the strict reader decodes the closed catalog then requires byte identity with a fresh serialization before persistence, retry comparison, or browser delivery.
 
+The catalog describes the tasks of the deployed process alone. A task of a called process therefore gets no form and no priority from it, even when both processes use one element ID. A form on a User Task of another process in the same file refuses the deployment, and the diagnostic names the task and its process.
+
 Product 2 persists the catalog under the already durable `(processId, version, sourceSha256, semanticProfile)` definition identity. The catalog wire carries no Product 2 version number because Product 2 assigns and binds that version after accepted engine deployment and catalog projection. Retrieval rechecks the complete identity before rendering or accepting a form submission. Candidate-group authorization continues to use the engine-published open-task assignment metadata from `CIB-EXT-0011` and is not duplicated into the catalog.
 
 The neutral metadata contract widens without changing the existing arm:

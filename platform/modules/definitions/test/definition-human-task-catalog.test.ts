@@ -152,8 +152,10 @@ test("deploys a source without the structured rendering under the standards prof
 });
 
 test("refuses an invalid structured catalog before artifact or metadata writes", async () => {
-  for (const projection of [
-    { kind: "invalid" as const, evidence: "catalogContract" as const },
+  for (const { projection, told } of [
+    { projection: { kind: "invalid" as const, evidence: "catalogContract" as const }, told: /Human Task catalog/u },
+    { projection: { kind: "formInOtherProcess" as const, processId: "CalledReview", elementId: "Confirm" },
+      told: /User Task Confirm of process CalledReview .*only in the deployed process, expense-exception-review,/u },
   ]) {
     await withRepository(async ({ repository }) => {
       const artifacts = new MemoryArtifactStore();
@@ -173,7 +175,7 @@ test("refuses an invalid structured catalog before artifact or metadata writes",
       });
 
       assert.equal(result.status, DefinitionDeploymentStatus.Rejected);
-      assert.match(result.diagnostics[0]?.evidence ?? "", /Human Task catalog/u);
+      assert.match(result.diagnostics[0]?.evidence ?? "", told);
       assert.deepEqual(artifacts.puts, []);
       assert.deepEqual(await service.listLatestDefinitions(), []);
       assert.equal(
