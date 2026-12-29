@@ -6,6 +6,7 @@
  * takes no value in.
  */
 export const FailureDiagnosis = {
+  ActionHistoryUndelivered: "A look at the action history was refused, because the recovery Worker had not delivered an action two seconds after the look began; nothing is lost; check that the recovery Worker runs and what it reports",
   DirectStartUndecided: "A start was answered with startUndecided, because its outcome was neither stored nor told by the engine in time; its instance may exist, and nothing was sent again; the same request, or the recovery Worker of the shared platform, asks the engine again; check that the engine runs with a Worker; if it stays so, the README of the platform server says how to look this instance up in Temporal and when a new start is safe",
   EngineConnection: "The connection to the engine failed; check PLATFORM_TEMPORAL_ADDRESS and that Temporal is running, then PLATFORM_TEMPORAL_TLS and what belongs to it: the CA and the name of the server's certificate, the client certificate and the API key; an engine Worker with the same settings says at its start what was refused",
   EngineDeploymentsFull: "The engine has taken all deployments that it can ever take, so it refuses every new definition version for good; running instances, starts and timers of the versions it has go on; new versions need an installation with an engine and storage of its own",

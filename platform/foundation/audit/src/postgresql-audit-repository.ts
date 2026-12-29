@@ -156,7 +156,11 @@ export class PostgresqlAuditRepository implements AuditRepository {
   ): Promise<AuditStreamSnapshot<WorkAuditEvent>> {
     encodeAuditText(hostingProcessInstanceId, "hostingProcessInstanceId");
     requireAuditLimits(limits);
-    const rows = await this.#read({ filters: [hostingProcessInstanceFilter(hostingProcessInstanceId)] }, signal);
+    const rows = await this.#read({
+      filters: [hostingProcessInstanceFilter(hostingProcessInstanceId)],
+      // One more than allowed tells that there are too many.
+      limit: limits.maxEvents + 1,
+    }, signal);
     const storedBytes = rows.reduce((sum, { event_json: encoded }) => sum + Buffer.byteLength(String(encoded)), 0);
     if (rows.length > limits.maxEvents || storedBytes > limits.maxStoredBytes) {
       throw new AuditSnapshotLimitError();

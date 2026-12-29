@@ -1,5 +1,6 @@
 import { setTimeout as pause } from "node:timers/promises";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { AuditOrder } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -27,7 +28,7 @@ export type AuditDeliveryWait = Readonly<{ limitMs: number; intervalMs: number }
 
 /**
  * The recovery Worker looks for undelivered events every 250 ms and repeats a failed delivery after a second, so this outlasts
- * one failure. An event whose Worker died waits for its lease of 30 s, and no read does.
+ * one that fails at once. An event whose Worker died waits for its lease of 30 s, and no read does.
  */
 export const defaultAuditDeliveryWait: AuditDeliveryWait = { limitMs: 2_000, intervalMs: 100 };
 
@@ -35,8 +36,7 @@ export type AuditStreamSelection = Readonly<{
   filters: readonly AuditFilter[];
   order?: AuditOrder;
   afterOrdinal?: number;
-  /** Absent for a read of every event that the filters let in. */
-  limit?: number;
+  limit: number;
 }>;
 
 type Status = Readonly<{
@@ -45,12 +45,14 @@ type Status = Readonly<{
   source_count: unknown;
   source_first: unknown;
   source_last: unknown;
+  source_sum: unknown;
   sink_count: unknown;
   sink_first: unknown;
   sink_last: unknown;
+  sink_sum: unknown;
   exact_coverage: unknown;
   filter_contradicted: unknown;
-  matching_events: unknown;
+  page_events: unknown;
 }>;
 
 /**
@@ -83,59 +85,70 @@ export async function readPostgresqlAuditStream<Row extends PostgresqlRow>(
       return selected;
     }
     const leftMs = endsAtMs - performance.now();
-    if (leftMs <= 0 || !await pausedFor(Math.min(leftMs, wait.intervalMs), signal)) {
-      throw stream.unavailable(new TypeError(`${stream.name} event ${throughHead} is not delivered yet`));
-    }
+    if (leftMs <= 0) throw stream.unavailable(new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered));
+    if (!await pausedFor(Math.min(leftMs, wait.intervalMs), signal)) throw stream.unavailable(new TypeError(`nobody waits for the ${stream.name} any more`));
   }
 }
 
 /**
- * `selected` reads the events by an index. `checked` reads both tables once: it compares every event with its source and with
- * the columns by which `filters` select, and it counts by itself what `selected` must have found, so that an index that lost an
- * entry hides no event. The last value is the head to read through, null for the source head of this statement.
+ * Each table is read once and by itself: how many events it holds, which, a sum of their contents' hashes, and in the sink also
+ * whether the columns by which `filters` select agree with the event, and the ordinals of the page. Only these totals are
+ * compared, and only the page's events are then read by their key.
+ *
+ * A join of the two tables compares the same and is what this avoids: PostgreSQL decides by its estimates how to carry one out,
+ * and wrote each event text to temporary files for it (5.0 s for 1,000,000 events, hosted, PostgreSQL 18, 2026-12-29). Here no
+ * event leaves the scan that reads it, whatever the estimates and `work_mem` are.
+ *
+ * A hash of 64 bits hides an accidental change once in 10^19. It is computed for each read and never stored, so its function
+ * may change with PostgreSQL. The ordinal seeds it, so an event at another's place differs too.
+ *
+ * The last value is the head to read through, null for the source head of this statement.
  */
-function readSql(stream: PostgresqlAuditStream, { filters, limit, ...page }: AuditStreamSelection): Readonly<{ text: string; values: readonly unknown[] }> {
+function readSql(stream: PostgresqlAuditStream, { filters, limit, ...order }: AuditStreamSelection): Readonly<{ text: string; values: readonly unknown[] }> {
   const values: unknown[] = [];
   const parameter = numbered(values);
   const selects = selectsByFiltersSql(filters, parameter);
   const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
-  const { begins, direction } = auditPageSql(page, parameter);
-  const limitSql = limit === undefined ? null : `${parameter(limit, "limit")}::bigint`;
-  const [nearest, farthest] = direction === "DESC" ? [">=", "min"] as const : ["<=", "max"] as const;
-  // A full page says nothing of the events behind its last one.
-  const inPage = limitSql === null ? "true" : `COALESCE(ordinal ${nearest} (SELECT ${farthest}(order_ordinal) FROM selected HAVING count(*) >= ${limitSql}), true)`;
-  const isAsked = `${selects} AND ${begins} AND ordinal <= (SELECT through_head FROM heads)`;
+  const { begins, direction } = auditPageSql(order, parameter);
+  const pageLimit = parameter(limit, "limit");
   const isDelivered = "(SELECT sink_head BETWEEN through_head AND source_head FROM heads)";
+  const totals = (side: "source" | "sink", outcomeColumn: string) => `count(*)::text AS ${side}_count, min(ordinal)::text AS ${side}_first,
+        max(ordinal)::text AS ${side}_last, sum(ordinal)::text AS ${side}_sum,
+        sum(hashtextextended(event_json COLLATE "C", ordinal)) FILTER (WHERE ordinal <= (SELECT sink_head FROM heads)) AS ${side}_events,
+        sum(hashtextextended((encode(event_id, 'hex') || ' ' || encode(action_id, 'hex') || ' ' || ${outcomeColumn}) COLLATE "C", ordinal))
+          FILTER (WHERE ordinal <= (SELECT sink_head FROM heads)) AS ${side}_identities`;
+  // `unnest` stands in the select list because PostgreSQL would store its rows first in a FROM clause.
   const text = `
     WITH heads AS MATERIALIZED (
       SELECT source_head.head AS source_head, sink_head.head AS sink_head,
         COALESCE($${values.length + 1}::bigint, source_head.head) AS through_head
       FROM ${stream.sourceHead} AS source_head CROSS JOIN ${stream.sinkHead} AS sink_head
       WHERE source_head.singleton = true AND sink_head.singleton = true
-    ), selected AS MATERIALIZED (
+    ), source_totals AS MATERIALIZED (
+      SELECT ${totals("source", "action_outcome")}
+      FROM ${stream.source}
+      WHERE ${isDelivered}
+    ), sink_scan AS (
+      SELECT ${totals("sink", stream.outcomeColumn)},
+        COALESCE(bool_or(${contradicts}), false) AS filter_contradicted,
+        array_agg(ordinal) FILTER (WHERE ${selects} AND ${begins} AND ordinal <= (SELECT through_head FROM heads)) AS asked
+      FROM ${stream.sink}
+      WHERE ${isDelivered}
+    ), sink_totals AS MATERIALIZED (
+      SELECT sink_count, sink_first, sink_last, sink_sum, sink_events, sink_identities, filter_contradicted,
+        ARRAY(SELECT unnest(asked) AS asked_ordinal ORDER BY asked_ordinal ${direction} LIMIT ${pageLimit}::bigint) AS page
+      FROM sink_scan
+    )
+    SELECT heads.source_head::text AS source_head, heads.sink_head::text AS sink_head,
+      source_count, source_first, source_last, source_sum, sink_count, sink_first, sink_last, sink_sum,
+      source_events IS NOT DISTINCT FROM sink_events AND source_identities IS NOT DISTINCT FROM sink_identities AS exact_coverage,
+      filter_contradicted, cardinality(page)::text AS page_events, selected.*
+    FROM heads CROSS JOIN source_totals CROSS JOIN sink_totals
+    LEFT JOIN LATERAL (
       SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, ${stream.columnsSql}
       FROM ${stream.sink} AS sink
-      WHERE ${isDelivered} AND ${isAsked}
-      ORDER BY sink.ordinal ${direction}
-      ${limitSql === null ? "" : `LIMIT ${limitSql}`}
-    ), checked AS (
-      SELECT count(source_ordinal)::text AS source_count, min(source_ordinal)::text AS source_first, max(source_ordinal)::text AS source_last,
-        count(ordinal)::text AS sink_count, min(ordinal)::text AS sink_first, max(ordinal)::text AS sink_last,
-        COALESCE(bool_and(CASE
-          WHEN ordinal IS NULL THEN source_ordinal > (SELECT sink_head FROM heads)
-          ELSE (source_event_id = event_id AND source_action_id = action_id AND source_outcome = ${stream.outcomeColumn} AND source_event_json = event_json) IS TRUE
-        END), true) AS exact_coverage,
-        COALESCE(bool_or(${contradicts}), false) AS filter_contradicted,
-        count(*) FILTER (WHERE ${isAsked} AND ${inPage})::text AS matching_events
-      FROM (
-        SELECT ordinal AS source_ordinal, event_id AS source_event_id, action_id AS source_action_id, action_outcome AS source_outcome, event_json AS source_event_json
-        FROM ${stream.source}
-      ) AS source
-      FULL JOIN ${stream.sink} AS sink ON sink.ordinal = source.source_ordinal
-      WHERE ${isDelivered}
-    )
-    SELECT heads.source_head::text AS source_head, heads.sink_head::text AS sink_head, checked.*, selected.*
-    FROM heads CROSS JOIN checked LEFT JOIN selected ON true
+      WHERE sink.ordinal = ANY (sink_totals.page)
+    ) AS selected ON true
     ORDER BY selected.order_ordinal ${direction} NULLS LAST
   `;
   return { text, values };
@@ -155,8 +168,8 @@ function requireWhole(stream: PostgresqlAuditStream, heads: Heads, status: Statu
   try {
     if (
       status.exact_coverage !== true || heads.sink > heads.source ||
-      !isPrefix(heads.source, status.source_count, status.source_first, status.source_last) ||
-      !isPrefix(heads.sink, status.sink_count, status.sink_first, status.sink_last)
+      !isPrefix(heads.source, status.source_count, status.source_first, status.source_last, status.source_sum) ||
+      !isPrefix(heads.sink, status.sink_count, status.sink_first, status.sink_last, status.sink_sum)
     ) throw new TypeError(`${stream.name} sink is not an exact source prefix`);
   } catch (error: unknown) {
     throw stream.unavailable(error);
@@ -166,18 +179,20 @@ function requireWhole(stream: PostgresqlAuditStream, heads: Heads, status: Statu
   }
 }
 
-function isPrefix(head: number, count: unknown, first: unknown, last: unknown): boolean {
+/** The sum finds an ordinal that stands twice, which the count would take for one that is missing. */
+function isPrefix(head: number, count: unknown, first: unknown, last: unknown, sum: unknown): boolean {
   return head === 0
-    ? decodeAuditInteger(count, "audit event count") === 0 && first === null && last === null
+    ? decodeAuditInteger(count, "audit event count") === 0 && first === null && last === null && sum === null
     : decodeAuditInteger(count, "audit event count") === head &&
       requireAuditOrdinal(first, "audit first ordinal") === 1 &&
-      requireAuditOrdinal(last, "audit last ordinal") === head;
+      requireAuditOrdinal(last, "audit last ordinal") === head &&
+      sum === String(BigInt(head) * (BigInt(head) + 1n) / 2n);
 }
 
 function requireEverySelected(stream: PostgresqlAuditStream, status: Status, selected: number): void {
   try {
-    if (decodeAuditInteger(status.matching_events, "audit matching event count") !== selected) {
-      throw new TypeError(`the ${stream.name} index does not hold every event`);
+    if (decodeAuditInteger(status.page_events, "audit page event count") !== selected) {
+      throw new TypeError(`the key of the ${stream.name} does not lead to every event`);
     }
   } catch (error: unknown) {
     throw stream.unavailable(error);
