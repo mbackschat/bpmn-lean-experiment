@@ -71,10 +71,11 @@ def Accepts (s : State) (item : OpenItem) (root : ScopeOccurrenceId) (publicId :
 
 /-! ## The kernel's variable criteria are the law's
 
-`Kernel.Feature.Correlation.criterionHolds` meets a variable criterion by the rules above. A local criterion is proved
-one way only: that an occurrence owns at most one scope occurrence no called instance roots is no invariant's clause, so
-the law may name a second one, which the kernel never reads. No theorem states the business key's or the public
-identifier's comparison. -/
+`Kernel.Feature.Correlation.criterionHolds` meets a variable criterion by the rules above. A local criterion is met
+exactly in the scope occurrence the kernel reads for the item, which is one the law names and there whenever the law
+names any. That the law names no second one is not proved: that an occurrence owns at most one scope occurrence no
+called instance roots is no invariant's clause. No theorem states the business key's or the public identifier's
+comparison, or that the kernel requires every criterion (`Accepts`). -/
 
 /-- The kernel's comparison is `Alike`. -/
 theorem sameKindAndValue_iff (held expected : Value) :
@@ -134,22 +135,49 @@ theorem processVariable_iff {program : Program} {s : State} (formed : Laws.State
       beq_iff_eq.mpr (Laws.State.InstanceRoot.unique formed (standing found) at_)
     exact ⟨owner, read, own, found, bound⟩
 
-/-- **A local criterion the kernel meets holds by the law**: the scope occurrence it read is the item's own. -/
-theorem localVariable_holds {s : State} {item : OpenItem} {name : String} {expected : Value} {root : ScopeOccurrenceId}
-    {publicId : String}
-    (met : Feature.Correlation.criterionHolds s item { target := .localVariable name, expected } = true) :
-    CriterionHolds s item root publicId { target := .localVariable name, expected } := by
-  obtain ⟨owner, read, bound⟩ :=
-    (scan_iff s name expected (Feature.Correlation.criterionReads s item (.localVariable name))).mp met
-  have read : (Feature.Correlation.waitScope? s item == some owner) = true := read
-  have own := beq_iff_eq.mp read
-  refine ⟨owner, ?_, bound⟩
+/-- **A local criterion holds in the kernel exactly when the one scope occurrence it reads for the item binds it.** -/
+theorem localVariable_iff (s : State) (item : OpenItem) (name : String) (expected : Value) :
+    Feature.Correlation.criterionHolds s item { target := .localVariable name, expected } = true ↔
+      ∃ owner, Feature.Correlation.waitScope? s item = some owner ∧ Binds s owner name expected := by
+  refine (scan_iff s name expected (Feature.Correlation.criterionReads s item (.localVariable name))).trans ?_
+  constructor
+  · rintro ⟨owner, read, bound⟩
+    have read : (Feature.Correlation.waitScope? s item == some owner) = true := read
+    exact ⟨owner, beq_iff_eq.mp read, bound⟩
+  · rintro ⟨owner, own, bound⟩
+    have read : (Feature.Correlation.waitScope? s item == some owner) = true := beq_iff_eq.mpr own
+    exact ⟨owner, read, bound⟩
+
+/-- The scope occurrence the kernel reads for a local criterion is the item's own by the law. -/
+theorem waitScope?_holds {s : State} {item : OpenItem} {owner : ScopeOccurrenceId}
+    (own : Feature.Correlation.waitScope? s item = some owner) : HoldsWait s item owner := by
   unfold Feature.Correlation.waitScope? at own
   split at own
   · next passive => exact .inl ⟨passive, (Option.some.inj own).symm⟩
   · next active =>
     obtain ⟨entry, ⟨inside, owned, uncalled⟩, named⟩ := Laws.State.localScope?_owned own
     exact .inr ⟨by simpa using active, entry, inside, named, owned, uncalled⟩
+
+/-- In a well-formed state the kernel reads a scope occurrence for the item exactly when the law names one, so a wait
+with variables of its own is never read as one without. -/
+theorem waitScope?_isSome_iff {program : Program} {s : State} (formed : Laws.State.WellFormed program s) (item : OpenItem) :
+    (Feature.Correlation.waitScope? s item).isSome = true ↔ ∃ owner, HoldsWait s item owner := by
+  constructor
+  · intro found
+    obtain ⟨owner, own⟩ := Option.isSome_iff_exists.mp found
+    exact ⟨owner, waitScope?_holds own⟩
+  · rintro ⟨owner, ⟨passive, _⟩ | ⟨active, entry, inside, named⟩⟩
+    · simp [Feature.Correlation.waitScope?, passive]
+    · rw [Feature.Correlation.waitScope?, ite_eq_right (by simp [active])]
+      exact (Laws.State.localScope?_isSome_iff formed.owners).mpr ⟨entry, inside, named.2⟩
+
+/-- **A local criterion the kernel meets holds by the law**: the scope occurrence it read is the item's own. -/
+theorem localVariable_holds {s : State} {item : OpenItem} {name : String} {expected : Value} {root : ScopeOccurrenceId}
+    {publicId : String}
+    (met : Feature.Correlation.criterionHolds s item { target := .localVariable name, expected } = true) :
+    CriterionHolds s item root publicId { target := .localVariable name, expected } := by
+  obtain ⟨owner, own, bound⟩ := (localVariable_iff s item name expected).mp met
+  exact ⟨owner, waitScope?_holds own, bound⟩
 
 /-! ## The command's refusal -/
 
@@ -356,6 +384,12 @@ theorem either_scope_accepted (kind : OpenKind) : CriterionHolds waiting (catchW
 theorem host_local_accepted (kind : OpenKind) :
     CriterionHolds waiting (boundaryWait kind) root "p" (stepIs (.string "a")) :=
   ⟨inner, boundary_holds kind, step_held⟩
+
+/-- The kernel meets a local criterion: an Event Sub-Process start's, in the scope occurrence it waits in. -/
+theorem start_local_met (kind : OpenKind) :
+    Feature.Correlation.criterionHolds waiting (startWait kind) (stepIs (.string "a")) = true :=
+  (localVariable_iff waiting (startWait kind) "step" (.string "a")).mpr
+    ⟨inner, by simp [Feature.Correlation.waitScope?, startWait], step_held⟩
 
 /-- A catch without a scope occurrence of its own meets no local criterion, though the scope around it holds the value. -/
 theorem enclosing_local_rejected (kind : OpenKind) :
