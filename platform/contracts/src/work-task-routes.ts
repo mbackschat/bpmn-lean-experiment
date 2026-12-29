@@ -1,3 +1,4 @@
+import { decodeAuditOrder } from "./audit-cursor.js";
 import {
   decodeOpaqueWorkAuditCursor,
   decodePublicWorkTaskId,
@@ -18,6 +19,7 @@ const auditRequestFields = new Set([
   "cursor",
   "hostingProcessInstanceId",
   "limit",
+  "order",
   "taskProcessInstanceId",
 ]);
 
@@ -69,6 +71,7 @@ export function workAuditPath(request: WorkAuditRequest = {}): string {
   path = appendOptionalString(path, "taskProcessInstanceId", decoded.taskProcessInstanceId);
   path = appendOptionalString(path, "hostingProcessInstanceId", decoded.hostingProcessInstanceId);
   path = appendOptionalString(path, "actionKind", decoded.actionKind);
+  path = appendOptionalString(path, "order", decoded.order);
   path = appendOptionalString(path, "cursor", decoded.cursor);
   return appendOptionalNumber(path, "limit", decoded.limit);
 }
@@ -172,6 +175,7 @@ export function matchWorkAuditPath(
       case "taskProcessInstanceId":
       case "hostingProcessInstanceId":
       case "actionKind":
+      case "order":
         candidate[key] = value;
         break;
       case "cursor":
@@ -214,6 +218,9 @@ export function decodeWorkAuditRequest(value: unknown): WorkAuditRequest {
       : {}),
     ...(Object.hasOwn(value, "actionKind")
       ? { actionKind: decodeAuditActionKind(value.actionKind) }
+      : {}),
+    ...(Object.hasOwn(value, "order")
+      ? { order: decodeAuditOrder(value.order, "Work audit request.order") }
       : {}),
     ...(Object.hasOwn(value, "cursor")
       ? { cursor: decodeOpaqueWorkAuditCursor(value.cursor) }

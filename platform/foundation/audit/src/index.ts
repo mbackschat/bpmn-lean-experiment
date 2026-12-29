@@ -34,10 +34,6 @@ export type {
   NormalizedIncidentAuditSearchRequest,
   StoredIncidentAuditEvent,
 } from "./incident-audit-contracts.js";
-export {
-  decodeIncidentAuditCursor,
-  encodeIncidentAuditCursor,
-} from "./incident-audit-cursor.js";
 export { IncidentAuditEventFactory } from "./incident-audit-event-factory.js";
 export type { IncidentAuditEventSeed } from "./incident-audit-event-factory.js";
 export { IncidentAuditSearchService } from "./incident-audit-search-service.js";

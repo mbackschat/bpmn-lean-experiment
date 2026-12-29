@@ -10,3 +10,11 @@ export class InvalidAuditCursorError extends TypeError {
     this.name = "InvalidAuditCursorError";
   }
 }
+
+/** The one order that a request names. Without it a page runs in insertion order, the oldest event first. */
+export type AuditOrder = "newestFirst";
+
+export function decodeAuditOrder(value: unknown, label: string): AuditOrder {
+  if (value !== "newestFirst") throw new TypeError(`${label} is not public`);
+  return value;
+}

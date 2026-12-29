@@ -12,6 +12,7 @@ import {
   AuditStoredValueError,
 } from "./audit-contracts.js";
 import {
+  auditPageSql,
   contradictsFiltersSql,
   hostingProcessInstanceFilter,
   selectsByFiltersSql,
@@ -167,14 +168,15 @@ export class SqliteAuditRepository implements AuditRepository {
       requireFilterAgreement(this.#database, filters);
       const parameters: SQLInputValue[] = [];
       const selects = selectsByFiltersSql(filters, positional(parameters));
-      parameters.push(query.afterOrdinal ?? 0, query.limit);
+      const page = auditPageSql(query, positional(parameters));
+      parameters.push(query.limit);
       const rows = this.#database.prepare(`
       SELECT ordinal, event_id, actor_id, task_process_instance_id,
         hosting_process_instance_id, action_kind, action_id,
         action_outcome, event_json
       FROM work_audit_events
-      WHERE ${selects} AND ordinal > ?
-      ORDER BY ordinal ASC
+      WHERE ${selects} AND ${page.begins}
+      ORDER BY ordinal ${page.direction}
       LIMIT ?
       `).all(...parameters).map(decodeRow);
       this.#database.exec("COMMIT");

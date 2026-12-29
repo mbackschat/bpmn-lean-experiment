@@ -20,6 +20,8 @@ docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --reten
 docker compose up --no-build --wait
 ```
 
+`docker compose logs` shows what the services wrote. Each keeps its last 50 MB, in five files of at most 10 MB, and Docker drops what is older. The limit stands in [compose.yaml](compose.yaml) because Docker alone [keeps everything](https://docs.docker.com/engine/logging/configure/) until the disk is full. An installation of your own needs a limit too, set where its processes run: the platform writes to standard output and standard error and removes nothing itself.
+
 ## Try the release candidate with Docker or Rancher Desktop
 
 The [v0.2.0-rc.1 evaluation bundle](https://github.com/mbackschat/bpmn-lean-experiment/releases/download/v0.2.0-rc.1/mue-evaluation-v0.2.0-rc.1.tar.gz) runs the browser app and its engine from published Docker images. It packages release candidate `v0.2.0-rc.1` (commit `16c5b9f6`), built on the engine generation that preceded the current kernel. You need Docker Compose `2.24.4` or later, a browser, `curl`, and `shasum`. No repository checkout, Node, pnpm, Lean, Temporal installation, or image build is needed.

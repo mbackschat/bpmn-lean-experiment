@@ -18,7 +18,7 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
-import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
+import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 import type {
@@ -215,6 +215,17 @@ implements DefinitionScheduleRepository {
       }
       throw error;
     }
+  }
+
+  async remove(judged: DefinitionScheduleRecord): Promise<boolean> {
+    requireRemovableSchedule(judged);
+    const { reference } = judged;
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(reference), judged)) return false;
+      this.#database.prepare("DELETE FROM definition_schedules WHERE process_id = ? AND version = ? AND schedule_id = ?")
+        .run(reference.processId, reference.version, reference.scheduleId);
+      return true;
+    });
   }
 
   close(): void {

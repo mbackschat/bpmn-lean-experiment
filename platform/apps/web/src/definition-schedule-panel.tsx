@@ -10,6 +10,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import { ScheduleCreationKind, scheduleCreation } from "./definition-schedule-creation.ts";
+import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import { occurrencePage, occurrencePageSize, type OccurrencePage } from "./definition-schedule-occurrences.ts";
 import styles from "./definition-schedule-panel.module.css";
@@ -31,6 +32,7 @@ export function DefinitionSchedulePanel({
   const [pageFrom, setPageFrom] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>("list");
   const [error, setError] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<string | null>(null);
   const available = creation.kind === ScheduleCreationKind.Available;
 
   /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
@@ -101,9 +103,15 @@ export function DefinitionSchedulePanel({
   async function cancel(schedule: DefinitionSchedule): Promise<void> {
     setBusy(schedule.scheduleId);
     setError(null);
+    setRemoved(null);
     try {
-      const cancelled = await api.cancel(definition, schedule.scheduleId);
-      setSchedules((items) => replaceSchedule(items, cancelled));
+      const answer = await api.cancel(definition, schedule.scheduleId);
+      if (answer.status === DefinitionScheduleStatus.OutcomeUnknown) {
+        setSchedules((items) => items.filter(({ scheduleId }) => scheduleId !== answer.scheduleId));
+        setRemoved(answer.scheduleId);
+      } else {
+        setSchedules((items) => replaceSchedule(items, answer));
+      }
     } catch (cause: unknown) {
       setError(errorMessage(cause));
     } finally {
@@ -174,60 +182,24 @@ export function DefinitionSchedulePanel({
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
+      {removed === null ? null : (
+        <p className={styles.notice} role="status">
+          Schedule <code>{removed}</code> was removed from the list. It is not known whether it started an instance.
+        </p>
+      )}
       {schedules.length === 0 && busy !== "list" ? (
         <p className={styles.empty}>No schedules exist for this exact definition version.</p>
       ) : (
         <ul className={styles.list} aria-label="Definition schedules">
           {schedules.map((schedule) => (
-            <li key={schedule.scheduleId}>
-              <div className={styles.identity}>
-                <strong>{schedule.status}</strong>
-                <code>{schedule.scheduleId}</code>
-              </div>
-              <dl className={styles.facts}>
-                <div>
-                  <dt>Due</dt>
-                  <dd><time dateTime={schedule.dueAt}>{schedule.dueAt}</time></dd>
-                </div>
-                <div>
-                  <dt>Timer Start</dt>
-                  <dd><code>{schedule.timerStart.startEventId}</code></dd>
-                </div>
-                {schedule.status === DefinitionScheduleStatus.Refused ? (
-                  <div>
-                    <dt>Engine refusal</dt>
-                    <dd><code>{schedule.refusal}</code></dd>
-                  </div>
-                ) : null}
-                {schedule.status === DefinitionScheduleStatus.Started ? (
-                  <div>
-                    <dt>Process instance</dt>
-                    <dd>
-                      <code>{schedule.instance.processInstanceId}</code>
-                      <span>{schedule.instance.definition.processId}, version {schedule.instance.definition.version}</span>
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-              <div className={styles.actions}>
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  isPending={busy !== null}
-                  onPress={() => { void refresh(schedule); }}
-                >
-                  {busy === schedule.scheduleId ? "Working…" : "Refresh"}
-                </Button>
-                {schedule.status === DefinitionScheduleStatus.Scheduled ? (
-                  <Button
-                    variant={ButtonVariant.Danger}
-                    isPending={busy !== null}
-                    onPress={() => { void cancel(schedule); }}
-                  >
-                    Cancel
-                  </Button>
-                ) : null}
-              </div>
-            </li>
+            <DefinitionScheduleItem
+              key={schedule.scheduleId}
+              schedule={schedule}
+              busy={busy !== null}
+              working={busy === schedule.scheduleId}
+              onRefresh={() => { void refresh(schedule); }}
+              onCancel={() => { void cancel(schedule); }}
+            />
           ))}
         </ul>
       )}

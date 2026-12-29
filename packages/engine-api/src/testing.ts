@@ -13,6 +13,7 @@ import {
   type PopulationHost,
   type ScheduleHost,
   type StoredSchedule,
+  type TimerFiringOutcome,
 } from "@bpmn-lean/temporal-host/host";
 import { createMemoryProcessHost, type MemoryProcessHost, type MemoryTimerHost } from "@bpmn-lean/temporal-host/memory-host";
 
@@ -32,7 +33,8 @@ export interface MemoryScheduleHost extends ScheduleHost {
   /**
    * Takes the Schedule's action at the host clock, which must have reached its action instant: the firing Workflow,
    * named as Temporal names it, submits the occurrence's `timerStart` and keeps the population's answer. A refusal
-   * before acceptance fails it, as it fails the firing Workflow.
+   * before acceptance fails it, as it fails the firing Workflow, and the action is taken and the Schedule paused then, as
+   * `pauseOnFailure` makes Temporal do.
    */
   fire(scheduleId: string): Promise<CommandAnswer>;
   stored: (request: OneShotScheduleRequest) => ScheduleRecord | null;
@@ -106,7 +108,7 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
   const created: OneShotScheduleRequest[] = [];
   const paused: string[] = [];
   const deleted: string[] = [];
-  const answers = new Map<string, CommandAnswer>();
+  const outcomes = new Map<string, TimerFiringOutcome>();
   const host: MemoryScheduleHost = {
     created,
     paused,
@@ -133,8 +135,7 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
       return stored === null ? null : { ...stored, createdAtEpochMs: held.createdAtMs, observedAtEpochMs: now() };
     },
     async firing(workflowId) {
-      const answer = answers.get(workflowId);
-      return answer === undefined ? null : { kind: "answered", answer };
+      return outcomes.get(workflowId) ?? null;
     },
     async fire(scheduleId) {
       const held = live.get(scheduleId);
@@ -145,9 +146,13 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
       const workflowId = firingWorkflowId(request);
       const answer = await population.command("timerStart",
         { commandId: workflowId, deploymentId: firing.deploymentId, startEvent: firing.startEvent, dueMs: firing.dueMs });
-      if ("refused" in answer) throw new Error(`the population refused the firing of ${scheduleId} (${answer.refused})`);
-      answers.set(workflowId, answer);
       held.fired = true;
+      if ("refused" in answer) {
+        held.paused = true;
+        outcomes.set(workflowId, { kind: "failed", evidence: "The firing Workflow closed as FAILED." });
+        throw new Error(`the population refused the firing of ${scheduleId} (${answer.refused})`);
+      }
+      outcomes.set(workflowId, { kind: "answered", answer });
       return answer;
     },
     async pause(scheduleId) {

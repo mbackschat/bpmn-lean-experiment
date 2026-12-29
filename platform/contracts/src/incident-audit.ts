@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import type { AuditOrder } from "./audit-cursor.js";
 import type { PublicHeldStepId } from "./held-steps.js";
 import type { IncidentActionRequest, PublicEffectIncidentId, PublicEffectOccurrenceId } from "./incidents.js";
 
@@ -90,11 +91,13 @@ export type IncidentAuditRequest = DeepReadonly<{
   incidentActivation?: number;
   incidentGeneration?: number;
   actionKind?: IncidentAuditActionKind;
+  order?: AuditOrder;
+  /** Names the last event of a page read in the same order, and is refused in the other one. */
   cursor?: string;
   limit?: number;
 }>;
 
-/** One ascending insertion-order page with an exclusive opaque cursor. */
+/** One page in the order of its request, with an exclusive opaque cursor. */
 export type IncidentAuditPage = DeepReadonly<{
   events: IncidentAuditEvent[];
   nextCursor: string | null;

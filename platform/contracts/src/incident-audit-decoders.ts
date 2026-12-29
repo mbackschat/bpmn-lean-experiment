@@ -5,6 +5,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodeAuditOrder } from "./audit-cursor.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodePublicHeldStepId } from "./held-steps.js";
 import {
@@ -34,6 +35,7 @@ const requestFields = new Set([
   "incidentGeneration",
   "incidentProcessInstanceId",
   "limit",
+  "order",
 ]);
 const opaqueCursor = /^v1\.[A-Za-z0-9_-]+$/u;
 const canonicalUtcInstant =
@@ -172,6 +174,9 @@ export function decodeIncidentAuditRequest(
             "incident audit request.actionKind",
           ),
         }
+      : {}),
+    ...(Object.hasOwn(value, "order")
+      ? { order: decodeAuditOrder(readOwn(value, "order"), "incident audit request.order") }
       : {}),
     ...(Object.hasOwn(value, "cursor")
       ? {

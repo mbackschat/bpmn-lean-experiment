@@ -291,6 +291,7 @@ type WorkAuditRequest = DeepReadonly<{
   taskProcessInstanceId?: string;
   hostingProcessInstanceId?: string;
   actionKind?: "claim" | "release" | "completion";
+  order?: "newestFirst";
   cursor?: string;
   limit?: number;
 }>;
@@ -304,7 +305,18 @@ type PublicApiErrorResponse<Code extends string> = DeepReadonly<{
 type WorkApiErrorResponse = PublicApiErrorResponse<WorkApiErrorCode>;
 ```
 
-Audit uses an opaque `v1.` plus nonempty unpadded base64url cursor, default limit 50, and maximum limit 100. It sorts by private monotonically increasing insertion ordinal ascending. A cursor identifies the last returned ordinal exclusively, so the next page returns only later ordinals; inserting a later event never duplicates or reorders earlier pages. Filters are exact, query keys are unique, and an unknown or malformed cursor is invalid. `eventId` is a globally unique opaque public identity with no encoded order. `recordedAt` is the canonical UTC RFC 3339 form `YYYY-MM-DDTHH:mm:ss.sssZ`; offsets, missing milliseconds, and noncanonical equivalents are rejected.
+### Audit search
+
+Audit uses an opaque `v1.` plus nonempty unpadded base64url cursor, default limit 50, and maximum limit 100. It sorts by a private, monotonically increasing insertion ordinal. A cursor identifies the last returned ordinal exclusively.
+
+| `order` | Sorts | The next page returns | An event recorded while somebody pages |
+|---|---|---|---|
+| absent | ascending, the oldest event first | only later ordinals | comes on a later page, once the reader reaches it |
+| `newestFirst` | descending, the event recorded last first | only earlier ordinals | is on no further page; a request without a cursor begins with it |
+
+In both orders a later event never duplicates or reorders earlier pages. No other value of `order` is valid, the ascending order has no name, and a cursor belongs to the order in which it was given: in the other one it is refused like a malformed one, since it would skip or repeat events. The Action history page asks for `newestFirst`; the [per-instance export](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) is always ascending.
+
+Filters are exact, query keys are unique, and an unknown or malformed cursor is invalid. `eventId` is a globally unique opaque public identity with no encoded order. `recordedAt` is the canonical UTC RFC 3339 form `YYYY-MM-DDTHH:mm:ss.sssZ`; offsets, missing milliseconds, and noncanonical equivalents are rejected.
 
 The default fake policy permits an actor to read only audit events whose `actorId` equals its resolved actor ID. Omitting the filter implicitly selects that ID; explicitly selecting the same ID is equivalent; selecting another actor is 403 before repository search. Hosting-Process, task-Process, and action-kind filters narrow only that self-owned set. M3 has no administrator, cross-actor audit role, or audit-export authorization. A uniform-404 visibility failure is audit-silent: hidden, ineligible, metadata-free, another-actor, no-longer-current, and unknown tasks create no audit event or outbox item. `conflict` is retained only after the task was actor-visible and an observable compare-and-set race or same-actor action-content collision occurred.
 

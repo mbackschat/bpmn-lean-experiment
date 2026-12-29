@@ -18,6 +18,7 @@ import {
   DefinitionScheduleConflictError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionSchedule,
@@ -327,6 +328,7 @@ function toPublicSchedule(
     case DefinitionScheduleState.Scheduled:
     case DefinitionScheduleState.Missed:
     case DefinitionScheduleState.Cancelled:
+    case definitionScheduleOutcomeUnknown:
       return { ...base, status: schedule.status, instance: null };
     case DefinitionScheduleState.Refused:
       return { ...base, status: schedule.status, instance: null, refusal: schedule.refusal };
