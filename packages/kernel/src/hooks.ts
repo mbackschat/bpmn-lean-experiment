@@ -1387,9 +1387,9 @@ export interface Hooks {
    */
   readonly startsFired: (ctx: Ctx, input: StartInput) => Result<readonly ElementId[]>;
   /**
-   * Subscriptions: whether the open item is a correlated Message subscription on the channel whose criteria, evaluated
-   * in the current state, equal the delivered correlation; `false` for any other item. `population.ts` asks it to find
-   * the candidates of a correlated publication.
+   * Correlation: whether a publication on the channel with these criteria reaches the open item, read in the current
+   * state: a Message subscription, or a Receive Task's own wait under `MessageCorrelation.ApiCriteria`; `false` for any
+   * other item. `population.ts` asks it to find a publication's receivers.
    */
   readonly correlates: (
     ctx: Ctx, item: OpenItem, channel: MessageChannel, correlation: readonly CorrelationMatch[], state: State) => Result<boolean>;
