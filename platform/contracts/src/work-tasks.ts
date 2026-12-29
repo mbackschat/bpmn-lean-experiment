@@ -19,7 +19,7 @@ import type {
 } from "./work-completion-contracts.js";
 import type { PublicEmptyCompletion, WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 
-export { completesWithoutEntries } from "./work-completion-without-form.js";
+export { completesWithoutEntries } from "./work-completion-contracts.js";
 export type { PublicEmptyCompletion, PublicTakenOverValue, WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 export type {
   FormValidationIssue,

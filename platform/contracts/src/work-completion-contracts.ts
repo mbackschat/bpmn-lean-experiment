@@ -3,6 +3,8 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import type {
   PublicFormValue,
   PublicWorkTaskId,
+  WorkCompletionRequest,
+  WorkCompletionRequestWithoutEntries,
 } from "./work-tasks.js";
 
 export const structuredWorkCompletionRequestSchemaVersion =
@@ -40,3 +42,8 @@ export type StructuredWorkCompletionRequestV1 = DeepReadonly<{
    */
   shownVersions?: string[];
 }>;
+
+/** Stands apart from the decoders of these requests, since the first page of Work asks it and needs none of them. */
+export function completesWithoutEntries(request: WorkCompletionRequest): request is WorkCompletionRequestWithoutEntries {
+  return "submittedValues" in request && request.submittedValues.length === 0;
+}
