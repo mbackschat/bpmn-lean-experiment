@@ -24,6 +24,7 @@ import {
   cloneScheduleReference,
   isTerminalSchedule,
   projectDefinitionSchedule,
+  projectUnknownDefinitionSchedule,
   requireCanonicalDueAt,
   requireDefinitionReference,
   requireSameScheduleIntent,
@@ -53,6 +54,25 @@ import type {
 } from "./definition-schedule-contracts.js";
 
 type LoadedDefinition = RetainedDefinitionArtifacts & Readonly<{ definition: DefinitionMetadata }>;
+
+/** The row's instant has passed, and the engine cannot tell any more whether it fired. */
+class OutcomeUnknownError extends DefinitionScheduleIntegrityError {
+  readonly record: DefinitionScheduleRecord;
+
+  constructor(record: DefinitionScheduleRecord, evidence: string) {
+    super(evidence);
+    this.name = "DefinitionScheduleOutcomeUnknownError";
+    this.record = record;
+  }
+}
+
+/** Another request took the row away while this one worked on it. */
+class ScheduleRemovedError extends DefinitionScheduleConflictError {
+  constructor() {
+    super("the schedule was taken away meanwhile");
+    this.name = "DefinitionScheduleRemovedError";
+  }
+}
 
 /** Coordinates durable definition schedules without exposing host identities. */
 export class DefinitionScheduleService {
@@ -86,8 +106,7 @@ export class DefinitionScheduleService {
     if (previous !== null) {
       // A reserved row keeps the occurrence it was made for, whatever the engine compiles the document to now.
       requireSameScheduleIntent(previous, loaded.definition, previous.timerStart, dueAt);
-      const record = await this.#reconcile(previous, loaded.bytes);
-      return { created: false, schedule: projectDefinitionSchedule(record) };
+      return { created: false, schedule: await this.#told(previous, loaded.bytes) };
     }
     const timerStart = await this.#validateDefinition(loaded);
     const current = await this.#dependencies.schedules.get(reference);
@@ -102,11 +121,8 @@ export class DefinitionScheduleService {
       ? await this.#reserve(reference, loaded, timerStart, dueAt)
       : { inserted: false, record: current };
     requireSameScheduleIntent(reservation.record, loaded.definition, timerStart, dueAt);
-    const record = await this.#reconcile(reservation.record, loaded.bytes);
-    return {
-      created: reservation.inserted && record.state !== DefinitionScheduleState.Cancelled,
-      schedule: projectDefinitionSchedule(record),
-    };
+    const schedule = await this.#told(reservation.record, loaded.bytes);
+    return { created: reservation.inserted && schedule.status !== DefinitionScheduleState.Cancelled, schedule };
   }
 
   /**
@@ -137,9 +153,17 @@ export class DefinitionScheduleService {
     const selected = cloneScheduleReference(reference);
     requireScheduleReference(selected);
     const record = await this.#dependencies.schedules.get(selected);
-    return record === null
-      ? null
-      : projectDefinitionSchedule(await this.#reconcile(record));
+    return record === null ? null : await unlessRemoved(this.#told(record));
+  }
+
+  /** Reconciles the row and tells it as it is then, also when nobody can tell its outcome any more. */
+  async #told(record: DefinitionScheduleRecord, knownBytes?: Uint8Array): Promise<DefinitionSchedule> {
+    try {
+      return projectDefinitionSchedule(await this.#reconcile(record, knownBytes));
+    } catch (error: unknown) {
+      if (error instanceof OutcomeUnknownError) return projectUnknownDefinitionSchedule(error.record);
+      throw error;
+    }
   }
 
   async list(
@@ -150,11 +174,16 @@ export class DefinitionScheduleService {
     const schedules = await this.#dependencies.schedules.listForDefinition(selected);
     const result: DefinitionSchedule[] = [];
     for (const record of schedules) {
-      result.push(projectDefinitionSchedule(await this.#reconcile(record)));
+      const schedule = await unlessRemoved(this.#told(record));
+      if (schedule !== null) result.push(schedule);
     }
     return result;
   }
 
+  /**
+   * Cancels a schedule that has not fired. One whose outcome nobody can tell any more is taken away instead, and told as
+   * exactly that: it may have started an instance, so it is not `cancelled`.
+   */
   async delete(
     reference: DefinitionScheduleReference,
   ): Promise<DefinitionSchedule | null> {
@@ -164,7 +193,14 @@ export class DefinitionScheduleService {
     if (requested === null) {
       return null;
     }
-    const record = await this.#reconcile(requested);
+    let record: DefinitionScheduleRecord | null;
+    try {
+      record = await unlessRemoved(this.#reconcile(requested));
+    } catch (error: unknown) {
+      if (!(error instanceof OutcomeUnknownError)) throw error;
+      return await this.#takeAway(error.record) ? projectUnknownDefinitionSchedule(error.record) : await this.delete(selected);
+    }
+    if (record === null) return null;
     switch (record.state) {
       case DefinitionScheduleState.Cancelled:
         return projectDefinitionSchedule(record);
@@ -182,6 +218,14 @@ export class DefinitionScheduleService {
           `cancellation reconciliation stopped in ${record.state}`,
         );
     }
+  }
+
+  /** Takes away a row of unknown outcome with the Schedule its cancellation may have created; `false` when the row is another by now. */
+  async #takeAway(record: DefinitionScheduleRecord): Promise<boolean> {
+    if (!await this.#dependencies.host.delete(await this.#hostInput(record))) {
+      throw new DefinitionScheduleConflictError("the stopped Schedule must still refuse a create that may be under way");
+    }
+    return await this.#dependencies.schedules.remove(record);
   }
 
   /**
@@ -211,7 +255,7 @@ export class DefinitionScheduleService {
         )
       )
     ) {
-      await this.#reconcile(current);
+      await unlessRemoved(this.#reconcile(current));
     }
   }
 
@@ -424,8 +468,9 @@ export class DefinitionScheduleService {
   /**
    * Applies a host answer to the row it was asked for. A row that is another by now is reconciled anew: its lifecycle only
    * goes forward, and what the host answered for the earlier one, such as an unexpected pause, says nothing against it.
-   * One that has its outcome was perhaps cleaned up before this call created a Schedule, answered or not, whether that is
-   * recorded yet or not; nobody else would remove it, and Temporal keeps a paused one for good, so it is deleted here.
+   * One that has its outcome, or is gone, was perhaps cleaned up before this call created a Schedule, answered or not,
+   * whether that is recorded yet or not; nobody else would remove it, and Temporal keeps a paused one for good, so it is
+   * deleted here.
    */
   async #judge(
     record: DefinitionScheduleRecord,
@@ -434,15 +479,16 @@ export class DefinitionScheduleService {
     paused: boolean,
   ): Promise<DefinitionScheduleRecord> {
     const [answer] = await Promise.allSettled([call]);
-    let current: DefinitionScheduleRecord;
+    let current: DefinitionScheduleRecord | null;
     try {
-      current = await this.#requireCurrent(record.reference);
-      if (isTerminalSchedule(current.state)) await this.#dependencies.host.delete(input);
+      current = await this.#dependencies.schedules.get(record.reference);
+      if (current === null || isTerminalSchedule(current.state)) await this.#dependencies.host.delete(input);
     } catch (error: unknown) {
       if (answer.status === "rejected") this.#reportFailure(answer.reason);
       throw error;
     }
     if (answer.status === "rejected") throw answer.reason;
+    if (current === null) throw new ScheduleRemovedError();
     return isDeepStrictEqual(current, record)
       ? await this.#applyHostResult(current, answer.value, input, paused)
       : await this.#reconcileLifecycle(current, input.bytes);
@@ -455,6 +501,11 @@ export class DefinitionScheduleService {
     paused: boolean,
   ): Promise<DefinitionScheduleRecord> {
     switch (result.phase) {
+      case DefinitionScheduleHostPhase.OutcomeUnknown:
+        // Temporal forgets a Schedule only after its instant, so one missing before that was lost otherwise.
+        throw Date.parse(record.dueAt) <= this.#dependencies.now()
+          ? new OutcomeUnknownError(record, result.evidence)
+          : new DefinitionScheduleIntegrityError(result.evidence);
       case DefinitionScheduleHostPhase.Unserved:
       case DefinitionScheduleHostPhase.IntegrityFailure:
         throw new DefinitionScheduleIntegrityError(result.evidence);
@@ -614,12 +665,18 @@ export class DefinitionScheduleService {
     reference: DefinitionScheduleReference,
   ): Promise<DefinitionScheduleRecord> {
     const current = await this.#dependencies.schedules.get(reference);
-    if (current === null) {
-      throw new DefinitionScheduleIntegrityError(
-        "schedule disappeared during lifecycle reconciliation",
-      );
-    }
+    if (current === null) throw new ScheduleRemovedError();
     return current;
+  }
+}
+
+/** What `answer` tells, or `null` when another request took its schedule away meanwhile. */
+async function unlessRemoved<Answer>(answer: Promise<Answer>): Promise<Answer | null> {
+  try {
+    return await answer;
+  } catch (error: unknown) {
+    if (error instanceof ScheduleRemovedError) return null;
+    throw error;
   }
 }
 

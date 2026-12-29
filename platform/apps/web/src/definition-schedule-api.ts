@@ -158,14 +158,18 @@ export class DefinitionScheduleApiClient {
     return await this.#readItem("GET", definition, scheduleId);
   }
 
+  /** The cancelled schedule, or the one the platform took away because nobody can tell its outcome any more. */
   async cancel(
     definition: DeployedDefinitionVersion,
     scheduleId: string,
   ): Promise<DefinitionSchedule> {
     const schedule = await this.#readItem("DELETE", definition, scheduleId);
-    if (schedule.status !== DefinitionScheduleStatus.Cancelled) {
+    if (
+      schedule.status !== DefinitionScheduleStatus.Cancelled &&
+      schedule.status !== DefinitionScheduleStatus.OutcomeUnknown
+    ) {
       throw new DefinitionProtocolError(
-        "definition-schedule cancellation response is not cancelled",
+        "definition-schedule cancellation response is neither cancelled nor of unknown outcome",
       );
     }
     return schedule;

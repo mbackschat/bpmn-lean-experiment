@@ -23,6 +23,7 @@ import {
   DefinitionScheduleState,
   InMemoryConfirmedProcessInstanceRepository,
   PostgresqlDefinitionsRecoveryStepKind,
+  definitionScheduleOutcomeUnknown,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionScheduleHost,
@@ -154,13 +155,59 @@ export function registerScheduleCancellationContract(
       assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Started);
     });
 
-    scenario(`a reservation ${cancelled ? "cancelled" : "recovered"} once Temporal may have forgotten its Schedule stays undecided`, async (fixture) => {
+    scenario(`a reservation ${cancelled ? "being cancelled" : "recovered"} once Temporal may have forgotten its Schedule stays undecided`, async (fixture) => {
       await fixture.reserveInterrupted();
+      if (cancelled) await fixture.schedules.requestCancellation(fixture.reference);
       fixture.at(due + forgottenAfter);
-      if (cancelled) await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleIntegrityError);
-      else assert.equal((await fixture.recover()).length, 1);
+      assert.equal((await fixture.recover()).length, 1);
       assert.equal((await fixture.schedules.get(fixture.reference))?.state,
         cancelled ? DefinitionScheduleState.Cancelling : DefinitionScheduleState.CreatingHost);
+    });
+  }
+
+  for (const answered of [true, false]) {
+    scenario(`a schedule whose ${answered ? "" : "unanswered "}creation Temporal forgot is told as unknown, and its deletion takes it away without calling it cancelled`, async (fixture) => {
+      if (answered) await fixture.service().put({ ...fixture.reference, dueAt });
+      else await fixture.reserveInterrupted("after");
+      fixture.at(due + forgottenAfter);
+      await fixture.host.schedules.delete(hostScheduleId);
+      const unknown = await fixture.service().get(fixture.reference);
+      assert.deepEqual([unknown?.status, unknown?.instance], [definitionScheduleOutcomeUnknown, null]);
+      assert.deepEqual(await fixture.service().list(fixture.reference), [unknown]);
+      assert.deepEqual(await fixture.service().put({ ...fixture.reference, dueAt }), { created: false, schedule: unknown });
+      assert.deepEqual(await fixture.service().delete(fixture.reference), unknown);
+      assert.deepEqual(await fixture.observed(), [undefined, "absent"]);
+      assert.deepEqual(await fixture.service().list(fixture.reference), []);
+      assert.equal(await fixture.service().delete(fixture.reference), null);
+      assert.deepEqual(await fixture.recover(), []);
+    });
+  }
+
+  scenario("a schedule that vanished before its instant is not told as unknown, and stays", async (fixture) => {
+    await fixture.service().put({ ...fixture.reference, dueAt });
+    await fixture.host.schedules.delete(hostScheduleId);
+    await assert.rejects(fixture.service().list(fixture.reference), DefinitionScheduleIntegrityError);
+    await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleIntegrityError);
+    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Cancelling);
+  });
+
+  for (const [who, late] of [
+    ["reading", async (fixture) => assert.equal(await fixture.service().get(fixture.reference), null)],
+    ["list", async (fixture) => assert.deepEqual(await fixture.service().list(fixture.reference), [])],
+    ["recovery", async (fixture) => { await fixture.recover(1); }],
+  ] as ReadonlyArray<readonly [string, (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<unknown>]>) {
+    scenario(`the paused create a ${who} sent for a schedule that somebody took away meanwhile is removed`, async (fixture) => {
+      await fixture.reserveInterrupted();
+      await fixture.schedules.requestCancellation(fixture.reference);
+      fixture.at(due + forgottenAfter);
+      const held = gate();
+      fixture.beforeNextCreate(held.pass);
+      const stale = late(fixture);
+      await held.reached;
+      assert.equal((await fixture.service().delete(fixture.reference))?.status, definitionScheduleOutcomeUnknown);
+      held.release();
+      await stale;
+      assert.deepEqual(await fixture.observed(), [undefined, "absent"]);
     });
   }
 

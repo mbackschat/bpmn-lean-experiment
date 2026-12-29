@@ -22,7 +22,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
+import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -225,6 +225,19 @@ export class PostgresqlDefinitionScheduleRepository
         );
       }
       return requireOwnSchedule(reference, decodeRecord(row));
+    });
+  }
+
+  async remove(judged: DefinitionScheduleRecord): Promise<boolean> {
+    requireRemovableSchedule(judged);
+    const { reference } = judged;
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, reference, true), judged)) return false;
+      await session.query({
+        text: "DELETE FROM bpmn_platform.definition_schedules WHERE process_id = $1 AND version = $2 AND schedule_id = $3",
+        values: [encodePostgresqlText(reference.processId), reference.version, encodePostgresqlText(reference.scheduleId)],
+      });
+      return true;
     });
   }
 }

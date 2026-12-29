@@ -31,6 +31,12 @@ export const DefinitionScheduleState = {
 export type DefinitionScheduleState =
   typeof DefinitionScheduleState[keyof typeof DefinitionScheduleState];
 
+/**
+ * The public status of a schedule whose due instant has passed and of which nothing tells any more whether it started an
+ * instance. It is an answer and no stored state: each reading asks the engine anew.
+ */
+export const definitionScheduleOutcomeUnknown = "outcomeUnknown";
+
 export const DefinitionScheduleHostPhase = {
   Pending: "pending",
   /** The action ran and the engine has not answered its firing yet. */
@@ -41,6 +47,8 @@ export const DefinitionScheduleHostPhase = {
   Missed: "missed",
   /** The deployment does not serve now what the version needs, so nothing was created; it may serve it again. */
   Unserved: "unserved",
+  /** Nothing the engine can still ask tells whether the occurrence fired. */
+  OutcomeUnknown: "outcomeUnknown",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -124,6 +132,8 @@ export interface DefinitionScheduleRepository {
   requestCancellation(
     reference: DefinitionScheduleReference,
   ): Promise<DefinitionScheduleRecord | null>;
+  /** Takes a `cancelling` row away while it is exactly `judged`, and answers whether it did; a row in another state throws. */
+  remove(judged: DefinitionScheduleRecord): Promise<boolean>;
 }
 
 export type DefinitionScheduleValidationRequest = Readonly<{
@@ -208,12 +218,18 @@ export type UnservedDefinitionScheduleHostResult = Readonly<{
   evidence: string;
 }>;
 
+export type UnknownDefinitionScheduleHostResult = Readonly<{
+  phase: typeof DefinitionScheduleHostPhase.OutcomeUnknown;
+  evidence: string;
+}>;
+
 export type DefinitionScheduleHostResult =
   | PendingDefinitionScheduleHostResult
   | StartedDefinitionScheduleHostResult
   | RefusedDefinitionScheduleHostResult
   | MissedDefinitionScheduleHostResult
   | UnservedDefinitionScheduleHostResult
+  | UnknownDefinitionScheduleHostResult
   | IntegrityDefinitionScheduleHostResult;
 
 /** Handle-free host capability consumed by the definition schedule lifecycle. */
@@ -276,6 +292,10 @@ export type DefinitionSchedule =
     }>)
   | (DefinitionScheduleBase & Readonly<{
       status: typeof DefinitionScheduleState.Cancelled;
+      instance: null;
+    }>)
+  | (DefinitionScheduleBase & Readonly<{
+      status: typeof definitionScheduleOutcomeUnknown;
       instance: null;
     }>);
 

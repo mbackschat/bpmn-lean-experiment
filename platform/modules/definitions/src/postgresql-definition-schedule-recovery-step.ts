@@ -120,9 +120,9 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     const [answer] = await Promise.allSettled([this.#options.host[operation](request)]);
     const unanswered = answer.status === "rejected" ? { error: answer.reason } : null;
     const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
-    if (current !== null && isTerminalSchedule(current.state)) {
-      // The row was perhaps cleaned up before this call created a Schedule, answered or not, whether that is recorded yet or
-      // not; nobody else would remove it, and Temporal keeps a paused one for good.
+    if (current === null || isTerminalSchedule(current.state)) {
+      // The row was perhaps cleaned up or taken away before this call created a Schedule, answered or not, whether that is
+      // recorded yet or not; nobody else would remove it, and Temporal keeps a paused one for good.
       try {
         await this.#options.host.delete(request);
       } catch (error: unknown) {
@@ -204,6 +204,7 @@ function applyHostResult(
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
       return retryHostUnavailable(null);
+    case DefinitionScheduleHostPhase.OutcomeUnknown:
     case DefinitionScheduleHostPhase.IntegrityFailure:
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
