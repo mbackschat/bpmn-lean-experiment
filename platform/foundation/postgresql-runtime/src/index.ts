@@ -11,3 +11,5 @@ export type {
   PostgresqlRuntimeOptions,
   PostgresqlSession,
 } from "./postgresql-runtime.js";
+export { SharedReading } from "./shared-reading.js";
+export type { SharedLook } from "./shared-reading.js";

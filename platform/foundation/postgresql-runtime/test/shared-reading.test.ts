@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime";
+
+/** Readings that end when the test says so, each with its number as its value. */
+function readings() {
+  const begun: PromiseWithResolvers<number>[] = [];
+  const clock = { ms: 0 };
+  const shared = new SharedReading<number>(async () => {
+    const reading = Promise.withResolvers<number>();
+    begun.push(reading);
+    return await reading.promise;
+  }, 2_000, () => clock.ms);
+  return { begun, clock, shared, end: (number: number) => { begun[number - 1]!.resolve(number); } };
+}
+const earlier = (value: number) => ({ value, isEarlier: true });
+
+test("everybody who looks while a reading runs or soon after it gets that one, and is told that it began before", async () => {
+  const { begun, clock, shared, end } = readings();
+  const looks = [shared.look(), shared.look(), shared.look()];
+  assert.equal(begun.length, 1);
+  end(1);
+  assert.deepEqual(await Promise.all(looks), [{ value: 1, isEarlier: false }, earlier(1), earlier(1)]);
+  clock.ms = 1_999;
+  assert.deepEqual(await shared.look(), earlier(1));
+  clock.ms = 2_000;
+  const later = shared.look();
+  end(2);
+  assert.deepEqual(await later, { value: 2, isEarlier: false });
+  assert.equal(begun.length, 2);
+});
+
+test("a failed reading reaches those who waited for it, and the next look reads again", async () => {
+  const { begun, shared, end } = readings();
+  const waiting = [shared.look(), shared.look()];
+  begun[0]!.reject(new Error("the store is away"));
+  for (const look of waiting) await assert.rejects(look, /the store is away/u);
+  const next = shared.look();
+  end(2);
+  assert.deepEqual(await next, { value: 2, isEarlier: false });
+});
+
+test("who needs a newer reading gets one that begins after the running one, together with all who need one by then", async () => {
+  for (const fails of [false, true]) {
+    const { begun, shared, end } = readings();
+    const first = shared.look();
+    const renewed = [shared.renew(), shared.renew()];
+    await new Promise(setImmediate);
+    assert.equal(begun.length, 1, "never two at once");
+    if (fails) {
+      begun[0]!.reject(new Error("away"));
+      await assert.rejects(first);
+    } else {
+      end(1);
+      await first;
+    }
+    await new Promise(setImmediate);
+    assert.equal(begun.length, 2);
+    const tooLate = shared.renew();
+    end(2);
+    assert.deepEqual(await Promise.all(renewed), [2, 2]);
+    await new Promise(setImmediate);
+    end(3);
+    assert.equal(await tooLate, 3, "the second one had begun before");
+    assert.deepEqual(await shared.look(), earlier(3));
+  }
+});
+
+test("refuses to share for no time", () => {
+  for (const time of [0, -1, 0.5, Number.NaN]) assert.throws(() => new SharedReading(async () => 1, time), TypeError);
+});
