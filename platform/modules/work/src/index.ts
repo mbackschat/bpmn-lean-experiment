@@ -71,6 +71,7 @@ export type {
   BoundHumanTaskDefinitionV1,
   HumanTaskCatalogReader,
 } from "./human-task-catalog-reader.js";
+export { expectedEntries } from "./expected-entries.js";
 export { WorkTaskDetailService } from "./work-task-detail-service.js";
 export type { ActorVisibleWorkTaskDetail } from "./work-task-detail-service.js";
 export {

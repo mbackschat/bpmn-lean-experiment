@@ -7,7 +7,7 @@ import type {
   WorkCompletionRequest,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
-import { structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
+import { completesWithoutEntries, structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
@@ -40,6 +40,7 @@ export type WorkCompletionView =
   | Readonly<{
       kind: typeof WorkCompletionViewKind.Rejected;
       result: Extract<WorkCompletionResult, { state: "rejected" }>;
+      withoutEntries?: true;
     }>;
 
 /** Whether the outcome is still open. The task cannot be left then, so the page must show what resolves it. */
@@ -88,6 +89,7 @@ export type StructuredCompletionSubmission = Pick<
 
 export type WorkCompletionSubmission =
   | Extract<PublicFormValue, { kind: "string" | "boolean" }>
+  | Readonly<{ kind: "none" }>
   | StructuredCompletionSubmission;
 
 /** Mints and freezes one exact completion operation before its first submission. */
@@ -131,6 +133,10 @@ function createCompletionRequest(
       resolutionActionId: submission.resolutionActionId,
       fields: Object.freeze(structuredClone(submission.fields)),
     });
+  }
+  if (submission.kind === "none") {
+    if (form !== null) throw new Error("Only a task without a form is completed without entries.");
+    return Object.freeze({ taskId, expectedClaimGeneration, submittedValues: Object.freeze([] as const) });
   }
   if (form === null || "schemaVersion" in form) {
     throw new Error("A legacy completion requires the legacy task form.");
@@ -177,7 +183,11 @@ export function resolveCompletionResult(
       return {
         operation: null,
         closeDetail: false,
-        view: { kind: WorkCompletionViewKind.Rejected, result },
+        view: {
+          kind: WorkCompletionViewKind.Rejected,
+          result,
+          ...(completesWithoutEntries(operation.request) ? { withoutEntries: true as const } : {}),
+        },
       };
     case "indeterminate":
       return {

@@ -1,6 +1,7 @@
-import { FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
+import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
+  LegacyWorkCompletionRequest,
   PublicFormField,
   PublicWorkTaskId,
   WorkAuditAction,
@@ -106,6 +107,15 @@ export class WorkCompletionService {
           submittedValues: computation.submittedValues,
         },
       };
+    } else if (completesWithoutEntries(request)) {
+      if (visible.detail.form !== null || visible.detail.expectsEntries === true) return { kind: "formValueIncompatible" };
+      binding = {
+        actionId,
+        actorId,
+        task: referenceForVisible(visible),
+        claimGeneration: request.expectedClaimGeneration,
+        submittedField: null,
+      };
     } else {
       const form = visible.detail.form;
       if (form === null || "schemaVersion" in form) return { kind: "notFound" };
@@ -165,6 +175,9 @@ export class WorkCompletionService {
     ) return false;
     if ("submittedField" in binding) {
       if (isStructuredRequest(request)) return false;
+      if (completesWithoutEntries(request) || binding.submittedField === null) {
+        return completesWithoutEntries(request) && binding.submittedField === null;
+      }
       const submitted = request.submittedValues[0];
       return binding.submittedField.key === submitted.key &&
         sameJson(binding.submittedField.value, submitted.value);
@@ -226,7 +239,7 @@ function referenceForVisible(
 
 function projectSubmittedField(
   field: PublicFormField,
-  submitted: Extract<WorkCompletionRequest, { submittedValues: unknown }>["submittedValues"][0],
+  submitted: LegacyWorkCompletionRequest["submittedValues"][0],
 ): WorkSubmittedField | null {
   if (submitted.key !== field.key) return null;
   switch (submitted.value.kind) {

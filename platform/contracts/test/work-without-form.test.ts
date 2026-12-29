@@ -1,0 +1,46 @@
+/** The contract of a task that asks for no entries: its completion carries none, and its detail says when the model expects some. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodePublicTaskDetail, decodeWorkCompletionRequest, decodeWorkCompletionResult } from "@bpmn-lean/platform-contracts";
+
+const taskId = { processInstanceId: "I", elementId: "Review", activation: 1 };
+const request = { taskId, expectedClaimGeneration: 1, submittedValues: [] };
+const workTask = (form: object = {}) => ({
+  hostingInstance: {
+    processInstanceId: "I",
+    definition: {
+      processId: "P", version: 1, semanticProfile: "bpmn-2.0.2", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+      source: { kind: "bpmnSource", id: "p.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
+    },
+  },
+  task: { id: taskId, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] }, ...form } },
+  claimGeneration: 1,
+  claim: { actorId: "demo-user", generation: 1 },
+  claimableByCurrentActor: false,
+});
+
+test("a completion without entries has an empty list, and nothing beside it", () => {
+  assert.deepEqual(decodeWorkCompletionRequest(request), request);
+  const value = { key: "approved", value: { kind: "boolean", value: true } };
+  for (const refused of [
+    { ...request, submittedValues: [value, value] }, { ...request, submittedValues: null }, { ...request, submittedValues: undefined },
+    { ...request, shownVersions: [] }, { ...request, expectedClaimGeneration: 0 },
+  ]) assert.throws(() => decodeWorkCompletionRequest(refused), TypeError, JSON.stringify(refused));
+});
+
+test("only the detail of a task without a form says that the model expects entries", () => {
+  const detail = { workTask: workTask(), form: null };
+  assert.deepEqual(decodePublicTaskDetail(detail), detail);
+  assert.deepEqual(decodePublicTaskDetail({ ...detail, expectsEntries: true }), { ...detail, expectsEntries: true });
+  assert.throws(() => decodePublicTaskDetail({ ...detail, expectsEntries: false }), TypeError);
+  assert.throws(() => decodePublicTaskDetail({
+    workTask: workTask({ form: { fields: [{ key: "approved", type: "boolean" }] } }), expectsEntries: true,
+    form: { fields: [{ key: "approved", type: "boolean", currentValue: { kind: "absent" }, compatibility: "compatible" }] },
+  }), /public fields/u);
+});
+
+test("a completion refused because the model expects entries says so", () => {
+  const result = { state: "rejected", actionId: "a", taskId, engineResult: { kind: "semantic", outcome: "rejected", reason: "entriesExpected" } };
+  assert.deepEqual(decodeWorkCompletionResult(result), result);
+});

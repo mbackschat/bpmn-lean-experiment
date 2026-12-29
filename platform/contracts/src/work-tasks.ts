@@ -17,7 +17,10 @@ import type {
   LegacyWorkCompletionRequest,
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
+import type { WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 
+export { completesWithoutEntries } from "./work-completion-without-form.js";
+export type { WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 export type {
   FormValidationIssue,
   FormValidationIssueTarget,
@@ -139,6 +142,11 @@ export type PublicFormField =
 export type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
   form: PublicTaskForm;
+  /**
+   * There only beside `form: null`: the process model expects values of this task, as by a Data Output, that no form asks
+   * for, so the engine refuses a completion without entries.
+   */
+  expectsEntries?: true;
 }>;
 
 export type WorkClaimRequest = DeepReadonly<{
@@ -164,6 +172,7 @@ export type WorkReleaseResult = DeepReadonly<{
 
 export type WorkCompletionRequest =
   | LegacyWorkCompletionRequest
+  | WorkCompletionRequestWithoutEntries
   | StructuredWorkCompletionRequestV1;
 
 /**
@@ -186,6 +195,8 @@ export enum CompletionRefusalReason {
   TooManySteps = "tooManySteps",
   /** After the completion the instance would wait for more Timers at once than the engine keeps. */
   TooManyTimers = "tooManyTimers",
+  /** The process model expects a value of this task that the completion did not have. */
+  EntriesExpected = "entriesExpected",
 }
 
 export type WorkCompletionResult =

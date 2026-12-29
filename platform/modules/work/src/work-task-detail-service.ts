@@ -44,6 +44,8 @@ type WorkDetailGatewayPort = Readonly<{
 type WorkTaskDetailServiceOptions = Readonly<{
   work: WorkVisibleTaskReader | WorkExactTaskDetailReader;
   gateway: WorkDetailGatewayPort;
+  /** Whether the model of this task, which has no form, expects values of it; without it none is said to. */
+  expectsEntries?: (task: ActorVisibleSystemWorkTask) => Promise<boolean>;
 }>;
 
 export type ActorVisibleWorkTaskDetail = ActorVisibleSystemWorkTask & Readonly<{
@@ -107,7 +109,11 @@ export class WorkTaskDetailService {
       }
       return {
         ...current,
-        detail: { workTask: current.publicTask, form: null },
+        detail: {
+          workTask: current.publicTask,
+          form: null,
+          ...(await this.#options.expectsEntries?.(current) === true ? { expectsEntries: true as const } : {}),
+        },
       };
     }
     const field = metadata.form.fields[0];

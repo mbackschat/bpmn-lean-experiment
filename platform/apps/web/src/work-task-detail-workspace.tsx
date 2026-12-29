@@ -21,6 +21,7 @@ import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
+import { MissingForm, TaskWithoutEntries } from "./work-task-without-form.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
@@ -173,6 +174,7 @@ export function WorkTaskForm({
   onComplete,
   onReadAgain,
 }: WorkTaskFormProps) {
+  if (detail.expectsEntries === true) return <MissingForm />;
   if (detail.workTask.claim === null) {
     return <p role="alert">Claim this task before completing it.</p>;
   }
@@ -198,8 +200,19 @@ export function WorkTaskForm({
       </>
     );
   }
-  const field = detail.form?.fields[0];
-  if (field === undefined) return <p>This task has no generated form.</p>;
+  if (detail.form === null) {
+    return (
+      <>
+        {outdatedNotice}
+        <TaskWithoutEntries
+          isDisabled={blocked}
+          isPending={completionView.kind === WorkCompletionViewKind.Submitting}
+          onComplete={() => { onComplete({ kind: "none" }); }}
+        />
+      </>
+    );
+  }
+  const field = detail.form.fields[0];
   if (field.compatibility === "incompatible") {
     return <p role="alert">The current value does not match the declared field type.</p>;
   }

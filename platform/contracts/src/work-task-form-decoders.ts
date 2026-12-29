@@ -42,14 +42,17 @@ export const publicTaskDetailSignedPositions = /* @__PURE__ */ structuredFormSig
 /** Decodes legacy or structured form state without weakening the exact M3 arm. */
 export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
   requireObject(value, "Work task detail");
-  requireExactKeys(value, "Work task detail", ["form", "workTask"]);
-  const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   const formValue = readOwn(value, "form");
+  const expectsEntries = formValue === null && Object.hasOwn(value, "expectsEntries");
+  requireExactKeys(value, "Work task detail", ["form", "workTask", ...(expectsEntries ? ["expectsEntries"] : [])]);
+  const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   if (formValue === null) {
     if (hasLegacyForm(workTask.task.metadata)) {
       throw new TypeError("Work task detail.form must preserve published form metadata");
     }
-    return { workTask, form: null };
+    if (!expectsEntries) return { workTask, form: null };
+    if (readOwn(value, "expectsEntries") !== true) throw new TypeError("Work task detail.expectsEntries must be true or absent");
+    return { workTask, form: null, expectsEntries: true };
   }
   requireObject(formValue, "Work task detail.form");
   if (Object.hasOwn(formValue, "schemaVersion")) {

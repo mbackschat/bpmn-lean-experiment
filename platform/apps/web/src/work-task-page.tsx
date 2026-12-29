@@ -78,7 +78,7 @@ function CompletionState({
     case WorkCompletionViewKind.Rejected:
       return (
         <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">
-          {rejectedCompletionMessage(view.result)}
+          {rejectedCompletionMessage(view.result, view.withoutEntries)}
         </p>
       );
     case WorkCompletionViewKind.NotAccepted:
