@@ -50,6 +50,7 @@ test("task collection remains usable and contained at the declared viewport @res
   await expect(taskCollection.getByRole("row")).toHaveCount(5);
   await expect(taskCollection).toContainText(fixtureLabels.task);
   await expect(taskCollection).toContainText(fixtureLabels.process);
+  await expect(taskCollection).toContainText(fixtureLabels.occurrence);
   await expect(taskCollection).toContainText(fixtureLabels.actor);
   await expect(taskCollection).toContainText(fixtureLabels.group);
   await expect(taskCollection.locator("tbody td").evaluateAll((cells) =>
