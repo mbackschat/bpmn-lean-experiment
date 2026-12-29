@@ -86,6 +86,7 @@ function OperatorHistoryState({
 export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAuditExport }>) {
   return (
     <div className={styles.collections}>
+      {value.release === null ? null : <p data-ui="instance-release">{releaseText(value.release)}</p>}
       <AuditCollectionHeading
         count={value.work.events.length}
         headEventId={value.work.headEventId}
@@ -110,6 +111,13 @@ export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAu
       )}
     </div>
   );
+}
+
+/** Why the platform follows the instance no more, by whom and when. */
+function releaseText({ actorId, recordedAt, cause, temporalPutBack }: NonNullable<OperatorAuditExport["release"]>): string {
+  const missing = cause === "tooEarly" ? " It was missing earlier than Temporal deletes an ended instance, as far as the platform could tell." : "";
+  const putBack = temporalPutBack ? " It was confirmed that Temporal had been put back on purpose." : "";
+  return `Released at ${recordedAt} by ${actorId}, because Temporal did not know this instance.${missing}${putBack}`;
 }
 
 function AuditCollectionHeading({

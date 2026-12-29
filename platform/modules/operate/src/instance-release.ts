@@ -76,9 +76,9 @@ export interface InstanceReleaseRepository {
   release(write: InstanceReleaseWrite): Promise<InstanceReleaseWritten>;
   /** Who released the instance, `null` where nobody did. */
   audit(processInstanceId: string): Promise<InstanceReleaseAudit | null>;
-  /** The released instances that are to be looked for, those due longest first; none that runs again or was released more than `releasedAskedForMs` ago. */
+  /** The released instances that are to be looked for, those due longest first; none that was released more than `releasedAskedForMs` ago, unless it ran at the last question. */
   dueReleased(limit: number): Promise<readonly string[]>;
-  /** Writes what the engine answered to them; the others are due again after `releasedAskedEveryMs`. */
+  /** Writes what the engine answered to them, so that one that ran again and ended is told no more; the others are due again after `releasedAskedEveryMs`. */
   noteReleased(asked: readonly string[], runningAgain: readonly string[]): Promise<void>;
 }
 

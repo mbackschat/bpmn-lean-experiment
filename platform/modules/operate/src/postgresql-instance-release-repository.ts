@@ -185,7 +185,8 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
       text: `
         SELECT watch.process_instance_id
         FROM ${watched} AS watch JOIN ${released} USING (process_instance_id) JOIN ${releases} AS release USING (release_id)
-        WHERE watch.running_since_epoch_ms IS NULL AND watch.asks_at_epoch_ms <= ${nowSql} AND release.recorded_at_epoch_ms > ${nowSql} - ${releasedAskedForMs}
+        WHERE watch.asks_at_epoch_ms <= ${nowSql}
+          AND (watch.running_since_epoch_ms IS NOT NULL OR release.recorded_at_epoch_ms > ${nowSql} - ${releasedAskedForMs})
         ORDER BY watch.asks_at_epoch_ms, watch.process_instance_id LIMIT $1
       `,
       values: [limit],
@@ -198,8 +199,8 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
       text: `
         UPDATE ${watched}
         SET asks_at_epoch_ms = ${nowSql} + ${releasedAskedEveryMs},
-          running_since_epoch_ms = CASE WHEN process_instance_id = ANY($2::bytea[]) THEN ${nowSql} END
-        WHERE process_instance_id = ANY($1::bytea[]) AND running_since_epoch_ms IS NULL
+          running_since_epoch_ms = CASE WHEN process_instance_id = ANY($2::bytea[]) THEN coalesce(running_since_epoch_ms, ${nowSql}) END
+        WHERE process_instance_id = ANY($1::bytea[])
       `,
       values: [asked.map(encodePostgresqlByteText), runningAgain.map(encodePostgresqlByteText)],
     });

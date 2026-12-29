@@ -56,8 +56,9 @@ test("uses exact public routes and accepts only route-specific success statuses"
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
     { look: "absent", hasRegisteredVersion: false, known: null },
     { looking: true, searchedAt: null, versions: [], deployments: [], moreVersions: false, undecided: 3, takenUp: 0, foreign: 0 },
+    { population: "same", olderSince: null, withoutEnd: 7, unknown: 0, tooEarly: 0, instances: [], releases: [], runningAgain: { count: 0, first: [] } },
   ];
-  const statuses = [200, 200, 202, 200, 200, 200, 200, 200];
+  const statuses = [200, 200, 202, 200, 200, 200, 200, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
     const url = new URL(String(input));
     requests.push({
@@ -76,6 +77,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
   assert.equal((await client.readHistoryLosses()).withGap.count, 0);
   assert.equal((await client.readEnginePopulation()).look, "absent");
   assert.equal((await client.readInstanceSearch()).undecided, 3);
+  assert.equal((await client.readUnknownInstances()).withoutEnd, 7);
 
   assert.deepEqual(requests, [{
     method: "GET",
@@ -109,7 +111,32 @@ test("uses exact public routes and accepts only route-specific success statuses"
     method: "GET",
     path: "/api/v1/instance-search",
     body: null,
+  }, {
+    method: "GET",
+    path: "/api/v1/unknown-instances",
+    body: null,
   }]);
+});
+
+test("sends a release under its ID and takes only the answer to that one", async () => {
+  const releaseId = "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b";
+  const request = { processInstanceIds: ["order-1", "order-2"], temporalPutBack: true } as const;
+  const released = { releaseId, recordedAt: "2026-12-28T10:00:00.000Z", released: 2 };
+  const refused = { refused: { reason: "temporalStateOlder", olderSince: "2026-12-28T10:00:00.000Z" } };
+  const sent: unknown[] = [];
+  const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
+    sent.push([new URL(String(input)).pathname, init?.method, JSON.parse(String(init?.body))]);
+    return json(released, 200);
+  });
+  assert.deepEqual(await client.releaseInstances(releaseId, request), released);
+  assert.deepEqual(sent, [[`/api/v1/unknown-instances/releases/${releaseId}`, "PUT", request]]);
+  assert.deepEqual(await clientReturning(409, refused).releaseInstances(releaseId, request), refused);
+  for (const [status, code] of [[403, "forbidden"], [409, "conflict"], [503, "engineUnanswered"], [500, "internalFailure"]] as const) {
+    await assert.rejects(clientReturning(status, { error: { code, message: "no" } }).releaseInstances(releaseId, request), { name: "IncidentOperationsApiError", status, code });
+  }
+  for (const [status, body] of [[200, { ...released, released: 1 }], [200, { ...released, releaseId: releaseId.replace("0d", "1d") }], [200, refused], [409, released], [500, { error: { code: "conflict", message: "no" } }]] as const) {
+    await assert.rejects(clientReturning(status, body).releaseInstances(releaseId, request), IncidentOperationsProtocolError);
+  }
 });
 
 test("rejects private and nested identity drift", async () => {

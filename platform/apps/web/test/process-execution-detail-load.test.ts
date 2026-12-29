@@ -148,6 +148,8 @@ test("only a running instance of a polled page is read again once it is shown", 
   assert.equal(rereadDelay(current(publicationAt(1)), true), 500);
   assert.equal(rereadDelay(current(publicationAt(1)), false), null);
   assert.equal(rereadDelay(current(publicationAt(1, "completed")), true), null);
+  const left = publicationAt(1);
+  assert.equal(rereadDelay(current({ ...left, current: { ...left.current, released: true } }), true), null, "nothing of a released instance changes any more");
   assert.equal(rereadDelay({ kind: ProcessExecutionDetailLoadKind.Pending, requested: instance }, true), null);
   assert.equal(rereadDelay(null, true), null);
 });

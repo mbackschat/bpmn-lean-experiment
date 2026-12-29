@@ -149,9 +149,13 @@ export async function exerciseRelease(store: InstanceReleaseStore): Promise<void
   await store.watch("other", now - 2, now);
   assert.deepEqual([await repository.dueReleased(10), await repository.dueReleased(1)], [["other", "unread", "read"], ["other"]]);
   await repository.noteReleased(["unread", "read"], ["read"]);
-  assert.deepEqual(await repository.dueReleased(10), ["other"], "one that runs again is asked for no more");
+  assert.deepEqual(await repository.dueReleased(10), ["other"], "each is asked for once a day");
   assert.deepEqual((await repository.read(day)).runningAgain, { count: 1, first: [named("read")] });
   assert.deepEqual(await store.stored("read"), ["closed", "released", 2, "lost", 2], "nothing else changes");
-  await store.watch("other", now, now - 31 * day);
-  assert.deepEqual(await repository.dueReleased(10), []);
+  for (const id of ["other", "unread", "read"]) await store.watch(id, now, now - 31 * day);
+  assert.deepEqual(await repository.dueReleased(10), ["read"], "one that runs again is asked for until it ended");
+  await repository.noteReleased(["read"], ["read"]);
+  assert.equal((await repository.read(day)).runningAgain.count, 1);
+  await repository.noteReleased(["read"], []);
+  assert.deepEqual((await repository.read(day)).runningAgain, nobody);
 }

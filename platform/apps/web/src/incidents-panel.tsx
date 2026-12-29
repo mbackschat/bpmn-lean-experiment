@@ -16,8 +16,10 @@ import { EnginePopulationSection, tellsForeignEngine, useEnginePopulation } from
 import type { EnginePopulationView } from "./engine-population.tsx";
 import { InstanceSearchSection, tellsUnrecordedInstance, useInstanceSearch } from "./instance-search.tsx";
 import type { InstanceSearchView } from "./instance-search.tsx";
-import { HistoryLossesSection, asksForAction, mayLoseSteps, useHistoryLosses } from "./history-losses.tsx";
+import { HistoryLossesSection, mayLoseSteps, useHistoryLosses } from "./history-losses.tsx";
 import type { HistoryLossesView } from "./history-losses.tsx";
+import { UnknownInstancesSection, tellsUnknownInstance, useInstanceReleases, useUnknownInstances } from "./unknown-instances.tsx";
+import type { InstanceReleases, UnknownInstancesView } from "./unknown-instances.tsx";
 import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
 import type { HeldStepReleases } from "./held-steps.tsx";
@@ -78,6 +80,7 @@ export function IncidentsPanel({
   const { view: losses, load: loadLosses } = useHistoryLosses(api);
   const { view: engine, load: loadEngine } = useEnginePopulation(api);
   const { view: search, load: loadSearch } = useInstanceSearch(api);
+  const { view: unknown, load: loadUnknown } = useUnknownInstances(api);
 
   const show = useCallback((snapshot: PublicIncidentSnapshot) => {
     setShown(true);
@@ -96,6 +99,7 @@ export function IncidentsPanel({
     void loadLosses();
     void loadEngine();
     void loadSearch();
+    void loadUnknown();
     try {
       const snapshot = await api.listIncidents();
       if (!requests.current.isCurrent(generation)) return null;
@@ -109,8 +113,10 @@ export function IncidentsPanel({
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, loadEngine, loadFailing, loadLosses, show]);
+  }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadUnknown, show]);
   const releases = useHeldStepReleases(api, loadCollection);
+  // The list of the unknown instances last, so that its answer is awaited and no other reading takes its place.
+  const instanceReleases = useInstanceReleases(api, useCallback(async () => { await Promise.all([loadCollection(), loadUnknown()]); }, [loadCollection, loadUnknown]));
 
   const openIncident = useCallback(async (incident: PublicIncident): Promise<void> => {
     if (retainedAction.current) return;
@@ -277,7 +283,7 @@ export function IncidentsPanel({
 
   return (
     <IncidentsOverview
-      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} failing={failing} losses={losses} engine={engine} search={search}
+      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
       loading={loading} shown={shown} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -306,6 +312,8 @@ type IncidentsOverviewProps = Readonly<{
   losses: HistoryLossesView;
   engine: EnginePopulationView;
   search: InstanceSearchView;
+  unknown: UnknownInstancesView;
+  instanceReleases: InstanceReleases;
   loading: boolean;
   /** Whether a snapshot stands on the page, which another reading leaves in its place. */
   shown: boolean;
@@ -320,10 +328,11 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, failing, losses, engine, search, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  incidents, unsupported, held, untaken, unread, failing, losses, engine, search, unknown, instanceReleases, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
+  const unknownSection = <UnknownInstancesSection view={unknown} releases={instanceReleases} {...opening} />;
   const lossesSection = <HistoryLossesSection view={losses} {...opening} />;
   return (
     <section className={styles.panel} data-ui="incident-collection" aria-labelledby="current-incidents-heading">
@@ -340,17 +349,19 @@ export function IncidentsOverview({
           : <p role="status" className={styles.status}>Loading current incidents…</p>}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !asksForAction(losses) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
+      {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
       {tellsUnrecordedInstance(search) ? <InstanceSearchSection view={search} /> : null}
+      {tellsUnknownInstance(unknown) ? unknownSection : null}
       <StandingEngineSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
       <NewInstances unread={unread} entries="incidents, held steps or untaken steps" />
       <FailingInstancesSection view={failing} {...opening} />
       {urgent ? null : lossesSection}
+      {tellsUnknownInstance(unknown) ? null : unknownSection}
       <HeldSteps entries={held} releases={releases} />
       {untaken === null ? null : <UntakenStepsSection untaken={untaken} {...opening} />}
       {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}

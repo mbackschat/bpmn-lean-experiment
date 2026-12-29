@@ -140,7 +140,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     const nowEpochMs = this.now();
     return this.#database.prepare(`
       SELECT released.process_instance_id FROM released_instances AS released JOIN instance_releases AS release USING (release_id)
-      WHERE released.running_since_epoch_ms IS NULL AND released.asks_at_epoch_ms <= ? AND release.recorded_at_epoch_ms > ?
+      WHERE released.asks_at_epoch_ms <= ? AND (released.running_since_epoch_ms IS NOT NULL OR release.recorded_at_epoch_ms > ?)
       ORDER BY released.asks_at_epoch_ms, released.process_instance_id LIMIT ?
     `).all(nowEpochMs, nowEpochMs - releasedAskedForMs, limit).map((row) => String(row.process_instance_id));
   }
@@ -148,8 +148,8 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
   async noteReleased(asked: readonly string[], runningAgain: readonly string[]): Promise<void> {
     const nowEpochMs = this.now();
     this.#transaction("IMMEDIATE", () => {
-      const note = this.#database.prepare("UPDATE released_instances SET asks_at_epoch_ms = ?, running_since_epoch_ms = ? WHERE process_instance_id = ? AND running_since_epoch_ms IS NULL");
-      for (const id of asked) note.run(nowEpochMs + releasedAskedEveryMs, runningAgain.includes(id) ? nowEpochMs : null, id);
+      const note = this.#database.prepare("UPDATE released_instances SET asks_at_epoch_ms = ?, running_since_epoch_ms = CASE WHEN ? = 1 THEN coalesce(running_since_epoch_ms, ?) END WHERE process_instance_id = ?");
+      for (const id of asked) note.run(nowEpochMs + releasedAskedEveryMs, runningAgain.includes(id) ? 1 : 0, nowEpochMs, id);
     });
   }
 

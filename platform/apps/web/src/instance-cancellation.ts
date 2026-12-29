@@ -1,9 +1,10 @@
 import { ProcessStatus } from "@bpmn-lean/platform-contracts";
-import type { CurrentCommittedExecution, IncidentActionResult } from "@bpmn-lean/platform-contracts";
+import type { IncidentActionResult, PublicCommittedExecution } from "@bpmn-lean/platform-contracts";
 
 import { unknownIncidentActionMessage } from "./incident-action-operation.ts";
 import type { IncidentActionOperation, IncidentActionRefusal } from "./incident-action-operation.ts";
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
+import { isLeft } from "./process-stop-label.ts";
 
 export type InstanceCancellationNotice = Readonly<{
   message: string;
@@ -18,8 +19,8 @@ export type InstanceCancellationNotice = Readonly<{
 }>;
 
 /** Whether an instance can be cancelled by what was last read of it, which may be older than its end. */
-export function isCancellable({ state: { status }, stopped }: CurrentCommittedExecution): boolean {
-  return status === ProcessStatus.Running && stopped === undefined;
+export function isCancellable(current: PublicCommittedExecution): boolean {
+  return current.state.status === ProcessStatus.Running && !isLeft(current);
 }
 
 export const pendingCancellation: InstanceCancellationNotice =
@@ -61,7 +62,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
  * What of `notice` still stands beside the status last read. That an end is not known yet is no news of an instance that has
  * one; whose cancellation ended it stays untold.
  */
-export function noticeBeside(notice: InstanceCancellationNotice | null, current: CurrentCommittedExecution | null): InstanceCancellationNotice | null {
+export function noticeBeside(notice: InstanceCancellationNotice | null, current: PublicCommittedExecution | null): InstanceCancellationNotice | null {
   return notice?.resubmit === true && current !== null && !isCancellable(current) ? null : notice;
 }
 
@@ -69,7 +70,7 @@ export function noticeBeside(notice: InstanceCancellationNotice | null, current:
  * In how many milliseconds the instance is read again after `rereads` such readings, because it is over or may be and
  * `current` does not show it; `null` when no end is awaited. A reading that failed (`current` is `null`) is no answer.
  */
-export function awaitedEndRereadDelay(notice: InstanceCancellationNotice | null, current: CurrentCommittedExecution | null, rereads: number): number | null {
+export function awaitedEndRereadDelay(notice: InstanceCancellationNotice | null, current: PublicCommittedExecution | null, rereads: number): number | null {
   const awaited = notice !== null && notice.end !== "none" && (current === null || isCancellable(current));
   return awaited ? Math.min(1_000 * 2 ** rereads, 60_000) : null;
 }

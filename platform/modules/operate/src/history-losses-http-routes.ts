@@ -20,7 +20,6 @@ export type HistoryLossesReading = Readonly<{
   withGap: HistoryInstancesReading;
   recovery: Readonly<{
     atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }>;
-    unknown: HistoryInstancesReading & Readonly<{ sinceEpochMs: number | null }>;
     givenUp: HistoryInstancesReading;
   }> | null;
 }>;
@@ -87,7 +86,6 @@ export class HistoryLossesHttpRoutes {
         ? null
         : {
             atRisk: { instances: recovery.atRisk.instances, oldestReadAt: instant(recovery.atRisk.oldestReadAtEpochMs) },
-            unknown: { count: recovery.unknown.count, first: recovery.unknown.first, since: instant(recovery.unknown.sinceEpochMs) },
             givenUp: recovery.givenUp,
           },
     });

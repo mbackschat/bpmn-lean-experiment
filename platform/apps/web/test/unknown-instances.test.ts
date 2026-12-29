@@ -1,0 +1,137 @@
+/** The instances Temporal does not know, on the Incidents page: what an operator reads before and after a release, and what the page sends. */
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import type { InstanceReleaseRefusal, PublicUnknownInstance, PublicUnknownInstances } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
+import { releaseOf, submitInstanceRelease } from "../src/unknown-instance-release.ts";
+import type { InstanceReleaseNotice } from "../src/unknown-instance-release.ts";
+
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const { ReleaseWarning, UnknownInstancesSection } = await loadSection();
+
+const [past, future] = ["2026-12-28T10:00:00.000Z", "2999-01-01T00:00:00.000Z"];
+const entry = (id: string, over: Partial<PublicUnknownInstance> = {}): PublicUnknownInstance => ({
+  instance: { processInstanceId: id, definition: { processId: "Order", version: 3 } } as PublicUnknownInstance["instance"], cause: "expected", unknownSince: past, lastReadAt: past, releasableFrom: past, ...over,
+});
+const none: PublicUnknownInstances = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], releases: [], runningAgain: { count: 0, first: [] } };
+const some: PublicUnknownInstances = { ...none, withoutEnd: 214, unknown: 3, tooEarly: 1, instances: [entry("early", { cause: "tooEarly" }), entry("late"), entry("recent", { releasableFrom: future })] };
+const releaseId = "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b";
+const render = (view: unknown, notice: InstanceReleaseNotice | null = null, busy = false): string => renderToStaticMarkup(createElement(UnknownInstancesSection, {
+  view, releases: { notice, busy, release: () => undefined, resubmit: () => undefined }, openInstance: () => undefined,
+})).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+const plain = (html: string): string => html.replaceAll(/<[^>]+>/gu, "");
+
+test("the list tells how many are unknown, what may have happened to each, and releases those that are missing for an hour", () => {
+  const html = render(some);
+  const text = plain(html);
+  for (const told of ["Temporal did not know 3 of the 214 Process instances whose end the platform has not read when it was last asked for them.",
+    "Check first that the platform reaches the right Temporal server and Namespace.", "1 of them is missing too early: find out first what happened to it.",
+    "more time passed than Temporal keeps an ended instance, so it probably ended or was deleted while the platform was not reading. How it ended is not known.",
+    "Somebody may have deleted it, or Temporal was put back from an older backup. Its work was probably not finished.", "Release 2 Process instances", "Can be released from"]) assert.ok(text.includes(told), told);
+  assert.equal(html.match(/aria-label="Leave out Process instance/gu)?.length, 2);
+  assert.equal(html.match(/aria-label="Open Process instance/gu)?.length, 3);
+  assert.doesNotMatch(text, /Product 2| more\. They/u);
+});
+
+test("an instance nobody read tells no cause, and those beyond the list are counted", () => {
+  const text = plain(render({ ...some, unknown: 250, instances: [entry("unread", { cause: "tooEarly", lastReadAt: null })] }));
+  assert.match(text, /When it was last read is not known\. It may have ended, somebody may have deleted it, or Temporal was put back from an older backup\. Its work may not be finished\./u);
+  assert.match(text, /And 249 more\. They follow here once these are released\./u);
+  assert.match(plain(render({ ...some, withoutEnd: 10_000, unknown: 10_000 })), /did not know 10,000 or more of the 10,000 or more Process instances[\s\S]*And at least 9,997 more\./u);
+});
+
+test("without the engine of this environment nothing can be released, and the page refers to the section about the engine", () => {
+  for (const population of ["other", "absent", "ended", "unanswered"]) {
+    const html = render({ ...some, population, instances: [] });
+    assert.match(html, /None of them can be released as long as Temporal does not show the engine of this environment\. The section about that engine tells what to check\./u);
+    assert.doesNotMatch(html, /Release 2|<table|Leave out/u);
+  }
+});
+
+test("an operator reads before the release what it changes, that it is final, and what to find out first", () => {
+  const warning = (asked: readonly PublicUnknownInstance[], older: boolean) => plain(renderToStaticMarkup(createElement(ReleaseWarning, { asked, older }))).replaceAll(/\s+/gu, " ");
+  const expected = warning([entry("late")], false);
+  for (const told of ["no longer show them as running", "Their open tasks and incidents disappear from the lists.", "Their history stays, marked as incomplete.", "Nothing is sent to Temporal.",
+    "This cannot be undone.", "its tasks will be shown to nobody", "Your name and the time are recorded."]) assert.ok(expected.includes(told), told);
+  assert.doesNotMatch(expected, /too early|put back on purpose/u);
+  assert.match(warning([entry("late"), entry("early", { cause: "tooEarly" })], true), /Was Temporal put back on purpose, and does no other copy of it still run\?[\s\S]*1 of them is missing too early: find out first/u);
+  assert.deepEqual(releaseOf([entry("a"), entry("b")], false), { processInstanceIds: ["a", "b"] });
+  assert.deepEqual(releaseOf([entry("a")], true), { processInstanceIds: ["a"], temporalPutBack: true });
+});
+
+test("past releases and released instances that run again are told, and nothing without either", () => {
+  for (const view of [null, none]) assert.equal(render(view), "");
+  assert.match(render("unknown"), /is not known: the platform could not find out/u);
+  const release = { releaseId, actorId: "A. Example", recordedAt: past, instances: 37, temporalPutBack: true };
+  const html = render({ ...none, releases: [release], runningAgain: { count: 2, first: [entry("a").instance, entry("b").instance] } });
+  assert.match(plain(html), /2 Process instances that were released ran in Temporal after all when the platform last asked\. Their tasks and incidents are not shown here\. End them in Temporal, or ask who is working on them\./u);
+  assert.match(plain(html), /37 Process instances released at [^<]+ by A\. Example\. It was confirmed that Temporal had been put back on purpose\./u);
+  assert.match(html, /Show the last releases/u);
+});
+
+test("each answer to a release has its own sentence, and only one that never came asks to send the same release again", async () => {
+  const request = { processInstanceIds: ["a", "b"] };
+  const told = async (answer: object | Error, repeated = false) => await submitInstanceRelease({ releaseInstances: async (id, sent) => {
+    assert.deepEqual([id, sent], [releaseId, request]);
+    if (answer instanceof Error) throw answer;
+    return answer as Awaited<ReturnType<Parameters<typeof submitInstanceRelease>[0]["releaseInstances"]>>;
+  } }, releaseId, request, repeated);
+  const refused = async (refusal: InstanceReleaseRefusal) => await told({ refused: refusal });
+  const done = await told({ releaseId, recordedAt: past, released: 2 });
+  assert.match(done.message, /^2 Process instances released at .+\.$/u);
+  assert.deepEqual([done.tone, done.resubmit], ["success", false]);
+  const changed = (...whys: readonly ("known" | "ended" | "released" | "tooRecent" | "unrecorded")[]) => refused({ reason: "unknownInstancesChanged", changed: whys.map((why, index) => ({ processInstanceId: String(index), why })) });
+  const again = "The list has been read again: please check it.";
+  for (const [notice, message] of [
+    [await changed("known", "known"), `Nothing was released. Temporal knows 2 of these instances again. ${again}`],
+    [await changed("ended", "released"), `Nothing was released. The end of 1 of these instances is known by now. Somebody released 1 of these instances already. ${again}`],
+    [await changed("tooRecent"), `Nothing was released. 1 of these instances is not missing for an hour yet. ${again}`],
+    [await changed("unrecorded"), `Nothing was released. The platform has no record of 1 of these instances. ${again}`],
+    [await refused({ reason: "populationNotConfirmed", population: "other" }), "Nothing was released. Temporal does not show the engine of this environment at the moment. The section about that engine tells what to check."],
+    [await told(new IncidentOperationsApiError(503, "engineUnanswered", "")), "Nothing was released. Temporal did not answer for every instance. Try again in a moment."],
+    [await told(new IncidentOperationsApiError(403, "forbidden", "")), "Nothing was released. You may not release instances. Ask someone who may operate them."],
+    [await told(new IncidentOperationsApiError(413, "payloadTooLarge", "")), "Nothing was released. The server refused the request. Reload the page before you try again."],
+  ] as const) assert.deepEqual(notice, { message, tone: "error", resubmit: false });
+  assert.match((await refused({ reason: "temporalStateOlder", olderSince: past })).message, /^Nothing was released\. Since .+ Temporal shows an older state of the engine\..+ confirm then that Temporal was put back on purpose\.$/u);
+  for (const [answer, repeated] of [[new TypeError("failed to fetch"), false], [new IncidentOperationsApiError(500, "internalFailure", ""), false], [new IncidentOperationsApiError(503, "engineUnanswered", ""), true]] as const) {
+    const open = await told(answer, repeated);
+    assert.match(open.message, /^It is not known whether the instances were released\./u);
+    assert.equal(open.resubmit, true);
+    assert.match(render(some, open), />Ask again<\/button>/u);
+    assert.match(render(some, open), /disabled=""[^>]*>Release 2 Process instances/u, "no other release before the open one is known");
+  }
+});
+
+async function loadSection(): Promise<Readonly<{
+  UnknownInstancesSection: ComponentType<Record<string, unknown>>;
+  ReleaseWarning: ComponentType<Readonly<{ asked: readonly PublicUnknownInstance[]; older: boolean }>>;
+}>> {
+  const built = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      minify: false,
+      ssr: fileURLToPath(new URL("../src/unknown-instances.tsx", import.meta.url)),
+      target: "esnext",
+      write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected unknown instances build result.");
+  const chunk = built.output.find((output) => output.type === "chunk");
+  if (chunk === undefined) throw new Error("The unknown instances test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) {
+    for (const quote of ["'", '"']) {
+      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+    }
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Awaited<ReturnType<typeof loadSection>>;
+}

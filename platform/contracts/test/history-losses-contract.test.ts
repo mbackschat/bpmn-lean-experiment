@@ -8,7 +8,7 @@ const instance = (processInstanceId: string) => ({ processInstanceId, definition
   semanticProfile: "bpmn-2.0.2", sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
 } });
 const listed = (count: number) => ({ count, first: Array.from({ length: Math.min(count, maximumNamedHistories) }, (_, index) => instance(`order-${index}`)) });
-const recovery = { atRisk: { instances: 3, oldestReadAt: "2026-12-28T00:00:00.000Z" }, unknown: { ...listed(1), since: "2026-12-27T00:00:00.000Z" }, givenUp: listed(51) };
+const recovery = { atRisk: { instances: 3, oldestReadAt: "2026-12-28T00:00:00.000Z" }, givenUp: listed(51) };
 const losses = { withGap: listed(2), recovery, retentionMs: 604_800_000 };
 
 test("counts, the instances named, the oldest reading and the retention period are read as they are, and what is not known is null", () => {
@@ -26,9 +26,7 @@ test("an answer that says something else is refused", () => {
       .map((withGap) => ({ ...losses, withGap })),
     ...[{ instances: 0, oldestReadAt: "2026-12-28T00:00:00.000Z" }, { instances: 1, oldestReadAt: "yesterday" }, null]
       .map((atRisk) => ({ ...losses, recovery: { ...recovery, atRisk } })),
-    { ...losses, recovery: { atRisk: recovery.atRisk, givenUp: listed(0) } },
-    ...[listed(1), { ...listed(1), since: null }, { ...listed(0), since: "2026-12-27T00:00:00.000Z" }, { ...listed(1), since: "yesterday" }]
-      .map((unknown) => ({ ...losses, recovery: { ...recovery, unknown } })),
+    { ...losses, recovery: { atRisk: recovery.atRisk } }, { ...losses, recovery: { ...recovery, unknown: listed(0) } },
   ]) assert.throws(() => decodePublicHistoryLosses(wrong), TypeError);
 });
 

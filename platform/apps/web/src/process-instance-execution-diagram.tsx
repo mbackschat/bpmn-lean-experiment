@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import type {
-  CurrentCommittedExecution,
+  PublicCommittedExecution,
   DeployedDefinitionVersion,
   StateOpenWait,
 } from "@bpmn-lean/platform-contracts";
@@ -17,7 +17,7 @@ import styles from "./process-instance-execution-diagram.module.css";
 
 export type ProcessInstanceExecutionDiagramProps = Readonly<{
   api: Pick<DefinitionApiClient, "getPresentation">;
-  current: CurrentCommittedExecution;
+  current: PublicCommittedExecution;
   definition: DeployedDefinitionVersion;
 }>;
 
@@ -38,7 +38,8 @@ export function ProcessInstanceExecutionDiagram({
         <p className={styles.eyebrow}>Current committed position</p>
         <h3 id="execution-diagram-heading">Diagram</h3>
         <p>Highlights mark every open wait of this Process instance on the presentation whose source digest matches this confirmed definition. Waits of called instances are listed, never drawn on this diagram.</p>
-        {current.stopped === undefined ? null : <p>This Process instance goes on no more: its open waits are those of its last state.</p>}
+        {current.released === true ? <p>The platform follows this Process instance no more: its open waits are those last read.</p>
+          : current.stopped === undefined ? null : <p>This Process instance goes on no more: its open waits are those of its last state.</p>}
       </div>
       <div className={styles.guide} aria-label="Diagram position guide">
         <span><span className={styles.waitKey} aria-hidden="true" />Open wait</span>
@@ -64,7 +65,7 @@ export function ProcessInstanceExecutionDiagram({
   );
 }
 
-function PositionList({ current }: Readonly<{ current: CurrentCommittedExecution }>) {
+function PositionList({ current }: Readonly<{ current: PublicCommittedExecution }>) {
   const waits = current.state.openWaits;
   return (
     <div className={styles.positions}>
@@ -95,6 +96,6 @@ function isRootInstanceWait(wait: StateOpenWait): boolean {
   return wait.definition === null;
 }
 
-function positionElementIds(current: CurrentCommittedExecution): readonly string[] {
+function positionElementIds(current: PublicCommittedExecution): readonly string[] {
   return [...new Set(current.state.openWaits.filter(isRootInstanceWait).map(({ id }) => id.elementId))];
 }

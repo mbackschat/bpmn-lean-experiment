@@ -32,7 +32,7 @@ CREATE TABLE bpmn_platform.operate_released_instance_watch (
 );
 
 CREATE INDEX operate_released_instance_watch_asks_at_idx
-  ON bpmn_platform.operate_released_instance_watch (asks_at_epoch_ms) WHERE running_since_epoch_ms IS NULL;
+  ON bpmn_platform.operate_released_instance_watch (asks_at_epoch_ms);
 
 CREATE INDEX operate_released_instance_watch_running_idx
   ON bpmn_platform.operate_released_instance_watch (running_since_epoch_ms) WHERE running_since_epoch_ms IS NOT NULL;

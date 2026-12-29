@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { CurrentCommittedExecution } from "@bpmn-lean/platform-contracts";
+import type { PublicCommittedExecution } from "@bpmn-lean/platform-contracts";
 
 import { IncidentActionOperation } from "./incident-action-operation.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
@@ -22,7 +22,7 @@ export type InstanceCancellation = Readonly<{
 export function useInstanceCancellation(
   api: Pick<IncidentOperationsApi, "submitAction">,
   processInstanceId: string,
-  current: CurrentCommittedExecution | null,
+  current: PublicCommittedExecution | null,
   readAgain: (() => void) | null,
 ): InstanceCancellation {
   const operation = useMemo(() => new IncidentActionOperation(api), [api]);

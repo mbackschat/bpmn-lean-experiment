@@ -179,9 +179,15 @@ test("a released instance is looked for once a day for a month, and one that run
   assert.deepEqual((await store.stored("a")).slice(0, 2), ["closed", "released"]);
   engine.answers.set("b", "ended");
   at.now += day;
-  assert.deepEqual(await ask(), [true, ["b"]]);
+  assert.deepEqual(await ask(), [true, ["a", "b"]]);
   assert.equal((await store.repository.read(day)).runningAgain.count, 1, "one that has ended needs nobody");
   at.now += 28 * day;
+  assert.deepEqual(await ask(), [true, ["a"]], "one that runs is asked for until it ended");
+  engine.answers.set("a", "ended");
+  at.now += day;
+  assert.deepEqual(await ask(), [true, ["a"]]);
+  assert.equal((await store.repository.read(day)).runningAgain.count, 0);
+  at.now += day;
   assert.deepEqual(await ask(), [true, []]);
 });
 

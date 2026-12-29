@@ -13,7 +13,7 @@ const isGivenUp = isFailedItemSql(family, "process.process_instance_id");
 
 /**
  * Counts, each up to `maximumCountedHistories` and over an index that holds nothing else, the histories with a gap, the ones
- * the engine does not know, the ones given up and the ones last read whole more than `atRiskAfterMs` ago. So a request costs
+ * given up and the ones last read whole more than `atRiskAfterMs` ago. So a request costs
  * little in every installation, and nothing where the recovery Workers keep up. An instance with several gaps counts once,
  * by its last one.
  */
@@ -28,12 +28,6 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
           WHERE later.process_instance_id = gap.process_instance_id AND later.after_revision > gap.after_revision
         )
         ORDER BY noticed_at_epoch_ms DESC
-        LIMIT ${maximumCountedHistories}
-      ), not_known AS (
-        SELECT process_instance_id, unknown_to_engine_since_epoch_ms AS place
-        FROM ${processes} AS process
-        WHERE unknown_to_engine_since_epoch_ms IS NOT NULL AND NOT ${isGivenUp}
-        ORDER BY unknown_to_engine_since_epoch_ms DESC
         LIMIT ${maximumCountedHistories}
       ), refused AS (
         SELECT process_instance_id, population_ordinal AS place
@@ -50,14 +44,6 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
       )
       SELECT
         ${countedAndNamed("with_gap")},
-        ${countedAndNamed("not_known")},
-        (
-          SELECT unknown_to_engine_since_epoch_ms
-          FROM ${processes} AS process
-          WHERE unknown_to_engine_since_epoch_ms IS NOT NULL AND NOT ${isGivenUp}
-          ORDER BY unknown_to_engine_since_epoch_ms
-          LIMIT 1
-        )::text AS not_known_since,
         ${countedAndNamed("refused")},
         (SELECT count(*) FROM late)::text AS at_risk,
         (SELECT min(read_at) FROM late)::text AS oldest_read_at
@@ -70,7 +56,6 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
     withGap: instances(row.with_gap, row.first_with_gap),
     recovery: {
       atRisk: { instances: count(row.at_risk), oldestReadAtEpochMs: oldest === 0 ? null : oldest },
-      unknown: { ...instances(row.not_known, row.first_not_known), sinceEpochMs: row.not_known_since === null ? null : count(row.not_known_since) },
       givenUp: instances(row.refused, row.first_refused),
     },
   };
