@@ -1,4 +1,5 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { sqlStateOf } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -35,7 +36,7 @@ export type RecoveryWorkerReadinessOptions = Readonly<{
  * that is full, only read or not granted answers a question and yet no family can work with it. The lease is a row of its own, so
  * that it waits for no other.
  */
-export async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
+async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
   await requireSchemaEpoch(options.runtime);
   const store = options.leaseStore ?? new PostgresqlRecoveryLeaseStore(options.runtime);
   const itemKey = snapshotNonemptyBytes(options.createReadinessItemKey());
@@ -48,13 +49,37 @@ export async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerRea
     createLeaseToken: options.createLeaseToken,
   });
   if (leases.length !== 1) {
-    throw new Error("recovery-worker readiness lease was not claimed");
+    throw new StoreContractError("recovery-worker readiness lease was not claimed");
   }
   const completed = await store.complete(leases[0]!, async () => undefined);
   if (completed !== LeaseMutationResult.Applied) {
-    throw new Error("recovery-worker readiness lease was lost");
+    throw new StoreContractError("recovery-worker readiness lease was lost");
   }
 }
+
+/**
+ * `requireRecoveryWorkerStore` for a worker that already works: it throws only where the store refuses, by PostgreSQL's word or by its
+ * contract. One that is slow, cut or away is waited for, however long that lasts. An end would not help it, the failed
+ * connections are thrown away, and each family's failure is told where it occurs.
+ */
+export async function confirmRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
+  try {
+    await requireRecoveryWorkerStore(options);
+  } catch (error: unknown) {
+    const errors: readonly unknown[] = error instanceof AggregateError ? error.errors : [error];
+    if (errors.some(isRefusal)) throw error;
+  }
+}
+
+/** Class 08 is a lost connection, 40 a lost race and 57 an operator's stop; the others are an idle transaction, no memory, no free connection and a wait for a lock. */
+const passingStates = /^(?:08|40|57|25P03$|53200$|53300$|55P03$)/u;
+
+function isRefusal(error: unknown): boolean {
+  const state = sqlStateOf(error);
+  return state === null ? error instanceof StoreContractError : !passingStates.test(state);
+}
+
+class StoreContractError extends Error {}
 
 async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Promise<void> {
   const result = await runtime.query<ReadinessRow>({
@@ -72,7 +97,7 @@ async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Pr
     decodeInteger(row.epoch_rows) !== 1 ||
     decodeInteger(row.schema_epoch) !== RECOVERY_WORKER_SCHEMA_EPOCH
   ) {
-    throw new Error("recovery-worker PostgreSQL readiness contract is not satisfied");
+    throw new StoreContractError("recovery-worker PostgreSQL readiness contract is not satisfied");
   }
 }
 
@@ -88,7 +113,7 @@ export async function checkRecoveryWorkerReadiness(
 
 function exactlyOne(rows: readonly ReadinessRow[]): ReadinessRow {
   if (rows.length !== 1) {
-    throw new Error("recovery-worker PostgreSQL readiness returned the wrong row count");
+    throw new StoreContractError("recovery-worker PostgreSQL readiness returned the wrong row count");
   }
   return rows[0]!;
 }
