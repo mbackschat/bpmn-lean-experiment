@@ -108,8 +108,8 @@ const listFamilies: ReadonlySet<RecoveryWorkerFamily> = new Set([
 const listQuestionsAtOnce = 4;
 
 /**
- * A list takes its whole round as one batch: the loop rests after each batch, and one silent instance holds up the end of its
- * batch, which would both lengthen the round once for each portion.
+ * A list takes its whole round as one batch. The loop rests after each batch and waits there for an instance that does not
+ * answer; with several batches in a round both would come several times.
  */
 function pace(
   family: RecoveryWorkerFamily,

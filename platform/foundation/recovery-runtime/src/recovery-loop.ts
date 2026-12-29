@@ -64,6 +64,8 @@ export class RecoveryLoop {
   readonly #options: RecoveryLoopOptions;
   /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for a new item. */
   #claimsOfOthers = claimsPerNeverRead - 1;
+  /** What stops `runUntilAborted`, once that was called. */
+  #stop: AbortSignal | null = null;
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
     const validatedClaim = snapshotClaimCandidates({
@@ -89,12 +91,12 @@ export class RecoveryLoop {
     return { ...(await this.#runBatch()).run };
   }
 
-  async #runBatch(signal?: AbortSignal): Promise<Batch> {
+  async #runBatch(): Promise<Batch> {
     const batch: Batch = {
       run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
       settlementFailure: null,
     };
-    const next = this.#claims(await this.#candidates(), batch, signal);
+    const next = this.#claims(await this.#candidates(), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
     });
@@ -114,18 +116,18 @@ export class RecoveryLoop {
   /**
    * Leases the next due item of `candidates` at each call, `null` once none is due or the batch is full. The claims
    * follow one another, so that a family with nothing to do costs one claim, however many attempts it may make at once.
-   * An item is taken once in a batch, though its retry may be due before the batch ends. Once `signal` is aborted none is taken
-   * any more, so that a stop waits for the attempts under way and not for the batch.
+   * An item is taken once in a batch, though its retry may be due before the batch ends. Once the loop is stopped none is taken
+   * any more, so that the stop waits for the attempts under way and not for the batch.
    *
    * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
    * before would otherwise grow older without a limit.
    */
-  #claims({ keys, neverRead }: Candidates, batch: Batch, signal?: AbortSignal): () => Promise<Leased | null> {
+  #claims({ keys, neverRead }: Candidates, batch: Batch): () => Promise<Leased | null> {
     let waiting = keys;
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
-      if (over || signal?.aborted === true || batch.run.claimed === this.#options.batchSize) return null;
+      if (over || this.#stop?.aborted === true || batch.run.claimed === this.#options.batchSize) return null;
       over = true;
       // Read before the lease is asked for, which begins later by the database's clock.
       const endsEpochMs = Date.now() + this.#options.leaseDurationMs;
@@ -163,8 +165,9 @@ export class RecoveryLoop {
     if (typeof observeRun !== "function") {
       throw new TypeError("recovery observeRun must be a function");
     }
+    this.#stop = signal;
     while (!signal.aborted) {
-      const { run, settlementFailure } = await this.#runBatch(signal);
+      const { run, settlementFailure } = await this.#runBatch();
       await observeRun({ ...run }, settlementFailure);
       if (!signal.aborted) {
         try {
