@@ -17,7 +17,7 @@ export { TemporalSettingsError, readTemporalTls, type TemporalServer, type Tempo
 
 /** The SDK's own default for all Activities of a Worker (1.27.0). */
 const defaultCallsPerHandler = 100;
-/** What a handler's Worker keeps open to ask for work, instead of the SDK's 10, since a process has one such Worker per handler. */
+/** What a handler's Worker keeps open to ask for work, instead of the 5 of a Worker that names no number (1.27.0), since a process has one such Worker per handler. */
 const pollersPerHandler = 2;
 
 /** What one of a process's Workers serves. */
