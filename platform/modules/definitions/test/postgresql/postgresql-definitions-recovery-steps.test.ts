@@ -70,6 +70,7 @@ import { contractScheduleId, recoverScheduleThroughWorker, registerScheduleEngin
 import { readyStart } from "../support/direct-start-host.ts";
 import { judgedIn } from "../support/judged-row.ts";
 import { judgedRowMetadata, registerJudgedRowContract } from "../support/judged-row-contract.ts";
+import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -332,7 +333,7 @@ if (baseUrl === undefined) {
     assert.equal(await confirmed.get(record.identity.processInstanceId), null);
   });
 
-  test("a schedule planned under the ID of one that was given up and taken away is recovered, and the Worker of the first lost its lease", async () => {
+  test("a schedule planned under the ID of one that was given up and taken away is recovered, and a Worker that holds one taken away lost its lease", async () => {
     await resetDatabase(runtime);
     const definition = await seedDefinition(runtime, artifacts);
     const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
@@ -343,7 +344,7 @@ if (baseUrl === undefined) {
     const forget = async () => {
       await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = $1", values: [family] });
     };
-    const claim = async () => await leases.claimCandidates({
+    const claim = async () => await claimDue(leases, {
       family, candidateKeys: [itemKey], batchSize: 1, leaseDurationMs: 60_000, workerId: Buffer.from("worker"), createLeaseToken: randomUUID,
     });
     const plan = async () => {
