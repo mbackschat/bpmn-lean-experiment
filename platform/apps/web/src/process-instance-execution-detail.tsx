@@ -231,7 +231,7 @@ function ProcessInstanceExecutionDetail({
         </div>
         <div className={styles.headerActions}>
           <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
-          <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} released={released !== null} />
+          <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} processInstanceId={instance.processInstanceId} released={released !== null} />
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
@@ -295,11 +295,12 @@ export function TakenUpNote() {
  * get the focus back, so `onDialogLost` is told. A dialog also closes when the browser leads to another tab, over which it
  * would else stand.
  */
-export function CancelInstance({ cancellation, current, isActive, onDialogLost, released }: Readonly<{
+export function CancelInstance({ cancellation, current, isActive, onDialogLost, processInstanceId, released }: Readonly<{
   cancellation: InstanceCancellation;
   current: PublicCommittedExecution | null;
   isActive: boolean;
   onDialogLost: () => void;
+  processInstanceId: string;
   released: boolean;
 }>) {
   const [asked, setAsked] = useState(false);
@@ -318,6 +319,7 @@ export function CancelInstance({ cancellation, current, isActive, onDialogLost, 
       <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
       <CancelProcessDialog
         isOpen={asked}
+        processInstanceId={processInstanceId}
         onCancel={() => { setAsked(false); }}
         onConfirm={() => {
           setAsked(false);

@@ -13,6 +13,7 @@ test("a running instance is cancelled after one confirmation, and offers no seco
   await cancel.click();
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
   await expect(dialog).toContainText("This ends the instance and every instance it called. It cannot be undone.");
+  await expect(dialog).toContainText(`Instance ${failedProcessLabels.processInstanceId}`);
   await expect(dialog.getByRole("button", { name: "Keep Process running" })).toBeFocused();
   expect(await horizontalOverflowFindings(dialog)).toEqual([]);
   await page.keyboard.press("Escape");

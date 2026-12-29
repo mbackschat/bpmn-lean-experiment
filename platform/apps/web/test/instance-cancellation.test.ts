@@ -102,6 +102,17 @@ test("each answer is told for what it proves", async () => {
   }
 });
 
+test("a cancellation whose first answer was lost and that the platform does not know when asked again is not told as on its way", async () => {
+  const answers = [new TypeError("network unavailable"), new IncidentOperationsApiError(404, "notFound", "The platform knows no such Process instance.")];
+  const operation = new IncidentActionOperation({ submitAction: async () => { throw answers.shift(); } });
+  operation.begin("cancel", interaction);
+  assert.equal((await submitCancellation(operation)).resubmit, true);
+  assert.deepEqual(await submitCancellation(operation), {
+    message: "This platform no longer knows the instance or this cancellation, and sends nothing any more. The cancellation may have been sent before. Search for the instance again.",
+    tone: "error", resubmit: false, end: "known",
+  });
+});
+
 test("an uncertain cancellation says that the platform sends it by itself and it cannot be withdrawn, and is submitted again as the same", async () => {
   const sent: string[] = [];
   const answers = [
@@ -162,7 +173,7 @@ function cancellationOf(over: Partial<InstanceCancellation>): InstanceCancellati
 }
 
 function offered(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}, released = false): string {
-  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, isActive: true, onDialogLost: () => undefined, released }));
+  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, isActive: true, processInstanceId: "order-1", onDialogLost: () => undefined, released }));
 }
 
 function noteOf(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}, released = false): string {
@@ -174,7 +185,7 @@ function told(over: Partial<InstanceCancellation>): string {
 }
 
 type Page = Readonly<{
-  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; isActive: boolean; onDialogLost: () => void; released: boolean }>>;
+  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; isActive: boolean; processInstanceId: string; onDialogLost: () => void; released: boolean }>>;
   UnknownStateNote: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; released: boolean }>>;
   CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation; onNoticeLost: () => void }>>;
 }>;
