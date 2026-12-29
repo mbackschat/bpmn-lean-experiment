@@ -479,6 +479,7 @@ function loopOptions() {
     concurrency: 1,
     pollingDelayMs: 250,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
+    confirmStore: async () => undefined,
     reportFailure: () => undefined,
   };
 }

@@ -2,7 +2,7 @@ import { FlowNodeOccurrenceRole, FlowNodeOccurrenceTerminalKind, ProcessStop } f
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
-import type { ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
+import type { ExecutionPublicationHead } from "./execution-publication-contracts.js";
 import { isFinal } from "./execution-publication-projection.js";
 import {
   areWholeAt,
@@ -43,7 +43,7 @@ export function releasedContribution(headRevision: number): StepContribution {
  */
 export function stepContribution(
   processInstanceId: string,
-  execution: ExecutionPublicationProjectionImage | null,
+  execution: ExecutionPublicationHead | null,
   occurrences: FlowNodeOccurrenceProjectionImage | null,
 ): StepContribution | null {
   if (execution === null) return null;
@@ -77,7 +77,7 @@ export function stepContribution(
 }
 
 /** Whether `occurrences` are whole at a revision after which `execution` retains more. */
-function isBehind(occurrences: FlowNodeOccurrenceProjectionImage, execution: ExecutionPublicationProjectionImage): boolean {
+function isBehind(occurrences: FlowNodeOccurrenceProjectionImage, execution: ExecutionPublicationHead): boolean {
   return execution.status === ExecutionPublicationProjectionStatus.Healthy &&
     occurrences.status !== FlowNodeOccurrenceProjectionStatus.EndedOutside &&
     occurrences.headRevision < execution.headRevision && areWholeAt(occurrences, occurrences.headRevision);

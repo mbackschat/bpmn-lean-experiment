@@ -20,6 +20,7 @@ import type {
 import { isFinal } from "./execution-publication-projection.js";
 import {
   applyFlowNodeOccurrencePage,
+  applyFlowNodeOccurrencePages,
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
@@ -136,12 +137,7 @@ export class SqliteFlowNodeOccurrenceRepository
     const execution = await this.#requireExecution(
       registration.instance.processInstanceId,
     );
-    let candidate = createEmptyFlowNodeOccurrenceProjection(
-      occurrenceIdentityFromRegistration(registration),
-    );
-    for (const page of pages) {
-      candidate = applyFlowNodeOccurrencePage(candidate, page, execution);
-    }
+    const candidate = applyFlowNodeOccurrencePages(occurrenceIdentityFromRegistration(registration), pages, execution);
     if (
       candidate.headRevision === 0 ||
       candidate.producerHeadRevision !== candidate.headRevision
@@ -155,16 +151,7 @@ export class SqliteFlowNodeOccurrenceRepository
     );
     return this.#transaction(() => {
       this.#requireRegistration(registration);
-      let verified = createEmptyFlowNodeOccurrenceProjection(
-        occurrenceIdentityFromRegistration(registration),
-      );
-      for (const page of pages) {
-        verified = applyFlowNodeOccurrencePage(
-          verified,
-          page,
-          retainedExecution,
-        );
-      }
+      const verified = applyFlowNodeOccurrencePages(occurrenceIdentityFromRegistration(registration), pages, retainedExecution);
       if (
         verified.headRevision === 0 ||
         verified.producerHeadRevision !== verified.headRevision

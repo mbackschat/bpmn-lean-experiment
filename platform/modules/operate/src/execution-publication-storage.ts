@@ -22,6 +22,7 @@ import {
   ExecutionPublicationStoredValueError,
 } from "./execution-publication-contracts.js";
 import type {
+  ExecutionPublicationHead,
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
 import {
@@ -55,6 +56,29 @@ export async function readStoredExecutionPublication(
     if (error instanceof ExecutionPublicationStoredValueError) throw error;
     throw new ExecutionPublicationStoredValueError(error);
   }
+}
+
+export type StoredExecutionHead = Omit<StoredExecutionPublication, "image"> & Readonly<{ head: ExecutionPublicationHead | null }>;
+
+/** `readStoredExecutionPublication` without the history, so that it costs the same however long that is. */
+export async function readStoredExecutionHead(session: PostgresqlSession, processInstanceId: string): Promise<StoredExecutionHead | null> {
+  const { rows: [row] } = await session.query({ text: headReadSql, values: [encodeByteText(processInstanceId)] });
+  if (row === undefined) return null;
+  try {
+    const registration = decodeRegistration(row);
+    return { registration, unknownToEngine: row.registration_unknown_since !== null, head: row.identity_json === null ? null : decodeHead(row, registration) };
+  } catch (error: unknown) {
+    throw new ExecutionPublicationStoredValueError(error);
+  }
+}
+
+/** Whether two readings of one instance are of the same head, and so of the same history (`ExecutionPublicationHead`). */
+export function sameExecutionHead(left: ExecutionPublicationHead | null, right: ExecutionPublicationHead | null): boolean {
+  const head = (image: ExecutionPublicationHead | null) => image === null ? null : {
+    identity: image.identity, status: image.status, headRevision: image.headRevision,
+    producerHeadRevision: image.producerHeadRevision, current: image.current,
+  };
+  return sameCanonicalValue(head(left), head(right));
 }
 
 /**
@@ -175,7 +199,7 @@ export async function writeAppliedExecutionPublication(
   prior: ExecutionPublicationProjectionImage,
   next: ExecutionPublicationProjectionImage,
 ): Promise<void> {
-  if (sameCanonicalValue(prior, next) && !isWhole(next)) return;
+  if (sameExecutionHead(prior, next) && !isWhole(next)) return;
   await writeExecutionPublicationHeader(session, next);
   for (const { afterRevision, throughRevision, noticedAtEpochMs, early } of next.gaps.slice(prior.gaps.length)) {
     await session.query({
@@ -285,7 +309,7 @@ export function sameCanonicalValue(left: unknown, right: unknown): boolean {
   return canonicalText(left) === canonicalText(right);
 }
 
-const publicationReadSql = `
+const registrationSql = `
     WITH registration AS MATERIALIZED (
       SELECT
         ordinal,
@@ -300,7 +324,9 @@ const publicationReadSql = `
       FROM bpmn_platform.operate_process_instances
       WHERE process_instance_id = $1
     )
-    SELECT
+`;
+
+const headColumnsSql = `
       r.ordinal AS registration_ordinal,
       r.process_instance_id AS registration_process_instance_id,
       r.process_id AS registration_process_id,
@@ -314,7 +340,18 @@ const publicationReadSql = `
       e.status,
       e.head_revision,
       e.producer_head_revision,
-      e.current_json,
+      e.current_json
+`;
+
+const headReadSql = `${registrationSql}
+    SELECT ${headColumnsSql}
+    FROM registration r
+    LEFT JOIN bpmn_platform.operate_execution_publications e
+      ON e.process_instance_id = r.process_instance_id
+`;
+
+const publicationReadSql = `${registrationSql}
+    SELECT ${headColumnsSql},
       ${executionGapsSql("r.process_instance_id")} AS execution_gaps,
       b.from_revision,
       b.through_revision,
@@ -393,19 +430,23 @@ function decodeImage(
   registration: OperateProcessRegistration,
 ): ExecutionPublicationProjectionImage {
   const first = rows[0]!;
+  const { identity, ...header } = decodeHead(first, registration);
+  const batches = decodeBatches(rows);
+  requireExactRecords(batches, rows);
+  return replayStoredExecutionPublication(identity, header, batches, decodeExecutionGaps(first.execution_gaps));
+}
+
+function decodeHead(row: PostgresqlRow, registration: OperateProcessRegistration): ExecutionPublicationHead {
   const identity = projectionIdentityFromRegistration(registration);
   const storedIdentity = decodeExactJson(
-    requireText(first.identity_json, "identity_json"),
+    requireText(row.identity_json, "identity_json"),
     (value) => value as PublicationIdentity,
   );
   if (!sameCanonicalValue(identity, storedIdentity)) {
     throw new TypeError("stored publication identity disagrees with registration");
   }
-  const header = decodeHeader(first);
-  const current = decodeRetainedCurrent(identity, header, first.current_json);
-  const batches = decodeBatches(rows);
-  requireExactRecords(batches, rows);
-  return replayStoredExecutionPublication(identity, { ...header, current }, batches, decodeExecutionGaps(first.execution_gaps));
+  const header = decodeHeader(row);
+  return { identity, ...header, current: decodeRetainedCurrent(identity, header, row.current_json) };
 }
 
 function decodeHeader(row: PostgresqlRow): Readonly<{

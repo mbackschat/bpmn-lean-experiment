@@ -18,6 +18,7 @@ import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { firstPage, headOnlyPage, headPageWithoutCurrent, registration, secondPage } from "./execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "./flow-node-occurrence-fixture.ts";
+import { longExecution, longPages } from "./long-history-fixture.ts";
 import { storedExecution, storedOccurrences, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
 
 /** The stored row of an engine that was found. */
@@ -72,6 +73,45 @@ test("occurrences that disagree with the execution are corruption, whether it is
   }
 });
 
+test("an instance that takes an input between any two readings is read all the same, up to its stored execution", async () => {
+  const pages = longPages(6);
+  const batches = pages.occurrences.flatMap((page) => page.batches);
+  let occurrence: FlowNodeOccurrenceProjectionImage | null = null;
+  const read = async (stored: number, engine: number, seenAtEpochMs: string | null = String(1_000 + stored)) => {
+    const execution = longExecution(stored);
+    const row = { ...storedPairRow(execution, occurrence), execution_observed_at_epoch_ms: seenAtEpochMs };
+    const from = occurrence?.headRevision ?? 0;
+    const page = { ...pages.occurrences[0]!, requestedAfterRevision: from, pageThroughRevision: engine, headRevision: engine, batches: batches.slice(from, engine) };
+    const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+      runtime: { query: async () => ({ rows: [row] }) } as never, gateway: { observe: async () => ({ kind: "available", page }) },
+    }).prepare(key);
+    const headers: unknown[] = [];
+    if (result.kind === "complete") await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
+      if (text.includes("INSERT INTO bpmn_platform.operate_flow_node_occurrence_publications")) headers.push(values?.slice(2));
+      if (text.includes("operate_step_") || (occurrence === null && text.includes("FROM bpmn_platform.operate_flow_node_occurrence_publications"))) return { rows: [], rowCount: 0 };
+      return { rows: [row], rowCount: 1 };
+    } } as never);
+    if (headers.length > 0) occurrence = storedOccurrences({ ...page, requestedAfterRevision: 0, pageThroughRevision: stored, headRevision: stored, batches: batches.slice(0, stored) }, execution);
+    return [result.kind, headers];
+  };
+  // They are whole as the execution was seen, and not as of now, when the engine is further already.
+  assert.deepEqual(await read(2, 3), ["complete", [["healthy", 2, 2, false, 1_002]]]);
+  assert.deepEqual(await read(3, 5), ["complete", [["healthy", 3, 3, false, 1_003]]]);
+  assert.deepEqual(await read(3, 5), ["retry", []], "the execution has to go on first");
+  assert.deepEqual(await read(4, 6, null), ["complete", [["healthy", 4, 4, false, null]]]);
+  assert.deepEqual(await read(6, 6), ["complete", [["healthy", 6, 6, true, null]]], "seen now");
+});
+
+test("a page whose batches do not end where the stored execution does is a contradiction, also beyond it", async () => {
+  const [first, second] = longPages(2).occurrences.map((page) => page.batches[0]!);
+  const joined = { ...first!, throughRevision: 2, transitions: [...first!.transitions, ...second!.transitions] };
+  const page = { ...occurrenceFirstPage(), batches: [joined] };
+  const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+    runtime: { query: async () => ({ rows: [storedPairRow(longExecution(1), null)] }) } as never, gateway: { observe: async () => ({ kind: "available", page }) },
+  }).prepare(key);
+  assert.deepEqual([result.kind, "code" in result ? result.code : null], ["fail", "changedOverlap"]);
+});
+
 test("a prepared page is fenced off when the execution stopped being whole meanwhile", async () => {
   const caughtUp = storedExecution(firstPage(), secondPage());
   const { result } = await prepare({ execution: caughtUp, occurrence: retained });
@@ -80,7 +120,7 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
     const written: string[] = [];
     await (result as Extract<typeof result, { kind: "complete" }>).apply({
       query: async ({ text }: PostgresqlQuery) => {
-        if (!text.trimStart().startsWith("SELECT")) written.push(text);
+        if (!/^\s*(?:SELECT|WITH)/u.test(text)) written.push(text);
         if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
         return { rows: [{ ...storedPairRow(execution, retained), ...registered }], rowCount: 1 };
       },
@@ -93,7 +133,7 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
   await assert.rejects(apply({ ...caughtUp, current: null }), PostgresqlOperateRecoveryFenceError);
   await assert.rejects(apply(caughtUp, { registration_ordinal: "7" }), PostgresqlOperateRecoveryFenceError);
   assert.ok(await apply(caughtUp) > 0);
-  assert.ok(await apply(caughtUp, { observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
+  assert.ok(await apply(caughtUp, { observation: "closed", registration_observation: "closed" }) > 0, "the end of the execution was stored meanwhile");
   assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
 });
 
@@ -143,6 +183,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
       await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
         if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
         if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
+        if (occurrence === null && text.includes("FROM bpmn_platform.operate_flow_node_occurrence_publications")) return { rows: [], rowCount: 0 };
         return { rows: [underLock], rowCount: 1 };
       } } as never);
     }
@@ -162,7 +203,7 @@ test("the step marks, once, that the steps of an ended instance can be read no m
   assert.deepEqual(await attempt(retained, ended, over), ["undecided", []]);
   assert.deepEqual(await attempt(retained, { kind: "notFound" }, over), ["undecided", []], "Temporal deleted it since");
   for (const observation of ["active", "closed"]) {
-    assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation }), ["undecided", []], "the stop was stored while the engine was asked");
+    assert.deepEqual(await attempt(retained, ended, whole, { ...storedPairRow(over, retained), observation, registration_observation: observation }), ["undecided", []], "the stop was stored while the engine was asked");
   }
   assert.deepEqual(await attempt(retained, ended, whole), ["undecided", [["endedOutside", 2]]]);
 });

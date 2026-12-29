@@ -146,6 +146,7 @@ export type CreateRecoveryLoopsOptions = Readonly<{
    * then free for another attempt, which may settle it, and what the ended one still has under way must not go on beside it.
    */
   sendingBefore: <T>(epochMs: number, work: () => Promise<T>) => Promise<T>;
+  confirmStore: NonNullable<RecoveryLoopOptions["confirmStore"]>;
   workerId: Uint8Array;
   /** The most keys that a binding lists, and so the largest batch there can be. */
   candidateLimit: number;
@@ -178,6 +179,7 @@ export function createRecoveryLoops(
       listCandidateKeys: binding.listCandidateKeys,
       ...(binding.listNeverRead === undefined ? {} : { listNeverRead: binding.listNeverRead }),
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
+      confirmStore: options.confirmStore,
       reportFailure: (error) => { options.reportFailure(family, error); },
     });
     return {

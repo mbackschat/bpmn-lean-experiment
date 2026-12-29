@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import {
@@ -9,65 +8,13 @@ import {
   PostgresqlExecutionProjectionReader,
 } from "@bpmn-lean/platform-operate";
 
-import { firstPage, identity, registration, secondPage } from "./execution-publication-fixture.ts";
+import { firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
+import { canonical, context, headAt, rowsOf } from "./projection-rows-fixture.ts";
+import type { Row } from "./projection-rows-fixture.ts";
 
 const path = "/api/v1/process-instances/Instance_1/execution";
-const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
-
-const { instance } = registration;
-/** The columns one row repeats, of a healthy instance whose head is at revision 3. */
-const context = {
-  now_epoch_ms: "1000",
-  population_head: "1",
-  registration_count: "1",
-  registration_ordinal: "1",
-  population_ordinal: "1",
-  process_instance_id: Buffer.from(instance.processInstanceId),
-  process_id: Buffer.from(instance.definition.processId),
-  definition_version: "1",
-  source_sha256: instance.definition.source.sha256,
-  public_identity_json: JSON.stringify(instance),
-  process_locator: Buffer.from("locator"),
-  observation: "active",
-  identity_json: canonical(identity),
-  status: "healthy",
-  head_revision: "3",
-  producer_head_revision: "3",
-  current_json: canonical(secondPage().current),
-  last_complete_observed_at_epoch_ms: "999",
-  current_process_status: "running", current_stopped: null, execution_gaps: [],
-  occurrence_identity_json: JSON.stringify(identity),
-  occurrence_status: "healthy",
-  occurrence_head_revision: "3",
-  occurrence_producer_head_revision: "3",
-  occurrence_observed_at_epoch_ms: "999",
-  occurrence_open_count: "1",
-} as const;
 /** An execution page applied before the head it knows of is reached, as recovery writes it (`postgresql-execution-recovery-storage.ts`). */
 const behind = { current_json: null, current_process_status: null, last_complete_observed_at_epoch_ms: null } as const;
-const noBatch = {
-  lies_around: null,
-  from_revision: null, through_revision: null, command_id: null, batch_json: null,
-  revision: null, batch_from_revision: null, record_json: null,
-} as const;
-
-type Row = Readonly<Record<string, unknown>>;
-
-/** The rows the statement gives for the batches it selects: one for each transition, or one without a batch. */
-function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {}): readonly Row[] {
-  const rows = batches.flatMap((batch) => batch.transitions.map((transition) => ({
-    lies_around: false,
-    from_revision: String(batch.fromRevision),
-    through_revision: String(batch.throughRevision),
-    command_id: Buffer.from(batch.commandId),
-    batch_json: canonical(batch),
-    revision: String(transition.revision),
-    batch_from_revision: String(batch.fromRevision),
-    record_json: canonical(transition),
-  })));
-  return (rows.length === 0 ? [noBatch] : rows).map((row) => ({ ...context, ...row, ...changed }));
-}
-
 const [first] = firstPage().batches;
 const [second] = secondPage().batches;
 /** The batch in a form of no writer, though its text is canonical and its columns and records agree with it. */
@@ -83,9 +30,7 @@ function longHistory(count: number): Readonly<{ batches: ExecutionPublicationPag
     ...second!, commandId: `command-${String(index)}`, fromRevision: index, throughRevision: index + 1,
     transitions: [{ ...second!.transitions[0], revision: index + 1 }] as const,
   }));
-  const head = String(count);
-  return { batches, head: { head_revision: head, producer_head_revision: head, occurrence_head_revision: head, occurrence_producer_head_revision: head,
-    current_json: canonical({ ...secondPage().current, revision: count }) } };
+  return { batches, head: headAt(count) };
 }
 
 async function answer(rows: readonly Row[], target: string): Promise<readonly [status: number | undefined, reports: number]> {
@@ -272,7 +217,7 @@ test("reports damaged batches and records of a projection that is not current, a
 
 const freshnessOf = async (changed: Row) => {
   const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: rowsOf([first!, second!], changed) }) } as never, maxAgeMs: 1_000 });
-  const read = await reader.export(instance.processInstanceId);
+  const read = await reader.export(registration.instance.processInstanceId);
   return read.kind === "available" ? read.read.freshness : read;
 };
 
