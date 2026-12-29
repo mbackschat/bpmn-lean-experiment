@@ -171,7 +171,7 @@ A schedule is told as `outcomeUnknown` when its due instant has passed by the pl
 
 `outcomeUnknown` is an answer and not a stored state. Item `GET`, the list and an identical `PUT` return it as `200`, the row stays as it is, and the next reading asks the engine anew.
 
-`DELETE` removes such a schedule: it first deletes the Schedule that the cancellation may have left at the engine, then the row, and returns the schedule once more as `outcomeUnknown` with `200`, never as `cancelled`. After that the schedule is `404/notFound`. The past occurrence cannot be scheduled again, and an instance of it that shows up later is recorded like every other that the platform finds at the engine. Whoever sent a create for the row reads it again after the call and deletes the Schedule if the row is gone.
+`DELETE` removes such a schedule: it first deletes the Schedule that the cancellation may have left at the engine, then the row, in shared mode together with the recovery worker's lease of it, so that a later schedule under the same identity is recovered like every other, and returns the schedule once more as `outcomeUnknown` with `200`, never as `cancelled`. After that the schedule is `404/notFound`. The past occurrence cannot be scheduled again, and an instance of it that shows up later is recorded like every other that the platform finds at the engine. Whoever sent a create for the row reads it again after the call and deletes the Schedule if the row is gone.
 
 The web page shows “Outcome no longer known” with the button “Remove from the list”, and says after the removal that it is not known whether an instance was started, also where somebody pressed “Cancel” on an entry that was read earlier.
 

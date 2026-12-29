@@ -5,7 +5,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, removeRecoveryItem } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionReference } from "./contracts.js";
 import {
@@ -37,6 +37,7 @@ import {
   requirePositiveSafeInteger,
   snapshotDefinitionMetadata,
 } from "./postgresql-definition-values.js";
+import { DefinitionsRecoveryFamily, definitionScheduleLeaseKey } from "./postgresql-definitions-recovery-candidate-source.js";
 
 /** Shared immutable Schedule intents and compare-and-set lifecycle storage. */
 export class PostgresqlDefinitionScheduleRepository
@@ -231,13 +232,17 @@ export class PostgresqlDefinitionScheduleRepository
   async remove(judged: DefinitionScheduleRecord): Promise<boolean> {
     requireRemovableSchedule(judged);
     const { reference } = judged;
+    const itemKey = definitionScheduleLeaseKey(reference);
     return await this.#runtime.transaction(async (session) => {
-      if (!isDeepStrictEqual(await getRecord(session, reference, true), judged)) return false;
-      await session.query({
-        text: "DELETE FROM bpmn_platform.definition_schedules WHERE process_id = $1 AND version = $2 AND schedule_id = $3",
-        values: [encodePostgresqlText(reference.processId), reference.version, encodePostgresqlText(reference.scheduleId)],
-      });
-      return true;
+      const remove = async (): Promise<boolean> => {
+        if (!isDeepStrictEqual(await getRecord(session, reference, true), judged)) return false;
+        await session.query({
+          text: "DELETE FROM bpmn_platform.definition_schedules WHERE process_id = $1 AND version = $2 AND schedule_id = $3",
+          values: [encodePostgresqlText(reference.processId), reference.version, encodePostgresqlText(reference.scheduleId)],
+        });
+        return true;
+      };
+      return itemKey === null ? await remove() : await removeRecoveryItem(session, { family: DefinitionsRecoveryFamily.Schedule, itemKey }, remove);
     });
   }
 }

@@ -32,6 +32,7 @@ import type {
   PostgresqlDefinitionsRecoveryStepResult,
 } from "@bpmn-lean/platform-definitions";
 
+import { contractScheduleId } from "./definition-schedule-engine-change-contract.ts";
 import type { EngineChangeScheduleStore } from "./definition-schedule-engine-change-contract.ts";
 
 const profile = "schedule-cancellation";
@@ -180,6 +181,7 @@ export function registerScheduleCancellationContract(
       assert.deepEqual(await fixture.service().list(fixture.reference), []);
       assert.equal(await fixture.service().delete(fixture.reference), null);
       assert.deepEqual(await fixture.recover(), []);
+      assert.deepEqual(await fixture.observed(), [undefined, "absent"], "recovery finds nothing to do for the row that is gone");
     });
   }
 
@@ -357,7 +359,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
       locators: { canonicalLocator: () => assert.fail("a Schedule mints no locator") },
     });
   };
-  const reference = { processId: definition.processId, version: definition.version, scheduleId: "s" };
+  const reference = { processId: definition.processId, version: definition.version, scheduleId: contractScheduleId };
   return {
     reference, gateway, service,
     host,

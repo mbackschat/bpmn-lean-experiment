@@ -408,6 +408,35 @@ test("a Schedule rewritten while the host answered for it is asked about anew", 
   assert.deepEqual(asked, ["host:a", "host:other"]);
 });
 
+test("a schedule taken away takes its recovery lease along, and one that stays keeps it", async () => {
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  // A lease key has at most 4,096 bytes; a longer identity is given up for good under a key made from digests.
+  const tooLong = "l".repeat(5_000);
+  for (const id of ["taken", "kept", tooLong]) {
+    await schedules.reserve(schedule(id));
+    await schedules.compareAndSet(await judgedIn("creating", schedules.get(scheduleReference(id))), { state: "creatingHost" });
+    if (id === tooLong) continue;
+    await stored.runtime.query({
+      text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state) VALUES ($1, $2, $3)",
+      values: [DefinitionsRecoveryFamily.Schedule, encodeDefinitionsRecoveryCandidateKey({
+        family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference(id),
+      }), "failed"],
+    });
+  }
+  const leased = () => stored.rows("recovery_leases").map((row) =>
+    decodeDefinitionsRecoveryCandidateKey(DefinitionsRecoveryFamily.Schedule, row.item_key as Uint8Array));
+  const taken = await schedules.requestCancellation(scheduleReference("taken"));
+  assert(taken !== null);
+  assert.equal(await schedules.remove({ ...taken, dueAt: "2026-11-09T12:00:09.000Z" }), false);
+  assert.equal(leased().length, 2);
+  assert.equal(await schedules.remove(taken), true);
+  assert.deepEqual(leased(), [{ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("kept") }]);
+  const long = await schedules.requestCancellation(scheduleReference(tooLong));
+  assert(long !== null);
+  assert.equal(await schedules.remove(long), true);
+});
+
 test("the worker records no failure against a Schedule that was rewritten while the host answered for it", async () => {
   const stored = new ByteKeyedPostgresql();
   const { schedules } = overPostgresql(stored.runtime);

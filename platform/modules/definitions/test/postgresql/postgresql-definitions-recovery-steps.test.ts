@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +15,7 @@ import {
   PostgresqlMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
+import { LeaseMutationResult, PostgresqlRecoveryLeaseStore } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   PostgresqlConfirmedRegistrationRecoveryStep,
@@ -63,7 +64,7 @@ import {
 import { overlayBytes, overlayIdentity, registerRetainedOverlayRecoveryContract } from "../support/definitions-repository-contract.ts";
 import { recoverThroughWorker, registerMessageStartSentRowsContract } from "../support/message-start-sent-rows-contract.ts";
 import { registerScheduleCancellationContract } from "../support/definition-schedule-cancellation-contract.ts";
-import { recoverScheduleThroughWorker, registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
+import { contractScheduleId, recoverScheduleThroughWorker, registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
 import { readyStart } from "../support/direct-start-host.ts";
 import { judgedIn } from "../support/judged-row.ts";
 import { judgedRowMetadata, registerJudgedRowContract } from "../support/judged-row-contract.ts";
@@ -329,6 +330,65 @@ if (baseUrl === undefined) {
     assert.equal(await confirmed.get(record.identity.processInstanceId), null);
   });
 
+  test("a schedule planned under the ID of one that was given up and taken away is recovered, and the Worker of the first lost its lease", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    const leases = new PostgresqlRecoveryLeaseStore(runtime);
+    const record = scheduleRecord(definition, "again", "instance-again");
+    const itemKey = scheduleKey(record);
+    const family = DefinitionsRecoveryFamily.Schedule;
+    const forget = async () => {
+      await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = $1", values: [family] });
+    };
+    const claim = async () => await leases.claimCandidates({
+      family, candidateKeys: [itemKey], batchSize: 1, leaseDurationMs: 60_000, workerId: Buffer.from("worker"), createLeaseToken: randomUUID,
+    });
+    const plan = async () => {
+      await schedules.reserve(record);
+      await schedules.compareAndSet(await judgedIn("creating", schedules.get(record.reference)), { state: "creatingHost" });
+    };
+    const nobodyHoldsIt = async () => {
+      const { rows } = await runtime.query({ text: "SELECT item_key FROM bpmn_platform.recovery_leases WHERE family = $1", values: [family] });
+      assert.deepEqual(rows, []);
+    };
+    const takeAway = async () => {
+      const cancelling = await schedules.requestCancellation(record.reference);
+      assert(cancelling !== null);
+      assert.equal(await schedules.remove(cancelling), true);
+      await nobodyHoldsIt();
+    };
+    await forget();
+    try {
+      await plan();
+      const [first] = await claim();
+      assert(first !== undefined);
+      assert.equal(await leases.fail(first, { failureCode: "hostIntegrityFailure", failureEvidence: Buffer.from("test") }), LeaseMutationResult.Applied);
+      assert.deepEqual(await claim(), [], "an item given up for good is not taken again");
+      await takeAway();
+
+      await plan();
+      const [held] = await claim();
+      assert(held !== undefined, "the next schedule under the ID is an item of its own");
+      await takeAway();
+      assert.equal(await leases.fail(held, { failureCode: "hostIntegrityFailure", failureEvidence: Buffer.from("test") }), LeaseMutationResult.LeaseLost);
+
+      // A Worker that listed the row before it was taken away claims it after.
+      const [late] = await claim();
+      assert(late !== undefined);
+      const unused = async () => assert.fail("a row that is gone asks the engine nothing");
+      const step = await new PostgresqlDefinitionScheduleRecoveryStep({
+        runtime, artifacts, host: { createOrCompare: unused, inspect: unused, pause: unused, hold: unused, delete: unused },
+      }).prepare(late.itemKey);
+      assert(step.kind === PostgresqlDefinitionsRecoveryStepKind.Complete);
+      assert.equal(await leases.complete(late, async (session) => { await step.apply(session); }), LeaseMutationResult.Applied);
+      assert.equal(await schedules.get(record.reference), null);
+      await nobodyHoldsIt();
+    } finally {
+      await forget();
+    }
+  });
+
   const openSchedules: Parameters<typeof registerScheduleEngineChangeContract>[1] = async (metadata, bytes) => {
     await resetDatabase(runtime);
     await artifacts.put({ sha256: metadata.source.sha256, bytes });
@@ -338,9 +398,9 @@ if (baseUrl === undefined) {
     return {
       definition, definitions, artifacts, schedules,
       recover: async (_service, host, steps) => {
-        const [row] = await schedules.listForDefinition(definition);
-        assert.ok(row !== undefined);
-        return await recoverScheduleThroughWorker(runtime, artifacts, host, row.reference, steps);
+        // By its reference and not by its row, which a removal takes away while a Worker still holds the item.
+        const reference = { processId: definition.processId, version: definition.version, scheduleId: contractScheduleId };
+        return await recoverScheduleThroughWorker(runtime, artifacts, host, reference, steps);
       },
       close: async () => undefined,
     };
