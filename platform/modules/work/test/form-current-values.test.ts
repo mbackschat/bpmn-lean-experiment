@@ -121,6 +121,7 @@ async function answer(form: "structured" | "string" | "boolean", values: Readonl
           ...(structured ? { catalogPresentation: { worklistPriority: 75 } } : {}),
         },
       }),
+      readStructuredTask: async () => null,
     } as never,
     gateway: {
       readWorkDetail: async () => ({
