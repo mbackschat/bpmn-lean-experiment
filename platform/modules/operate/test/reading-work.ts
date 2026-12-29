@@ -2,7 +2,7 @@ import { mock } from "node:test";
 
 /**
  * How often `run` looks at a batch, a stored row or an occurrence of a history: at each parsed or cloned one that it reads a
- * position of, and at each that it clones. It counts what a reading does and not how long that takes, which no
+ * position or an activation of, and at each that it clones; a copied list of them alone costs next to nothing and is not seen. It counts what a reading does and not how long that takes, which no
  * test can judge on a shared computer.
  */
 export async function readingWork(run: () => unknown): Promise<number> {
@@ -23,7 +23,7 @@ export async function readingWork(run: () => unknown): Promise<number> {
   return work;
 }
 
-const positions = ["fromRevision", "afterRevision", "startRevision", "from_revision", "batch_from_revision", "start_revision"];
+const positions = ["fromRevision", "afterRevision", "startRevision", "from_revision", "batch_from_revision", "start_revision", "activation"];
 
 /** `value`, whose histories call `look` whenever the position of one of their members is read. A clone reads each. */
 export function counted<Value>(value: Value, look: () => void): Value {

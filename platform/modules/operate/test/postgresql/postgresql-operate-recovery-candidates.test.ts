@@ -8,6 +8,8 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import {
+  ExecutionPublicationProjectionStatus,
+  FlowNodeOccurrenceProjectionStatus,
   OperatePostgresqlRecoveryFamily,
   PostgresqlOperateRecoveryCandidateSource,
 } from "@bpmn-lean/platform-operate";
@@ -17,6 +19,7 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
+import { assertListsAreWhole } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -178,6 +181,28 @@ if (baseUrl === undefined) {
     });
   }
 
+  test("a closed instance that the statistics hold is listed while one of its projections asks for more", async () => {
+    await resetOperateDatabase(runtime);
+    const executions = Object.values(ExecutionPublicationProjectionStatus);
+    const steps = Object.values(FlowNodeOccurrenceProjectionStatus);
+    for (const [name, execution, occurrence] of [
+      ...executions.map((status) => [`execution-${status}`, status, FlowNodeOccurrenceProjectionStatus.Healthy] as const),
+      ...steps.map((status) => [`steps-${status}`, ExecutionPublicationProjectionStatus.Healthy, status] as const),
+    ]) {
+      await insertProcess(runtime, name, "closed");
+      await insertExecution(runtime, name, execution);
+      await markFinalExecution(runtime, name, "completed");
+      await insertFinalOccurrence(runtime, name, occurrence);
+    }
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET counted = true" });
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const listed = async (family: OperatePostgresqlRecoveryFamily) => textKeys(await source.listCandidateKeys(family, 100));
+    assert.deepEqual(await listed(OperatePostgresqlRecoveryFamily.CommittedExecution),
+      ["execution-endedOutside", "execution-gap", "execution-unavailable"]);
+    assert.deepEqual(await listed(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), ["steps-endedOutside", "steps-gap", "steps-unavailable"]);
+    await assertListsAreWhole(runtime);
+  });
+
   test("leases one fixed incident-audit stream key instead of individual ordinals", async () => {
     await resetOperateDatabase(runtime);
     await insertProcess(runtime, "audit-host", "active");
@@ -290,7 +315,7 @@ async function insertProcess(
 async function insertExecution(
   runtime: PostgresqlRuntime,
   processInstanceId: string,
-  status: "healthy" | "gap" | "unavailable",
+  status: `${ExecutionPublicationProjectionStatus}`,
 ): Promise<void> {
   await runtime.query({
     text: `
@@ -329,6 +354,7 @@ async function markFinalExecution(
 async function insertFinalOccurrence(
   runtime: PostgresqlRuntime,
   processInstanceId: string,
+  status: `${FlowNodeOccurrenceProjectionStatus}` = "healthy",
 ): Promise<void> {
   await runtime.query({
     text: `
@@ -339,9 +365,9 @@ async function insertFinalOccurrence(
         head_revision,
         producer_head_revision,
         last_complete_observed_at_epoch_ms
-      ) VALUES ($1, '{}', 'healthy', 1, 1, 0)
+      ) VALUES ($1, '{}', $2, 1, 1, 0)
     `,
-    values: [Buffer.from(processInstanceId, "utf8")],
+    values: [Buffer.from(processInstanceId, "utf8"), status],
   });
 }
 

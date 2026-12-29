@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 
 import {
   ExecutionPublicationCursorError,
@@ -16,10 +16,11 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
+import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { completedPage, current, firstPage, headOnlyPage, identity, registration, secondPage } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
-import { candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
+import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const id = registration.instance.processInstanceId;
@@ -38,6 +39,7 @@ if (baseUrl === undefined) {
 } else {
   const runtime = createOperateTestRuntime(baseUrl, "operate-history-gap", 6);
   before(async () => { await migrateOperateDatabase(baseUrl); });
+  afterEach(async () => { await assertListsAreWhole(runtime); });
   after(async () => { await runtime.close(); });
 
   const start = async () => {
@@ -217,9 +219,12 @@ if (baseUrl === undefined) {
     })).rows.map((row) => String(row.column_name));
     const copy = async (table: string, over: Readonly<Record<string, string>>) => {
       const columns = await columnsOf(table);
-      await runtime.query({ text: `INSERT INTO bpmn_platform.${table} (${columns.join(", ")}) OVERRIDING SYSTEM VALUE
-        SELECT ${columns.map((column) => over[column] ?? `one.${column}`).join(", ")}
-        FROM (SELECT * FROM bpmn_platform.${table} LIMIT 1) AS one, generate_series(1, 10001) AS copy` });
+      await seedInPortions({ first: 1, last: 10_001 }, async (first, last) => await runtime.query({
+        text: `INSERT INTO bpmn_platform.${table} (${columns.join(", ")}) OVERRIDING SYSTEM VALUE
+          SELECT ${columns.map((column) => over[column] ?? `one.${column}`).join(", ")}
+          FROM bpmn_platform.${table} AS one, generate_series($1::bigint, $2::bigint) AS copy WHERE one.process_instance_id = convert_to($3, 'UTF8')`,
+        values: [first, last, exact.instance.processInstanceId],
+      }));
     };
     const name = "convert_to('copy-' || copy, 'UTF8')";
     await copy("operate_process_instances", {
@@ -228,8 +233,11 @@ if (baseUrl === undefined) {
       public_identity_json: `replace(one.public_identity_json, '"${exact.instance.processInstanceId}"', '"copy-' || copy || '"')`,
     });
     await copy("operate_execution_publications", { process_instance_id: name });
-    await runtime.query({ text: `INSERT INTO bpmn_platform.operate_execution_history_gaps
-      SELECT convert_to('copy-' || copy, 'UTF8'), 0, 1, copy, false FROM generate_series(1, 10001) AS copy` });
+    await seedInPortions({ first: 1, last: 10_001 }, async (first, last) => await runtime.query({
+      text: `INSERT INTO bpmn_platform.operate_execution_history_gaps
+        SELECT convert_to('copy-' || copy, 'UTF8'), 0, 1, copy, false FROM generate_series($1::bigint, $2::bigint) AS copy`,
+      values: [first, last],
+    }));
     const { withGap: { count, first } } = await losses();
     assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
     const { withoutEnd, unknown, instances } = await new PostgresqlInstanceReleaseRepository(runtime).read(86_400_000);

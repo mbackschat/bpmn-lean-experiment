@@ -17,8 +17,8 @@ test("what a family still has under way when its attempt ends sends the engine n
   const settled = async () => LeaseMutationResult.Applied;
   const loops = createRecoveryLoops({
     store: {
-      claimCandidates: async ({ family }) => [{ family, itemKey: bytes(family), leaseToken: "00000000-0000-4000-8000-000000000001",
-        workerId: bytes("worker"), leaseExpiresAtEpochMs: 1, attempt: 1 }],
+      enqueueCandidates: async ({ candidateKeys }) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+      claimFirst: async ({ family, itemKeys: [itemKey], leaseToken, workerId }) => ({ family, itemKey: itemKey!, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt: 1 }),
       applyWhileOwned: settled, complete: settled, retry: settled, fail: settled,
     },
     bindings: recoveryWorkerFamilies.map((family) => ({
@@ -38,6 +38,7 @@ test("what a family still has under way when its attempt ends sends the engine n
     })),
     sendingBefore: (epochMs, work) => limits.run(epochMs, work),
     workerId: bytes("worker"),
+    candidateLimit: 1,
     batchSize: 1,
     leaseDurationMs: 1_000,
     itemDeadlineMs: 50,

@@ -48,6 +48,8 @@ import type {
 } from "./postgresql-definitions-recovery-step.js";
 import {
   applyMessageStartRecovery,
+  isConfirmationStored,
+  noteStoredConfirmation,
   readMessageStartRecoveryRecord,
 } from "./postgresql-message-start-recovery-storage.js";
 
@@ -99,6 +101,13 @@ export class PostgresqlMessageStartRecoveryStep {
     }
     if (record === null) return completeWithoutDatabaseChange();
     if (record.state === MessageStartPublicationState.IntegrityFailure || record.state === MessageStartPublicationState.AddressTaken) return completeWithoutDatabaseChange();
+    if (record.state === MessageStartPublicationState.Accepted && await isConfirmationStored(this.#options.runtime, record)) {
+      return {
+        kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+        cause: null,
+        apply: async (session) => { await noteStoredConfirmation(session, record); },
+      };
+    }
     const corrupt = messageStartRowFault(record, this.#options.identities);
     if (corrupt !== null) return refuse(record, corrupt);
     if (record.state === MessageStartPublicationState.Accepted) return apply(record, null, this.#confirmation(record));

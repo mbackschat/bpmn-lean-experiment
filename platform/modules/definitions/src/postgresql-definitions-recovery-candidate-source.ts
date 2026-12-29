@@ -160,15 +160,7 @@ function recoveryPopulation(
           SELECT publication.publication_id
           FROM bpmn_platform.message_start_publications AS publication
           WHERE publication.state IN ('reserved', 'starting', 'indeterminate')
-            OR (
-              publication.state = 'accepted'
-              AND NOT EXISTS (
-                SELECT 1
-                FROM bpmn_platform.confirmed_process_instances AS confirmed
-                WHERE confirmed.process_instance_id = publication.process_instance_id
-                  AND confirmed.state = 'confirmed'
-              )
-            )
+            OR (publication.state = 'accepted' AND NOT publication.confirmation_stored)
         `,
         key: columnKey("publication_id"),
       };

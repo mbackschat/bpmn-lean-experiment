@@ -8,6 +8,7 @@ export const recoveryBounds = Object.freeze({
   workerIdBytes: 1_024,
   candidateCount: 10_000,
   batchSize: 1_000,
+  offeredKeys: 100,
   durationMs: 86_400_000,
   concurrency: 1_000,
   failureCodeBytes: 128,
@@ -23,18 +24,23 @@ export type RecoveryLease = Readonly<{
   attempt: number;
 }>;
 
-export type ClaimCandidatesInput = Readonly<{
+export type EnqueueCandidatesInput = Readonly<{
   family: string;
   candidateKeys: readonly Uint8Array[];
-  /**
-   * The candidates among `keys` were never read. While other candidates are due, a claim takes those of them that had no
-   * attempt yet before the others where it is their `turn`, and after them where it is not.
-   */
-  neverRead?: Readonly<{ keys: readonly Uint8Array[]; turn: boolean }>;
-  batchSize: number;
+}>;
+
+/** An item that is due, or will be `dueInMs` after it was read. `attempts` counts those since it last completed. */
+export type WaitingCandidate = Readonly<{ itemKey: Uint8Array; dueInMs: number; attempts: number }>;
+
+export type ClaimFirstInput = Readonly<{
+  family: string;
+  /** What the claim chooses from, at most `recoveryBounds.offeredKeys`, the first one before the others. */
+  itemKeys: readonly Uint8Array[];
+  /** Whether only an item that had no attempt yet is taken. */
+  firstAttempt: boolean;
   leaseDurationMs: number;
   workerId: Uint8Array;
-  createLeaseToken: () => string;
+  leaseToken: string;
 }>;
 
 export enum LeaseMutationResult {
@@ -58,11 +64,14 @@ export type RecoveryDatabaseApply = (
 ) => Promise<void>;
 
 /**
- * Owns private lease transitions only. Claim commits before returning; outcome methods
+ * Owns private lease transitions only. `claimFirst` commits before returning; outcome methods
  * compare the exact token and never invoke a completion callback after ownership is lost.
  */
 export interface RecoveryLeaseStore {
-  claimCandidates(input: ClaimCandidatesInput): Promise<readonly RecoveryLease[]>;
+  /** Gives each candidate a place in the family's queue and tells all of them in its order, the ones given up for good left out. */
+  enqueueCandidates(input: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]>;
+  /** Leases the first of the items that is due and that nobody else holds; `null` where there is none. */
+  claimFirst(input: ClaimFirstInput): Promise<RecoveryLease | null>;
   applyWhileOwned(
     lease: RecoveryLease,
     apply: RecoveryDatabaseApply,
@@ -182,11 +191,13 @@ export type RecoveryLoopRun = Readonly<{
 
 /**
  * `run.errors` counts how often something failed and the store then turned out to be none to work with (`confirmStore`), and
- * `storeFailure` is the first error that told so. No family can go on then.
+ * `storeFailure` is the first error that told so. No family can go on then. `familyFailure` is the error of the family's list or
+ * of a claim, which ended the batch.
  */
 export type RecoveryLoopObserver = (
   run: RecoveryLoopRun,
   storeFailure: RecoveryCause,
+  familyFailure: RecoveryCause,
 ) => void | Promise<void>;
 
 /** An item that no Worker takes again. The same item has no second one, unless its stored failure is removed by hand. */
@@ -201,6 +212,12 @@ export class RecoveryItemGivenUpError extends Error {
     this.reason = reason;
   }
 }
+
+/**
+ * What an item's write throws where another writer changed the item's data since they were read. That is no fault: nothing was
+ * written, and the same work, done anew, may well succeed at once.
+ */
+export class RecoveryRaceLostError extends Error {}
 
 export class InvalidRecoveryInputError extends Error {
   readonly field: string;

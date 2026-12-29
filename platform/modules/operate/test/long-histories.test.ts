@@ -6,23 +6,27 @@ import { test } from "node:test";
 
 import {
   ExecutionPublicationStoredValueError,
+  FlowNodeOccurrenceStoredValueError,
   PostgresqlExecutionProjectionReader,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
+  PostgresqlOperateRecoveryFenceError,
+  prepareStoredCount,
   readPostgresqlOccurrenceSnapshot,
   readStoredExecutionPublication,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
+  stepContribution,
 } from "@bpmn-lean/platform-operate";
-import type { ExecutionPublicationProjectionImage } from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationProjectionImage, FlowNodeOccurrenceProjectionImage } from "@bpmn-lean/platform-operate";
 
-import { firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
-import { occurrenceFirstPage } from "./flow-node-occurrence-fixture.ts";
+import { completedPage, firstPage, headOnlyPage, registration, secondPage } from "./execution-publication-fixture.ts";
+import { occurrenceFirstPage, occurrenceSecondPage } from "./flow-node-occurrence-fixture.ts";
 import { longExecution, longOccurrences, longPages, pagedExecution } from "./long-history-fixture.ts";
 import { projectionRows } from "./projection-rows-fixture.ts";
 import { counted, readingWork } from "./reading-work.ts";
-import { executionRows, storedExecution, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
+import { executionRows, storedExecution, storedOccurrences, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
 
 const id = registration.instance.processInstanceId;
 
@@ -66,26 +70,114 @@ test("a stored history is judged as its pages were when they were first read, wh
 /** What the statements of `text` read of a history that grows. */
 const historyTables = /operate_(?:execution_publication_batches|execution_publication_records|flow_node_occurrence_batches|flow_node_occurrences)\b/u;
 
-test("a recovery step reads a history before its transaction and not within it, where PostgreSQL limits the time", async () => {
-  const [execution, occurrences] = [storedExecution(firstPage(3)), storedExecution(firstPage(), secondPage())];
-  const steps = {
-    execution: { stored: execution, step: PostgresqlExecutionRecoveryStep, result: { kind: "available", page: secondPage() } },
-    occurrences: { stored: occurrences, step: PostgresqlFlowNodeOccurrenceRecoveryStep, result: { kind: "available", page: occurrenceFirstPage(3) } },
+test("a recovery step reads a history before its transaction and not within it, where PostgreSQL limits the time, also where the instance ends", async () => {
+  type Case = Readonly<{
+    execution: ExecutionPublicationProjectionImage; occurrences: FlowNodeOccurrenceProjectionImage | null; answers: readonly unknown[];
+    /** What the step leaves of the execution, where it has to count the instance anew. */
+    next?: ExecutionPublicationProjectionImage; steps?: true;
+  }>;
+  const first = storedExecution(firstPage());
+  const second = storedExecution(firstPage(), secondPage());
+  const ended = storedExecution(firstPage(), completedPage());
+  const [toFirst, toSecond] = [storedOccurrences(occurrenceFirstPage(), first), storedOccurrences({ ...occurrenceSecondPage(), requestedAfterRevision: 0, batches: [...occurrenceFirstPage().batches, ...occurrenceSecondPage().batches] }, second)];
+  const page = (value: unknown) => ({ kind: "available", page: value });
+  const stoppedPage = { ...headOnlyPage(3, true), current: { ...secondPage().current!, stopped: "stoppedByEngine" as const } };
+  const endedWithoutStep = { ...headOnlyPage(3, true), current: completedPage().current };
+  const cases: Readonly<Record<string, Case>> = {
+    "a running instance goes on": { execution: storedExecution(firstPage(3)), occurrences: null, answers: [page(secondPage())] },
+    "its steps go on": { execution: second, occurrences: null, answers: [page(occurrenceFirstPage(3))], steps: true },
+    "the page that completes it, before its last step": { execution: first, occurrences: toFirst, answers: [page(completedPage())] },
+    "the page that completes it, before any step": { execution: first, occurrences: null, answers: [page(completedPage())], next: ended },
+    "an end without a new step": { execution: { ...second, current: null }, occurrences: toSecond, answers: [page(endedWithoutStep)], next: { ...second, current: endedWithoutStep.current } },
+    "the reason of a stop that arrives late": { execution: second, occurrences: toSecond, answers: [page(stoppedPage)], next: { ...second, current: stoppedPage.current } },
+    "it goes on after a stop": {
+      execution: { ...first, current: { ...first.current!, stopped: "stoppedByEngine" as never } }, occurrences: toFirst, answers: [page(secondPage())], next: second,
+    },
+    "a gap": {
+      execution: first, occurrences: toFirst, answers: [{ kind: "gap", retainedAfterRevision: 3, early: false }, page(headOnlyPage(3, true))],
+      next: { ...first, headRevision: 3, producerHeadRevision: 3, current: secondPage().current },
+    },
+    "ended outside, with every step": { execution: first, occurrences: toFirst, answers: [{ kind: "unavailable", stopped: "endedOutsideEngine" }], next: { ...first, status: "endedOutside" as never } },
+    "ended outside, without every step": { execution: second, occurrences: toFirst, answers: [{ kind: "unavailable", stopped: "endedOutsideEngine" }], next: { ...second, status: "endedOutside" as never } },
   };
-  for (const [name, { stored, step: Step, result }] of Object.entries(steps)) {
-    const read: string[] = [];
-    const query = async ({ text }: Readonly<{ text: string }>) => {
-      if (/^\s*(?:SELECT|WITH)/u.test(text)) read.push(text);
-      if (/^\s*WITH registration/u.test(text)) return { rows: executionRows(stored), rowCount: 1 };
-      return { rows: /SELECT\s+p\.ordinal/u.test(text) ? [storedPairRow(stored, null)] : [], rowCount: 1 };
+  for (const [name, { execution, occurrences, answers, next, steps }] of Object.entries(cases)) {
+    let lost = false;
+    let inTransaction = false;
+    const within: string[] = [];
+    const counted: unknown[] = [];
+    let historiesBefore = 0;
+    const query = async ({ text, values }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      if (/^\s*(?:SELECT|WITH)/u.test(text) && historyTables.test(text)) {
+        if (inTransaction) within.push(text); else historiesBefore += 1;
+      }
+      if (/INSERT INTO bpmn_platform\.operate_step_contributions/u.test(text)) counted.push(JSON.parse(String(values?.[1])));
+      if (/INSERT INTO bpmn_platform\.operate_flow_node_occurrence_publications/u.test(text) && values?.[2] === "lost") lost = true;
+      const pair = storedPairRow(execution, occurrences);
+      if (/^\s*WITH registration/u.test(text)) return { rows: executionRows(execution), rowCount: 1 };
+      if (/SELECT\s+p\.ordinal/u.test(text)) return { rows: [lost ? { ...pair, occurrence_status: "lost" } : pair], rowCount: 1 };
+      if (/FROM bpmn_platform\.operate_flow_node_occurrence_publications/u.test(text)) return { rows: occurrences === null ? [] : [lost ? { ...pair, occurrence_status: "lost" } : pair], rowCount: 1 };
+      if (/AS now_epoch_ms/u.test(text)) return { rows: [{ now_epoch_ms: "5000" }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
     };
-    const prepared = await new Step({ runtime: { query } as never, gateway: { observe: async () => result } }).prepare(new TextEncoder().encode(id));
-    if (prepared.kind !== "complete") return assert.fail(`${name}: ${JSON.stringify(prepared)}`);
-    assert.equal(read.splice(0).filter((text) => historyTables.test(text)).length, 1, name);
+    const waiting = [...answers];
+    const Step = steps === true ? PostgresqlFlowNodeOccurrenceRecoveryStep : PostgresqlExecutionRecoveryStep;
+    const prepared = await new Step({ runtime: { query } as never, gateway: { observe: async () => waiting.shift() } as never }).prepare(new TextEncoder().encode(id));
+    if (!("apply" in prepared) || prepared.apply === undefined) return assert.fail(`${name}: ${JSON.stringify(prepared)}`);
+    assert.ok(historiesBefore > 0, name);
+    inTransaction = true;
     await prepared.apply({ query } as never);
-    assert.notEqual(read.length, 0, name);
-    assert.deepEqual(read.filter((text) => historyTables.test(text)), [], name);
+    assert.deepEqual(within, [], name);
+    if (steps === true) continue;
+    const kept = occurrences === null || !lost ? occurrences : { ...occurrences, status: "lost" as never };
+    const contribution = next === undefined ? null : stepContribution(id, next, kept);
+    assert.deepEqual(counted, contribution === null ? [] : [contribution], name);
   }
+});
+
+test("an instance is counted from the steps read before the transaction only while the stored heads are still theirs, and not at all from damaged ones", async () => {
+  const second = storedExecution(firstPage(), secondPage());
+  const batches = [...occurrenceFirstPage().batches, ...occurrenceSecondPage().batches];
+  const read = storedOccurrences({ ...occurrenceSecondPage(), requestedAfterRevision: 0, batches }, second);
+  const row = storedPairRow(second, read);
+  const database = (stored: Record<string, unknown>, executionRow: Record<string, unknown> = {}) => {
+    const written: string[] = [];
+    const query = async ({ text, values }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      if (!/^\s*(?:SELECT|WITH)/u.test(text)) written.push(/INSERT INTO bpmn_platform\.operate_step_contributions/u.test(text) ? String(values?.[1]) : text.trim().split(/\s+/u).slice(0, 3).join(" "));
+      if (/AS now_epoch_ms/u.test(text)) return { rows: [{ now_epoch_ms: "5000" }], rowCount: 1 };
+      if (/^\s*WITH registration/u.test(text)) return { rows: executionRows(second).map((each) => ({ ...each, ...executionRow })), rowCount: 1 };
+      return { rows: /contribution_json|FOR UPDATE/u.test(text) ? [] : [stored], rowCount: 1 };
+    };
+    return { written, query };
+  };
+  const counts = (written: readonly string[]) => written.filter((text) => text.startsWith("{"));
+  const moved = { ...row, occurrence_head_revision: "2" };
+
+  const stopped = { ...headOnlyPage(3, true), current: { ...secondPage().current!, stopped: "stoppedByEngine" } };
+  const step = async (stored: Record<string, unknown>) => {
+    const { query } = database(stored);
+    const prepared = await new PostgresqlExecutionRecoveryStep({ runtime: { query } as never, gateway: { observe: async () => ({ kind: "available", page: stopped }) } as never })
+      .prepare(new TextEncoder().encode(id));
+    return "apply" in prepared && prepared.apply !== undefined ? prepared.apply : assert.fail(JSON.stringify(prepared));
+  };
+  const whole = database(row);
+  await (await step(row))({ query: whole.query } as never);
+  assert.equal(counts(whole.written).length, 1);
+  await assert.rejects((await step(row))({ query: database({ ...row, occurrence_status: "unavailable" }).query } as never), PostgresqlOperateRecoveryFenceError);
+  const damaged = { ...row, occurrence_rows: [] };
+  const beside = database(damaged);
+  await (await step(damaged))({ query: beside.query } as never);
+  assert.deepEqual(counts(beside.written), [], "it contributes nothing");
+  assert.ok(beside.written.some((text) => text.includes("operate_execution_publications")), "and the execution is stored all the same");
+
+  const count = await prepareStoredCount({ query: database(row).query } as never, id);
+  const same = database(row);
+  await count({ query: same.query } as never);
+  assert.equal(counts(same.written).length, 1);
+  for (const other of [database(moved), database(row, { status: "unavailable" })]) {
+    await assert.rejects(count({ query: other.query } as never), PostgresqlOperateRecoveryFenceError);
+    assert.deepEqual(other.written, []);
+  }
+  await assert.rejects(prepareStoredCount({ query: database(damaged).query } as never, id), FlowNodeOccurrenceStoredValueError);
 });
 
 test("no statement changes or removes a step or a gap that is stored, so that a head tells its history", async () => {
@@ -93,7 +185,8 @@ test("no statement changes or removes a step or a gap that is stored, so that a 
   const shared = (await readdir(sources)).filter((name) => !name.startsWith("sqlite-"));
   assert.ok(shared.includes("execution-publication-storage.ts"));
   for (const name of shared) {
-    const text = await readFile(new URL(name, sources), "utf8");
+    let text = await readFile(new URL(name, sources), "utf8");
+    for (const [, constant, table] of text.matchAll(/const (\w+) = "(bpmn_platform\.\w+)"/gu)) text = text.replaceAll(`\${${constant!}}`, table!);
     assert.doesNotMatch(text, /(?:UPDATE|DELETE FROM|TRUNCATE)\s+bpmn_platform\.operate_(?:execution_publication_batches|execution_publication_records|execution_history_gaps|flow_node_occurrence_batches)\b/u, name);
   }
 });
@@ -131,12 +224,18 @@ async function growth(reading: Reading, count: number): Promise<number> {
   return await work(2 * count) / once;
 }
 
-/** Twice the history is twice the work, or a little more where a step is looked up. Work that grows with the square is four times as much. */
-const linear = 2.5;
+/**
+ * Twice the history is twice the work, or a little more where a step is looked up: 2.00 to 2.10 times (2026-12-29). Work that
+ * grows with the square is four times as much, but only what grows with the pages already read is seen as less.
+ */
+const linear = 2.2;
+
+/** The steps of 16 pages of 100, and then of 32: work that grows with the pages already read is small beside the rest of a few pages. */
+const manyPages = 1_600;
 
 for (const [name, reading] of Object.entries(shared)) {
   test(`the work of reading ${name} grows with its length and no faster`, async () => {
-    const grown = await growth(reading, 100);
+    const grown = await growth(reading, manyPages);
     assert.ok(grown < linear, `twice the history took ${grown.toFixed(2)} times the work`);
   });
 }

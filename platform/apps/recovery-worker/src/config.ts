@@ -47,6 +47,8 @@ const limits = Object.freeze({
 export type RecoveryWorkerConfig = Readonly<{
   postgresqlRuntimeUrl: string;
   workerId: string;
+  /** Where the worker says which families fail (`FailingFamilies`), `null` for nowhere. */
+  healthFile: string | null;
   /** Age at which the worker proactively replaces a completed projection generation. */
   projectionRefreshAfterMs: number;
   maxSourceBytes: number;
@@ -89,6 +91,8 @@ export function readRecoveryWorkerConfig(
   const config: RecoveryWorkerConfig = {
     postgresqlRuntimeUrl: readRequired(environment, "PLATFORM_POSTGRESQL_RUNTIME_URL"),
     workerId: readRequired(environment, "PLATFORM_RECOVERY_WORKER_ID"),
+    healthFile: environment.PLATFORM_RECOVERY_WORKER_HEALTH_FILE === undefined
+      ? null : readRequired(environment, "PLATFORM_RECOVERY_WORKER_HEALTH_FILE"),
     projectionRefreshAfterMs: readInteger(
       environment,
       "PLATFORM_PROJECTION_REFRESH_AFTER_MS",

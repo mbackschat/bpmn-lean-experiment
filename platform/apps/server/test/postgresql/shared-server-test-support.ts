@@ -12,6 +12,7 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   BpmnEngineGatewayRuntime,
+  DefinitionTimerHost,
 } from "@bpmn-lean/platform-engine-gateway";
 
 export const sharedDefinitionProcessId = "Process_ExpenseExceptionReview";
@@ -23,6 +24,7 @@ export const sharedTimerStartCapability = Object.freeze({
 });
 /** The one occurrence the fake engine lists for the Timer start, an hour after the module loads. */
 export const sharedTimerOccurrence = new Date(Math.ceil((Date.now() + 3_600_000) / 1_000) * 1_000 + 250).toISOString();
+const sharedPopulationStartedMs = Date.now();
 /** The engine's identity of the instance that occurrence would start; the platform only stores it. */
 export const sharedTimerInstanceId = "timer:shared-timer-occurrence";
 export const sharedMessageStartCapability = Object.freeze({
@@ -65,6 +67,15 @@ export function createCrossReplicaEngineEvidence(
   };
 }
 
+/** A part of the engine that answers the calls of `known` alone. */
+export function engineAnswering(known: object = {}): object {
+  return new Proxy(known, {
+    get: (target, property) => Reflect.get(target, property) ?? (async () => {
+      throw new Error(`unexpected Product 1 call ${String(property)}`);
+    }),
+  });
+}
+
 export function createCrossReplicaEngineRuntime(
   evidence: CrossReplicaEngineEvidence,
   replica: "first" | "second",
@@ -77,11 +88,6 @@ export function createCrossReplicaEngineRuntime(
       definition?: Readonly<{ source: Readonly<{ id: string }> }>;
     }>,
   ) => captureSource(evidence, replica, operation, request);
-  const noCalls = new Proxy({}, {
-    get: (_target, property) => async () => {
-      throw new Error(`unexpected Product 1 call ${String(property)}`);
-    },
-  });
   return {
     // Both replicas serve the one population the shared configuration's Task Queue names, so a publication accepted by
     // either derives the same process-instance Workflow ID.
@@ -217,6 +223,20 @@ export function createCrossReplicaEngineRuntime(
         throw new Error("shared Schedule witness does not reach cleanup");
       },
     },
+    // The population has no timer of the version yet, so the first order begins it.
+    timerStarts: {
+      read: async () => ({ kind: "missing" }),
+      order: async (_definition, startEventId, order) => {
+        evidence.operations.push(`${replica}:timer-order`);
+        assert.deepEqual([startEventId, order], [sharedTimerStartCapability.startEventId, { state: "active", revision: 0 }]);
+        return {
+          kind: "known",
+          timer: {
+            state: order.state, revision: 1, nextDueAt: sharedTimerOccurrence, startingDueAt: null, lastStart: null, notMade: [], stoppedBy: null,
+          },
+        };
+      },
+    } satisfies DefinitionTimerHost,
     messageStartHost: {
       prepare: async (request: SourceBoundRequest) => {
         source("message-prepare", request);
@@ -255,9 +275,11 @@ export function createCrossReplicaEngineRuntime(
         throw new Error("shared definition witness does not complete Work");
       },
     },
-    processOperations: noCalls,
-    processExecution: noCalls,
-    processFlowNodeOccurrences: noCalls,
+    processOperations: engineAnswering({
+      sighting: async () => ({ kind: "running", firstRunId: "shared-population", runStartedMs: sharedPopulationStartedMs, historyLength: 1 }),
+    }),
+    processExecution: engineAnswering(),
+    processFlowNodeOccurrences: engineAnswering(),
     ensureConnected: async () => undefined,
     close: async () => undefined,
   } as unknown as BpmnEngineGatewayRuntime;

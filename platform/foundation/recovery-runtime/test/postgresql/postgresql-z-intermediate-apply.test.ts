@@ -20,6 +20,7 @@ import {
 import type {
   RecoveryLease,
 } from "@bpmn-lean/platform-recovery-runtime";
+import { claimDue } from "./claim-due.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -50,7 +51,7 @@ if (baseUrl === undefined) {
     const first = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const second = new PostgresqlRecoveryLeaseStore(secondRuntime);
     const key = Uint8Array.of(0, 255, 0, 1);
-    const [workerA] = await first.claimCandidates({
+    const [workerA] = await claimDue(first, {
       ...claim("dispatch", key, "worker-a"),
       leaseDurationMs: 100,
     });
@@ -63,7 +64,7 @@ if (baseUrl === undefined) {
     );
 
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
-    const [workerB] = await second.claimCandidates(claim("dispatch", key, "worker-b"));
+    const [workerB] = await claimDue(second, claim("dispatch", key, "worker-b"));
     assert.ok(workerB);
     let staleIntermediateCalls = 0;
     assert.equal(
@@ -99,7 +100,7 @@ if (baseUrl === undefined) {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const key = Uint8Array.of(2, 0, 255, 0);
-    const [current] = await store.claimCandidates(claim("rollback", key, "worker-current"));
+    const [current] = await claimDue(store, claim("rollback", key, "worker-current"));
     assert.ok(current);
     const beforeFailure = await storedLease(firstRuntime, current);
 

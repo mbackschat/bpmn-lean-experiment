@@ -37,7 +37,9 @@ import type {
 } from "@bpmn-lean/platform-definitions";
 import { PostgresqlDirectStartRecoveryStep } from "@bpmn-lean/platform-definitions";
 import {
+  PostgresqlDefinitionsRecoveryCandidateSource,
   PostgresqlMessageStartRecoveryStep,
+  decodeDefinitionsRecoveryCandidateKey,
 } from "@bpmn-lean/platform-definitions";
 import {
   apply,
@@ -524,6 +526,11 @@ if (baseUrl === undefined) {
     assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
   });
 
+  const listedMessageStarts = async () =>
+    (await new PostgresqlDefinitionsRecoveryCandidateSource(runtime).listCandidateKeys(DefinitionsRecoveryFamily.MessageStart, 10))
+      .map((key) => decodeDefinitionsRecoveryCandidateKey(DefinitionsRecoveryFamily.MessageStart, key))
+      .map((candidate) => "publicationId" in candidate ? candidate.publicationId : assert.fail(candidate.family));
+
   registerMessageStartSentRowsContract("the shared platform", async () => {
     await resetDatabase(runtime);
     return {
@@ -586,9 +593,11 @@ if (baseUrl === undefined) {
     assert.equal(hostCalls, 1);
     assert.equal((await publications.get(record.publicationId))?.state, "starting");
     assert.equal(await confirmed.get(record.identity.processInstanceId), null);
+    assert.deepEqual(await listedMessageStarts(), [record.publicationId]);
     await apply(runtime, started);
     assert.equal((await publications.get(record.publicationId))?.state, "accepted");
     assert.equal((await confirmed.get(record.identity.processInstanceId))?.state, "confirmed");
+    assert.deepEqual(await listedMessageStarts(), [], "the transaction that stores the confirmation takes the start off the list");
     assert.equal(
       await applyIntermediateFence(runtime, dispatch),
       PostgresqlDefinitionsRecoveryIntermediateResult.LeaseLost,
@@ -670,6 +679,38 @@ if (baseUrl === undefined) {
     assert.equal(lostDescribes, 1);
     await apply(runtime, described);
     assert.equal((await publications.get(lostRecord.publicationId))?.state, "accepted");
+  });
+
+  test("an accepted Message start leaves the list only once its confirmation is stored, whoever stored it", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const publications = new PostgresqlMessageStartPublicationRepository(runtime);
+    const nobody = async () => assert.fail("neither the engine nor an artifact is asked");
+    const recovery = new PostgresqlMessageStartRecoveryStep({
+      runtime,
+      artifacts: { get: nobody, put: nobody },
+      host: { ready: nobody, describe: nobody },
+      definitions: new PostgresqlDefinitionRepository(runtime),
+      identities: messageIdentities,
+      locators: { canonicalLocator: (id) => `message:${id}` },
+    });
+    const record = messageRecord(definition, "message\u0000😀");
+    await publications.reserve(record);
+    for (const state of ["starting", "accepted"] as const) await publications.compareAndSet((await publications.get(record.publicationId))!, state);
+    // As the server stores it, which leaves the mark alone.
+    const confirm = async () => {
+      await new PostgresqlConfirmedProcessInstanceRepository(runtime).confirm(confirmedPublication(record.identity.processInstanceId, definition));
+    };
+    await confirm();
+    assert.deepEqual(await listedMessageStarts(), [record.publicationId]);
+    const seen = await recovery.prepare(messageKey(record.publicationId));
+    await runtime.query({ text: "DELETE FROM bpmn_platform.confirmed_process_instances" });
+    await apply(runtime, seen);
+    assert.deepEqual(await listedMessageStarts(), [record.publicationId], "without a confirmation the mark cannot be set");
+    await confirm();
+    await apply(runtime, seen);
+    assert.deepEqual(await listedMessageStarts(), []);
+    assert.equal((await publications.get(record.publicationId))?.state, "accepted");
   });
 }
 

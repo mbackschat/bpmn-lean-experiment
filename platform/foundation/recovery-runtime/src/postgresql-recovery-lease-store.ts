@@ -9,26 +9,31 @@ import {
   RecoveryLeaseIntegrityError,
 } from "./recovery-contracts.js";
 import type {
-  ClaimCandidatesInput,
+  ClaimFirstInput,
+  EnqueueCandidatesInput,
   FailLeaseInput,
   RecoveryDatabaseApply,
   RecoveryLease,
   RecoveryLeaseStore,
   RetryLeaseInput,
+  WaitingCandidate,
 } from "./recovery-contracts.js";
 import {
-  snapshotClaimCandidates,
+  snapshotCandidates,
+  snapshotClaim,
   snapshotFailure,
   snapshotLease,
   snapshotRetry,
-  validateLeaseToken,
 } from "./recovery-values.js";
 
-type SelectedRow = PostgresqlRow & Readonly<{
+type WaitingRow = PostgresqlRow & Readonly<{
   item_key: Uint8Array;
+  attempt_count: string | number;
+  due_in_ms: string | number;
 }>;
 
 type ClaimedRow = PostgresqlRow & Readonly<{
+  item_key: Uint8Array;
   lease_expires_at_epoch_ms: string | number;
   attempt_count: string | number;
 }>;
@@ -72,24 +77,16 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
   }
 
   /**
-   * Claims a batch in one committed `READ COMMITTED` transaction: the items eligible longest come first, items eligible
-   * alike in the supplied order. A completed item that is supplied again is eligible anew from then, so it waits behind
-   * every item the batch size left out; in the supplied order alone the first items would take every batch. Items that were
-   * never read are the exception until their first attempt: `neverRead` says whether this claim takes them before all others
-   * or after them. One whose first attempt failed may take the whole deadline each time, so it waits like the others.
-   *
-   * A claim is what adds rows, so it also deletes the family's abandoned ones. It does so last: another claim's insert may
-   * wait for a row deleted here, and this transaction must then wait for nothing itself.
+   * The items due longest come first, items due alike in the supplied order. A completed item that is supplied again is due anew
+   * from then, so it waits behind every item that a batch left out; in the supplied order alone the first items would take every
+   * batch. One transaction adds the rows that are missing, reads the order and then deletes the family's abandoned rows. It
+   * deletes last: another Worker's insert may wait for a row deleted here, and this transaction must then wait for nothing itself.
    */
-  async claimCandidates(
-    input: ClaimCandidatesInput,
-  ): Promise<readonly RecoveryLease[]> {
-    const snapshot = snapshotClaimCandidates(input);
-    if (snapshot.candidateKeys.length === 0) {
-      return [];
-    }
+  async enqueueCandidates(input: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
+    const { family, candidateKeys } = snapshotCandidates(input);
+    if (candidateKeys.length === 0) return [];
+    const keys = candidateKeys.map((key) => Buffer.from(key));
     return await this.#runtime.transaction(async (session) => {
-      const candidateBuffers = snapshot.candidateKeys.map((key) => Buffer.from(key));
       await session.query({
         text: `
           INSERT INTO bpmn_platform.recovery_leases (
@@ -99,85 +96,87 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           FROM unnest($2::bytea[]) AS candidate(item_key)
           ON CONFLICT (family, item_key) DO NOTHING
         `,
-        values: [snapshot.family, candidateBuffers],
+        values: [family, keys],
       });
-      const selected = await session.query<SelectedRow>({
+      const waiting = await session.query<WaitingRow>({
         text: `
-          /* recovery:select-candidates */
-          WITH candidates AS (
-            SELECT candidate.item_key, candidate.supplied_order
-            FROM unnest($2::bytea[]) WITH ORDINALITY
-              AS candidate(item_key, supplied_order)
-          )
-          SELECT lease.item_key
-          FROM candidates
+          /* recovery:waiting-candidates */
+          SELECT
+            lease.item_key,
+            lease.attempt_count,
+            greatest(0, ceil(extract(epoch FROM coalesce(lease.next_attempt_at, lease.lease_expires_at) - clock_timestamp()) * 1000))::bigint
+              AS due_in_ms
+          FROM unnest($2::bytea[]) WITH ORDINALITY AS candidate(item_key, supplied_order)
           JOIN bpmn_platform.recovery_leases AS lease
-            ON lease.family = $1 AND lease.item_key = candidates.item_key
-          WHERE
-            (lease.state = 'ready' AND lease.next_attempt_at <= clock_timestamp())
-            OR (lease.state = 'leased' AND lease.lease_expires_at <= clock_timestamp())
-          ORDER BY
-            (candidates.item_key = ANY($4::bytea[]) AND lease.attempt_count = 0) = $5::boolean DESC,
-            coalesce(lease.next_attempt_at, lease.lease_expires_at), candidates.supplied_order
-          LIMIT $3
-          FOR UPDATE OF lease SKIP LOCKED
+            ON lease.family = $1 AND lease.item_key = candidate.item_key
+          WHERE lease.state <> 'failed'
+          ORDER BY coalesce(lease.next_attempt_at, lease.lease_expires_at), candidate.supplied_order
         `,
-        values: [snapshot.family, candidateBuffers, snapshot.batchSize, snapshot.neverRead.keys.map((key) => Buffer.from(key)), snapshot.neverRead.turn],
+        values: [family, keys],
       });
-      const usedTokens = new Set<string>();
-      const leases: RecoveryLease[] = [];
-      for (const row of selected.rows) {
-        const itemKey = decodeBytes(row.item_key, "item_key");
-        const leaseToken = snapshot.createLeaseToken();
-        validateLeaseToken(leaseToken);
-        if (usedTokens.has(leaseToken)) {
-          throw new RecoveryLeaseIntegrityError(
-            "lease token factory returned a duplicate token in one claim batch",
-          );
-        }
-        usedTokens.add(leaseToken);
-        const claimed = await session.query<ClaimedRow>({
-          text: `
-            UPDATE bpmn_platform.recovery_leases
-            SET
-              state = 'leased',
-              lease_token = $3::uuid,
-              worker_id = $4,
-              lease_expires_at = clock_timestamp() + ($5 * interval '1 millisecond'),
-              next_attempt_at = NULL,
-              attempt_count = attempt_count + 1,
-              failure_code = NULL,
-              failure_evidence = NULL
-            WHERE family = $1 AND item_key = $2
-            RETURNING
-              floor(extract(epoch FROM lease_expires_at) * 1000)::bigint
-                AS lease_expires_at_epoch_ms,
-              attempt_count
-          `,
-          values: [
-            snapshot.family,
-            Buffer.from(itemKey),
-            leaseToken,
-            Buffer.from(snapshot.workerId),
-            snapshot.leaseDurationMs,
-          ],
-        });
-        const result = exactlyOne(claimed.rows, "claim update");
-        leases.push({
-          family: snapshot.family,
-          itemKey: Uint8Array.from(itemKey),
-          leaseToken,
-          workerId: Uint8Array.from(snapshot.workerId),
-          leaseExpiresAtEpochMs: decodeSafeInteger(
-            result.lease_expires_at_epoch_ms,
-            "lease_expires_at_epoch_ms",
-          ),
-          attempt: decodePositiveSafeInteger(result.attempt_count, "attempt_count"),
-        });
-      }
-      await session.query({ text: deleteAbandonedRows, values: [snapshot.family, candidateBuffers] });
-      return leases;
+      await session.query({ text: deleteAbandonedRows, values: [family, keys] });
+      return waiting.rows.map((row) => ({
+        itemKey: Uint8Array.from(decodeBytes(row.item_key, "item_key")),
+        dueInMs: decodeSafeInteger(row.due_in_ms, "due_in_ms"),
+        attempts: decodeSafeInteger(row.attempt_count, "attempt_count"),
+      }));
     });
+  }
+
+  /**
+   * One committed statement at `READ COMMITTED`. A row that another transaction holds is skipped and never waited for, since
+   * whoever holds it takes or settles its item. The CTE is materialized because a plan that ran it again for each row of the
+   * outer table would lease more than one item.
+   */
+  async claimFirst(input: ClaimFirstInput): Promise<RecoveryLease | null> {
+    const { family, itemKeys, firstAttempt, leaseToken, workerId, leaseDurationMs } = snapshotClaim(input);
+    const claimed = await this.#runtime.query<ClaimedRow>({
+      text: `
+        /* recovery:claim-first */
+        WITH first AS MATERIALIZED (
+          SELECT waiting.item_key
+          FROM unnest($2::bytea[]) WITH ORDINALITY AS offered(item_key, place)
+          JOIN bpmn_platform.recovery_leases AS waiting
+            ON waiting.family = $1 AND waiting.item_key = offered.item_key
+          WHERE (NOT $3::boolean OR waiting.attempt_count = 0)
+            AND (
+              (waiting.state = 'ready' AND waiting.next_attempt_at <= clock_timestamp())
+              OR (waiting.state = 'leased' AND waiting.lease_expires_at <= clock_timestamp())
+            )
+          ORDER BY offered.place
+          LIMIT 1
+          FOR UPDATE OF waiting SKIP LOCKED
+        )
+        UPDATE bpmn_platform.recovery_leases AS lease
+        SET
+          state = 'leased',
+          lease_token = $4::uuid,
+          worker_id = $5,
+          lease_expires_at = clock_timestamp() + ($6 * interval '1 millisecond'),
+          next_attempt_at = NULL,
+          attempt_count = lease.attempt_count + 1,
+          failure_code = NULL,
+          failure_evidence = NULL
+        FROM first
+        WHERE lease.family = $1 AND lease.item_key = first.item_key
+        RETURNING
+          lease.item_key,
+          floor(extract(epoch FROM lease.lease_expires_at) * 1000)::bigint
+            AS lease_expires_at_epoch_ms,
+          lease.attempt_count
+      `,
+      values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs],
+    });
+    if (claimed.rows.length === 0) return null;
+    const row = exactlyOne(claimed.rows, "claim");
+    return {
+      family,
+      itemKey: Uint8Array.from(decodeBytes(row.item_key, "item_key")),
+      leaseToken,
+      workerId,
+      leaseExpiresAtEpochMs: decodeSafeInteger(row.lease_expires_at_epoch_ms, "lease_expires_at_epoch_ms"),
+      attempt: decodePositiveSafeInteger(row.attempt_count, "attempt_count"),
+    };
   }
 
   /** Applies database-only domain work while retaining the exact current lease unchanged. */

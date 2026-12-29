@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 
 import {
   type PublicWorkTask,
@@ -43,12 +43,15 @@ import {
 import {
   createCrossReplicaEngineEvidence,
   createCrossReplicaEngineRuntime,
+  engineAnswering,
   sharedMessageStartCapability,
   sharedTimerOccurrence,
   sharedTimerStartCapability,
 } from "./shared-server-test-support.ts";
 
 const connectionString = process.env.BPMN_TEST_POSTGRES_URL;
+/** What a server answered for or behind although something failed, which no answer tells. */
+const failures: unknown[] = [];
 
 if (connectionString === undefined) {
   test("shared server PostgreSQL requires the explicit real-database witness", {
@@ -87,6 +90,7 @@ if (connectionString === undefined) {
   after(async () => {
     await preparation.close();
   });
+  afterEach(() => { assert.deepEqual(failures.splice(0), [], "no server reported a failure"); });
 
   test("two shared API replicas read the same empty complete projections without Product 1 fan-out", async () => {
     const firstPort = await allocatePort();
@@ -226,6 +230,7 @@ if (connectionString === undefined) {
         "first:schedule-create",
         "first:schedule-occurrences",
         "first:schedule-validate",
+        "first:timer-order",
         "first:work-detail",
         "second:direct-prepare",
         "second:direct-start",
@@ -288,7 +293,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
       WHERE singleton = true
     `,
   });
-  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 42 }]);
+  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 44 }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,
     schemaEpoch: result.rows[0]!.schema_epoch,
@@ -359,7 +364,11 @@ async function createReplica(port: number, engine: BpmnEngineGatewayRuntime) {
   return await createPlatformServer(config, {
     createSharedServer: async (validated) => await createSharedPlatformServer(
       validated,
-      { createEngineRuntime: () => engine },
+      {
+        createEngineRuntime: () => engine,
+        reportInternalFailure: (report) => { failures.push(report); },
+        reportServiceFailure: (family, error) => { failures.push([family, error]); },
+      },
     ),
   });
 }
@@ -388,15 +397,12 @@ function assertFresh(response: Response): void {
 
 function fakeEngine() {
   const events: string[] = [];
-  const noCalls = new Proxy({}, {
-    get: (_target, property) => async () => {
-      throw new Error(`unexpected Product 1 call ${String(property)}`);
-    },
-  });
+  const noCalls = engineAnswering();
   return {
     events,
     gateway: noCalls,
     scheduleHost: noCalls,
+    timerStarts: noCalls,
     messageStartHost: noCalls,
     processOperations: noCalls,
     processExecution: noCalls,

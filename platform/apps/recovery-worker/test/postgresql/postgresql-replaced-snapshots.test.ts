@@ -12,8 +12,10 @@ import {
   replacedSnapshotRows,
 } from "@bpmn-lean/platform-recovery-runtime";
 
+import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { snapshotDatabase, snapshotLists } from "./support/snapshot-lists.ts";
 import type { SnapshotList as List } from "./support/snapshot-lists.ts";
+import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
 const { handleReplacedSnapshots } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
   typeof import("../../src/family-loops.ts");
@@ -156,7 +158,7 @@ if (baseUrl === undefined) {
       assert.equal((await list.read()).told.length, 20);
 
       const store = new PostgresqlRecoveryLeaseStore(runtime);
-      const [dead] = await store.claimCandidates({
+      const [dead] = await claimDue(store, {
         family: `${list.name}.replaced`, candidateKeys: await list.replaced(), batchSize: 1, leaseDurationMs: 30_000, workerId: Uint8Array.of(9), createLeaseToken: randomUUID,
       });
       assert.ok(dead !== undefined);
@@ -202,7 +204,13 @@ if (baseUrl === undefined) {
       // The complete round becomes number 252, and 250 copies of it stand before it.
       for (const table of [list.tables.generations, list.tables.items, list.tables.contents]) {
         const names = await columns(table, ["generation"]);
-        await runtime.query({ text: `INSERT INTO ${table} (generation, ${names}) SELECT number, ${names} FROM ${table} CROSS JOIN generate_series(2, 252) AS number` });
+        await seedInPortions({ first: 2, last: 252, rowsEach: ids.length }, async (first, last) => await runtime.query({
+          text: `
+            INSERT INTO ${table} (generation, ${names})
+            SELECT number, ${names} FROM ${table} CROSS JOIN generate_series($1::bigint, $2::bigint) AS number WHERE generation = 1
+          `,
+          values: [first, last],
+        }));
       }
       await runtime.query({ text: `UPDATE ${list.tables.control} SET completed_generation = 252, next_generation = 253` });
       const startedAt = performance.now();
@@ -254,13 +262,15 @@ if (baseUrl === undefined) {
     await start("first");
     for (const { registrations, tables } of lists()) {
       const names = await columns(registrations, ["ordinal", "population_ordinal", "process_instance_id", "observation"]);
-      await runtime.query({
+      await seedInPortions({ first: 2, last: 50_001 }, async (first, last) => await runtime.query({
         text: `
           INSERT INTO ${registrations} (population_ordinal, process_instance_id, observation, ${names})
-          SELECT number, convert_to('ended-' || number, 'UTF8'), 'closed', ${names} FROM ${registrations} CROSS JOIN generate_series(2, 50001) AS number;
-          UPDATE ${tables.control} SET population_head = 50001
+          SELECT number, convert_to('ended-' || number, 'UTF8'), 'closed', ${names}
+          FROM ${registrations} CROSS JOIN generate_series($1::bigint, $2::bigint) AS number WHERE population_ordinal = 1
         `,
-      });
+        values: [first, last],
+      }));
+      await runtime.query({ text: `UPDATE ${tables.control} SET population_head = 50001` });
     }
     await start("last");
     for (const list of lists()) {

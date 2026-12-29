@@ -166,9 +166,9 @@ export function isCompleteExecution<Execution extends ExecutionPublicationHead>(
  * Whether `occurrences` are whole up to `revision`, as far as their producer knew. The batches were judged when they were
  * stored, so that the engine did not answer since says nothing against them; only a gap does, or that they stop for good.
  */
-export function areWholeAt(
-  occurrences: FlowNodeOccurrenceProjectionImage | null, revision: number,
-): occurrences is FlowNodeOccurrenceProjectionImage {
+export function areWholeAt<Occurrences extends FlowNodeOccurrenceHead>(
+  occurrences: Occurrences | null, revision: number,
+): occurrences is Occurrences {
   return occurrences !== null && occurrences.status !== FlowNodeOccurrenceProjectionStatus.Gap &&
     occurrences.status !== FlowNodeOccurrenceProjectionStatus.Lost &&
     occurrences.headRevision === revision && occurrences.producerHeadRevision === revision;
@@ -178,9 +178,9 @@ export function areWholeAt(
  * Whether `occurrences` are all of the state `execution` retains, whatever else the engine may have to tell, so that the two
  * can be counted together.
  */
-export function reachesRetainedState(
-  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationHead,
-): occurrences is FlowNodeOccurrenceProjectionImage {
+export function reachesRetainedState<Occurrences extends FlowNodeOccurrenceHead>(
+  occurrences: Occurrences | null, execution: ExecutionPublicationHead,
+): occurrences is Occurrences {
   const { headRevision, producerHeadRevision, current } = execution;
   return current !== null && headRevision === producerHeadRevision && areWholeAt(occurrences, headRevision);
 }

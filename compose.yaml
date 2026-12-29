@@ -145,6 +145,7 @@ services:
       # Refresh before the API's 30-second acceptance boundary leaves stale or unavailable reads.
       PLATFORM_PROJECTION_REFRESH_AFTER_MS: ${BPMN_EVALUATION_PROJECTION_REFRESH_AFTER_MS:-5000}
       PLATFORM_RECOVERY_WORKER_ID: evaluation-recovery-worker
+      PLATFORM_RECOVERY_WORKER_HEALTH_FILE: /tmp/recovery-worker-health
       # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
       PLATFORM_TEMPORAL_TLS: "off"
@@ -158,7 +159,8 @@ services:
       temporal:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "try{process.kill(1,0)}catch{process.exit(1)}"]
+      # The file is there once the start succeeded, and names the families that cannot work.
+      test: ["CMD", "node", "-e", "const failing=require('node:fs').readFileSync(process.env.PLATFORM_RECOVERY_WORKER_HEALTH_FILE,'utf8');if(failing){console.log(failing);process.exit(1)}"]
       interval: 2s
       timeout: 3s
       retries: 30
