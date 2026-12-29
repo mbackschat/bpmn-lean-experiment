@@ -4,7 +4,7 @@ Answer-free population schedules for [PC-MESSAGE-02](../../../docs/PRACTICAL-CIB
 
 A `publish` step addresses a Message by its name (the `cibseven-2.2.0` schedules) or by its channel (the `bpmn-2.0.2` schedules), optionally within one definition selected by process key (the current deployment) or by deployment ordinal, and states its criteria as typed matches. The mode `startOnly` reaches only a Message Start, `executionsOnly` only a waiting catch or Receive Task and `any` one of these first and a Message Start otherwise. The started instances' identities are derived by the engine, so no schedule addresses one of them.
 
-The CIB schedules run under `cibseven-2.2.0` with no source overlay; their CIB answer comes from the CIB runner's population mode in the hosted lane and is retained beside each schedule. The hosted retake owes the answers of the four Receive Task schedules (`publish-waiting-receive-task-wins-over-start`, `criteria-select-one-of-two-receive-tasks`, `publish-called-receive-task` and `local-criterion-looping-receive-task`). The three replay schedules are kernel-only under `bpmn-2.0.2`: CIB keeps no command ledger, so a retained CIB answer to them would say nothing about the kernel's contract.
+The CIB schedules run under `cibseven-2.2.0` with no source overlay; their CIB answer comes from the CIB runner's population mode in the hosted lane and is retained beside each schedule. The three replay schedules are kernel-only under `bpmn-2.0.2`: CIB keeps no command ledger, so a retained CIB answer to them would say nothing about the kernel's contract.
 
 ## Models
 
