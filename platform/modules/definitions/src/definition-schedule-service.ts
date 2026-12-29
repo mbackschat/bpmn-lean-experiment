@@ -192,18 +192,26 @@ export class DefinitionScheduleService {
     const selected = cloneScheduleReference(reference);
     requireScheduleReference(selected);
     const requested = await this.#dependencies.schedules.requestCancellation(selected);
-    if (requested === null) {
-      return null;
-    }
+    return requested === null ? null : await this.#settleCancellation(requested);
+  }
+
+  /**
+   * Brings the cancellation that `requested` stores to its end; `null` when its schedule was taken away meanwhile. Another
+   * one may stand under its identity by then, which nobody asked to cancel: it has a later instant, since the engine lists
+   * none that has passed.
+   */
+  async #settleCancellation(requested: DefinitionScheduleRecord): Promise<DefinitionSchedule | null> {
     let record: DefinitionScheduleRecord | null;
     try {
       record = await unlessRemoved(this.#reconcile(requested));
     } catch (error: unknown) {
       if (!(error instanceof OutcomeUnknownError)) throw error;
       this.#reportFailure(error);
-      return await this.#takeAway(error.record) ? projectUnknownDefinitionSchedule(error.record) : await this.delete(selected);
+      if (await this.#takeAway(error.record)) return projectUnknownDefinitionSchedule(error.record);
+      const current = await this.#dependencies.schedules.get(requested.reference);
+      return current?.dueAt === requested.dueAt ? await this.#settleCancellation(current) : null;
     }
-    if (record === null) return null;
+    if (record?.dueAt !== requested.dueAt) return null;
     switch (record.state) {
       case DefinitionScheduleState.Cancelled:
         return projectDefinitionSchedule(record);

@@ -205,6 +205,28 @@ export function registerScheduleCancellationContract(
     });
   }
 
+  scenario("a schedule planned anew under the ID of one that two people take away at a time is not cancelled", async (fixture) => {
+    await fixture.service().put({ ...fixture.reference, dueAt });
+    fixture.at(due + forgottenAfter);
+    await fixture.host.schedules.delete(hostScheduleId);
+    const held = gate();
+    const slow = fixture.service({ delete: async (request) => {
+      const gone = await fixture.gateway.delete(request);
+      await held.pass();
+      return gone;
+    } }).delete(fixture.reference);
+    await held.reached;
+    const stored = await fixture.schedules.get(fixture.reference);
+    assert(stored !== null);
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, definitionScheduleOutcomeUnknown);
+    const later = { ...stored, dueAt: new Date(due + 2 * forgottenAfter).toISOString(), identity: { ...stored.identity, processInstanceId: "timer:later" } };
+    await fixture.schedules.reserve({ reference: later.reference, definition: later.definition, timerStart: later.timerStart, dueAt: later.dueAt, identity: later.identity });
+    held.release();
+    assert.equal(await slow, null, "the entry it was asked to take away is gone");
+    const planned = await fixture.schedules.get(fixture.reference);
+    assert.deepEqual([planned?.state, planned?.dueAt], [DefinitionScheduleState.Creating, later.dueAt]);
+  });
+
   scenario("a schedule that vanished before its instant is not told as unknown, and stays", async (fixture) => {
     await fixture.service().put({ ...fixture.reference, dueAt });
     await fixture.host.schedules.delete(hostScheduleId);
