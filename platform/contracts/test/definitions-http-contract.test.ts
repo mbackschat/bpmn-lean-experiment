@@ -251,6 +251,8 @@ test("preserves legacy public API error order and appends route-specific codes",
     "correlationUnavailable",
     "listCeilingExceeded",
     "startFailing",
+    "versionNotRestorable",
+    "engineVersionsUnavailable",
   ]);
 });
 
@@ -273,6 +275,8 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.FlowNodeMetricsUnavailable,
     PublicApiErrorCode.OperatorAuditUnavailable,
     PublicApiErrorCode.CorrelationUnavailable,
+    PublicApiErrorCode.VersionNotRestorable,
+    PublicApiErrorCode.EngineVersionsUnavailable,
     PublicApiErrorCode.ListCeilingExceeded,
     PublicApiErrorCode.StartFailing,
   ];

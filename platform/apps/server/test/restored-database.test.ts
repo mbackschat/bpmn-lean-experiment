@@ -128,12 +128,14 @@ type Deployed = Readonly<{ processId: string; version: number; startCapabilities
  * What comes of `lost`, which the database of a platform does not have any more, when `repeated` runs before the search took it up
  * or after it, and `later` a day after that: how many instances the search tells without a record, how many it took up, and how many chains there are.
  */
-async function afterTheLoss({ before, lost, search, repeated, later = async () => undefined }: Readonly<{
+async function afterTheLoss({ before, lost, search, repeated, later = async () => undefined, unreadable = false }: Readonly<{
   before: (platform: Platform) => Promise<void>;
   lost: (platform: Platform) => Promise<void>;
   search: "first" | "later";
   repeated: (platform: Platform) => Promise<void>;
   later?: (platform: Platform) => Promise<void>;
+  /** Whether nobody can read any more which versions the engine has. */
+  unreadable?: boolean;
 }>): Promise<Readonly<{ told: number; takenUp: number; chains: number }>> {
   const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-repeated-start-"));
   const clock = { now: Date.now() };
@@ -143,6 +145,7 @@ async function afterTheLoss({ before, lost, search, repeated, later = async () =
     await withPlatform(memory, live, clock, before);
     await cp(live, backup, { recursive: true });
     await withPlatform(memory, live, clock, lost);
+    if (unreadable) memory.host.population.labelled = async () => null;
     // One that began just now is left to the round after.
     if (search === "first") clock.now += 700_000;
     await withPlatform(memory, backup, clock, async (platform) => {
@@ -195,8 +198,17 @@ test("a start with other values meets the lost one as a conflict, and neither ke
   }
 });
 
-test("a start whose version number holds another file since the loss is told so", async () => {
+test("a new file deployed after the loss does not get the number of the lost version", async () => {
   assert.deepEqual(await afterTheLoss({ before: async ({ deploy }) => { await deploy(source); }, lost: async ({ deploy, start }) => {
+    await deploy(`${source}\n<!-- second -->\n`);
+    await start(2, "since", "one");
+  }, search: "first", repeated: async ({ deploy }) => {
+    assert.equal((await deploy(`${source}\n<!-- another second -->\n`)).version, 3);
+  } }), { told: 1, takenUp: 0, chains: 1 });
+});
+
+test("a start whose version number holds another file since the loss is told so, where nobody could read that the number was used", async () => {
+  assert.deepEqual(await afterTheLoss({ unreadable: true, before: async ({ deploy }) => { await deploy(source); }, lost: async ({ deploy, start }) => {
     await deploy(`${source}\n<!-- second -->\n`);
     await start(2, "since", "one");
   }, search: "first", repeated: async ({ deploy, start }) => {
