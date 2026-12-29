@@ -70,5 +70,6 @@ export function operatorAuditExport(): OperatorAuditExport {
       headEventId: operatorAuditIncidentEvent.eventId,
       events: [operatorAuditIncidentEvent],
     },
+    release: null,
   };
 }

@@ -21,6 +21,7 @@ import type {
   OperateProcessObservation,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
+import { readReleasedAt } from "./instance-release-storage.js";
 import {
   requireNonemptyString,
   requireObservation,
@@ -276,7 +277,12 @@ export class PostgresqlProcessInstanceRepository
           public_identity_json,
           EXISTS (
             SELECT 1 FROM bpmn_platform.operate_taken_up_instances AS taken WHERE taken.process_instance_id = operate_process_instances.process_instance_id
-          ) AS taken_up
+          ) AS taken_up,
+          (
+            SELECT json_build_array(release.recorded_at_epoch_ms, released.last_read_at_epoch_ms)::text
+            FROM bpmn_platform.operate_released_instances AS released JOIN bpmn_platform.operate_instance_releases AS release USING (release_id)
+            WHERE released.process_instance_id = operate_process_instances.process_instance_id
+          ) AS released_at
         FROM bpmn_platform.operate_process_instances
         WHERE ($1::bytea IS NULL OR process_instance_id = $1)
           AND ($2::bytea IS NULL OR process_id = $2)
@@ -299,7 +305,7 @@ export class PostgresqlProcessInstanceRepository
         query.limit,
       ],
     });
-    return result.rows.map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === true }));
+    return result.rows.map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: readReleasedAt(row.released_at) }));
   }
 }
 

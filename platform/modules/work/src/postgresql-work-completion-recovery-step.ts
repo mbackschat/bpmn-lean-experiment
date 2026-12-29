@@ -25,6 +25,8 @@ export type PostgresqlWorkCompletionRecoveryStepOptions = Readonly<{
   runtime: RecoveryDatabase;
   gateway: WorkCompletionGateway;
   auditEvents: WorkAuditEventFactory;
+  /** Whether an operator released the instance, which the engine did not know: an open completion of it stays open and is sent no more. */
+  isReleased?(processInstanceId: string): Promise<boolean>;
   /**
    * The transitions over one attempt's database, by default the ones the server's requests use, which leave a submission
    * to the process that began it for `submissionOwnedMs`: its user may have sent a listed action again before its turn.
@@ -61,6 +63,7 @@ export class PostgresqlWorkCompletionRecoveryStep {
       reportFailure: (error) => { cause ??= { error }; },
     });
     try {
+      if (await this.#awaitsReleased(repository, actionId)) return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
       const result = await recoverCompletion(repository, submission, actionId);
       return result?.state === "indeterminate" ? { kind: RecoveryHandlerOutcomeKind.Undecided, cause } : { ...nothingLeft, cause };
     } catch (error: unknown) {
@@ -75,6 +78,21 @@ export class PostgresqlWorkCompletionRecoveryStep {
         };
       }
       throw error;
+    }
+  }
+
+  async #awaitsReleased(repository: WorkCompletionRecoveryRepository, actionId: string): Promise<boolean> {
+    if (this.options.isReleased === undefined) return false;
+    const action = await repository.getCompletionAction(actionId);
+    if (action === null) return false;
+    switch (action.state) {
+      case "reserved":
+      case "submitting":
+      case "indeterminate":
+        return await this.options.isReleased(action.binding.task.hostingProcessInstanceId);
+      case "committed":
+      case "rejected":
+        return false;
     }
   }
 }

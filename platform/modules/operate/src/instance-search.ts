@@ -179,6 +179,8 @@ type InstanceSearchServiceOptions = Readonly<{
   deployments: DeploymentVersions;
   /** Records the instance as one that the platform found and says whether it is recorded; it may be asked again after a part was done. */
   takeUp(found: InstanceToTakeUp): Promise<boolean>;
+  /** Looks for the released instances (`InstanceReleaseService`), each time a round came to its rest. */
+  askReleased?(sendBeforeEpochMs: number): Promise<InstanceSearchStep["failure"]>;
 }>;
 
 /** What came of one step: whether another one is due at once, and what kept the engine from answering or an instance from being recorded. */
@@ -208,7 +210,8 @@ export class InstanceSearchService {
       : await this.#shortRound(state, shortRestsUntilEpochMs, nowEpochMs, resting ? deadlineEpochMs : halfwayTo(deadlineEpochMs));
     if (resting) return { again: false, failure };
     const step = await this.#longStep(revision, state, nowEpochMs, deadlineEpochMs);
-    return { ...step, failure: step.failure ?? failure };
+    const told = step.again ? null : await this.options.askReleased?.(halfwayTo(deadlineEpochMs)) ?? null;
+    return { ...step, failure: step.failure ?? failure ?? told };
   }
 
   async #longStep(revision: number, stored: InstanceSearchState | null, nowEpochMs: number, deadlineEpochMs: number): Promise<InstanceSearchStep> {

@@ -13,6 +13,8 @@ import { requireBoolean } from "./work-task-snapshot-decoders.js";
 /** How many instances one release takes, and how many the list names. */
 export const maximumReleasedInstances = 200;
 
+export const instanceReleaseBodyByteLimit = 262_144;
+
 /** How many releases are named, the last one first. */
 export const maximumNamedReleases = 20;
 

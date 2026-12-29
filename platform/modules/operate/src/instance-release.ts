@@ -222,16 +222,15 @@ export class InstanceReleaseService {
     });
     return { known: processInstanceIds.filter((id) => known.has(id)), unanswered };
   }
-
 }
 
 /** Another look has written that the engine is lost, or found again, while this release asked. */
 const unconfirmed = { kind: "unanswered", cause: undefined } as const;
 
-function repeated(stored: StoredInstanceRelease, actorId: string, { processInstanceIds, temporalPutBack = false }: InstanceReleaseRequest): InstanceReleaseAnswer {
+function repeated(stored: StoredInstanceRelease, actorId: string, { processInstanceIds, temporalPutBack }: InstanceReleaseRequest): InstanceReleaseAnswer {
   if (stored.actorId !== actorId) return { kind: "forbidden" };
   const same = new Set(stored.processInstanceIds);
-  return stored.temporalPutBack === temporalPutBack && same.size === processInstanceIds.length && processInstanceIds.every((id) => same.has(id))
+  return stored.temporalPutBack === (temporalPutBack ?? false) && same.size === processInstanceIds.length && processInstanceIds.every((id) => same.has(id))
     ? { kind: "released", recordedAtEpochMs: stored.recordedAtEpochMs } : { kind: "conflict" };
 }
 

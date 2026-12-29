@@ -237,6 +237,8 @@ export class ExecutionPublicationReconciliationService {
     if (registration === null) {
       return { kind: ExecutionPublicationReconciliationKind.NotFound };
     }
+    const retained = await this.#options.publications.get(processInstanceId);
+    if (retained?.status === ExecutionPublicationProjectionStatus.Released) return { kind: ExecutionPublicationReconciliationKind.Available, projection: retained };
     const pages: ExecutionPublicationPage[] = [];
     let afterRevision = 0;
     let currentReads = 0;

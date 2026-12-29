@@ -30,7 +30,7 @@ import {
   ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
-import { isOver, readOnWithGaps } from "./execution-publication-projection.js";
+import { isOver, readOnWithGaps, withRelease } from "./execution-publication-projection.js";
 import { decodeExecutionGaps, decodeRetainedCurrent, executionGapsSql } from "./execution-publication-storage.js";
 import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";

@@ -51,6 +51,23 @@ test("an action nobody can decide stays undecided with its claim, however often 
   });
 });
 
+test("a completion that waits while an operator releases its instance stays undecided and is sent no more", async () => {
+  await withStep(async ({ repository, handle }) => {
+    const asked: string[] = [];
+    const isReleased = async (id: string) => { asked.push(id); return true; };
+    const never = async () => assert.fail("nothing is sent to a released instance");
+    const undecided = { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
+    assert.deepEqual(await handle(never, { isReleased }), undecided);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "reserved");
+    await handle(unknown);
+    assert.deepEqual(await handle(never, { isReleased }), undecided);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
+    assert.deepEqual(asked, [task.hostingProcessInstanceId, task.hostingProcessInstanceId]);
+    await handle(committed);
+    assert.equal((await handle(never, { isReleased })).kind, RecoveryHandlerOutcomeKind.Complete);
+  });
+});
+
 test("a refusal after a lost answer stays undecided unless the task is still open", async () => {
   await withStep(async ({ repository, handle }) => {
     const refused = async (commandId: string): Promise<EngineAnswer> => ({ kind: "semantic", commandId, outcome: "rejected" });
@@ -182,7 +199,7 @@ test("an action its user sent again after it was listed is left to that request 
 
 type Handle = (
   engine: (commandId: string, sendBeforeEpochMs: number) => Promise<EngineAnswer>,
-  options?: Readonly<{ deadlineMs?: number; registered?: boolean; read?: Gateway["readWorkDetail"] }>,
+  options?: Readonly<{ deadlineMs?: number; registered?: boolean; read?: Gateway["readWorkDetail"]; isReleased?: (processInstanceId: string) => Promise<boolean> }>,
 ) => ReturnType<PostgresqlWorkCompletionRecoveryStep["handle"]>;
 
 /** Runs over one reserved action. The SQLite transitions stand in for the PostgreSQL ones, each behind the step's fence. */
@@ -205,10 +222,11 @@ async function withStep(run: (harness: Readonly<{
       repository,
       lose: () => { owned = false; },
       outcomes: async () => (await repository.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
-      handle: (engine, { deadlineMs = 5_000, registered = true, read = async () => ({ status: "notFound" as const }) } = {}) => {
+      handle: (engine, { deadlineMs = 5_000, registered = true, read = async () => ({ status: "notFound" as const }), isReleased = async () => false } = {}) => {
         const step = new PostgresqlWorkCompletionRecoveryStep({
           runtime: { query: () => assert.fail("unused"), transaction: () => assert.fail("unfenced") } as unknown as RecoveryDatabase,
           gateway: { completeWork: ({ stimulus }, sendBeforeEpochMs) => engine(stimulus.commandId, sendBeforeEpochMs), readWorkDetail: read },
+          isReleased,
           auditEvents: {
             create: (seed) => ({ ...structuredClone(seed), eventId: `recovered-${events += 1}`, recordedAt: "2026-12-27T10:00:00.000Z" }),
           },

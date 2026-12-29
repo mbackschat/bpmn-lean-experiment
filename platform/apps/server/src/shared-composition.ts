@@ -61,6 +61,8 @@ import {
   EnginePopulationHttpRoutes,
   EnginePopulationService,
   InstanceSearchHttpRoutes,
+  InstanceReleaseHttpRoutes,
+  InstanceReleaseService,
   InstanceSearchService,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
@@ -71,6 +73,7 @@ import {
   OperatorAuditExportHttpRoutes,
   OperatorAuditExportService,
   PostgresqlEnginePopulationRepository,
+  PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
@@ -522,6 +525,13 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     deployments: new EngineDeploymentVersions({ repository: definitions, engine: dependencies.processOperations }),
     takeUp: async () => { throw new TypeError("a server takes up no instance"); },
   });
+  const instanceReleases = new PostgresqlInstanceReleaseRepository(database);
+  const instanceReleaseRoutes = new InstanceReleaseHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    releases: new InstanceReleaseService({ repository: instanceReleases, population: dependencies.enginePopulation, engine: dependencies.processOperations }),
+    reportInternalFailure,
+  });
   const instanceSearchRoutes = new InstanceSearchHttpRoutes({
     actors, authorization: operationsAuthorization, search: instanceSearch, reportInternalFailure,
   });
@@ -589,6 +599,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
       incidentOutbox: backgroundAuditDelivery,
       workAudit: workAuditRepository,
       incidentAudit: incidentAuditRepository,
+      releases: instanceReleases,
     }),
     reportInternalFailure,
   });
@@ -599,6 +610,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => historyLossRoutes.handle(request),
     (request: Request) => enginePopulationRoutes.handle(request),
     (request: Request) => instanceSearchRoutes.handle(request),
+    (request: Request) => instanceReleaseRoutes.handle(request),
     (request: Request) => workRoutes.handle(request),
     (request: Request) => executionRoutes.handle(request),
     (request: Request) => metricsRoutes.handle(request),

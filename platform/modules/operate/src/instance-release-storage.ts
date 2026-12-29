@@ -1,6 +1,7 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
 import { decodeUnknownInstanceCause } from "@bpmn-lean/platform-contracts";
 
+import type { FoundProcessInstance } from "./contracts.js";
 import type { InstanceEndReading, UnknownInstanceReading } from "./instance-release.js";
 import { decodeStoredProcessInstanceIdentity } from "./process-instance-values.js";
 
@@ -36,6 +37,13 @@ function readRelease(row: Row): Omit<PublicInstanceRelease, "instances"> {
     releaseId: text(row.release_id), actorId: text(row.actor_id), recordedAt: new Date(whole(row.recorded_at_epoch_ms)).toISOString(),
     temporalPutBack: row.temporal_put_back === true || row.temporal_put_back === 1,
   };
+}
+
+/** The times of an instance's release from the JSON list both stores tell them in, `null` where nobody released it. */
+export function readReleasedAt(encoded: unknown): FoundProcessInstance["released"] {
+  if (encoded === null) return null;
+  const [recordedAt, lastReadAt] = JSON.parse(text(encoded)) as readonly unknown[];
+  return { recordedAtEpochMs: whole(recordedAt), lastReadAtEpochMs: wholeOrNull(lastReadAt) };
 }
 
 export function wholeOrNull(value: unknown): number | null {

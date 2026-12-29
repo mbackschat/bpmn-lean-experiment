@@ -15,8 +15,13 @@ export type StoredProcessInstance = Readonly<{
   instance: PublicProcessInstanceIdentity;
 }>;
 
-/** One found row; `takenUp` says that the platform found the instance in the engine and has no record of its start. */
-export type FoundProcessInstance = StoredProcessInstance & Readonly<{ takenUp: boolean }>;
+/**
+ * One found row; `takenUp` says that the platform found the instance in the engine and has no record of its start, `released` when an
+ * operator released it and when it was last read.
+ */
+export type FoundProcessInstance = StoredProcessInstance & Readonly<{
+  takenUp: boolean; released: Readonly<{ recordedAtEpochMs: number; lastReadAtEpochMs: number | null }> | null;
+}>;
 
 /** Exact filters plus one private insertion boundary for repository access. */
 export type ProcessInstanceRepositoryQuery = Readonly<{
