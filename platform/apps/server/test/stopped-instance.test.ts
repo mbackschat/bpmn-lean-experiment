@@ -19,6 +19,8 @@ import {
   operatorAuditExportPath,
   processInstancesPath,
   unknownInstancesPath,
+  workTaskClaimPath,
+  workTaskCompletionPath,
   workTaskPath,
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
@@ -30,16 +32,18 @@ const profilePath = new URL("../../../../profiles/cibseven-2.2.0/profile.json", 
 const processId = "Stopped_Process";
 const source = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions" targetNamespace="urn:test:stopped">
   <bpmn:process id="${processId}" isExecutable="true">
-    <bpmn:startEvent id="Start"/><bpmn:userTask id="Review" name="Review" camunda:candidateGroups="reviewers"/><bpmn:endEvent id="End"/>
+    <bpmn:startEvent id="Start"/><bpmn:userTask id="Review" name="Review" camunda:candidateGroups="reviewers"><bpmn:extensionElements><camunda:formData><camunda:formField id="approved" type="boolean"/></camunda:formData></bpmn:extensionElements></bpmn:userTask><bpmn:endEvent id="End"/>
     <bpmn:sequenceFlow id="In" sourceRef="Start" targetRef="Review"/><bpmn:sequenceFlow id="Out" sourceRef="Review" targetRef="End"/>
   </bpmn:process>
 </bpmn:definitions>`;
 
 /** How the engine answers for every instance. Ended ones were terminated in Temporal. */
-type Engine = "open" | "endedOutside" | "forgotten" | "endedUnreadable" | "silent";
+type Engine = "open" | "endedOutside" | "forgotten" | "endedUnreadable" | "silent" | "takesNoCommand";
 
 type Platform = Readonly<{
   clock: { now: number };
+  /** How many commands were sent to the engine. */
+  sent: { commands: number };
   engine: (answers: Engine) => void;
   send: (method: string, path: string, body?: string, contentType?: string) => Promise<Readonly<{ status: number; body: unknown }>>;
   start: () => Promise<string>;
@@ -57,9 +61,14 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
   const { processes } = memory.host;
   let retained: Engine = "open";
+  const sent = { commands: 0 };
   const engineHostRuntime = { ...memory, host: { ...memory.host, processes: {
     start: (...given: Parameters<typeof processes.start>) => processes.start(...given),
-    command: (...given: Parameters<typeof processes.command>) => processes.command(...given),
+    command: async (...given: Parameters<typeof processes.command>) => {
+      sent.commands += 1;
+      if (retained === "takesNoCommand") throw new Error("the connection is lost");
+      return await processes.command(...given);
+    },
     deliver: (...given: Parameters<typeof processes.deliver>) => processes.deliver(...given),
     release: (...given: Parameters<typeof processes.release>) => processes.release(...given),
     observation: (id: string) => processes.observation(id),
@@ -75,7 +84,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     describe: async (id: string) => {
       const described = await processes.describe(id);
       if (described === null || retained === "forgotten") return null;
-      return retained === "open" ? described : { ...described, chain: ChainState.EndedOutside };
+      return retained === "open" || retained === "takesNoCommand" ? described : { ...described, chain: ChainState.EndedOutside };
     },
   } } };
   const runtime = await createPlatformServer({
@@ -99,6 +108,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     const { definition } = deployed.body as Readonly<{ definition: DeployedDefinitionVersion }>;
     await use({
       clock,
+      sent,
       engine: (answers) => { retained = answers; },
       send,
       start: async () => {
@@ -200,6 +210,43 @@ test("instances the engine lost are released after an hour, and with them the ta
     engine("open");
     assert.deepEqual(await metrics(), left);
     assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, [], "one that comes back is not opened again");
+  });
+});
+
+/** Claims the task of the instance and completes it under one action ID, however often it is asked. */
+async function completion(send: Platform["send"], processInstanceId: string) {
+  const taskId = { processInstanceId, elementId: "Review", activation: 1 };
+  assert.equal((await send("GET", workTasksPath())).status, 200);
+  assert.equal((await send("PUT", workTaskClaimPath(taskId), JSON.stringify({ actionId: "claim", expectedGeneration: 0 }))).status, 201);
+  return async () => await send("PUT", workTaskCompletionPath("complete"), JSON.stringify({ taskId, expectedClaimGeneration: 1, submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }] }));
+}
+
+test("an ended instance that Temporal deleted before all its steps were read keeps the statistics from its version until the engine was found for an hour", async () => {
+  await withPlatform(async ({ clock, engine, send, start, metrics }) => {
+    const processInstanceId = await start();
+    assert.notEqual(await metrics(), null);
+    const complete = await completion(send, processInstanceId);
+    assert.equal((await complete()).status, 200);
+    assert.equal((await send("GET", executionPublicationExportPath(processInstanceId))).status, 200);
+    engine("forgotten");
+    assert.equal(await metrics(), null);
+    clock.now += 3_600_000;
+    assert.deepEqual(await metrics(), { population: { processInstances: 1, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 1, released: 0 }, review: null });
+  });
+});
+
+test("a completion without an answer is sent no more once its instance is released, also when its user asks again", async () => {
+  await withPlatform(async ({ clock, sent, engine, send, start }) => {
+    const processInstanceId = await start();
+    const complete = await completion(send, processInstanceId);
+    engine("takesNoCommand");
+    for (const commands of [1, 2]) assert.deepEqual([(await complete()).status, sent.commands], [202, commands], "it is sent again as long as nobody released the instance");
+    engine("forgotten");
+    assert.equal((await send("GET", executionPublicationExportPath(processInstanceId))).status, 503);
+    clock.now += 3_600_000;
+    assert.equal((await send("PUT", instanceReleasePath(crypto.randomUUID()), JSON.stringify({ processInstanceIds: [processInstanceId] }))).status, 200);
+    engine("open");
+    assert.deepEqual([(await complete()).status, sent.commands], [202, 2]);
   });
 });
 
