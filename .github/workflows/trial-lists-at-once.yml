@@ -1,0 +1,57 @@
+# Trial, never to land: how old the two current lists and the page of an instance get with 500 and 980 open instances.
+name: Trial lists at once
+
+on:
+  push:
+    branches:
+      - trial/lists-at-once
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.pace }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        # `before` asks one instance after the other in portions of 100, as the lists did.
+        pace: [four, before]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set the ceiling of the lists to 1,000 and the pace
+        run: |
+          sed -i 's/{ openInstances: 100, entries: 1_000 }/{ openInstances: 1_000, entries: 1_000 }/' platform/contracts/src/list-ceiling.ts
+          grep -q 'openInstances: 1_000' platform/contracts/src/list-ceiling.ts
+          if [ "${{ matrix.pace }}" = before ]; then
+            sed -i 's/  return listFamilies.has(family)$/  return listFamilies.size === 0/' platform/apps/recovery-worker/src/family-loops.ts
+            grep -q 'listFamilies.size === 0' platform/apps/recovery-worker/src/family-loops.ts
+          fi
+          git diff
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Build and start the evaluation distribution as the README says
+        run: |
+          docker compose build
+          docker compose up --no-build --wait temporal
+          docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 604800
+          docker compose up --no-build --wait
+
+      - name: Measure
+        run: node trial/lists-at-once.ts ${{ matrix.pace }}
+
+      - name: Show what the services said last
+        if: always()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --no-log-prefix --tail 15 platform-recovery-worker
+          docker compose logs --no-color --tail 15 platform-api bpmn-worker
+          docker compose logs --no-color --no-log-prefix platform-recovery-worker 2>&1 | grep recoveryFailure | tail -20 || true

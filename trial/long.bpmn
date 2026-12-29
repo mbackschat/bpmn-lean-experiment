@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions_Long" targetNamespace="urn:bpmn-lean:trial:long">
+  <process id="Long" name="Many steps before the task" isExecutable="true">
+    <startEvent id="S"/><scriptTask id="Count" name="Count" scriptFormat="javascript" camunda:resultVariable="n"><script>n + 1</script></scriptTask>
+    <exclusiveGateway id="G" default="FT"/><userTask id="T" name="Look" camunda:candidateGroups="reviewers"/><endEvent id="E"/>
+    <sequenceFlow id="F0" sourceRef="S" targetRef="Count"/><sequenceFlow id="F1" sourceRef="Count" targetRef="G"/>
+    <sequenceFlow id="FB" sourceRef="G" targetRef="Count"><conditionExpression xsi:type="tFormalExpression">${n &lt; 160}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="FT" sourceRef="G" targetRef="T"/><sequenceFlow id="F2" sourceRef="T" targetRef="E"/>
+  </process>
+</definitions>

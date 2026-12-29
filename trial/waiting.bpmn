@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions_Waiting" targetNamespace="urn:bpmn-lean:trial:waiting">
+  <process id="Waiting" name="A task that comes again" isExecutable="true">
+    <startEvent id="S"/><userTask id="T" name="Look" camunda:candidateGroups="reviewers"/><exclusiveGateway id="G" default="FE"/><endEvent id="E"/>
+    <sequenceFlow id="F0" sourceRef="S" targetRef="T"/><sequenceFlow id="F1" sourceRef="T" targetRef="G"/><sequenceFlow id="FE" sourceRef="G" targetRef="E"/>
+    <sequenceFlow id="FB" sourceRef="G" targetRef="T"><conditionExpression xsi:type="tFormalExpression">${again}</conditionExpression></sequenceFlow>
+  </process>
+</definitions>
