@@ -16,7 +16,7 @@ import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import { ProcessInstanceSearchPanel } from "./process-instance-search-panel.tsx";
 import { TimerStartsPanel } from "./timer-starts-panel.tsx";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
-import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { isOperationsTab, type OperationsSearch, type WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./operations-workspace.module.css";
 
 export type OperationsWorkspaceProps = Readonly<{
@@ -59,7 +59,7 @@ export function OperationsWorkspace({
         selectedKey={tab}
         onSelectionChange={(next) => {
           if (navigation === undefined) setTab(next);
-          else if (next === "process-instances" || next === "incidents" || next === "timers" || next === "audit" || next === "metrics") {
+          else if (isOperationsTab(next)) {
             navigation.navigate({ ...navigation.search, tab: next });
           }
         }}
