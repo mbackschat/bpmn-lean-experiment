@@ -133,8 +133,11 @@ import {
 import {
   addressKeyRoom,
   admitsNewRegistration,
+  assembledKeys,
+  calledOvertakenCode,
   deploymentCandidate,
   deploymentWrites,
+  overtaken,
   registerDeployment,
   registeredDeploymentIds,
   registrationCapacityCode,
@@ -164,8 +167,8 @@ import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./ca
 import { admissionNoVerdictCode, type ProgramVerdict } from "./host-contract.js";
 import { readOrRefusal } from "./host-machine.js";
 import {
-  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
-  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords,
+  askByShard, emptyKeyShard, keyShardNewest, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
+  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyWrites, type NewestVersion, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer } from "./population-record.js";
 import {
@@ -186,6 +189,8 @@ import {
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
+  deploymentVersionsQuery,
+  keyShardNewestQuery,
   keyShardReadQuery,
   keyShardRequestQuery,
   keyShardRoomQuery,
@@ -198,6 +203,7 @@ import {
   registrationVerdictUpdate,
   populationBacklogQuery,
   populationDeploymentsQuery,
+  populationOrdinalsQuery,
   populationResultQuery,
   openPopulationSignal,
   openShardUpdate,
@@ -275,6 +281,12 @@ async function readRegistration(shards: Shards, population: string, wanted: Regi
   let step = reads.next();
   while (step.done !== true) step = reads.next(await readAsked(activities, shards, population, step.value));
   return step.value;
+}
+
+/** The newest versions of `keys`, none of a key whose shard was never opened. */
+async function readNewest(shards: Shards, population: string, keys: readonly string[]): Promise<readonly NewestVersion[]> {
+  const held = keys.filter((key) => shards.opened({ kind: "keys", shard: keyShardOf("key", key) }));
+  return held.length === 0 ? [] : shards.at(() => activities.readNewestVersions({ population, keys: held }));
 }
 
 /** The first refusal a key shard would give `writes`, `null` when every shard it changes has room. */
@@ -547,6 +559,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     ? populationResult(state, commandId, digest, { standing: standsWith(), stepSinceMs: steppedMs }) : { kind: "absent" });
   setHandler(populationShardQuery, (name) => opened ? shards.opened(name) : null);
   setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
+  setHandler(populationOrdinalsQuery, () => opened ? state.deployments : null);
   setHandler(populationStandingQuery, () => opened ? {
     standing: standings(),
     // A Run about to end does nothing but wait for its handlers, and takes nothing meanwhile.
@@ -589,6 +602,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // Again, since another sending of the request may have registered meanwhile.
       const known = await requestRecord(request.deploymentRequestId);
       if (known !== null) return requestAnswer(known, request.digest);
+      const { assembledFor } = request;
+      if (assembledFor !== undefined) {
+        // Within the turn, in which nobody else registers (`inTurn`): so every deployment before this one wrote its key records, and
+        // what is compared here still holds when this one takes its ordinal, however long the awaits below last. Before the
+        // verdict is looked at, since a refusal of a program for another registry is no word on this deployment.
+        const newest = await readNewest(refusedAt, args.population, assembledKeys(assembledFor));
+        if (overtaken(state, assembledFor, newest)) return { refused: calledOvertakenCode };
+      }
       const candidate = refused === null ? deploymentCandidate(port, kernel.decodeProgram(request.program)) : { refused };
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
@@ -966,6 +987,7 @@ export function createRunDeployment<P, S, I, M>(
     setHandler(deploymentProgramQuery, (): JsonValue => args.program);
     setHandler(deploymentLabelQuery, () => ({ label: args.label, runId: workflowInfo().runId }));
     setHandler(deploymentSummaryQuery, () => args.summary);
+    setHandler(deploymentVersionsQuery, () => port.summaryVersions(args.summary));
     setHandler(deploymentSignalStartsQuery, (address, variables) => ({
       receivers: port.signalStartReceivers(program, args.deploymentId, address, variables),
       refusesVariables: port.refusesSignalVariables(program),
@@ -1008,6 +1030,7 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
       },
     });
     setHandler(keyShardReadQuery, (ask) => opened() ? keyShardRead(state, ask) : null);
+    setHandler(keyShardNewestQuery, (keys) => opened() ? keyShardNewest(state, keys) : null);
     setHandler(keyShardRoomQuery, (writes) => opened() ? { refused: keyShardRoom(state, writes) } : null);
     setHandler(keyShardRequestQuery, (deploymentRequestId) => opened() ? { record: keyShardRequest(state, deploymentRequestId) } : null);
     await condition(() => opened() && workflowInfo().continueAsNewSuggested);

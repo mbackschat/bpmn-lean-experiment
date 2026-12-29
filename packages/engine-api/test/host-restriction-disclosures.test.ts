@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { engineCrossDeploymentCallCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
-  CapacityBound, Refuser, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode,
+  CapacityBound, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode,
   endsByItself, historyBudget, keyShardCapacity, populationAbsentCode, populationCapacity, populationEndedCode, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -172,7 +172,7 @@ test("every row has a kind, every restriction names its issue, and no other kind
     if (tracking !== undefined) assert.equal(issue, tracking.issue, code);
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
-  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode,
+  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode, calledOvertakenCode,
     "host.population.deploymentLost", "host.population.instanceIdentityInUse", "host.population.receiverUnanswered",
     "host.population.registrationSuperseded"].sort());
   assert.deepEqual(codesOf(HostRestrictionKind.Configuration), [...Object.values(engineHostRefusalCodes), populationAbsentCode, populationEndedCode].sort());

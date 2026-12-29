@@ -123,12 +123,12 @@ export {
   type EngineDefinitionMessageStartResult,
   type EngineMessageStartSelection,
 } from "./definition-message-start.js";
+export { engineCrossDeploymentCallCode } from "./caller-program.js";
 export {
   EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
   compileDefinitionForDeployment,
   compileStoredBpmnDefinition,
-  engineCrossDeploymentCallCode,
   engineDeploymentCapacity,
   engineDefinitionNotDeployedCode,
   engineDeployedVersion,

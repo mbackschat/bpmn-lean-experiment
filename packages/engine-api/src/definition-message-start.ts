@@ -19,7 +19,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { EngineMessageChannel, EngineStartCapability } from "./definition-capabilities.js";
-import { compileStoredProgram, engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
+import { compileStoredProgram, engineDeploymentScope, runnableProgram, type EngineDeploymentScope } from "./definition-deployment.js";
 import { atVersion, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import {
@@ -246,7 +246,9 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
     trigger: { kind: "message", channel: snapshot.messageStart.channel },
     variables: [],
   };
-  const prepared = prepareStart(host, engineMessageStartProtocol, compiled, snapshot.workflowId, snapshot.processInstanceId,
+  const runnable = await runnableProgram(host, compiled);
+  if ("code" in runnable) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: runnable };
+  const prepared = prepareStart(host, engineMessageStartProtocol, compiled, runnable, snapshot.workflowId, snapshot.processInstanceId,
     stimulus);
   return "code" in prepared ? { status: EngineDefinitionMessageStartStatus.Rejected, failure: prepared } : prepared;
 }

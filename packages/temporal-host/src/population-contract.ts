@@ -11,9 +11,9 @@ import type {
   EmitReference,
   IngressState,
 } from "./population.js";
-import type { ChainRegistration, DeploymentAnswer } from "./population-registration.js";
+import type { AssembledFor, ChainRegistration, DeploymentAnswer } from "./population-registration.js";
 import type { JsonValue, ReachOutcome, TimerVerdict, Wire } from "./port.js";
-import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { DeploymentRequestRecord, KeyShardState, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
 import type { KeyedRegistration, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
@@ -121,7 +121,8 @@ export interface LabelledDeployment {
  * A deployment to register: the caller's request identifier, its definition identity's digest and its program; `config`
  * is the chain configuration the caller expects the ingress to run with (`configurationConflict`). The host reads nothing of
  * `label`: a caller that lost its own records tells by it what it registered, which the digests do not say. A repeated
- * request changes no label.
+ * request changes no label. `assembledFor` is absent for a program of one document's processes alone. With it, `digest` is that of the
+ * document's own program, since the assembled one differs with what is registered when it is sent, and a repeated request would conflict.
  */
 export interface DeploymentRequest {
   readonly config: HostConfig;
@@ -129,6 +130,13 @@ export interface DeploymentRequest {
   readonly label: JsonValue;
   readonly digest: string;
   readonly program: JsonValue;
+  readonly assembledFor?: AssembledFor;
+}
+
+/** What a program that calls processes of other deployments is assembled from: how many ordinals the population gave out, and the newest versions asked for, in no order. */
+export interface NewestVersions {
+  readonly ordinals: number;
+  readonly newest: readonly NewestVersion[];
 }
 
 /** A population command in the population scenario contract's form; `digest` is its content's, `config` as above. */
@@ -478,6 +486,11 @@ export interface KeyShardRead {
   readonly ask: RegistryAsk;
 }
 
+export interface NewestVersionsRead {
+  readonly population: string;
+  readonly keys: readonly string[];
+}
+
 export interface KeyShardWrite {
   readonly population: string;
   readonly shard: number;
@@ -524,6 +537,8 @@ export interface PopulationActivities {
   readonly readDeployment: (request: DeploymentRead) => Promise<Wire | null>;
   /** The records one key shard holds of an ask. */
   readonly readShardRecords: (request: KeyShardRead) => Promise<AtShard<RegistryRecords>>;
+  /** The newest version of each key, read in the key shards they spread to, all in one Activity since a program may call hundreds. */
+  readonly readNewestVersions: (request: NewestVersionsRead) => Promise<AtShard<readonly NewestVersion[]>>;
   /** The refusal one key shard would give a deployment's changed records, `null` when it has room (`keyShardRoom`). */
   readonly measureKeyShard: (request: KeyShardWrite) => Promise<AtShard<string | null>>;
   /** One key shard's records replaced by a deployment's changed records; the shard's refusal, `null` when it took them (`keyShardWrite`). */

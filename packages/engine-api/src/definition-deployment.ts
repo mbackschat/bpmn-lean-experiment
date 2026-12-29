@@ -7,6 +7,7 @@
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
 import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { decodeProgram, hostRequirements } from "@bpmn-lean/kernel";
 import { programAdmission } from "@bpmn-lean/temporal-host/admission";
 import {
   CapacityBound,
@@ -15,15 +16,19 @@ import {
   canonicalJson,
   capacityCode,
   chainCapacity,
+  calledOvertakenCode,
+  deploymentLostCode,
   deploymentRequestConflictCode,
   populationCapacity,
   registrationRefusedForGood,
   sendingBefore,
+  type AssembledFor,
   type DeploymentAnswer,
   type PopulationHost,
   type PopulationScope,
 } from "@bpmn-lean/temporal-host/host";
 
+import { calledProcessMissingCode, callerProgram, callsOthers, engineCrossDeploymentCallCode } from "./caller-program.js";
 import {
   member,
   overlayIdentity,
@@ -45,6 +50,7 @@ import {
 } from "./common.js";
 import {
   admissionWaitMs,
+  admissionRejection,
   admitDefinition,
   atVersion,
   compilationLimitCodes,
@@ -53,10 +59,13 @@ import {
   readDefinition,
   rejected,
   storedCompilationFailure,
+  withProgram,
   type CompiledDefinition,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
+  type EngineHostRequirements,
   type EngineRejectedDefinitionCompilation,
+  type ReadDefinition,
 } from "./definition.js";
 import { engineDeploymentRequestId, reportUnanswered, type EngineHost } from "./host.js";
 
@@ -69,17 +78,6 @@ export const engineDefinitionNotDeployedCode = "definition-not-deployed";
  * registered program for good; the version keeps meaning one program, so the changed one needs a version of its own.
  */
 export const engineProgramChangedCode = "host.deployment.programChanged";
-
-/**
- * The refusal of a deploying document one of whose Calls only another registered deployment's process answers. The
- * kernel's population binds such a Call (PC-SCOPE-03), but the host compiles each deployment's own document and never
- * assembles another deployment's processes into its program
- * ([#94](https://github.com/mbackschat/bpmn-lean-experiment/issues/94)): a host restriction, not a missing process.
- */
-export const engineCrossDeploymentCallCode = "host.call.crossDeployment";
-
-/** The kernel's refusal of a Call no carried process answers: the one refusal assembly with other deployments can lift. */
-const calledProcessMissingCode = "work.call.calledProcessMissing";
 
 export enum EngineDeploymentStatus {
   Registered = "registered",
@@ -97,10 +95,14 @@ export enum EngineDeploymentStatus {
   /**
    * This engine makes no program it can register of the stored source, and the population holds no record of the version.
    * An engine that compiled it otherwise may have sent it before, and that sending may still arrive, so this is no
-   * verdict on the version either; but no repeat to this engine ends it.
+   * verdict on the version either; but no repeat to this engine ends it. Of a version whose Calls name processes of other
+   * deployments it says so for the ones the population holds now: a repeat after they were deployed may register it.
    */
   Unproducible = "unproducible",
-  /** The population had no room for the registration at that moment; the same registration may be made again. */
+  /**
+   * The population did not take the registration at that moment, for want of room or because it calls a process of another deployment
+   * and others were registered between each of its tries (`calledOvertakenCode`); the same registration may be made again.
+   */
   NotTaken = "notTaken",
   /** The bytes of the source, of its overlay or of a DMN file are not those the version was stored or registered with. */
   IntegrityFailure = "integrityFailure",
@@ -147,6 +149,10 @@ export type EngineDeploymentResult =
  * Recompiles the stored version, checks it is what the platform stored, and registers it with the population. A version
  * this engine cannot register is looked up by the identity it was stored with, since an engine that compiled it otherwise
  * may have registered it. That identity does not name the DMN files, so a record answers only for the files it was made with.
+ *
+ * The registration's digest is that of the version's own program, whatever processes of other deployments it was assembled with: so it
+ * tells whether the engine still makes of the document what it registered, and a repeated registration is the version there is,
+ * with the called processes it was given then. Only another version of the document takes newer ones.
  */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
   const { host } = request;
@@ -154,36 +160,71 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   // Before the compiler or a record may answer: a record names the artifacts by their digests alone.
   const damaged = damagedArtifact(stored);
   if (damaged !== null) return damaged;
-  const compiled = await compileStored(stored, host);
-  if ("status" in compiled) {
+  const read = await readStored(stored, host);
+  if ("status" in read) {
     const { profile, sourceOverlay } = stored;
     const record = await host.population.deployment(engineDeploymentRequestId({
       ref: { definitionKey: stored.expectedProcessId, version: stored.version, sha256: stored.expectedSha256 },
       profile: profile.id, sourceOverlay: overlayIdentity(sourceOverlay) }));
-    return record === null ? compiled : await decidedWith(host, record.answer, stored.resources);
+    return record === null ? read : await decidedWith(host, record.answer, stored.resources);
   }
-  const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
-  let answer;
+  const own: Registration = { host, compiled: read.compiled, files: stored.resources };
   try {
-    answer = await host.population.registerDeployment({
-      deploymentRequestId,
-      label: deploymentLabel(compiled),
-      digest: programSha256(compiled),
-      program: compiled.program,
-    });
+    return callsOthers(read.read.program) ? await registerCaller(own, read.read) : await register(own, read.read.program);
   } catch (error) {
     if (error instanceof NotTakenError) return { status: EngineDeploymentStatus.NotTaken, code: error.code };
     throw error;
   }
+}
+
+/** A version to register, compiled from its own document, with the DMN files it was sent with. */
+type Registration = Readonly<{ host: EngineHost; compiled: CompiledDefinition; files: readonly EngineResourceIdentity[] }>;
+
+/**
+ * How often a caller is assembled before its registration is given back as not taken. Its population tells it that it was overtaken
+ * only in its turn, when what overtook it is registered, so a further try fails only for yet another deployment made during the
+ * reading and the two admissions of this one.
+ */
+const callerTries = 3;
+
+/** Registers a version whose Calls name processes of other deployments, unless it is registered: then its record answers for good. */
+async function registerCaller(own: Registration, read: ReadDefinition): Promise<EngineDeploymentResult> {
+  const { host, compiled, files } = own;
+  const record = await host.population.deployment(engineDeploymentRequestId(compiled.compilation.definition));
+  if (record !== null) return record.digest === programSha256(compiled) ? decided(record.answer) : await decidedWith(host, record.answer, files);
+  for (let tries = 1; ; tries += 1) {
+    const caller = await callerProgram(host, read.program, read.decoded);
+    if ("code" in caller) return { status: EngineDeploymentStatus.Unproducible, failure: caller };
+    const { program, assembledFor } = caller;
+    const oversized = programCapacityRefusal(program);
+    if (oversized !== null) return unproducible(oversized.code, oversized.evidence);
+    const rejection = await admissionRejection(withProgram(read, program), admissionWaitMs, (error) => { reportUnanswered(host, error); });
+    if (rejection !== null) return notCompiled(rejection);
+    const result = await register(own, program, assembledFor);
+    if (tries === callerTries || result.status !== EngineDeploymentStatus.NotTaken || result.code !== calledOvertakenCode) return result;
+  }
+}
+
+/** Sends the registration of a version with `program`, its own or the one assembled for `assembledFor`. */
+async function register({ host, compiled, files }: Registration, program: JsonValue, assembledFor?: AssembledFor): Promise<EngineDeploymentResult> {
+  const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
+  const answer = await host.population.registerDeployment({
+    deploymentRequestId,
+    label: deploymentLabel(compiled),
+    digest: programSha256(compiled),
+    program,
+    ...(assembledFor === undefined ? {} : { assembledFor }),
+  });
   // A registration names no settings of the population's, so the recorded answer stands though this sending named others.
   // Nor does the refusal of another digest than the recorded one judge the version, which the identifier names completely.
   const conflicting = "refused" in answer && answer.refused === deploymentRequestConflictCode;
   const registered = !("refused" in answer) ? answer
     : conflicting ? (await host.population.deployment(deploymentRequestId))?.answer ?? null : answer.earlier ?? null;
   if (registered !== null) {
-    return conflicting ? await decidedWith(host, registered, stored.resources) : decided(registered);
+    return conflicting ? await decidedWith(host, registered, files) : decided(registered);
   }
   const code = (answer as { readonly refused: string }).refused;
+  if (code === calledOvertakenCode) return { status: EngineDeploymentStatus.NotTaken, code };
   return !conflicting && registrationRefusedForGood(code) ? decided({ refused: code })
     : { status: EngineDeploymentStatus.Undecided, failure: { code,
         evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
@@ -330,12 +371,16 @@ export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest 
  * `sendableStart`). A Message to the version's instances starts nothing and needs the registration alone. So no clock
  * decides whether a deployed version runs, and one that cannot run is told by its true cause. The Worker has the program
  * of each Run judged again, and a refusal then decides (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md, "Verdict before the Workflow").
+ *
+ * A document that calls processes of other deployments is no program admission accepts by itself. It is not asked, for the same
+ * reason: the version's registration decided on the assembled program. Its host requirements are then those of the document alone.
  */
 export async function compileStoredProgram(request: EngineStoredCompilationRequest):
   Promise<CompiledDefinition | EngineRejectedDefinitionCompilation> {
   const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
+  if (callsOthers(read.program)) return compiledDefinition(read);
   const admitted = await admitDefinition(read, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
   return "program" in admitted || admitted.diagnostics[0].code !== engineAdmissionNoVerdictCode ? admitted : compiledDefinition(read);
 }
@@ -365,7 +410,7 @@ export async function engineDeployment(host: EngineHost, definition: EngineDefin
 
 /** The digest a program registers under, which every comparison with the registration uses. */
 export function programSha256(compiled: CompiledDefinition): string {
-  return sha256Hex(canonicalJson(compiled.program));
+  return sha256Hex(canonicalJson(compiled.program.ofDocument));
 }
 
 /**
@@ -390,6 +435,34 @@ export async function registeredDeployment(host: EngineHost, compiled: CompiledD
   Promise<EngineRegisteredDeployment | EngineFailure> {
   const deployment = await engineDeployment(host, compiled.compilation.definition);
   return "code" in deployment ? deployment : await programChanged(host, deployment, compiled) ?? deployment;
+}
+
+/** A program that may be sent to run, with what it needs from its host. */
+export type RunnableProgram = Readonly<{ program: JsonValue; requirements: EngineHostRequirements }>;
+
+/**
+ * What a fresh operation of `compiled` runs. A document that calls no process of another deployment registers the very program it
+ * compiles to, which a start compares by its digest, so nothing is read for it. Any other runs the program its version registered:
+ * assembled anew it could hold newer called processes than the version, and only that program tells what those need.
+ */
+export async function runnableProgram(host: EngineHost, compiled: CompiledDefinition): Promise<RunnableProgram | EngineFailure> {
+  const { ofDocument } = compiled.program;
+  if (!callsOthers(ofDocument)) return { program: ofDocument, requirements: compiled.compilation.hostRequirements };
+  const deployment = await registeredDeployment(host, compiled);
+  if ("code" in deployment) return deployment;
+  return await registeredProgram(host, deployment.deploymentId) ?? {
+    code: deploymentLostCode, evidence: "The program the version registered can no longer be read, because Temporal no longer holds " +
+      "its deployment's Workflow or holds it closed in a state that answers nothing. Deploy the document again and use the new version.",
+  };
+}
+
+/** The program `deploymentId` registered, `null` where Temporal no longer answers for its Workflow. */
+export async function registeredProgram(host: EngineHost, deploymentId: number): Promise<RunnableProgram | null> {
+  const registered = await host.population.registered(deploymentId);
+  if (registered === null) return null;
+  const program = decodeProgram(registered.program);
+  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
+  return { program: registered.program, requirements: hostRequirements(program.value) };
 }
 
 /**
@@ -465,16 +538,19 @@ function damagedArtifact({ bytes, expectedSha256, sourceOverlay, resources }: St
   return null;
 }
 
-async function compileStored(stored: StoredVersion, host: EngineHost): Promise<CompiledDefinition | Failed> {
+/**
+ * The stored version, read and compiled from its own document alone. One whose Calls name processes of other deployments is no
+ * program admission accepts, so it is not admitted here but once it is assembled.
+ */
+async function readStored(stored: StoredVersion, host: EngineHost): Promise<Readonly<{ read: ReadDefinition; compiled: CompiledDefinition }> | Failed> {
   const { sourceId, expectedSha256, profile, expectedProcessId, version } = stored;
   const read = await readDefinition(stored);
-  const oversized = "decoded" in read ? programCapacityRefusal(read.program) : null;
+  if (!("decoded" in read)) return notCompiled(read);
+  const oversized = programCapacityRefusal(read.program);
   if (oversized !== null) return unproducible(oversized.code, oversized.evidence);
-  const admitted = "decoded" in read ? await admitDefinition(read, admissionWaitMs, (error) => { reportUnanswered(host, error); }) : read;
-  if (!("program" in admitted)) {
-    const failure = storedCompilationFailure(admitted, EngineDeploymentIntegrityCode.CompilationRejected);
-    return { status: compilationLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
-  }
+  const admitted = callsOthers(read.program) ? compiledDefinition(read)
+    : await admitDefinition(read, admissionWaitMs, (error) => { reportUnanswered(host, error); });
+  if (!("program" in admitted)) return notCompiled(admitted);
   const compiled = atVersion(admitted, version);
   const { source, definition } = compiled.compilation;
   if (source.id !== sourceId || source.sha256 !== expectedSha256 || definition.ref.definitionKey !== expectedProcessId ||
@@ -482,7 +558,13 @@ async function compileStored(stored: StoredVersion, host: EngineHost): Promise<C
     return unproducible(EngineDeploymentIntegrityCode.IdentityDrift,
       "Compiled source and definition identity did not match the stored definition version.");
   }
-  return compiled;
+  return { read, compiled };
+}
+
+/** What a stored version that did not compile is for its registration: a limit of this engine's judges nothing. */
+function notCompiled(rejection: EngineRejectedDefinitionCompilation): Failed {
+  const failure = storedCompilationFailure(rejection, EngineDeploymentIntegrityCode.CompilationRejected);
+  return { status: compilationLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
 }
 
 function unproducible(code: string, evidence: string): Failed {

@@ -21,7 +21,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { atVersion, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
-import { compileStoredProgram, deploymentScope, engineDeploymentScope, registeredDeployment, type EngineDeploymentScope } from "./definition-deployment.js";
+import { compileStoredProgram, deploymentScope, engineDeploymentScope, registeredDeployment, runnableProgram, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
@@ -287,7 +287,11 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
     ...(startEventId === null ? {} : { startEvent: startEventId }),
     variables: snapshot.initialVariables as unknown as JsonValue,
   };
-  const prepared = prepareStart(host, engineDirectStartProtocol, compiled,
+  const runnable = await runnableProgram(host, compiled);
+  if ("code" in runnable) {
+    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: runnable };
+  }
+  const prepared = prepareStart(host, engineDirectStartProtocol, compiled, runnable,
     engineProcessWorkflowId(host.population.population, snapshot.processInstanceId), snapshot.processInstanceId, stimulus);
   if ("code" in prepared) {
     return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: prepared };
