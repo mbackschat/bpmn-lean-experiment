@@ -2,11 +2,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { NativeConnection, WorkerOptions } from "@temporalio/worker";
+
 import type { EffectHandler } from "../src/handler-contract.ts";
 import { serverPlaces } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { waitingPlaces, workerParts } = await load("worker") as typeof import("../src/worker.ts");
+const { createHostWorker, waitingPlaces, workerParts } = await load("worker") as typeof import("../src/worker.ts");
+const { EngineWorker } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
+const { DiscardableWorker } = await load("sdk-worker") as typeof import("../src/sdk-worker.ts");
 const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { handlerQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
@@ -40,6 +44,28 @@ test("the Activities that wait for a fan-out leave a place that turns over, and 
   // Timer firings as long as their commands wait, and the question of the one chain being reached (`registrationVerdict`).
   assert.ok(waitingPlaces > populationCapacity.commandsWaiting + 1);
   assert.ok(waitingPlaces + populationCapacity.commandsWaiting <= serverPlaces);
+});
+
+test("the Worker that runs the Workflows polls every partition of the engine's queue twice and its own instances no less than without a setting", async (context) => {
+  const opened: WorkerOptions[] = [];
+  const idle = { run: async () => undefined, shutdown: () => undefined, getState: () => "INITIALIZED", discard: async () => undefined, onFailed: () => undefined };
+  const create = async (options: WorkerOptions) => { opened.push(options); return idle; };
+  for (const type of [EngineWorker, DiscardableWorker]) context.mock.method(type, "create", create as never);
+  await createHostWorker({ connection: {} as NativeConnection, taskQueue: "q", effects: [ship], scriptTimeoutMs: 1_000 });
+  assert.equal(opened.length, 3, "the engine's Worker, that of the waiting Activities and the handler's");
+  const [runs, ...others] = opened.filter(({ workflowBundle }) => workflowBundle !== undefined);
+  assert.ok(runs !== undefined && others.length === 0);
+  // The defaults and the split of the SDK's core 1.27.0 (`worker/mod.rs`, `resolve_effective_behavior`; `pollers/sticky.rs`, `sticky_poller_behavior`).
+  const [unsetPolls, unsetRatio, places] = [5, 0.2, 40];
+  const split = (polls = unsetPolls, ratio = unsetRatio) => {
+    const common = Math.max(1, Math.floor(polls * ratio));
+    return { polls, common, own: Math.max(1, polls - common) };
+  };
+  const partitions = 4;
+  const { polls, common, own } = split(runs.maxConcurrentWorkflowTaskPolls, runs.nonStickyToStickyPollRatio);
+  assert.ok(common >= 2 * partitions, `${String(common)} polls on the common queue`);
+  assert.ok(own >= split().own, `${String(own)} polls for the instances the Worker holds`);
+  assert.ok(polls <= places / 2, "a poll holds a place while it waits, and most places are for work");
 });
 
 test("a list no process can serve is refused before a Worker exists", () => {
