@@ -301,6 +301,9 @@ if (baseUrl === undefined) {
     assert.equal(await lookup.isKnownAbsent(absent), false, "an instance registered since was not read");
     silent.add("host-7");
     await round();
+    // The list waits for the silent instance until its grace is over, and only then goes on without it.
+    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET unread_since_at = clock_timestamp() - interval '11 seconds' WHERE state = 'pending'" });
+    await round();
     assert.equal(await lookup.isKnownAbsent(absent), false, "an instance could not be read");
     await repository.recordObservation("host-7", "closed");
     assert.equal(await lookup.isKnownAbsent(absent), true);

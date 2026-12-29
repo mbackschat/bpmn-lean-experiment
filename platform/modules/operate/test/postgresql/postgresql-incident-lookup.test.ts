@@ -69,6 +69,9 @@ if (connectionString === undefined) {
     assert.deepEqual(await areKnownAbsent(), [false, false, false], "an instance registered since was not read");
     silent.add("host-7");
     await round();
+    // The list waits for the silent instance until its grace is over, and only then goes on without it.
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET unread_since_at = clock_timestamp() - interval '11 seconds' WHERE state = 'pending'" });
+    await round();
     assert.deepEqual(await areKnownAbsent(), [false, false, false], "an instance could not be read");
     await repository.recordObservation("host-7", "closed");
     assert.deepEqual(await areKnownAbsent(), [true, true, true]);

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { incidentActionPath, incidentDetailPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath } from "@bpmn-lean/platform-contracts";
-import type { IncidentActionRequest, PublicWorkTask } from "@bpmn-lean/platform-contracts";
+import type { IncidentActionRequest, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import {
   decodeOperateRecoveryCandidateKey,
@@ -96,9 +96,10 @@ if (baseUrl === undefined) {
       await requestJson(ann, workTaskReleasePath(id, { actionId: `release-${hosting}`, generation: 1 }), 200, { method: "DELETE" });
     }
     const { id: taskId } = tasks.get(`task-${round}`)!;
-    await requestJson(ann, workTaskClaimPath(taskId), 201, put({ actionId: `again-${round}`, expectedGeneration: 1 }));
+    const { workTask: { claimGeneration } } = await requestJson(ann, workTaskPath(taskId), 200) as Readonly<{ workTask: PublicWorkTask }>;
+    const { claim } = await requestJson(ann, workTaskClaimPath(taskId), 201, put({ actionId: `again-${round}`, expectedGeneration: claimGeneration })) as WorkClaimResult;
     const completion = await requestJson(ann, workTaskCompletionPath(`complete-${round}`), 200, put({
-      taskId, expectedClaimGeneration: 2, submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
+      taskId, expectedClaimGeneration: claim.generation, submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
     })) as Readonly<{ state: string }>;
     assert.equal(completion.state, "committed");
 
