@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import type { PublicAgedReadings } from "./aged-readings.js";
 import type { AuditOrder } from "./audit-cursor.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import type {
@@ -87,13 +88,17 @@ export type PublicWorkTask = DeepReadonly<{
  * presented; `tasks` never holds such a task, and nobody else is told of one. `unread` is present exactly when an open
  * instance could not be read, so its tasks are missing here; only the operations group is told which instances.
  * `unrecordedInstances` is present exactly when the platform found instances in the engine that it has not taken up, whose
- * tasks are missing here too; the instance search tells the operations group more of them.
+ * tasks are missing here too; the instance search tells the operations group more of them. `aged` is present exactly when an
+ * instance was read longer ago than the permitted age, and `omittedTasks` exactly when the reader may see so many more tasks
+ * than are shown; the ones the reader has claimed are shown first.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: PublicWorkTask[];
   unsupportedTasks?: [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
   unread?: PublicUnreadInstances;
   unrecordedInstances?: true;
+  aged?: PublicAgedReadings;
+  omittedTasks?: number;
 }>;
 
 /**
@@ -239,8 +244,7 @@ export type WorkApiErrorCode =
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.FormValidationFailed
   | typeof PublicApiErrorCode.FormValueIncompatible
-  | typeof PublicApiErrorCode.WorkSnapshotUnavailable
-  | typeof PublicApiErrorCode.ListCeilingExceeded;
+  | typeof PublicApiErrorCode.WorkSnapshotUnavailable;
 
 /** Exact route-owned error set accepted by Work clients. */
 export const WorkApiErrorCodes = [
@@ -255,7 +259,6 @@ export const WorkApiErrorCodes = [
   PublicApiErrorCode.FormValidationFailed,
   PublicApiErrorCode.FormValueIncompatible,
   PublicApiErrorCode.WorkSnapshotUnavailable,
-  PublicApiErrorCode.ListCeilingExceeded,
 ] as const satisfies readonly WorkApiErrorCode[];
 
 export type WorkApiErrorResponse =

@@ -12,6 +12,8 @@ import { projectWorkTaskSnapshot } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
+  /** How many tasks the list shows; the rest are counted. */
+  shownTasks: number;
   reader: Pick<PostgresqlWorkSnapshotReader, "read">;
   lookup: Pick<PostgresqlWorkTaskLookup, "find" | "isKnownAbsent">;
   registrations: Pick<PostgresqlWorkRepository, "getProcessRegistration" | "getClaim">;
@@ -30,7 +32,7 @@ export class PostgresqlWorkSnapshotService {
   async listTasks(): Promise<ProjectionRead<WorkTaskSnapshot>> {
     const read = await this.#options.reader.read();
     return {
-      value: projectWorkTaskSnapshot(read.value, this.#options),
+      value: projectWorkTaskSnapshot(read.value, this.#options, this.#options.shownTasks),
       freshness: read.freshness === null ? null : { ...read.freshness },
     };
   }

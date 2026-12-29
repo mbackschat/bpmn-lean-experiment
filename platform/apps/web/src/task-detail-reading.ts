@@ -1,4 +1,4 @@
-import type { PublicTaskDetail, PublicWorkTask } from "@bpmn-lean/platform-contracts";
+import type { PublicTaskDetail, PublicWorkTask, PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 import { skipToken } from "@tanstack/react-query";
 import type { QueryClient, QueryFunction, SkipToken } from "@tanstack/react-query";
 
@@ -21,6 +21,20 @@ export function workTaskRowId(task: PublicWorkTask): string {
     id.elementId,
     id.activation,
   ]);
+}
+
+/** The task that a row or a link names, or `null` where the text names none. */
+export function workTaskIdOfRow(rowId: string): PublicWorkTaskId | null {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(rowId);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parts) || parts.length !== 4) return null;
+  const [host, processInstanceId, elementId, activation] = parts as readonly unknown[];
+  return typeof host === "string" && typeof processInstanceId === "string" && typeof elementId === "string" && Number.isSafeInteger(activation)
+    ? { processInstanceId, elementId, activation: activation as number } : null;
 }
 
 /** The reading of a task's details under one claim generation, which reads nothing while no task is chosen. */

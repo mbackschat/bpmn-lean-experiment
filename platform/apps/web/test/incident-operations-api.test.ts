@@ -175,8 +175,8 @@ test("rejects escaped-equivalent duplicate keys in a nested public response", as
   await assert.rejects(client.listIncidents(), IncidentOperationsProtocolError);
 });
 
-test("keeps the code and the words of a list above its ceiling, for the page shows them as they are", async () => {
-  const error = { code: "listCeilingExceeded", message: "More than 100 Process instances are open." };
+test("keeps the code and the words of an unavailable list, for the page shows them as they are", async () => {
+  const error = { code: "incidentSnapshotUnavailable", message: "The current incident snapshot is unavailable." };
   await assert.rejects(clientReturning(503, { error }).listIncidents(), error);
   await assert.rejects(clientReturning(500, { error }).listIncidents(), IncidentOperationsProtocolError);
 });

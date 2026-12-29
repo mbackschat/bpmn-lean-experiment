@@ -4,7 +4,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
-import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, isUnsettledItemSql, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage, SnapshotTables } from "@bpmn-lean/platform-recovery-runtime";
 
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
@@ -52,6 +52,7 @@ export class PostgresqlIncidentSnapshotGeneration {
       if (generation !== null) {
         await coverPopulation(session, generation, control.populationHead);
         await materializeNextBatch(session, generation, limit);
+        await markUnsettled(session, generation);
         await settleUnanswered(session, generation);
         await completeIncidentSnapshotGenerationIfReady(session, generation);
       }
@@ -254,6 +255,22 @@ async function coverPopulation(session: PostgresqlSession, generation: number, p
         )
     `,
     values: [generation, populationHead],
+  });
+}
+
+/**
+ * Marks as unreadable, from now on, what an attempt could not settle and left without a mark: stored rows that are damaged,
+ * or a write that fails. Whatever keeps an instance from being read, the round goes on without it after the grace.
+ */
+async function markUnsettled(session: PostgresqlSession, generation: number): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.operate_incident_snapshot_generation_items AS item
+      SET unread_cause = 'unreadable', unread_since_at = clock_timestamp()
+      WHERE item.generation = $1 AND item.state = 'pending' AND item.unread_since_at IS NULL
+        AND ${isUnsettledItemSql("operate.incident-snapshot", "item.process_instance_id")}
+    `,
+    values: [generation],
   });
 }
 

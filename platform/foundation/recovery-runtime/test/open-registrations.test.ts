@@ -22,7 +22,7 @@ async function pass(milliseconds: number): Promise<void> {
 const after = async (milliseconds: number, answer: Answer): Promise<Answer> =>
   await new Promise((resolve) => { setTimeout(() => { resolve(answer); }, milliseconds); });
 
-/** A list of `ids` under a ceiling of `limit`, with what each read asked and reported. */
+/** A list of `ids` of which each read asks at most `limit`, with what it asked and reported. */
 function list(ids: readonly string[], limit: number, answer: (id: string) => Answer | Promise<Answer>) {
   const closed = new Set<string>();
   const asked: string[] = [];
@@ -51,7 +51,7 @@ function list(ids: readonly string[], limit: number, answer: (id: string) => Ans
       return {
         ...read.complete
           ? { open: read.readings.map(({ registration }) => registration), unread: read.unread.map(({ registration, cause }) => [registration, cause]) }
-          : { open: null, ...read.failure, ...read.exceededLimit === undefined ? {} : { exceededLimit: read.exceededLimit } },
+          : { open: null, ...read.failure },
         asked: asked.splice(0),
       };
     },
@@ -61,7 +61,7 @@ function list(ids: readonly string[], limit: number, answer: (id: string) => Ans
 const status = (value: Exclude<Answer["status"], "unreadable">): Answer => ({ status: value });
 const damage = (id: string): Answer => ({ status: "unreadable", cause: `damage of ${id}` });
 
-test("a list within its ceiling asks each instance once and leaves out what has ended", async () => {
+test("a list that asks everybody asks each instance once and leaves out what has ended", async () => {
   assert.deepEqual(await list([], 2, () => assert.fail("nobody to ask")).read(), { open: [], unread: [], asked: [] });
   assert.deepEqual(await list(["a", "b"], 2, (id) => status(id === "a" ? "closed" : "open")).read(), { open: ["b"], unread: [], asked: ["a", "b"] });
 });
@@ -75,7 +75,7 @@ test("an instance that cannot be read is told as unread beside the others", asyn
   assert.deepEqual(recorded, [["a", "active"], ["b", "indeterminate"], ["c", "indeterminate"], ["d", "indeterminate"], ["e", "closed"]]);
 });
 
-test("a list for which the engine answered nothing is not complete, and names the first failure", async () => {
+test("a list for which the engine answered nothing is not there while nothing was ever read, and names the first failure", async () => {
   const failure = new TypeError("failed");
   assert.deepEqual(await list(["a", "b"], 2, (id) => status(id === "a" ? "unavailable" : "unknown")).read(), { open: null, asked: ["a", "b"] });
   assert.deepEqual(await list(["a", "b"], 2, async (id) => id === "a" ? status("unknown") : await Promise.reject(failure)).read(),
@@ -138,64 +138,62 @@ test("an unread instance keeps the time and the told cause of its first failure 
   assert.equal(reported.length, 2);
 });
 
-test("a list above its ceiling stops looking for ends as soon as enough instances have ended", async () => {
-  assert.deepEqual(await list(["a", "b", "c", "d"], 3, (id) => status(id === "b" ? "closed" : "open")).read(),
-    { open: ["a", "c", "d"], unread: [], asked: ["a", "b", "a", "c", "d"] });
+test("with more instances than one read asks, each has its turn, and the last readings of the others stay", async () => {
+  const { read } = list(["a", "b", "c", "d", "e"], 2, () => status("open"));
+  assert.deepEqual(await read(), { open: ["a", "b"], unread: [["c", "notReadYet"], ["d", "notReadYet"], ["e", "notReadYet"]], asked: ["a", "b"] });
+  assert.deepEqual(await read(), { open: ["a", "b", "c", "d"], unread: [["e", "notReadYet"]], asked: ["c", "d"] });
+  // Never asked goes before asked long ago.
+  assert.deepEqual(await read(), { open: ["a", "b", "c", "d", "e"], unread: [], asked: ["e", "a"] });
+  assert.deepEqual(await read(), { open: ["a", "b", "c", "d", "e"], unread: [], asked: ["b", "c"] });
 });
 
-test("above the ceiling each read asks at most as many as the ceiling and goes on where the last one stopped", async () => {
-  const { read } = list(["a", "b", "c", "d", "e"], 2, (id) => status(id === "b" ? "unknown" : "open"));
-  for (const asked of [["a", "b"], ["c", "d"], ["e", "a"], ["b", "c"]]) assert.deepEqual(await read(), { open: null, exceededLimit: 2, asked });
+test("a start among many instances is asked with the next read", async () => {
+  const ids = ["a", "b", "c"];
+  const { read } = list(ids, 1, () => status("open"));
+  for (const id of ids) assert.deepEqual((await read()).asked, [id]);
+  ids.push("d");
+  assert.deepEqual(await read(), { open: ["a", "b", "c", "d"], unread: [], asked: ["d"] });
 });
 
-test("above the ceiling an instance that does not answer ends the questions of one read and holds up no later one", async () => {
-  const { read } = list(["a", "b", "c"], 2, async (id) => id === "a" ? await silent : status(id === "c" ? "closed" : "open"));
-  let first: unknown;
-  void read().then((value) => { first = value; });
-  await pass(silenceLimitMs);
-  assert.deepEqual(first, { open: null, asked: ["a"] });
-  let second: unknown;
-  void read().then((value) => { second = value; });
-  await pass(silenceLimitMs);
-  assert.deepEqual(second, { open: ["b"], unread: [["a", "unanswered"]], asked: ["b", "c", "a", "b"] });
-});
-
-test("a list that stays above its ceiling names the first answer nobody could read, and asks on behind it", async () => {
-  const { read } = list(["a", "b", "c", "d", "e"], 3, (id) => id === "a" || id === "b" ? damage(id) : status(id === "d" ? "unavailable" : "open"));
-  assert.deepEqual(await read(), { open: null, registration: "a", cause: "damage of a", exceededLimit: 3, asked: ["a", "b", "c"] });
-  assert.deepEqual(await read(), { open: null, exceededLimit: 3, asked: ["d"] });
-  assert.deepEqual(await read(), { open: null, registration: "a", cause: "damage of a", exceededLimit: 3, asked: ["e", "a", "b"] });
-});
-
-test("above the ceiling a read nobody answered does not name the limit, because it cannot know how many have ended", async () => {
-  for (const nobody of ["unavailable", "unknown"] as const) {
-    assert.deepEqual(await list(["a", "b"], 1, () => status(nobody)).read(), { open: null, asked: ["a"] });
-  }
-});
-
-test("one silent instance among many leaves the limit told in every read, and a silent engine takes it back with the second", async () => {
-  const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
-  let silentEngine = false;
-  const { read } = list(ids, 100, (id) => status(silentEngine || id === "host-050" ? "unavailable" : "open"));
-  const limits = async (reads: number) => {
-    const told: unknown[] = [];
-    for (let turn = 0; turn < reads; turn += 1) told.push((await read() as Readonly<{ exceededLimit?: number }>).exceededLimit);
-    return told;
+test("each reading tells its own time", async () => {
+  const { registrations } = list(["a", "b"], 1, () => status("open"));
+  const times = async () => {
+    mock.timers.tick(1_000);
+    const read = await registrations.read();
+    return read.complete ? read.readings.map(({ registration, readEpochMs }) => [registration, readEpochMs]) : assert.fail("not complete");
   };
-  assert.deepEqual(await limits(6), [100, 100, 100, 100, 100, 100]);
-  silentEngine = true;
-  assert.deepEqual(await limits(3), [100, undefined, undefined]);
+  assert.deepEqual(await times(), [["a", 1_001_000]]);
+  assert.deepEqual(await times(), [["a", 1_001_000], ["b", 1_002_000]]);
+  assert.deepEqual(await times(), [["a", 1_003_000], ["b", 1_002_000]]);
 });
 
-test("a start that brings a list above its ceiling is told as the limit though the first instance asked is silent", async () => {
-  const ids = ["a", "b"];
-  const { read } = list(ids, 2, (id) => status(id === "a" ? "unavailable" : "open"));
-  assert.deepEqual(await read(), { open: ["b"], unread: [["a", "unanswered"]], asked: ["a", "b"] });
-  ids.push("c");
-  assert.deepEqual(await read(), { open: null, exceededLimit: 2, asked: ["a"] });
+test("an instance that ended leaves the list with its last reading, and one that falls silent beside others is told as such", async () => {
+  const answers = new Map([["a", status("open")], ["b", status("open")], ["c", status("open")]]);
+  const { read } = list([...answers.keys()], 9, (id) => answers.get(id)!);
+  assert.deepEqual((await read()).open, ["a", "b", "c"]);
+  answers.set("a", status("closed")).set("b", status("unavailable"));
+  assert.deepEqual(await read(), { open: ["c"], unread: [["b", "unanswered"]], asked: ["a", "b", "c"] });
 });
 
-test("above the ceiling a question that fails ends the questions of one read, which names the failure", async () => {
-  const damaged = new TypeError("damaged");
-  assert.deepEqual(await list(["a", "b"], 1, async () => await Promise.reject(damaged)).read(), { open: null, registration: "a", cause: damaged, asked: ["a"] });
+test("an engine that answers for nobody leaves the last readings as they are, with their times", async () => {
+  let isSilent = false;
+  const { read, registrations } = list(["a", "b"], 9, () => status(isSilent ? "unavailable" : "open"));
+  await read();
+  isSilent = true;
+  mock.timers.tick(60_000);
+  assert.deepEqual(await read(), { open: ["a", "b"], unread: [], asked: ["a", "b"] });
+  const later = await registrations.read();
+  assert.ok(later.complete);
+  assert.deepEqual(later.readings.map(({ readEpochMs }) => readEpochMs), [1_000_000, 1_000_000]);
+  isSilent = false;
+  mock.timers.tick(1_000);
+  const again = await registrations.read();
+  assert.deepEqual(again.complete && again.readings.map(({ readEpochMs }) => readEpochMs), [1_061_000, 1_061_000]);
+});
+
+test("two reads at a time ask different instances and keep each other's readings", async () => {
+  const { registrations, read } = list(["a", "b", "c"], 1, async (id) => { await turn(); return status(id === "a" ? "closed" : "open"); });
+  await Promise.all([registrations.read(), registrations.read()]);
+  const { asked, ...third } = await read();
+  assert.deepEqual([asked, third], [["a", "b", "c"], { open: ["b", "c"], unread: [] }]);
 });

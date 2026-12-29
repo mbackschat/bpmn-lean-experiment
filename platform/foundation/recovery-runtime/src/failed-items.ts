@@ -11,6 +11,21 @@ export function isFailedItemSql(family: string, itemKey: string): string {
   return `EXISTS (${failed(family)} AND item_key = ${itemKey})`;
 }
 
+/**
+ * A condition that holds where the last attempt at the item with the key `itemKey` settled nothing and is over: it was given
+ * up, put back, or ended with its Worker. Such an item may never be settled, so nothing else may wait for it.
+ */
+export function isUnsettledItemSql(family: string, itemKey: string): string {
+  return `EXISTS (
+    SELECT 1 FROM bpmn_platform.recovery_leases AS attempted
+    WHERE attempted.family = '${family}' AND attempted.item_key = ${itemKey} AND (
+      attempted.state = 'failed' OR (attempted.attempt_count > 0 AND (
+        attempted.state = 'ready' OR attempted.lease_expires_at <= clock_timestamp()
+      ))
+    )
+  )`;
+}
+
 function failed(family: string): string {
   return `SELECT item_key FROM bpmn_platform.recovery_leases WHERE family = '${family}' AND state = 'failed'`;
 }

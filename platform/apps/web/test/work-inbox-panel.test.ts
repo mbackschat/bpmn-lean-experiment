@@ -447,8 +447,8 @@ test("new instances that were not read yet are told in a line behind the tasks, 
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
   };
   const yet = (processInstances: number) => ({ cause: "notReadYet", processInstances, sinceEpochMs });
-  const one = "1 new Process instance has not been read yet. If it has open tasks, they appear here by themselves.";
-  const some = "2 new Process instances have not been read yet. If they have open tasks, these appear here by themselves.";
+  const one = "1 Process instance has not been read yet. If it has open tasks, they appear here by themselves.";
+  const some = "2 Process instances have not been read yet. If they have open tasks, these appear here by themselves.";
   const empty = render({ tasks: [], unread: { causes: [yet(1)] } });
   assert.ok(empty.includes(one));
   assert.doesNotMatch(empty, /No current tasks|incomplete|role="(?:status|alert)"|<time/u);
@@ -665,18 +665,44 @@ test("a form that an ended completion outdated cannot be submitted before the ta
   }
 });
 
-test("a task that a link names but the inbox does not hold offers the same way back", () => {
+test("a link opens its task by its own identity, whatever the list holds", () => {
+  const link = workTaskRowId(task);
+  const render = (reading: PublicTaskDetail | null, search: string = link) => {
+    const client = new QueryClient();
+    client.setQueryData(["work", "tasks"], { tasks: [] });
+    if (reading !== null) client.setQueryData(["work", "linked-task", search], reading);
+    return renderToStaticMarkup(createElement(QueryClientProvider, {
+      client,
+      children: createElement(WorkInboxPanel, {
+        api: inertApi(),
+        navigation: { search: { task: search }, navigate: () => undefined, retainSelection: () => undefined },
+      }),
+    }));
+  };
+  assert.match(render(null), /Loading this task/u);
+  assert.match(render(null, "no-task"), /This task is unavailable/u);
+  const free = render({ workTask: { ...task, claim: null }, form: null });
+  assert.match(free, /Nobody has claimed [^<]*\. Claim it to open its form\./u);
+  assert.match(free, />Claim</u);
+  assert.match(render({ workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: null }), /Loading task detail/u);
+  assert.match(render({ workTask: { ...task, hostingInstance: { ...task.hostingInstance, processInstanceId: "another" } }, form: null }), /This task is unavailable/u);
+  for (const page of [render(null), render(null, "no-task"), free]) assert.match(page, /← Back to tasks/u);
+});
+
+test("the inbox says how old it is and how much of it is shown", () => {
   const client = new QueryClient();
-  client.setQueryData(["work", "tasks"], { tasks: [] });
-  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
-    client,
-    children: createElement(WorkInboxPanel, {
-      api: inertApi(),
-      navigation: { search: { task: workTaskRowId(task) }, navigate: () => undefined, retainSelection: () => undefined },
-    }),
-  }));
-  assert.match(html, /This task is unavailable/u);
-  assert.match(html, /← Back to tasks/u);
+  const aged = { processInstances: 1, ofProcessInstances: 512, oldestEpochMs: 1_798_372_800_000, nothingReadSinceEpochMs: null };
+  const render = (snapshot: object) => {
+    client.setQueryData(["work", "tasks"], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
+  };
+  const listed = render({ tasks: [task], aged, omittedTasks: 511 });
+  assert.match(listed, /1 of 512 open Process instances was read some time ago, the oldest at <time/u);
+  assert.match(listed, /1 of 512 tasks are shown\./u);
+  assert.match(listed, /<table/u);
+  const empty = render({ tasks: [], aged });
+  assert.match(empty, /There were no open tasks then\./u);
+  assert.doesNotMatch(empty, /No current tasks/u);
 });
 
 /** One task's page as the inbox composes it; `null` is a task whose details cannot be read. */

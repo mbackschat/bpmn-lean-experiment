@@ -11,6 +11,8 @@ import {
   WorkSnapshotUnavailableError,
 } from "@bpmn-lean/platform-work";
 
+const reported: unknown[] = [];
+
 const { recordUnansweredWorkSnapshotItem } = await import(new URL("../dist/postgresql-work-snapshot-generation.js", import.meta.url).href) as
   typeof import("../src/postgresql-work-snapshot-generation.ts");
 
@@ -49,31 +51,29 @@ test("a step counts the closed instances it passed over, and fails when an ordin
   }
 });
 
-test("a list is told only when its rows and the closed instances cover every registration, and every open one has a row", async () => {
-  // Three instances: one was closed when the generation came to it, the two others have rows and ended since.
+test("a list is told only when the rows of every registration are there", async () => {
+  // Three instances that ended.
   const row = {
-    valid: true, now_epoch_ms: 1_000, population_head: 3, completed_generation: 1, generation_state: "completed", target_population_head: 3,
-    materialized_through: 3, succeeded_count: 3, closed_count: 1, item_count: 2, actual_settled_count: 2, registration_count: 3,
-    uncovered_count: 0, open_item_count: 0, not_read_yet_count: 0, not_read_yet: null, closed_content_count: 0, task_count: 0, actual_observed_after_at: new Date(999),
-    item_population_ordinal: null,
+    sound: true, now_epoch_ms: 1_000, population_head: 3, served_generation: 1, target_population_head: 3, completed_at: new Date(999), registration_count: 3,
+    uncovered_count: 0, open_item_count: 0, not_read_yet_count: 0, not_read_yet: null, task_count: 0, task_json: null, observed_after_at: new Date(999), last_reading_at: new Date(999),
+    told_population_ordinal: null,
   };
   const read = async (over: object) => (await new PostgresqlWorkSnapshotReader({
     runtime: { query: async () => ({ rows: [{ ...row, ...over }] }) } as never,
-    maxAgeMs: 1_000, maxProcesses: 10, maxTasks: 10,
+    maxAgeMs: 1_000, reportUnread: (failure) => { reported.push(failure); },
   }).read()).value;
   assert.deepEqual(await read({}), { tasks: [], unsupportedTasks: [], unread: [] });
   for (const over of [
-    { closed_count: 0 }, { closed_count: 2 }, { item_count: 1 }, { actual_settled_count: 1 }, { registration_count: 2 }, { uncovered_count: 1 },
+    { sound: false }, { sound: null }, { registration_count: 2 }, { uncovered_count: 1 }, { open_item_count: 1 }, { task_count: 1 },
   ]) await assert.rejects(read(over), WorkSnapshotUnavailableError, JSON.stringify(over));
 });
 
 /** Registrations that came after the list, which covers the first `through`, as the statement delivers them. */
 function newcomers(through: number, ...ordinals: readonly number[]) {
   return ordinals.map((ordinal) => ({
-    valid: true, now_epoch_ms: 1_000, population_head: through + 2, completed_generation: 1, completed_at: new Date(700), generation_state: "completed", target_population_head: through,
-    materialized_through: through, succeeded_count: through, closed_count: through, item_count: 0, actual_settled_count: 0, registration_count: through + 2,
-    uncovered_count: 0, open_item_count: 0, not_read_yet_count: ordinals.length, closed_content_count: 0, task_count: 0,
-    actual_observed_after_at: null as Date | null, item_population_ordinal: null as number | null, item_state: null, not_read_yet: true as boolean | null,
+    sound: true, now_epoch_ms: 1_000, population_head: through + 2, served_generation: 1, completed_at: new Date(700), target_population_head: through, registration_count: through + 2,
+    uncovered_count: 0, open_item_count: 0, not_read_yet_count: ordinals.length, task_count: 0, task_json: null,
+    observed_after_at: null as Date | null, last_reading_at: null, told_population_ordinal: ordinal as number | null, item_state: null, not_read_yet: true as boolean | null,
     process_instance_id: Buffer.from(`new-${String(ordinal)}`), public_instance_json: JSON.stringify(instance(`new-${String(ordinal)}`)),
     work_locator: Buffer.from("private"), observation: "indeterminate", current_population_ordinal: ordinal,
   }));
@@ -89,24 +89,28 @@ function instance(processInstanceId: string) {
 
 test("an instance registered after the list was read is told as not read yet, and the list keeps the time it is from", async () => {
   const read = async (rows: readonly object[]) => await new PostgresqlWorkSnapshotReader({
-    runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000, maxProcesses: 10, maxTasks: 10,
+    runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000, reportUnread: (failure) => { reported.push(failure); },
   }).read();
   for (const [observed, from] of [[new Date(900), 900], [null, 700]] as const) {
-    const { value, freshness } = await read(newcomers(3, 4, 5).map((row) => ({ ...row, actual_observed_after_at: observed })));
+    const { value, freshness } = await read(newcomers(3, 4, 5).map((row) => ({ ...row, observed_after_at: observed })));
     assert.deepEqual(value.unread, [4, 5].map((ordinal) => ({ hostingInstance: instance(`new-${String(ordinal)}`), cause: "notReadYet", sinceEpochMs: from })));
     assert.equal(freshness?.observedAfterEpochMs, from);
   }
   // Of the two that came one has ended by now, or both have.
   assert.equal(((await read(newcomers(3, 5))).value.unread)?.length, 1);
   const [row] = newcomers(3, 4);
-  const ended = { ...row, not_read_yet_count: 0, not_read_yet: null, current_population_ordinal: null };
+  const ended = { ...row, not_read_yet_count: 0, not_read_yet: null, told_population_ordinal: null };
   assert.deepEqual((await read([ended])).value, { tasks: [], unsupportedTasks: [], unread: [] });
 
   for (const [damage, over] of [
-    ["the list covers more than was registered", { population_head: 2, registration_count: 2 }], ["a registration is missing", { registration_count: 4 }],
-    ["one of the list has no item", { uncovered_count: 1 }], ["one is counted and not told", { not_read_yet_count: 2 }],
-    ["one that the list covers", { current_population_ordinal: 3 }], ["one with an item", { item_state: "succeeded" }], ["one that ended", { observation: "closed" }],
+    ["a registration is missing", { registration_count: 4 }], ["one of the list has no item", { uncovered_count: 1 }], ["one is counted and not told", { not_read_yet_count: 2 }],
   ] as const) await assert.rejects(read([{ ...row, ...over }]), WorkSnapshotUnavailableError, damage);
+  for (const [damage, over] of [
+    ["one that the list covers", { current_population_ordinal: 3 }], ["one with an item", { item_state: "succeeded" }], ["one that ended", { observation: "closed" }],
+  ] as const) {
+    const { value } = await read([{ ...row, ...over }, newcomers(3, 5)[0]!].map((each) => ({ ...each, not_read_yet_count: 2 })));
+    assert.deepEqual(value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["new-4", "unreadable"], ["new-5", "notReadYet"]], damage);
+  }
 });
 
 test("an instance's silence is noted in the generation being built, or else in the complete one, and in no other", async () => {

@@ -5,6 +5,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import type {
@@ -227,13 +228,19 @@ export function decodePublicIncidentSnapshot(
   value: unknown,
 ): PublicIncidentSnapshot {
   requireObject(value, "public incident snapshot");
+  const hasAged = Object.hasOwn(value, "aged");
+  const omitsIncidents = Object.hasOwn(value, "omittedIncidents");
+  const omitsHeldSteps = Object.hasOwn(value, "omittedHeldSteps");
   const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
   const hasUnread = Object.hasOwn(value, "unread");
   const hasHeldSteps = Object.hasOwn(value, "heldSteps");
   const hasUntakenSteps = Object.hasOwn(value, "untakenSteps");
   requireExactKeys(value, "public incident snapshot", [
+    ...(hasAged ? ["aged"] : []),
     ...(hasHeldSteps ? ["heldSteps"] : []),
     "incidents",
+    ...(omitsHeldSteps ? ["omittedHeldSteps"] : []),
+    ...(omitsIncidents ? ["omittedIncidents"] : []),
     ...(hasUnread ? ["unread"] : []),
     ...(hasUnsupported ? ["unsupportedIncidents"] : []),
     ...(hasUntakenSteps ? ["untakenSteps"] : []),
@@ -259,6 +266,9 @@ export function decodePublicIncidentSnapshot(
   }
   return {
     incidents,
+    ...(omitsIncidents ? { omittedIncidents: requirePositiveSafeInteger(readOwn(value, "omittedIncidents"), "public incident snapshot.omittedIncidents") } : {}),
+    ...(omitsHeldSteps ? { omittedHeldSteps: requirePositiveSafeInteger(readOwn(value, "omittedHeldSteps"), "public incident snapshot.omittedHeldSteps") } : {}),
+    ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "public incident snapshot.aged") } : {}),
     ...(hasUnsupported
       ? { unsupportedIncidents: decodePublicUnsupportedEntries(
           readOwn(value, "unsupportedIncidents"),

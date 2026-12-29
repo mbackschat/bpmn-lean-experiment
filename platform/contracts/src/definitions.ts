@@ -127,7 +127,6 @@ export const PublicApiErrorCode = {
   FlowNodeMetricsUnavailable: "flowNodeMetricsUnavailable",
   OperatorAuditUnavailable: "operatorAuditUnavailable",
   CorrelationUnavailable: "correlationUnavailable",
-  ListCeilingExceeded: "listCeilingExceeded",
   StartFailing: "startFailing",
   VersionNotRestorable: "versionNotRestorable",
   EngineVersionsUnavailable: "engineVersionsUnavailable",

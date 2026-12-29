@@ -35,22 +35,18 @@ test("Work task and view links survive reload, Back and Forward", async ({ page 
   await expect(page.getByRole("tab", { name: "Details", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
-for (const [name, key] of [
-  ["missing", JSON.stringify(["missing", "missing", "UserTask_Review", 1])],
-  ["unclaimed", JSON.stringify(["occurrence-eu-central-000002", "occurrence-eu-central-000002", "UserTask_Review", 2])],
+for (const [name, key, said] of [
+  ["missing", JSON.stringify(["missing", "missing", "UserTask_Review", 1]), /task.*unavailable/i],
+  ["malformed", "missing-task-key", /task.*unavailable/i],
+  ["unclaimed", JSON.stringify(["occurrence-eu-central-000002", "occurrence-eu-central-000002", "UserTask_Review", 2]), /^Nobody has claimed Validate corporate ownership evidence\./u],
 ] as const) {
   test(`a ${name} task link cannot fabricate actionable detail`, async ({ page }) => {
     await installPublicApiFixtures(page);
     const mutations = recordMutations(page);
-    let detailReads = 0;
-    page.on("request", (request) => {
-      if (request.method() === "GET" && new URL(request.url()).pathname.startsWith("/api/v1/work-tasks/")) detailReads += 1;
-    });
     await page.goto(workUrl(key));
-    await expect(page.getByRole("status")).toContainText(/task.*unavailable/i);
+    await expect(page.getByRole("status")).toHaveText(said);
     await expect(page.getByRole("button", { name: "Complete task", exact: true })).toHaveCount(0);
     await expect(page.getByRole("radio")).toHaveCount(0);
-    expect(detailReads).toBe(0);
     expect(mutations).toHaveLength(0);
     await page.getByRole("button", { name: "Back to tasks" }).click();
     await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();

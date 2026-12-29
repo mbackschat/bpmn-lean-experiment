@@ -86,16 +86,16 @@ if (baseConnectionString === undefined) {
       INSERT INTO bpmn_platform.operate_incident_snapshot_generation_items SELECT 1, population_ordinal, process_instance_id, ordinal, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, 'succeeded', clock_timestamp() FROM bpmn_platform.operate_process_instances;
       UPDATE bpmn_platform.operate_incident_snapshot_generations SET observed_after_at = (SELECT min(observed_at) FROM bpmn_platform.operate_incident_snapshot_generation_items), completed_at = clock_timestamp();
     ` });
-    const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60000, maxProcesses: 10, maxTasks: 10 });
-    const operateReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60000, maxProcesses: 10, maxIncidentsPerProcess: 10, maxIncidents: 10 });
+    const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60000, reportUnread: () => undefined });
+    const operateReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => undefined });
     const privateBefore = (await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows;
     await runtime.query({ text: "INSERT INTO bpmn_platform.work_actions (action_id, action_kind, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, input_generation, result_json) VALUES (decode('01','hex'), 'claim', decode('02','hex'), $1, $1, decode('03','hex'), 1, 0, '{\"retained\" : \"historical outcome\"}')", values: [Buffer.from(instance.processInstanceId)] });
     const historyBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows;
     await runtime.query({ text: "INSERT INTO bpmn_platform.work_completions (action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, binding_json, state, result_json) VALUES (decode('04','hex'), decode('02','hex'), $1, $1, decode('03','hex'), 1, 1, '{\"retained\" : \"open completion\"}', 'submitting', NULL)", values: [Buffer.from(instance.processInstanceId)] });
     const completionBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_completions" })).rows;
     await assert.rejects(definitions.get(definition));
-    await assert.rejects(workReader.read());
-    await assert.rejects(operateReader.read());
+    assert.equal((await workReader.read()).value.unnamedSinceEpochMs?.length, 1);
+    assert.equal((await operateReader.read()).value.unread?.unnamed, 1);
     for (const [mutated, code] of [
       [oldInstanceJson.replace('"processId":', '"processId":"duplicate","processId":'), "P0001"],
       [oldInstanceJson.replace('"processId":', '"\\u0070rocessId":'), "P0001"],
@@ -151,7 +151,7 @@ if (baseConnectionString === undefined) {
     assert.deepEqual(dispatched, ["reserved-🚀\u0000"]); assert.deepEqual(described, ["uncertain-🚀\u0000"]);
     const retainedExpected = (await runtime.query({ text: "SELECT expected_public_instance_json FROM bpmn_platform.work_snapshot_generation_items" })).rows;
     await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = regexp_replace(expected_public_instance_json, ',\"sourceOverlay\":null}}$', '}}')" });
-    await assert.rejects(workReader.read());
+    assert.deepEqual((await workReader.read()).value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [[instance.processInstanceId, "unreadable"]]);
     await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = $1", values: [retainedExpected[0]?.expected_public_instance_json] });
     assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [], unread: [] });
   });

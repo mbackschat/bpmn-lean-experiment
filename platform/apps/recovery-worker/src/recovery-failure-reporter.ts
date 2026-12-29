@@ -5,7 +5,7 @@ import { createFailureReporter, writeFailureLine, writeToStderr } from "@bpmn-le
 import type { FailureReporter, FailureReporterOptions } from "@bpmn-lean/platform-failure-log";
 import { decodeOperateRecoveryCandidateKey, PostgresqlOperateRecoveryFailureCode } from "@bpmn-lean/platform-operate";
 import { isUnrecoverableKey, RecoveryItemGivenUpError, unrecoverableKeyReason } from "@bpmn-lean/platform-recovery-runtime";
-import { decodeWorkSnapshotCandidateKey, PostgresqlWorkSnapshotFailureCode, workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
+import { decodeWorkSnapshotCandidateKey, workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
 
 import { RecoveryWorkerFamily } from "./family-loops.js";
 
@@ -31,7 +31,7 @@ export function createRecoveryFailureReporter(options: FailureReporterOptions = 
 
 const reasons: ReadonlySet<string> = new Set([
   ...Object.values(PostgresqlDefinitionsRecoveryFailureCode), startGivenUp.reason, ...Object.values(PostgresqlOperateRecoveryFailureCode),
-  ...Object.values(PostgresqlWorkSnapshotFailureCode), workCompletionIntegrityReason, unrecoverableKeyReason,
+  workCompletionIntegrityReason, unrecoverableKeyReason,
 ]);
 
 /** Checked against the list, as the log's error codes are, so that a reason made from a stored value could not get into the log. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, publicUnreadInstances, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, publicAgedReadings, publicUnreadInstances, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { PublicUnreadInstance } from "@bpmn-lean/platform-contracts";
 
 const definition = {
@@ -34,6 +34,55 @@ test("the note of a list counts each cause from its earliest failed reading and 
 test("the task list says that it lacks instances without a record, or nothing of them", () => {
   assert.deepEqual(decodeWorkTaskSnapshot({ tasks: [], unrecordedInstances: true }), { tasks: [], unrecordedInstances: true });
   for (const unrecordedInstances of [false, undefined, null, 1]) assert.throws(() => decodeWorkTaskSnapshot({ tasks: [], unrecordedInstances }), TypeError);
+});
+
+const lists = [
+  (over: object) => decodeWorkTaskSnapshot({ tasks: [], ...over }),
+  (over: object) => decodePublicIncidentSnapshot({ incidents: [], ...over }),
+];
+
+test("an instance that nobody can name is counted among the unreadable ones", () => {
+  const named = publicUnreadInstances([unread("a", UnreadCause.Unreadable, 7), unread("b", UnreadCause.Unanswered, 8)], [5, 6]);
+  assert.deepEqual(named?.causes, [
+    { cause: "unanswered", processInstances: 1, sinceEpochMs: 8 }, { cause: "unreadable", processInstances: 3, sinceEpochMs: 5 },
+  ]);
+  assert.equal(named?.unnamed, 2);
+  const alone = publicUnreadInstances([], [5]);
+  assert.deepEqual(alone, { causes: [{ cause: "unreadable", processInstances: 1, sinceEpochMs: 5 }], unnamed: 1 });
+  for (const decode of lists) {
+    assert.deepEqual(decode({ unread: named }).unread, named);
+    assert.deepEqual(decode({ unread: alone }).unread, alone);
+    for (const unnamed of [0, 1, 3, null]) assert.throws(() => decode({ unread: { ...named, unnamed } }), TypeError);
+  }
+});
+
+test("a list is aged by its readings that are older than permitted, and silent when no newer one of anybody exists", () => {
+  const at = { openInstances: 5, nowEpochMs: 100, maxAgeMs: 30 };
+  assert.equal(publicAgedReadings([70, 100], { ...at, lastReadingEpochMs: 100 }), null);
+  assert.equal(publicAgedReadings([], { ...at, lastReadingEpochMs: 0 }), null);
+  assert.deepEqual(publicAgedReadings([69, 50, 80], { ...at, lastReadingEpochMs: 80 }),
+    { processInstances: 2, ofProcessInstances: 5, oldestEpochMs: 50, nothingReadSinceEpochMs: null });
+  assert.deepEqual(publicAgedReadings([50, 60], { ...at, lastReadingEpochMs: 60 }),
+    { processInstances: 2, ofProcessInstances: 5, oldestEpochMs: 50, nothingReadSinceEpochMs: 60 });
+});
+
+test("both lists carry their age and what they leave out, and refuse every other shape", () => {
+  const aged = { processInstances: 2, ofProcessInstances: 5, oldestEpochMs: 50, nothingReadSinceEpochMs: 60 };
+  for (const decode of lists) {
+    assert.deepEqual(decode({ aged }).aged, aged);
+    assert.deepEqual(decode({ aged: { ...aged, nothingReadSinceEpochMs: null } }).aged?.nothingReadSinceEpochMs, null);
+    for (const invalid of [
+      undefined, null, {}, { ...aged, processInstances: 0 }, { ...aged, processInstances: 6 }, { ...aged, nothingReadSinceEpochMs: 49 }, { ...aged, message: "secret" },
+    ]) assert.throws(() => decode({ aged: invalid }), TypeError);
+  }
+  const [tasks, incidents] = lists;
+  assert.deepEqual(tasks!({ omittedTasks: 1 }), { tasks: [], omittedTasks: 1 });
+  assert.deepEqual(incidents!({ omittedIncidents: 1, omittedHeldSteps: 2 }), { incidents: [], omittedIncidents: 1, omittedHeldSteps: 2 });
+  for (const omitted of [0, -1, 1.5, null]) {
+    assert.throws(() => tasks!({ omittedTasks: omitted }), TypeError);
+    assert.throws(() => incidents!({ omittedIncidents: omitted }), TypeError);
+    assert.throws(() => incidents!({ omittedHeldSteps: omitted }), TypeError);
+  }
 });
 
 test("both lists carry the note, with or without the instances, and refuse every other shape", () => {

@@ -76,7 +76,7 @@ if (baseUrl === undefined) {
       assert.deepEqual(await names(list), [["after", "during", "old"], []]);
     });
 
-    test(`${list.name}: a reading that never ends makes the list unavailable at its age, and further starts do not renew it`, async () => {
+    test(`${list.name}: a reading that never ends leaves the list, which says from its age on how old it is, and further starts do not renew it`, async () => {
       await start("old");
       await turn(list);
       await start("new");
@@ -84,9 +84,12 @@ if (baseUrl === undefined) {
       await pass(list, 30_000);
       assert.deepEqual(await names(list), [["old"], ["new"]]);
       await pass(list, 31_000);
-      await assert.rejects(list.read(), /unavailable/iu);
+      const { from, aged } = await list.read();
+      assert.deepEqual([aged?.processInstances, aged?.ofProcessInstances, aged?.oldestEpochMs], [1, 2, from]);
       await start("newer");
-      await assert.rejects(list.read(), /unavailable/iu);
+      assert.deepEqual(await names(list), [["old"], ["new", "newer"]]);
+      const later = await list.read();
+      assert.deepEqual([later.aged?.oldestEpochMs, later.aged?.ofProcessInstances], [from, 3]);
     });
 
     test(`${list.name}: where nothing was open for long, the first start leaves the list readable, and its age counts from then`, async () => {
@@ -102,7 +105,7 @@ if (baseUrl === undefined) {
       const again = await read(list);
       assert.deepEqual([again.missing, again.from], [["first", "second"], from]);
       await pass(list, 61_000);
-      await assert.rejects(list.read(), /unavailable/iu);
+      assert.equal((await read(list)).from, from - 61_000);
       await turn(list);
       assert.deepEqual(await names(list), [["first", "second"], []]);
     });

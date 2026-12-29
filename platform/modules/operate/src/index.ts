@@ -118,7 +118,6 @@ export type {
   BoundIncidentAction,
   CancelIncidentProcessInteraction,
   ConfirmedProcessOperationsPublication,
-  CurrentIncident,
   EffectIncident,
   HeldStepRelease,
   InstanceCancellation,

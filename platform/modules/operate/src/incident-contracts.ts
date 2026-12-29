@@ -5,14 +5,12 @@ import type {
   IncidentAuditEvent,
   IncidentAuditEventSeed,
   IncidentAuditOutcome,
-  ListCeiling,
   PublicCancelIncidentProcessInteraction,
   PublicCancelInstanceInteraction,
   PublicEffectIncident,
   PublicEffectIncidentId,
   PublicEffectOccurrenceId,
   PublicHeldStepId,
-  PublicIncident,
   PublicIncidentSnapshot,
   PublicProcessInstanceIdentity,
   PublicReleaseHeldStepInteraction,
@@ -57,7 +55,6 @@ export type IncidentPublishedOperations = Readonly<{
     | readonly [RetryIncidentInteraction, CancelIncidentProcessInteraction];
 }>;
 
-export type CurrentIncident = PublicIncident;
 export type IncidentSnapshot = PublicIncidentSnapshot;
 
 export type IncidentObservationResult =
@@ -225,12 +222,9 @@ export type IncidentMutationResult =
   | Readonly<{ kind: "result"; result: IncidentActionResult }>
   | Readonly<{ kind: "forbidden" | "conflict" }>;
 
-/**
- * `cause` is set only when a caught failure was met, which the HTTP boundary then reports, and `ceiling` only when the list
- * holds too much, so that the engine's state is not why there is none.
- */
+/** `cause` is set only when a caught failure was met, which the HTTP boundary then reports. */
 export class IncidentSnapshotUnavailableError extends Error {
-  constructor(cause?: unknown, readonly ceiling: ListCeiling | null = null) {
+  constructor(cause?: unknown) {
     super("The current incident snapshot is unavailable.", { cause });
     this.name = "IncidentSnapshotUnavailableError";
   }

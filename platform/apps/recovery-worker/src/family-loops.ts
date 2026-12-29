@@ -314,9 +314,7 @@ export function mapWorkSnapshotRecoveryStep(
     case PostgresqlWorkSnapshotStepKind.Complete:
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlWorkSnapshotStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
-    case PostgresqlWorkSnapshotStepKind.Fail:
-      return failure(result);
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: result.cause, ...(result.apply === undefined ? {} : { apply: result.apply }) };
   }
 }
 

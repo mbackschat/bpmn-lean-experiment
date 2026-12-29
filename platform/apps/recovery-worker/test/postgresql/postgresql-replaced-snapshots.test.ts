@@ -282,7 +282,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("an instance that is left out by mistake makes the list unavailable and never short", async () => {
+  test("an instance that is left out by mistake, so that nobody could name it, makes the list unavailable and never short", async () => {
     for (const damage of [
       // The row of an open instance is lost, first plainly and then with the numbers made to fit as if it had been closed.
       ({ tables }: List) => `DELETE FROM ${tables.contents}; DELETE FROM ${tables.items} WHERE population_ordinal = 1`,

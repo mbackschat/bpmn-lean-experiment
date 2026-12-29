@@ -39,10 +39,13 @@ export type WorkTaskPolicies = Readonly<{
 /**
  * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the
  * operations group gets it. That instances are missing concerns everybody who relies on the list; which ones, only that group.
+ * Of more tasks than `shownTasks` the rest is counted. The actor's own ones are shown before any other, so that whoever claimed
+ * a task finds it again; the others follow by priority, and take the place of those that are done.
  */
 export function projectWorkTaskSnapshot(
   system: SystemWorkSnapshot,
   { actors, authorization, operationsAuthorization }: WorkTaskPolicies,
+  shownTasks: number,
 ): WorkTaskSnapshot {
   const tasks = system.tasks
     .map((item) => projectVisibleSystemWorkTask(item, actors, authorization)?.publicTask)
@@ -51,9 +54,14 @@ export function projectWorkTaskSnapshot(
   const operations = operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks);
   const permitted = operations === OperationsAuthorizationDecision.Permitted;
   const unsupportedTasks = permitted ? publicUnsupportedEntries(system.unsupportedTasks) : null;
-  const unread = publicUnreadInstances(system.unread);
+  const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
+  const { id: actorId } = actors.resolveActor();
+  const isOwn = ({ claim }: PublicWorkTask) => claim?.actorId === actorId;
+  const shown = new Set([...tasks.filter(isOwn), ...tasks.filter((task) => !isOwn(task))].slice(0, shownTasks));
   return {
-    tasks,
+    tasks: tasks.filter((task) => shown.has(task)),
+    ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
+    ...(system.aged === undefined ? {} : { aged: system.aged }),
     ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
     ...(unread === null ? {} : { unread: permitted ? unread : { causes: unread.causes } }),
   };

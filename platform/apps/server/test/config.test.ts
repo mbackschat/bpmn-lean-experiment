@@ -35,7 +35,7 @@ test("provides bounded local-MVP defaults", () => {
     fakeActorGroups: ["reviewers", "operators"],
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
-    maxWorkTasks: 1000,
+    maxWorkTasks: 500,
     timerStartDefault: "active",
     engineDeployment,
   });
@@ -133,7 +133,7 @@ test("requires an explicit runtime credential and freshness age in shared mode",
     fakeActorGroups: ["reviewers", "operators"],
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
-    maxWorkTasks: 1000,
+    maxWorkTasks: 500,
     timerStartDefault: "active",
     engineDeployment,
   });

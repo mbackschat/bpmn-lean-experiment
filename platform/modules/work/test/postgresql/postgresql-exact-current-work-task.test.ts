@@ -97,11 +97,11 @@ if (baseUrl === undefined) {
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
     const authorization = new TaskAuthorizationPolicy();
     const snapshot = new PostgresqlWorkSnapshotService({
+      shownTasks: 10,
       reader: new PostgresqlWorkSnapshotReader({
         runtime: counted.runtime,
         maxAgeMs: 30_000,
-        maxProcesses: 10,
-        maxTasks: 10,
+        reportUnread: () => assert.fail("no stored row is damaged"),
       }),
       lookup: new PostgresqlWorkTaskLookup({ runtime: counted.runtime, maxAgeMs: 30_000 }),
       registrations: repository,

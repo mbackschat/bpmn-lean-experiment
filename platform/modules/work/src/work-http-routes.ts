@@ -11,7 +11,6 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
-  listCeilingMessage,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -27,7 +26,6 @@ import type {
   PublicApiErrorResponse,
   FormValidationIssue,
   InternalFailureReporter,
-  ListCeiling,
   PublicTaskDetail,
   PublicWorkTaskId,
   WorkAuditPage,
@@ -141,7 +139,7 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable(error instanceof WorkTaskNotKnownError) : ceilingExceeded(error.ceiling);
+        return snapshotUnavailable(error instanceof WorkTaskNotKnownError);
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
@@ -399,12 +397,8 @@ function forbidden(): Response {
 
 function snapshotUnavailable(ofOneTask: boolean): Response {
   return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, ofOneTask
-    ? "Whether this task is still open is not known at the moment. Try again in a moment."
+    ? "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is."
     : "The current Work snapshot is unavailable.");
-}
-
-function ceilingExceeded(ceiling: ListCeiling): Response {
-  return errorResponse(503, PublicApiErrorCode.ListCeilingExceeded, listCeilingMessage(ceiling, "installation"));
 }
 
 function internalFailure(): Response {

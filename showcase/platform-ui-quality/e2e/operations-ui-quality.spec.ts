@@ -8,7 +8,6 @@ import {
   FixtureIncidentActionState,
   FixtureIncidentAuditState,
   FixtureIncidentCollectionState,
-  incidentCeilingMessage,
   installOperationsApiFixtures,
   operationsFixtureLabels,
 } from "./operations-fixtures.ts";
@@ -102,7 +101,7 @@ test("an incomplete incident list names the instance it could not read and is no
 
 test("a new instance is told in a line that goes by itself once its incident is there @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.NewInstance });
-  const line = page.getByText("1 new Process instance has not been read yet. If it has incidents, held steps or untaken steps, they appear here by themselves.");
+  const line = page.getByText("1 Process instance has not been read yet. If it has incidents, held steps or untaken steps, they appear here by themselves.");
   await expect(line).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("Loading current incidents…")).toHaveCount(0);
@@ -375,11 +374,6 @@ for (const stateCase of [{
   state: FixtureIncidentCollectionState.Unavailable,
   role: "alert",
   message: "The current incident snapshot is unavailable.",
-}, {
-  name: "above their ceiling",
-  state: FixtureIncidentCollectionState.AboveCeiling,
-  role: "alert",
-  message: incidentCeilingMessage,
 }] as const) {
   test(`${stateCase.name} incident snapshots are explicit`, async ({ page }) => {
     await openOperations(page, { incidents: stateCase.state });
@@ -392,6 +386,16 @@ for (const stateCase of [{
     await assertNoOverflow(owner, `${stateCase.name} incident state`);
   });
 }
+
+test("an old and long incident list says how old it is and how much of it is shown @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Aged });
+  const owner = page.locator('[data-ui="incident-collection"]');
+  await expect(owner.locator('[data-ui="aged-readings"]')).toContainText("1 of 512 open Process instances was read some time ago, the oldest at");
+  await expect(owner.locator('[data-ui="omitted-entries"]')).toContainText("2 of 42 incidents are shown.");
+  await expect(owner.getByRole("button", { name: /^View incident/u })).toHaveCount(2);
+  await expect(owner.getByRole("alert")).toHaveCount(0);
+  await assertNoOverflow(owner, "aged incident collection");
+});
 
 test("reading the incidents again moves nothing that can be pressed", async ({ page }) => {
   await openOperations(page);

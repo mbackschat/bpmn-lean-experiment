@@ -29,8 +29,6 @@ export type {
 } from "./postgresql-work-snapshot-reader.js";
 export {
   decodeWorkSnapshotCandidateKey,
-  PostgresqlWorkSnapshotFailureCode,
-  PostgresqlWorkSnapshotFailureEvidence,
   PostgresqlWorkSnapshotRecoveryStep,
   PostgresqlWorkSnapshotStepKind,
 } from "./postgresql-work-snapshot-recovery-step.js";

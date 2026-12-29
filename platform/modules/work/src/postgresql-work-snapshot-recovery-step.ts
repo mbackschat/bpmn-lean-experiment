@@ -29,32 +29,18 @@ import { projectEngineOpenWorkTask } from "./work-task-projection.js";
 
 export const PostgresqlWorkSnapshotStepKind = {
   Complete: "complete",
-  /** The engine gives no reading of the instance for now, and may never: it is asked again, less and less often. */
+  /** There is no reading of the instance for now, and may never be one: it is tried again, less and less often. */
   Undecided: "undecided",
-  Fail: "fail",
-} as const;
-
-export const PostgresqlWorkSnapshotFailureCode = {
-  StoredCorruption: "storedCorruption",
-} as const;
-
-export const PostgresqlWorkSnapshotFailureEvidence = {
-  GenerationItem: "generationItem",
 } as const;
 
 export type PostgresqlWorkSnapshotStepResult = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{
-      kind: typeof PostgresqlWorkSnapshotStepKind.Complete | typeof PostgresqlWorkSnapshotStepKind.Undecided;
+      kind: typeof PostgresqlWorkSnapshotStepKind.Complete;
       apply: (session: PostgresqlSession) => Promise<void>;
     }>
   | Readonly<{
-      kind: typeof PostgresqlWorkSnapshotStepKind.Fail;
-      code: typeof PostgresqlWorkSnapshotFailureCode[
-        keyof typeof PostgresqlWorkSnapshotFailureCode
-      ];
-      evidence: typeof PostgresqlWorkSnapshotFailureEvidence[
-        keyof typeof PostgresqlWorkSnapshotFailureEvidence
-      ];
+      kind: typeof PostgresqlWorkSnapshotStepKind.Undecided;
+      apply?: (session: PostgresqlSession) => Promise<void>;
     }>
 );
 
@@ -83,7 +69,7 @@ const noWork: PreparedWorkSnapshotWork = { tasks: [], unsupportedTasks: [] };
  * Prepares one exact Process observation and leaves all durable change behind the lease fence.
  *
  * An unreadable answer is an answer: it settles the item, and the next generation asks again. Without an answer the item
- * is undecided, so it is asked less and less often. Either way the list does not wait for the instance for good.
+ * is undecided, so it is asked less and less often, and so is one whose stored rows are damaged, until they are repaired. The list never waits for the instance for good.
  */
 export class PostgresqlWorkSnapshotRecoveryStep {
   readonly #options: PostgresqlWorkSnapshotRecoveryStepOptions;
@@ -109,7 +95,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
       );
     } catch (error: unknown) {
       if (!(error instanceof PostgresqlWorkSnapshotStoredValueError)) throw error;
-      return failStored(error);
+      return { kind: PostgresqlWorkSnapshotStepKind.Undecided, cause: { error } };
     }
     if (prepared === null) return completeWithoutChange();
     if (prepared.currentRegistration.observation === "closed") {
@@ -272,15 +258,6 @@ function completeWithoutChange(): PostgresqlWorkSnapshotStepResult {
 
 function tooManyTasks(): RangeError {
   return new RangeError("the instance has more open tasks than its ceiling allows");
-}
-
-function failStored(error: unknown): PostgresqlWorkSnapshotStepResult {
-  return {
-    kind: PostgresqlWorkSnapshotStepKind.Fail,
-    code: PostgresqlWorkSnapshotFailureCode.StoredCorruption,
-    evidence: PostgresqlWorkSnapshotFailureEvidence.GenerationItem,
-    cause: { error },
-  };
 }
 
 function unanswered(

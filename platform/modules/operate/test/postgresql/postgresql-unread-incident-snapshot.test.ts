@@ -73,7 +73,7 @@ if (baseUrl === undefined) {
     const recovered = new Set<string>();
     const answer = (id: string) => id === "damaged" ? damaged : recovering.includes(id) && !recovered.has(id) ? silent : readNothing;
     const replica = () => new PostgresqlIncidentSnapshotReader({
-      runtime, maxAgeMs: 60_000, maxProcesses: 100, maxIncidentsPerProcess: 10, maxIncidents: 100,
+      runtime, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 100, reportUnread: () => assert.fail("no stored row is damaged"),
     });
     const read = async (reader = replica()) => (await reader.read()).value.unread?.instances ?? [];
 
@@ -163,6 +163,51 @@ if (baseUrl === undefined) {
     }
   });
 
+  for (const [failure, damage, repair] of [
+    ["whose stored rows are damaged", `
+      UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET expected_public_identity_json = '{' || expected_public_identity_json WHERE process_instance_id = convert_to('broken', 'UTF8')
+    `, null],
+    ["whose result can never be written", `
+      CREATE FUNCTION bpmn_platform.refuse_broken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+      CREATE TRIGGER refuse_broken BEFORE UPDATE ON bpmn_platform.operate_incident_snapshot_generation_items FOR EACH ROW
+      WHEN (NEW.state = 'succeeded' AND NEW.process_instance_id = convert_to('broken', 'UTF8')) EXECUTE FUNCTION bpmn_platform.refuse_broken()
+    `, "DROP TRIGGER refuse_broken ON bpmn_platform.operate_incident_snapshot_generation_items; DROP FUNCTION bpmn_platform.refuse_broken()"],
+  ] as const) {
+    test(`an instance ${failure} is told as unreadable, takes the list from nobody, and is read again once that is repaired`, async () => {
+      await reset();
+      const repository = new PostgresqlProcessInstanceRepository(runtime);
+      for (const id of ["broken", "good"]) await repository.recordConfirmed(processPublication(id));
+      const reader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => undefined });
+      const told = async () => {
+        const { value } = await reader.read();
+        return (value.unread?.instances ?? []).map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]);
+      };
+      const completed = async () => (await runtime.query({ text: "SELECT completed_generation AS generation FROM bpmn_platform.operate_incident_snapshot_control" })).rows[0]?.generation;
+      try {
+        await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
+        await runtime.query({ text: damage });
+        const loop = worker(() => readNothing, 60_000);
+        await loop.runOnce();
+        await loop.runOnce();
+        assert.deepEqual([await told(), await completed()], [[["broken", "unreadable"]], null]);
+        await letTimePass(runtime, unansweredGraceMs + 1);
+        await loop.runOnce();
+        assert.notEqual(await completed(), null, "the round ends without it");
+        assert.deepEqual(await told(), [["broken", "unreadable"]]);
+        assert.deepEqual(await failedLeases(), []);
+      } finally {
+        if (repair !== null) await runtime.query({ text: repair });
+      }
+      // The next round takes the rows of the registration again, whose copy alone was damaged.
+      const until = Date.now() + 10_000;
+      const loop = worker(() => readNothing, 1);
+      while ((await told()).length > 0) {
+        assert.ok(Date.now() < until, "it is repaired and still told as unread");
+        await loop.runOnce();
+      }
+    });
+  }
+
   test("an instance that stays silent beyond the attempt is marked by the worker's own loop", async () => {
     await reset();
     const repository = new PostgresqlProcessInstanceRepository(runtime);
@@ -173,7 +218,7 @@ if (baseUrl === undefined) {
     await letTimePass(runtime, unansweredGraceMs + 1);
     await loop.runOnce();
     const { value } = await new PostgresqlIncidentSnapshotReader({
-      runtime, maxAgeMs: 60_000, maxProcesses: 10, maxIncidentsPerProcess: 10, maxIncidents: 10,
+      runtime, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => assert.fail("no stored row is damaged"),
     }).read();
     assert.deepEqual(value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unanswered", 1]]);
   });

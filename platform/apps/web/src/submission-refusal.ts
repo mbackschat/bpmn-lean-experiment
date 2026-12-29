@@ -17,7 +17,6 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   engineVersionsUnavailable: 503,
   incidentSnapshotUnavailable: 503,
   workSnapshotUnavailable: 503,
-  listCeilingExceeded: 503,
 };
 
 /**

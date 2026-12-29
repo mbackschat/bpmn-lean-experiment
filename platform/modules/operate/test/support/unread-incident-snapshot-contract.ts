@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  IncidentSnapshotUnavailableError,
   OperatePostgresqlRecoveryFamily,
   PostgresqlIncidentSnapshotReader,
   PostgresqlIncidentSnapshotRecoveryStep,
@@ -44,7 +43,7 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
         },
       },
     });
-    const reader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxProcesses: 10, maxIncidentsPerProcess: 10, maxIncidents: 10 });
+    const reader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => assert.fail("no stored row is damaged") });
     const list = async (refreshAfterMs = maxAgeMs, limit = 10) =>
       await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, limit, refreshAfterMs);
     const prepare = async (key: Uint8Array) => await step.prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
@@ -91,24 +90,31 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
     assert.deepEqual(await p.read(), { incidents: [] });
   });
 
-  test(`${label}: one silent instance is marked after the grace, a silent engine marks nothing`, async () => {
+  test(`${label}: one silent instance is told from its first silence on, and a silent engine leaves the last list, which says how old it is`, async () => {
     const p = await platform();
     await p.start("silent", silent);
     await p.start("good");
     await p.turn();
-    await assert.rejects(p.read(), IncidentSnapshotUnavailableError);
+    // The first round still waits for it, and is told as far as it has come.
+    assert.deepEqual(await p.unread(), [["silent", "unanswered"]]);
     await p.pass(unansweredGraceMs + 1);
     await p.turn();
+    const { aged, unread } = await p.read();
     assert.deepEqual(await p.unread(), [["silent", "unanswered"]]);
+    assert.equal(aged, undefined);
 
-    // Now nobody answers: no generation completes, however long the grace is over, and the last one gets too old.
+    // Now nobody answers: no generation completes, however long the grace is over, and the last one is told with its age.
     p.answers.set("good", silent);
     await p.pass(maxAgeMs + 1);
     for (let turn = 0; turn < 3; turn += 1) {
       await p.turn();
       await p.pass(unansweredGraceMs + 1);
     }
-    await assert.rejects(p.read(), IncidentSnapshotUnavailableError);
+    const old = await p.read();
+    assert.deepEqual([old.aged?.processInstances, old.aged?.ofProcessInstances], [1, 2]);
+    assert.ok(Date.now() - old.aged!.oldestEpochMs > maxAgeMs && old.aged!.nothingReadSinceEpochMs === old.aged!.oldestEpochMs);
+    assert.deepEqual(await p.unread(), [["silent", "unanswered"]]);
+    assert.notDeepEqual(old.unread, unread, "the time of the first silence went back with the clock");
   });
 
   test(`${label}: an earlier mark is no answer, so an engine that is away beside a damaged instance marks nobody else`, async () => {
@@ -123,7 +129,7 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
       await p.turn();
       await p.pass(unansweredGraceMs + 1);
     }
-    await assert.rejects(p.read(), IncidentSnapshotUnavailableError);
+    assert.deepEqual([(await p.read()).aged?.processInstances, await p.unread()], [1, [["damaged", "unreadable"]]]);
 
     // The engine is back, and what it told of the damage before it went silent is still what the list tells.
     p.answers.set("good", readNothing);
@@ -131,13 +137,13 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
     assert.deepEqual(await p.unread(), [["damaged", "unreadable"]]);
   });
 
-  test(`${label}: an instance the engine does not know is told as such, and a list of one of them is unavailable`, async () => {
+  test(`${label}: an instance the engine does not know is told as such, also where there is no other`, async () => {
     const p = await platform();
     await p.start("lost", { status: "unknown" });
     await p.turn();
     await p.pass(unansweredGraceMs + 1);
     await p.turn();
-    await assert.rejects(p.read(), IncidentSnapshotUnavailableError);
+    assert.deepEqual(await p.unread(), [["lost", "unknown"]]);
     await p.start("good");
     await p.turn();
     await p.turn();

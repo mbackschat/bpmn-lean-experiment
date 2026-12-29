@@ -130,7 +130,6 @@ const answers = {
   conflict: { status: 409, firstSubmission: "refused" },
   forbidden: { status: 403, firstSubmission: "refused" },
   incidentSnapshotUnavailable: { status: 503, firstSubmission: "refused" },
-  listCeilingExceeded: { status: 503, firstSubmission: "refused" },
   internalFailure: { status: 500, firstSubmission: "uncertain" },
 } as const satisfies Record<
   IncidentActionApiErrorCode,
@@ -276,11 +275,7 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   );
   assert.equal(
     message("incidentSnapshotUnavailable"),
-    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The incidents cannot be read completely now: try again in a moment.",
-  );
-  assert.equal(
-    message("listCeilingExceeded"),
-    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. An incident can be acted on again once the list is back. Until then, Cancel Process on the page of a Process instance still works.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Whether it is still current is not known now: try again in a moment.",
   );
   assert.equal(
     message("invalidRequest"),

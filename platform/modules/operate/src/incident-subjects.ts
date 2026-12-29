@@ -58,7 +58,7 @@ export function incidentIn(
 }
 
 /**
- * Asks one instance alone, so that neither the ceiling of the list nor another instance's silence stands in the way.
+ * Asks one instance alone, so that neither the number of instances nor another instance's silence stands in the way.
  * `null` says that it is over; an instance that gives no reading leaves unknown what it holds.
  */
 export async function observedOperations(

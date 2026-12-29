@@ -3,6 +3,8 @@ import { useEffect, useRef } from "react";
 import type { PublicEffectIncidentId, PublicIncident } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
+import { incidentKey } from "./incident-collection.tsx";
+import type { NamedIncident } from "./incident-collection.tsx";
 import { IncidentDetailWorkspace } from "./incident-detail-workspace.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
@@ -19,7 +21,7 @@ export enum IncidentDetailLoadKind {
 export type IncidentDetailLoadState =
   | Readonly<{
       kind: IncidentDetailLoadKind.Pending;
-      requested: PublicIncident;
+      requested: NamedIncident;
     }>
   | Readonly<{
       kind: IncidentDetailLoadKind.Current;
@@ -28,7 +30,7 @@ export type IncidentDetailLoadState =
   | Readonly<{
       kind: IncidentDetailLoadKind.Failed;
       message: string;
-      requested: PublicIncident;
+      requested: NamedIncident;
     }>;
 
 export type IncidentDetailSelection = IncidentDetailLoadState | null;
@@ -41,7 +43,7 @@ export class IncidentDetailLoader {
   readonly #requests = new LatestRequest();
 
   async load(
-    requested: PublicIncident,
+    requested: NamedIncident,
     getIncident: GetIncident,
     publish: PublishDetailSelection,
   ): Promise<void> {
@@ -49,6 +51,7 @@ export class IncidentDetailLoader {
     publish({ kind: IncidentDetailLoadKind.Pending, requested });
     try {
       const incident = await getIncident(requested.incident.id);
+      if (incidentKey(incident) !== incidentKey(requested)) throw new Error("It belongs to another Process instance than the link says.");
       if (this.#requests.isCurrent(generation)) {
         publish({ kind: IncidentDetailLoadKind.Current, incident });
       }
@@ -76,7 +79,7 @@ export type IncidentDetailLoadBoundaryProps = Readonly<{
   onBack: () => void;
   onCommitted: (announcement: string) => void;
   onRetentionChange?: (retained: boolean) => void;
-  onRetry: (incident: PublicIncident) => void;
+  onRetry: (incident: NamedIncident) => void;
   state: IncidentDetailSelection;
 }>;
 
@@ -128,7 +131,7 @@ export function IncidentDetailLoadBoundary({
 }
 
 type IncidentDetailStatusProps = Readonly<{
-  incident: PublicIncident;
+  incident: NamedIncident;
   message: string;
   onBack: () => void;
   onRetry?: () => void;

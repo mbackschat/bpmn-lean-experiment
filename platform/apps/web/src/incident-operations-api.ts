@@ -257,7 +257,6 @@ const listErrorStatus: ErrorStatus = {
   methodNotAllowed: 405,
   forbidden: 403,
   incidentSnapshotUnavailable: 503,
-  listCeilingExceeded: 503,
   internalFailure: 500,
 };
 const detailErrorStatus: ErrorStatus = { ...listErrorStatus, notFound: 404 };
@@ -269,7 +268,6 @@ const actionErrorStatus: ErrorStatus = {
   conflict: 409,
   forbidden: 403,
   incidentSnapshotUnavailable: 503,
-  listCeilingExceeded: 503,
   internalFailure: 500,
 };
 /** Also that of the failing instances and of the history losses. */

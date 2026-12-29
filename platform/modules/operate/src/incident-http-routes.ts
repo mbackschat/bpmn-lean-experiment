@@ -8,7 +8,6 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
-  listCeilingMessage,
   matchIncidentActionPath,
   matchIncidentAuditPath,
   matchIncidentDetailPath,
@@ -22,7 +21,6 @@ import type {
   IncidentActionRequest,
   IncidentAuditPage,
   InternalFailureReporter,
-  ListCeiling,
   NormalizedIncidentAuditRequest,
   PublicApiErrorCatalogCode,
   PublicApiErrorResponse,
@@ -138,7 +136,7 @@ export class IncidentHttpRoutes {
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
       if (error instanceof IncidentSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable() : ceilingExceeded(error.ceiling);
+        return snapshotUnavailable(route.kind === RouteKind.Detail || route.kind === RouteKind.Action);
       }
       return this.#internalFailure(request, error);
     }
@@ -344,16 +342,14 @@ function conflict(): Response {
   );
 }
 
-function snapshotUnavailable(): Response {
+function snapshotUnavailable(ofOneEntry: boolean): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.IncidentSnapshotUnavailable,
-    IncidentSnapshotUnavailableMessage,
+    ofOneEntry
+      ? "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
+      : IncidentSnapshotUnavailableMessage,
   );
-}
-
-function ceilingExceeded(ceiling: ListCeiling): Response {
-  return errorResponse(503, PublicApiErrorCode.ListCeilingExceeded, listCeilingMessage(ceiling, "version"));
 }
 
 function internalFailure(): Response {

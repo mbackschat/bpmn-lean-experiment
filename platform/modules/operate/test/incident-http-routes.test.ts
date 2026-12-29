@@ -8,7 +8,6 @@ import {
 import type {
   IncidentMutationResult,
 } from "@bpmn-lean/platform-operate";
-import { currentListCeilings } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentActionRequest,
   IncidentAuditPage,
@@ -354,41 +353,17 @@ test("maps incomplete list and detail aggregates to only the canonical 503 error
     calls,
     aggregateFailure: new IncidentSnapshotUnavailableError(),
   });
-  for (const path of [
-    "/api/v1/incidents",
-    "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1",
-  ]) {
+  for (const [path, message] of [
+    ["/api/v1/incidents", "The current incident snapshot is unavailable."],
+    ["/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1", "Whether this incident or held step is still current is not known at the moment. Try again in a moment."],
+  ] as const) {
     const response = await routes.handle(request(path));
     assert.equal(response?.status, 503);
     await assertError(
       response,
       "incidentSnapshotUnavailable",
-      "The current incident snapshot is unavailable.",
+      message,
     );
-  }
-});
-
-test("answers a list above its ceiling with a code and words of its own to the list, the detail and a new action", async () => {
-  for (const [ceiling, counted] of [
-    [{ counted: "openInstances", limit: currentListCeilings.openInstances }, "100 Process instances"],
-    [{ counted: "entries", limit: currentListCeilings.entries }, "1,000 entries"],
-  ] as const) {
-    const exceeded = new IncidentSnapshotUnavailableError(undefined, ceiling);
-    const recorded = recordingInternalFailures();
-    const routes = createRoutes({
-      calls: counters(), aggregateFailure: exceeded, submit: async () => { throw exceeded; }, reportInternalFailure: recorded.reporter,
-    });
-    for (const each of [
-      request("/api/v1/incidents"),
-      request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
-      actionRequest("unseen-action", retry),
-    ]) {
-      const response = await routes.handle(each);
-      assert.equal(response?.status, 503);
-      await assertError(response, "listCeilingExceeded", `More than ${counted} are open, which is more than this list can hold. ` +
-        "This is a limit of this version, not a failure. The list comes back once there are fewer.");
-    }
-    assert.deepEqual(recorded.reports, []);
   }
 });
 

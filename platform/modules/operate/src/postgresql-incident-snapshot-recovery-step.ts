@@ -13,8 +13,6 @@ import {
   decodeOperateRecoveryCandidateKey,
 } from "./postgresql-operate-recovery-candidates.js";
 import {
-  PostgresqlOperateRecoveryFailureCode,
-  PostgresqlOperateRecoveryFailureEvidence,
   PostgresqlOperateRecoveryRetryReason,
   PostgresqlOperateRecoveryStepKind,
   undecided,
@@ -48,7 +46,7 @@ const noIncidents: PreparedIncidents = { incidents: [], unsupportedIncidents: []
  * Observes one Process outside PostgreSQL and leaves every durable write behind the fence.
  *
  * An unreadable answer is an answer: it settles the item, and the next generation asks again. Without an answer the item
- * is undecided, so it is asked less and less often. Either way the list does not wait for the instance for good.
+ * is undecided, so it is asked less and less often, and so is one whose stored rows are damaged, until they are repaired. The list never waits for the instance for good.
  */
 export class PostgresqlIncidentSnapshotRecoveryStep {
   readonly #options: PostgresqlIncidentSnapshotRecoveryStepOptions;
@@ -72,7 +70,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
       );
     } catch (error: unknown) {
       return error instanceof PostgresqlIncidentSnapshotStoredValueError
-        ? failStored(error)
+        ? undecided({ error })
         : retryUnavailable(error);
     }
     if (prepared === null) return completeWithoutChange();
@@ -182,15 +180,6 @@ function retryUnavailable(error: unknown): PostgresqlOperateRecoveryStepResult {
   return {
     kind: PostgresqlOperateRecoveryStepKind.Retry,
     reason: PostgresqlOperateRecoveryRetryReason.GatewayUnavailable,
-    cause: { error },
-  };
-}
-
-function failStored(error: unknown): PostgresqlOperateRecoveryStepResult {
-  return {
-    kind: PostgresqlOperateRecoveryStepKind.Fail,
-    code: PostgresqlOperateRecoveryFailureCode.StoredCorruption,
-    evidence: PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
     cause: { error },
   };
 }
