@@ -133,13 +133,13 @@ export const waitingPlaces = 6;
  * One is too few. Until its next Workflow Task, an instance whose Worker was replaced is reached through the shared queue, its
  * Queries and its first command alike. Temporal Server 1.31.2 cuts that queue into four partitions, and what reaches one without a
  * free poll is handed to the first partition, at most ten times a second from each (`matching.numTaskqueueReadPartitions`,
- * `matching.forwarderMaxRatePerSecond`, `service/matching/pri_matcher.go`). Asked one after the other with two Queries each, 300 such
- * instances took 16.6 s and 300 in memory 3.1 s, and a second Worker did not help (hosted measurement, 2026-12-29).
+ * `matching.forwarderMaxRatePerSecond`, `service/matching/pri_matcher.go`). 300 such instances, asked one after the other, took 15.2
+ * and 16.0 s without a setting, 16.3 s with four polls and 3.2 s with eight (hosted measurement, 2026-12-29).
  *
- * Eight, because each partition but the first lends one waiting poll to the first, so that only a second one stays where the
- * work arrives; the server spreads the polls evenly. A waiting poll holds one of the Worker's 40 places for Workflow Tasks, so seven
- * fewer are left to the instances in memory, whose steps run in one thread anyway. All 16 are requests on the one connection. A
- * server takes 1,200 of them per Namespace at each of its frontends (`frontend.namespaceCount`), enough for 75 Workers.
+ * Eight, because each partition but the first lends one waiting poll to the first, so that only a second one stays where the work
+ * arrives. The price: beside eight such questions at a time a command took 25 ms in the median, not 10. A waiting poll holds one of
+ * the Worker's 40 places for Workflow Tasks, so seven fewer are left to the instances in memory. A number also switches off the
+ * scaling that a server may ask for (`poller_autoscaling_auto_enroll`), which 1.31.2 does not.
  */
 export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5 } as const;
 
