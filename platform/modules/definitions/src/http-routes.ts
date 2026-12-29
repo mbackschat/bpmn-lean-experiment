@@ -533,6 +533,7 @@ function toPublicDeployment(
         status: DefinitionDeployStatus.Deployed,
         definition: toPublicDefinition(result.definition),
         notices: result.notices.map(toPublicNotice),
+        timerStart: result.timerStart,
       };
     case DefinitionDeploymentStatus.Rejected: {
       const [first, ...remainder] = result.diagnostics.map(toPublicDiagnostic);

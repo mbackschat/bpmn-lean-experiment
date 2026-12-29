@@ -36,6 +36,7 @@ test("grants every Operations surface to the exact operators group", () => {
     "flowNodeMetrics",
     "operatorAudit",
     "unsupportedTasks",
+    "timers",
   ]);
   for (const surface of surfaces) {
     assert.equal(

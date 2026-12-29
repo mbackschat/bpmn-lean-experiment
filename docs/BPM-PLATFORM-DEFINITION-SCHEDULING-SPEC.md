@@ -211,6 +211,59 @@ Delivery is at most one action per public schedule because `remainingActions` is
 
 The smallest executable refinement witness deploys Timer Start version 1, creates a public schedule, deploys a distinct version 2 of the same Process before the due occurrence, keeps the Worker absent through the due occurrence, discovers the action through Schedule description, starts a replacement Worker, and proves the exact version-1 downstream wait and public schedule identity. It then proves replay and private execution-ID non-disclosure. A direct Workflow-start mutation must produce no corresponding Schedule action and fail the host evidence.
 
+## Timers that start instances by themselves
+
+A deployed version with a Timer start begins an instance at each of its dates, without a schedule and without a request. The engine keeps the dates and makes the starts ([the timer of a version](../packages/engine-api/src/definition-timer-driver.ts)); the platform keeps what is wanted of each timer, who decided it and what the engine last told of it. The one-shot schedules above stay as they are. A model has at most one such timer, because the engine refuses a process with two root Timer starts.
+
+### Active and held
+
+Every version's timer is wanted `active` or `held`. A held timer makes no start by itself; starts by hand go on, and the dates that pass meanwhile are not made up after a release. `setBy` tells who decided:
+
+| `setBy.by` | When |
+|---|---|
+| `deployment` | the deployment said so, in the part `timerStart` of its multipart body with the value `active` or `held`; a body that is the BPMN file alone cannot choose |
+| `inherited` | the deployment said nothing, and the version before it has the state; `setBy.fromVersion` names that version |
+| `default` | the process is new and the deployment said nothing, so [`PLATFORM_TIMER_START_DEFAULT`](#the-setting-of-the-installation) decided |
+| `operator` | somebody of the operations group changed it; `setBy.actorId` names who and `setBy.at` when |
+| `engine` | the engine had another state than the platform's records, as after a restored database, and the platform took it over |
+| `recovered` | the platform's database had lost this version, or the one before it: the engine's state, and `held` where the engine had no timer for it |
+| `update` | the version was deployed before timers started instances by themselves, and is held |
+
+The timer of the newest version that the engine registered runs, and the engine is told to end those of the versions before it. A version that waits for its registration, or that the engine refused, leaves the running timer alone.
+
+A version that inherits `active` is not begun before the engine told the timer it was taken over from, since an operator may have held that one without the platform's records knowing it. While the engine does not answer, the new timer stays `pending` and the question is asked again. An explicit choice in the deployment asks nothing. One exception is a version that comes back after the platform lost it: an explicit `held` is kept, an explicit `active` is not, because a date long past would start an instance at once.
+
+### Changing a timer
+
+| Request | Answer |
+|---|---|
+| `GET /api/v1/timer-starts` | the timers of the running and the waiting versions, at most 100, those with something that did not happen first; `more` says that there are others |
+| `PUT /api/v1/definitions/{processId}/versions/{version}/timer-start` with `{"state": "active" or "held", "revision": n}` | the timer as it stands now, and in `alsoHeld` the later versions that were held with it |
+
+Both are for the operations group only. `revision` is the one the caller read, so a change made on an older state is refused with 409 `conflict`; the same change sent again is answered as before.
+
+`pending` means that the engine has not confirmed the state yet, so a held timer may still start an instance. The change is stored first and ordered from the engine then, at once and again until it answers. A hold on the running version also holds the later versions that wait for the engine, also one deployed with an explicit `active`, because the hold is the later word. A timer is released only once its hold is confirmed; before that the answer is 409 and says what to wait for: the engine's answer, or the registration of the version.
+
+`startingDueAt` is the date whose start the engine is asked for now, and `lastStart` the last one that began its instance. `notMade` counts the dates for which no instance is known, by reason: `refused` by the engine with its code, `skipped`, or `answerLost`, where an instance may have begun.
+
+### After a restored database
+
+The platform and the engine each count the changes of a timer, and either can be put back to an older state. A higher count in the engine means that the platform is the older one, which then takes the engine's state over; a lower one never decides, and the platform orders its own state again. A hold that the engine was not told is never given up, so a timer that was released later can be held after such a restore, which its page shows. A timer that the engine lost is begun held and released then, so that no date of the time between is made up.
+
+Only a reading shows that Temporal was put back, so every timer is read again five minutes after the last reading, an active one 30 seconds after a date of it passed. In local mode this holds for up to 1,500 timers where the engine answers in a tenth of a second: one round takes up at most 100 processes, those read longest ago first, for at most ten seconds, and the next one follows ten seconds after it. Above that number the time between two readings grows with it, and no timer is left out. In shared mode the family `definitions.timer-start` of the recovery Workers takes the processes in turn; one Worker makes one reading at a time. The times of the readings are the servers' and the Workers' own, so their clocks must agree to within seconds. For as long as a Temporal that was put back is not read, a timer that was held since runs there.
+
+The look for [the engine of this environment](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) comes only every ten minutes and therefore brings no reading forward.
+
+### Limits
+
+- A version that the platform lost and that nobody deployed again keeps its timer in the engine, also when a newer version is deployed; it ends when the lost version is brought back under its number.
+- A running version that the engine does not have, as after Temporal was put back to a state from before its registration, keeps an unconfirmed timer until the engine has it again. Nothing starts instances of it meanwhile.
+- A date whose start was under way when its timer was held may still begin its instance.
+
+### The setting of the installation
+
+`PLATFORM_TIMER_START_DEFAULT` is `active` or `held` and `active` when absent. It decides only for a process that is deployed for the first time by a deployment that does not say; a later change of the setting changes no stored version.
+
 ## Required evidence
 
 The implementation retains these separating facts:

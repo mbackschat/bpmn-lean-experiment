@@ -11,6 +11,7 @@ export enum OperationsAuthorizationSurface {
   FlowNodeMetrics = "flowNodeMetrics",
   OperatorAudit = "operatorAudit",
   UnsupportedTasks = "unsupportedTasks",
+  Timers = "timers",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -52,6 +53,7 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.FlowNodeMetrics:
       case OperationsAuthorizationSurface.OperatorAudit:
       case OperationsAuthorizationSurface.UnsupportedTasks:
+      case OperationsAuthorizationSurface.Timers:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

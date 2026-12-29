@@ -80,3 +80,9 @@ The explicit PostgreSQL 18 witness is separate:
 ```
 
 [The architecture](../../../docs/ARCHITECTURE.md#applications) owns the application boundary, and [the shared persistence proposal](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#schema-and-migration-contract) owns migration semantics and exclusions.
+
+Migration 0041 stores [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves). It adds one table with one row for each stored version that has a Timer start and that no later registered version replaced, and changes no other table.
+
+- Every such version is held after the update, so that no update starts work that never ran. Somebody of the operations group releases the ones that are wanted; a release goes on with the first date after it.
+- A process with a Timer start that is deployed for the first time after the update starts instances by itself unless the deployment says `held` or `PLATFORM_TIMER_START_DEFAULT` is `held`. A new version of a process deployed before inherits `held`.
+- The answer of `POST /api/v1/definitions` has the new required field `timerStart`, `null` for a version without a Timer start.

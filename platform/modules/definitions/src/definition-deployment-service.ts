@@ -15,6 +15,7 @@ import type {
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
+import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import {
   DefinitionArtifactIntegrityError,
   DefinitionDeploymentStatus,
@@ -72,6 +73,7 @@ export class DefinitionDeploymentService {
   readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
+  readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
 
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
@@ -79,12 +81,14 @@ export class DefinitionDeploymentService {
     repository: DefinitionRepository & DefinitionEngineRegistrationRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
+    timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
   ) {
     this.#compiler = compiler;
     this.#artifacts = artifacts;
     this.#repository = repository;
     this.#catalogProjector = catalogProjector;
     this.#wait = wait;
+    this.#timerStarts = timerStarts;
   }
 
   async deploy(
@@ -94,6 +98,7 @@ export class DefinitionDeploymentService {
     const sourceId = request.sourceId;
     const semanticProfile = request.semanticProfile;
     const expectedSha256 = request.expectedSha256;
+    const timerChoice = request.timerStart ?? null;
     const sourceOverlay = request.sourceOverlay === undefined || request.sourceOverlay === null
       ? null
       : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256, bytes: Uint8Array.from(request.sourceOverlay.bytes) };
@@ -157,16 +162,19 @@ export class DefinitionDeploymentService {
           },
           catalog.catalog,
           decisionFiles,
+          this.#timerStarts?.ofNewVersion(timerChoice, compilation.timerStartSchedule),
         );
         const registration = await this.#registerThrough(definition);
         if (registration.state === "refused") {
           throw new DefinitionEngineRegistrationError(definition, registration.code);
         }
+        const timerStart = await this.#timerStarts?.followRegistration(definition) ?? null;
         return {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
           notices: compilation.notices.map(cloneNotice),
+          timerStart,
           definition: cloneDefinitionMetadata(definition),
         };
       }

@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { TestContext } from "node:test";
+
+import {
+  decodeDefinitionDeployResult, decodeTimerStartChangeApiResponse, decodeTimerStartListApiResponse, definitionTimerStartPath, timerStartsPath,
+} from "@bpmn-lean/platform-contracts";
+import { recordingInternalFailures, unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
+import { DefinitionHttpRoutes, DefinitionTimerStartHttpRoutes } from "@bpmn-lean/platform-definitions";
+
+import { profile } from "./support/decision-file-platform.js";
+import { nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.js";
+
+async function begin(context: TestContext, operator: () => { actorId: string } | null = () => ({ actorId: "olga" })) {
+  const clock = { nowMs: Date.parse("2027-01-01T00:00:00.000Z") };
+  const engine = timerEngine(clock);
+  const installation = await timerInstallation(context, clock);
+  const platform = installation.open(installation.file, engine);
+  const routes = new DefinitionTimerStartHttpRoutes({ timers: platform.service, operator, reportInternalFailure: unexpectedInternalFailure });
+  const send = async (method: string, path: string, body?: unknown): Promise<Response> => {
+    const response = await routes.handle(new Request(`http://test${path}`, {
+      method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+    }));
+    assert.ok(response !== null);
+    return response;
+  };
+  return { engine, platform, send, routes };
+}
+
+const told = async (response: Response) => decodeTimerStartChangeApiResponse(await response.json());
+
+test("the operations group reads the timers and changes one on the revision it read", async (context) => {
+  const { platform, send } = await begin(context);
+  await platform.deploy(nightly("one"));
+  const listed = await send("GET", timerStartsPath());
+  assert.equal(listed.status, 200);
+  const list = decodeTimerStartListApiResponse(await listed.json());
+  assert.ok("timerStarts" in list);
+  assert.deepEqual([list.more, list.timerStarts.map(({ version, state }) => [version, state])], [false, [[1, "active"]]]);
+  const held = await send("PUT", definitionTimerStartPath(processId, 1), { state: "held", revision: 1 });
+  assert.equal(held.status, 200);
+  const answer = await told(held);
+  assert.ok("timerStart" in answer);
+  assert.deepEqual([answer.timerStart.state, answer.timerStart.setBy.actorId, answer.alsoHeld], ["held", "olga", []]);
+});
+
+test("a change that cannot be made says why and what to wait for", async (context) => {
+  const { engine, platform, send } = await begin(context);
+  await platform.deploy(nightly("one"));
+  const refusal = async (version: number, state: string, revision: number): Promise<readonly [number, string]> => {
+    const response = await send("PUT", definitionTimerStartPath(processId, version), { state, revision });
+    const answer = await told(response);
+    assert.ok("error" in answer);
+    return [response.status, answer.error.message];
+  };
+  assert.deepEqual(await refusal(1, "held", 7), [409, "Somebody changed this timer meanwhile. Nothing was changed now."]);
+  assert.equal((await refusal(2, "held", 1))[0], 404);
+  engine.silent = true;
+  assert.equal((await send("PUT", definitionTimerStartPath(processId, 1), { state: "held", revision: 1 })).status, 200);
+  const [status, message] = await refusal(1, "active", 2);
+  assert.equal(status, 409);
+  assert.match(message, /engine has not confirmed yet/u);
+  const { source, semanticProfile, startCapabilities } = (await platform.definitions.listVersions(processId))[0]!;
+  await platform.definitions.allocateNext({ processId, source, semanticProfile, startCapabilities, sourceOverlay: null }, null, [], platform.service.ofNewVersion(null, null));
+  assert.match((await refusal(2, "active", 1))[1], /has not registered this version yet/u);
+  engine.silent = false;
+  await platform.deploy(nightly("three"));
+  assert.match((await refusal(1, "held", 2))[1], /That of version 3|that of version 3/u);
+});
+
+test("others than the operations group are told nothing, and a request that is no change changes nothing", async (context) => {
+  const outside = await begin(context, () => null);
+  assert.equal((await outside.send("GET", timerStartsPath())).status, 403);
+  assert.equal((await outside.send("PUT", definitionTimerStartPath(processId, 1), { state: "held", revision: 1 })).status, 403);
+  const { platform, routes, send } = await begin(context);
+  await platform.deploy(nightly("one"));
+  const path = definitionTimerStartPath(processId, 1);
+  for (const body of [{ state: "replaced", revision: 1 }, { state: "held" }, { state: "held", revision: 0 }, { state: "held", revision: 1, force: true }]) {
+    assert.equal((await send("PUT", path, body)).status, 400);
+  }
+  assert.equal((await send("PUT", `${path}?force=1`, { state: "held", revision: 1 })).status, 400);
+  assert.equal((await send("GET", `${timerStartsPath()}?all=1`)).status, 400);
+  const method = await send("DELETE", path);
+  assert.deepEqual([method.status, method.headers.get("allow")], [405, "PUT"]);
+  assert.equal((await routes.handle(new Request(`http://test${path}`, { method: "PUT", body: "held", headers: { "content-type": "text/plain" } })))?.status, 415);
+  assert.equal(await routes.handle(new Request("http://test/api/v1/definitions")), null);
+  assert.equal((await platform.timer(1)).revision, 1);
+});
+
+test("a failure is reported and answered without its reason", async () => {
+  const { reports, reporter: reportInternalFailure } = recordingInternalFailures();
+  const routes = new DefinitionTimerStartHttpRoutes({
+    timers: { list: async () => { throw new Error("secret"); }, change: async () => { throw new Error("secret"); } }, operator: () => ({ actorId: "olga" }), reportInternalFailure,
+  });
+  const response = await routes.handle(new Request(`http://test${timerStartsPath()}`));
+  assert.equal(response?.status, 500);
+  assert.ok(!(await response.text()).includes("secret"));
+  assert.equal(reports.length, 1);
+});
+
+test("a deployment chooses the state in the part timerStart and is told the timer it got", async (context) => {
+  const { platform } = await begin(context);
+  const routes = new DefinitionHttpRoutes(platform.deployment, undefined as never, { maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure });
+  const deploy = async (timerStart: string | null, name: string) => {
+    const form = new FormData();
+    form.set("bpmn", new Blob([Uint8Array.from(nightly(name))], { type: "application/xml" }), "nightly.bpmn");
+    if (timerStart !== null) form.set("timerStart", timerStart);
+    const response = await routes.handle(new Request(`http://test/api/v1/definitions?sourceId=s&semanticProfile=${encodeURIComponent(profile.id)}`, { method: "POST", body: form }));
+    assert.equal(response?.status, 201);
+    const result = decodeDefinitionDeployResult(await response.json());
+    assert.ok(result.status === "deployed");
+    return result.timerStart;
+  };
+  assert.deepEqual([(await deploy("held", "one"))?.state, (await deploy(null, "two"))?.setBy.by, (await deploy("active", "three"))?.state], ["held", "inherited", "active"]);
+});

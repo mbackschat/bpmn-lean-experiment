@@ -13,6 +13,7 @@ import {
   requireNullableNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodePublicTimerStart } from "./timer-starts.js";
 import type {
   AdmissionDiagnostic,
   DefinitionDeployResult,
@@ -31,7 +32,8 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
   const status = readOwn(value, "status");
   switch (status) {
     case DefinitionDeployStatus.Deployed:
-      requireExactKeys(value, "deployment result", ["definition", "notices", "status"]);
+      requireExactKeys(value, "deployment result", ["definition", "notices", "status", "timerStart"]);
+      const timerStart = readOwn(value, "timerStart");
       return {
         status,
         definition: decodeDeployedDefinitionVersion(
@@ -39,6 +41,7 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
           "definition",
         ),
         notices: decodeNotices(readOwn(value, "notices")),
+        timerStart: timerStart === null ? null : decodePublicTimerStart(timerStart, "timerStart"),
       };
     case DefinitionDeployStatus.Rejected:
       return decodeRejectedDefinition(value);

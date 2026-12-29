@@ -9,6 +9,11 @@ export type NewTimerStart = Readonly<{
   choice: TimerStartWish | null;
   fallback: TimerStartWish;
   schedule: TimerStartSchedule | null;
+  /**
+   * The platform lost this version, which gets its number back, or the one before it, so that only the engine may know that an operator
+   * held the timer. An `active` choice is not kept then: a date long past would start an instance.
+   */
+  afterLoss: boolean;
   atEpochMs: number;
 }>;
 
@@ -23,6 +28,8 @@ export type StoredTimerStart = Readonly<{
   setBy: TimerStartSetter;
   /** Of `operator` only. */
   actorId: string | null;
+  /** Of `inherited` only. */
+  fromVersion: number | null;
   setAtEpochMs: number;
   /** Whether the engine was told the last change and stands on it. */
   confirmed: boolean;
@@ -58,14 +65,14 @@ export type TimerStartChange = Readonly<{
 }>;
 
 export type TimerStartChangeOutcome =
-  | Readonly<{ kind: "changed" }>
+  | Readonly<{ kind: "changed"; alsoHeld: readonly number[] }>
   /** The version is not stored, was refused or has no Timer start. */
   | Readonly<{ kind: "notFound" }>
   | Readonly<{ kind: "superseded"; version: number }>
   | Readonly<{ kind: "otherRevision" }>
   | Readonly<{ kind: "ended" }>
-  /** A release waits until the engine confirmed the hold. */
-  | Readonly<{ kind: "unconfirmed" }>;
+  /** A release waits until the engine confirmed the hold, which it cannot while the version is not registered. */
+  | Readonly<{ kind: "unconfirmed"; isRegistered: boolean }>;
 
 export interface DefinitionTimerStartRepository {
   ofProcess(processId: string): Promise<ProcessTimerStarts>;
@@ -75,8 +82,11 @@ export interface DefinitionTimerStartRepository {
   replace(read: StoredTimerStart, next: StoredTimerStart): Promise<boolean>;
   /** The timers of the running and the waiting versions, first those with something that did not happen. */
   list(limit: number): Promise<readonly StoredTimerStart[]>;
-  /** The processes with a timer to order or to read (`timerReadIntervals`), at most `limit`, after `afterProcessId`. */
-  listDue(nowEpochMs: number, limit: number, afterProcessId: string | null): Promise<readonly string[]>;
+}
+
+/** The processes with a timer to order or to read (`timerReadIntervals`), those that waited longest first. */
+export interface DueTimerProcesses {
+  listDue(nowEpochMs: number, limit: number): Promise<readonly string[]>;
 }
 
 /** How long after a read of an engine's timer it is read again. */

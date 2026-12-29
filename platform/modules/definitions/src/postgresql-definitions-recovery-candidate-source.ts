@@ -9,6 +9,8 @@ import type {
   RecoveryCandidatePopulation,
 } from "@bpmn-lean/platform-recovery-runtime";
 
+import { dueTimerProcessesSql } from "./postgresql-definition-timer-start-repository.js";
+
 export const DefinitionsRecoveryFamily = {
   /** A process with versions whose engine registration has no recorded answer, registered in version order. */
   EngineRegistration: "definitions.engine-registration",
@@ -16,6 +18,8 @@ export const DefinitionsRecoveryFamily = {
   DirectStart: "definitions.direct-start",
   Schedule: "definitions.schedule",
   MessageStart: "definitions.message-start",
+  /** A process with a timer that the engine is to be told or asked of. */
+  TimerStart: "definitions.timer-start",
 } as const;
 
 export type DefinitionsRecoveryFamily =
@@ -23,7 +27,7 @@ export type DefinitionsRecoveryFamily =
 
 export type DefinitionsRecoveryCandidate =
   | Readonly<{
-      family: typeof DefinitionsRecoveryFamily.EngineRegistration;
+      family: typeof DefinitionsRecoveryFamily.EngineRegistration | typeof DefinitionsRecoveryFamily.TimerStart;
       processId: string;
     }>
   | Readonly<{
@@ -168,6 +172,11 @@ function recoveryPopulation(
         `,
         key: columnKey("publication_id"),
       };
+    case DefinitionsRecoveryFamily.TimerStart:
+      return {
+        text: dueTimerProcessesSql("floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint"),
+        key: columnKey("process_id"),
+      };
     default:
       return assertNever(family);
   }
@@ -180,6 +189,7 @@ export function encodeDefinitionsRecoveryCandidateKey(
   let value: readonly unknown[];
   switch (candidate.family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
+    case DefinitionsRecoveryFamily.TimerStart:
       requireIdentity(candidate.processId, "processId");
       value = [candidate.processId];
       break;
@@ -237,6 +247,7 @@ export function decodeDefinitionsRecoveryCandidateKey(
   let candidate: DefinitionsRecoveryCandidate;
   switch (family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
+    case DefinitionsRecoveryFamily.TimerStart:
       requireArrayLength(value, 1);
       requireIdentity(value[0], "processId");
       candidate = { family, processId: value[0] };
@@ -281,6 +292,7 @@ function decodeCandidateRow(
 ): DefinitionsRecoveryCandidate {
   switch (family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
+    case DefinitionsRecoveryFamily.TimerStart:
       return { family, processId: decodeByteText(row.process_id) };
     case DefinitionsRecoveryFamily.ConfirmedRegistration:
     case DefinitionsRecoveryFamily.DirectStart:

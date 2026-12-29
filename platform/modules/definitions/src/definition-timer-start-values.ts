@@ -11,7 +11,7 @@ type Row = Readonly<Record<string, unknown>>;
 
 /** The columns after the key, in the order of `timerStartSqlValues`. */
 export const timerStartSqlColumnNames = [
-  "start_event_id", "schedule_json", "wanted", "revision", "set_by", "set_by_actor", "set_at_epoch_ms", "confirmed", "begins_held",
+  "start_event_id", "schedule_json", "wanted", "revision", "set_by", "set_by_actor", "set_from_version", "set_at_epoch_ms", "confirmed", "begins_held",
   "engine_state", "engine_timer_json", "next_due_epoch_ms", "read_at_epoch_ms", "needs_attention", "writes",
 ] as const;
 
@@ -20,7 +20,7 @@ export const timerStartSqlColumns = String(timerStartSqlColumnNames);
 export function timerStartSqlValues<Truth>(timer: StoredTimerStart, truth: (value: boolean) => Truth): readonly (string | number | null | Truth)[] {
   const { engine } = timer;
   return [
-    timer.startEventId, timer.schedule === null ? null : JSON.stringify(timer.schedule), timer.wanted, timer.revision, timer.setBy, timer.actorId,
+    timer.startEventId, timer.schedule === null ? null : JSON.stringify(timer.schedule), timer.wanted, timer.revision, timer.setBy, timer.actorId, timer.fromVersion,
     timer.setAtEpochMs, truth(timer.confirmed), truth(timer.beginsHeld), engine?.state ?? null, engine === null ? null : JSON.stringify(engine),
     engine === null || engine.nextDueAt === null ? null : Date.parse(engine.nextDueAt), timer.readAtEpochMs, truth(needsAttention(timer)), timer.writes,
   ];
@@ -33,13 +33,15 @@ export function decodeTimerStart(row: Row, processId: string): StoredTimerStart 
   if (setBy === undefined) throw invalid("set_by");
   const actorId = row.set_by_actor === null ? null : text(row, "set_by_actor");
   if ((actorId !== null) !== (setBy === TimerStartSetter.Operator)) throw invalid("set_by_actor");
+  const fromVersion = row.set_from_version === null ? null : integer(row, "set_from_version", 1);
+  if ((fromVersion !== null) !== (setBy === TimerStartSetter.Inherited)) throw invalid("set_from_version");
   return {
     reference: { processId, version: integer(row, "version", 1) },
     startEventId: text(row, "start_event_id"),
     schedule: row.schedule_json === null ? null : decodeTimerStartSchedule(parsed(row, "schedule_json"), "schedule_json"),
     wanted: decodeTimerStartWish(row.wanted, "wanted"),
     revision: integer(row, "revision", 1),
-    setBy, actorId,
+    setBy, actorId, fromVersion,
     setAtEpochMs: integer(row, "set_at_epoch_ms", 0),
     confirmed: truth(row, "confirmed"),
     beginsHeld: truth(row, "begins_held"),

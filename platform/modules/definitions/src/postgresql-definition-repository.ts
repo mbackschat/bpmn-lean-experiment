@@ -19,7 +19,9 @@ import type {
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
+import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
 import {
   decodeBoundHumanTaskCatalog,
   decodeDefinitionMetadata,
@@ -59,6 +61,7 @@ export class PostgresqlDefinitionRepository implements
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null = null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const exact = snapshotNewDefinitionMetadata(metadata);
@@ -91,6 +94,7 @@ export class PostgresqlDefinitionRepository implements
           values: [encodePostgresqlText(exact.processId), version, ...file],
         });
       }
+      await insertPostgresqlTimerStart(session, exact, version, timerStart);
       return decodeDefinitionMetadata(row);
     });
   }

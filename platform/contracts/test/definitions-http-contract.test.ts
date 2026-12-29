@@ -54,6 +54,7 @@ test("decodes an exact deployed-definition result", () => {
     status: "deployed",
     definition: deployedDefinition,
     notices: [],
+    timerStart: null,
   };
 
   assert.deepEqual(decodeDefinitionDeployResult(input), input);
@@ -66,13 +67,14 @@ test("decodes a deployment's notices in order, without interpreting their codes"
     status: "deployed",
     definition: deployedDefinition,
     notices: [notice, { code: "reader.futureNotice", element: "Task_2", detail: "Flow_9" }],
+    timerStart: null,
   };
 
   assert.deepEqual(decodeDefinitionDeployResult(input), input);
 });
 
 test("refuses a deployed result whose notice list is missing, open or incomplete", () => {
-  const deployed = { status: "deployed", definition: deployedDefinition };
+  const deployed = { status: "deployed", definition: deployedDefinition, timerStart: null };
   assert.throws(() => decodeDefinitionDeployResult(deployed), /deployment result must contain exactly its public fields/u);
   assert.throws(() => decodeDefinitionDeployResult({ ...deployed, notices: notice }), /notices must be an array/u);
   assert.throws(
@@ -95,6 +97,7 @@ test("rejects a naive-cast deployed result with private engine state and a strin
   const unsafeWireValue = {
     status: "deployed",
     notices: [],
+    timerStart: null,
     definition: {
       ...deployedDefinition,
       version: "2",
@@ -113,6 +116,7 @@ test("rejects a malformed digest nested inside a deployed definition", () => {
     () => decodeDefinitionDeployResult({
       status: "deployed",
       notices: [],
+      timerStart: null,
       definition: {
         ...deployedDefinition,
         source: { ...source, sha256: "ABC123" },

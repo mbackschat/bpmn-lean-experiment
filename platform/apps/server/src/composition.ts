@@ -21,7 +21,9 @@ import {
 } from "@bpmn-lean/platform-audit";
 import {
   FakeActorResolver,
+  OperationsAuthorizationDecision,
   OperationsAuthorizationPolicy,
+  OperationsAuthorizationSurface,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -36,11 +38,14 @@ import {
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleService,
   DefinitionStartService,
+  DefinitionTimerStartHttpRoutes,
+  DefinitionTimerStartService,
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationService,
   DefinitionPresentationService,
   SqliteDefinitionRepository,
   SqliteDefinitionScheduleRepository,
+  SqliteDefinitionTimerStartRepository,
   SqliteConfirmedProcessInstanceRepository,
   SqliteDefinitionPresentationRepository,
   SqliteMessageStartPublicationRepository,
@@ -124,6 +129,7 @@ import {
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 import { startInstanceSearch } from "./local-instance-search.js";
+import { startTimerRounds } from "./local-timer-starts.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
 import {
   NodePlatformServerRuntime,
@@ -250,6 +256,8 @@ async function createLocalPlatformServer(
     resources.push(presentationRepository);
     const scheduleRepository = new SqliteDefinitionScheduleRepository(databaseFile);
     resources.push(scheduleRepository);
+    const timerStartRepository = new SqliteDefinitionTimerStartRepository(databaseFile);
+    resources.push(timerStartRepository);
     const publicationRepository = new SqliteMessageStartPublicationRepository(
       databaseFile,
     );
@@ -393,6 +401,14 @@ async function createLocalPlatformServer(
       deployments: new EngineDeploymentVersions({ repository, engine: engineRuntime.processOperations }),
       takeUp: takingUp({ operate: processInstanceRepository, work, starts: confirmedInstances, locators: engineRuntime.processWork }),
     });
+    const timerStarts = new DefinitionTimerStartService({
+      repository: timerStartRepository,
+      definitions: repository,
+      host: engineRuntime.timerStarts,
+      now: Date.now,
+      defaultWish: snapshot.timerStartDefault,
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.TimerStart, error),
+    });
     const service = new DefinitionDeploymentService(
       announcingRegistrations(engineRuntime.gateway, async () => {
         const found = await enginePopulation.follow();
@@ -401,6 +417,8 @@ async function createLocalPlatformServer(
       artifacts,
       repository,
       { project: projectHumanTaskCatalog },
+      undefined,
+      timerStarts,
     );
     // The search for instances looks for the engine too, but only once the server is composed.
     const { failure: unseen } = await enginePopulation.look();
@@ -497,6 +515,14 @@ async function createLocalPlatformServer(
       service,
       reportInternalFailure,
     );
+    const timerStartRoutes = new DefinitionTimerStartHttpRoutes({
+      timers: timerStarts,
+      operator: () => {
+        const actor = actors.resolveActor();
+        return operationsAuthorization.decide(actor, OperationsAuthorizationSurface.Timers) === OperationsAuthorizationDecision.Permitted ? { actorId: actor.id } : null;
+      },
+      reportInternalFailure,
+    });
     const publicationRoutes = new MessageStartPublicationHttpRoutes(
       publicationService,
       reportInternalFailure,
@@ -677,11 +703,17 @@ async function createLocalPlatformServer(
         (request) => publicationRoutes.handle(request),
         (request) => correlatedMessageRoutes.handle(request),
         (request) => scheduleRoutes.handle(request),
+        (request) => timerStartRoutes.handle(request),
         (request) => definitionRoutes.handle(request),
         ...staticAssets,
       ],
     });
     resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
+    resources.push(startTimerRounds({
+      timers: timerStarts,
+      due: timerStartRepository,
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.TimerStart, error),
+    }));
     return new NodePlatformServerRuntime(
       server,
       resources,

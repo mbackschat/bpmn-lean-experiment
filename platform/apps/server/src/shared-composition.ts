@@ -26,12 +26,15 @@ import {
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleService,
   DefinitionStartService,
+  DefinitionTimerStartHttpRoutes,
+  DefinitionTimerStartService,
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationService,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionPresentationRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRepository,
+  PostgresqlDefinitionTimerStartRepository,
   PostgresqlMessageStartPublicationRepository,
   EngineDeploymentVersions,
   storedVersionRegistration,
@@ -51,7 +54,9 @@ import type {
 import { writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
   FakeActorResolver,
+  OperationsAuthorizationDecision,
   OperationsAuthorizationPolicy,
+  OperationsAuthorizationSurface,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -247,6 +252,14 @@ function composeSharedPlatformServer(
     hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
     ...enginePopulationLines(config, writeEngineLine),
   });
+  const timerStarts = new DefinitionTimerStartService({
+    repository: new PostgresqlDefinitionTimerStartRepository(database),
+    definitions,
+    host: engine.timerStarts,
+    now: Date.now,
+    defaultWish: config.timerStartDefault,
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.TimerStart, error),
+  });
   const definitionService = new DefinitionDeploymentService(
     announcingRegistrations(engine.gateway, async () => {
       const found = await enginePopulation.follow();
@@ -255,6 +268,8 @@ function composeSharedPlatformServer(
     artifacts,
     definitions,
     { project: projectHumanTaskCatalog },
+    undefined,
+    timerStarts,
   );
   const startService = new DefinitionStartService(
     engine.gateway,
@@ -387,6 +402,7 @@ function composeSharedPlatformServer(
     workAuditRepository,
     incidentAuditRepository,
     definitionService,
+    timerStarts,
     enginePopulation,
     startService,
     presentationService,
@@ -426,6 +442,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   workAuditRepository: PostgresqlAuditRepository;
   incidentAuditRepository: PostgresqlIncidentAuditRepository;
   definitionService: DefinitionDeploymentService;
+  timerStarts: DefinitionTimerStartService;
   enginePopulation: EnginePopulationService;
   startService: DefinitionStartService;
   presentationService: DefinitionPresentationService;
@@ -469,6 +486,14 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     dependencies.definitionService,
     reportInternalFailure,
   );
+  const timerStartRoutes = new DefinitionTimerStartHttpRoutes({
+    timers: dependencies.timerStarts,
+    operator: () => {
+      const actor = actors.resolveActor();
+      return operationsAuthorization.decide(actor, OperationsAuthorizationSurface.Timers) === OperationsAuthorizationDecision.Permitted ? { actorId: actor.id } : null;
+    },
+    reportInternalFailure,
+  });
   const messageStartRoutes = new MessageStartPublicationHttpRoutes(
     dependencies.messageStartService,
     reportInternalFailure,
@@ -606,6 +631,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => messageStartRoutes.handle(request),
     (request: Request) => correlatedMessageRoutes.handle(request),
     (request: Request) => scheduleRoutes.handle(request),
+    (request: Request) => timerStartRoutes.handle(request),
     (request: Request) => definitionRoutes.handle(request),
     ...staticAssets,
   ];

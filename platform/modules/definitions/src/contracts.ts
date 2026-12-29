@@ -11,7 +11,11 @@ import type {
   FailureDiagnosis,
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
+  PublicTimerStart,
+  TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
+
+import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 
 export const DefinitionDeploymentStatus = {
   Deployed: "deployed",
@@ -30,6 +34,8 @@ export type DefinitionDeploymentRequest = Readonly<{
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
   /** The DMN files deployed with the source, whose digests `deploy` computes. */
   decisionFiles: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
+  /** Whether the version starts instances by its timer; without a choice as the version before, or as the installation is set. */
+  timerStart?: TimerStartWish | null;
 }>;
 
 export type DefinitionReference = Readonly<{
@@ -123,6 +129,8 @@ export type DeployedDefinitionDeployment = Readonly<{
   diagnostics: readonly [];
   notices: ReadonlyArray<DefinitionNotice>;
   definition: DefinitionMetadata;
+  /** The version's timer after the engine was asked; `null` for a version without one. */
+  timerStart: PublicTimerStart | null;
 }>;
 
 export type RejectedDefinitionDeployment = Readonly<{
@@ -213,6 +221,7 @@ export interface DefinitionRepository {
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;

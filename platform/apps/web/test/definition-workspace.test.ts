@@ -125,6 +125,7 @@ function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
     status: "deployed",
     definition: review,
     notices,
+    timerStart: null,
   });
 }
 

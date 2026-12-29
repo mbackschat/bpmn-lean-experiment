@@ -11,6 +11,7 @@ import {
   announcingRegistrations,
   ConfirmedProcessInstancePublicationService,
   DefinitionStartService,
+  DefinitionTimerStartService,
   DefinitionsRecoveryFamily,
   PostgresqlConfirmedRegistrationRecoveryStep,
   PostgresqlEngineRegistrationRecoveryStep,
@@ -18,8 +19,10 @@ import {
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRecoveryStep,
   PostgresqlDefinitionsRecoveryCandidateSource,
+  PostgresqlDefinitionTimerStartRepository,
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
+  PostgresqlTimerStartRecoveryStep,
   EngineDeploymentVersions,
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
@@ -55,6 +58,7 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
   createPostgresqlRuntime,
@@ -323,6 +327,15 @@ function createDomainRecoveryBindings(
     },
     work,
   });
+  const timerStarts = new PostgresqlTimerStartRecoveryStep(new DefinitionTimerStartService({
+    repository: new PostgresqlDefinitionTimerStartRepository(database),
+    definitions,
+    host: engine.timerStarts,
+    now: Date.now,
+    // The setting decides for a version when it is stored, which a Worker never does.
+    defaultWish: TimerStartWish.Held,
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
+  }));
   const directStart = new PostgresqlDirectStartRecoveryStep({
     runtime: database,
     host: directStartHost,
@@ -424,6 +437,13 @@ function createDomainRecoveryBindings(
       DefinitionsRecoveryFamily.MessageStart,
       definitionsCandidates,
       messageStart.prepare.bind(messageStart),
+      config.candidateLimit,
+    ),
+    definitionsBinding(
+      RecoveryWorkerFamily.DefinitionsTimerStart,
+      DefinitionsRecoveryFamily.TimerStart,
+      definitionsCandidates,
+      timerStarts.prepare.bind(timerStarts),
       config.candidateLimit,
     ),
     {

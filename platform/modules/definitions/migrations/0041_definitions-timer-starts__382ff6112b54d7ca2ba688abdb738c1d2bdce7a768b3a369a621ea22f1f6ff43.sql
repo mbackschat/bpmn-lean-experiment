@@ -7,8 +7,9 @@ CREATE TABLE bpmn_platform.definition_timer_starts (
   schedule_json text,
   wanted text NOT NULL CHECK (wanted IN ('active', 'held')),
   revision bigint NOT NULL CHECK (revision BETWEEN 1 AND 9007199254740991),
-  set_by text NOT NULL CHECK (set_by IN ('default', 'inherited', 'deployment', 'operator', 'engine', 'update')),
+  set_by text NOT NULL CHECK (set_by IN ('default', 'inherited', 'deployment', 'operator', 'engine', 'update', 'recovered')),
   set_by_actor text,
+  set_from_version bigint CHECK (set_from_version > 0),
   set_at_epoch_ms bigint NOT NULL CHECK (set_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   confirmed boolean NOT NULL,
   begins_held boolean NOT NULL,
@@ -19,6 +20,7 @@ CREATE TABLE bpmn_platform.definition_timer_starts (
   needs_attention boolean NOT NULL,
   writes bigint NOT NULL CHECK (writes BETWEEN 1 AND 9007199254740991),
   CHECK ((set_by_actor IS NOT NULL) = (set_by = 'operator')),
+  CHECK ((set_from_version IS NOT NULL) = (set_by = 'inherited')),
   CHECK ((engine_timer_json IS NULL) = (engine_state IS NULL)),
   PRIMARY KEY (process_id, version),
   FOREIGN KEY (process_id, version)

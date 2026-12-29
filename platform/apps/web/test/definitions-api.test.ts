@@ -41,6 +41,7 @@ function deployedResult(bytes: Uint8Array) {
       },
     },
     notices: [{ code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" }],
+    timerStart: null,
   } as const;
 }
 

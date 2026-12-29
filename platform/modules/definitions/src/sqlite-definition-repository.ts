@@ -29,7 +29,10 @@ import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
+import type { NewTimerStart } from "./definition-timer-start-contracts.js";
+import { definitionTimerStartsTableSql } from "./definition-timer-start-sqlite-table.js";
 import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { insertSqliteTimerStart } from "./sqlite-definition-timer-start-repository.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -95,6 +98,7 @@ export class SqliteDefinitionRepository implements
     metadata: NewDefinitionMetadata,
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
+    timerStart?: NewTimerStart,
   ): Promise<DefinitionMetadata> {
     const files = decisionFiles.map(decisionFileSqlValues);
     const humanTaskCatalogJson = humanTaskCatalog === null
@@ -140,6 +144,7 @@ export class SqliteDefinitionRepository implements
         this.#database.prepare(`INSERT INTO definition_decision_files (process_id, version, ${decisionFileSqlColumns}) VALUES (?, ?, ?, ?, ?, ?)`)
           .run(metadata.processId, version, ...file);
       }
+      insertSqliteTimerStart(this.#database, metadata, version, timerStart);
       this.#database.exec("COMMIT");
       return {
         ...metadata,
@@ -363,6 +368,7 @@ function initializeSchema(database: DatabaseSync): void {
     database.exec(definitionEngineRegistrationsTableSql);
     database.exec(definitionEngineDeploymentsTableSql);
     database.exec(definitionDecisionFilesTableSql);
+    database.exec(definitionTimerStartsTableSql);
     database.exec("COMMIT");
   } catch (error: unknown) {
     if (database.isTransaction) {

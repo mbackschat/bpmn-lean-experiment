@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository } from "@bpmn-lean/platform-definitions";
+
+import { registerDefinitionTimerStartRepositoryContract } from "./support/definition-timer-start-repository-contract.js";
+import { timerMetadata } from "./support/definitions-repository-contract.js";
+
+async function repositories() {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-timer-start-rows-"));
+  const definitions = new SqliteDefinitionRepository(join(root, "store.sqlite"));
+  const timers = new SqliteDefinitionTimerStartRepository(join(root, "store.sqlite"));
+  return { definitions, timers, due: async () => await timers.listDue(Date.now(), 100), dispose: async () => {
+    timers.close();
+    definitions.close();
+    await rm(root, { recursive: true, force: true });
+  } };
+}
+
+registerDefinitionTimerStartRepositoryContract("SQLite timers", repositories);
+
+test("of the timers that are due, the one read longest ago comes first, and one never read before all", async () => {
+  const { definitions, timers, dispose } = await repositories();
+  try {
+    for (const [processId, readAtEpochMs] of [["A", 30], ["B", 10], ["C", null], ["D", 20]] as const) {
+      await definitions.recordEngineRegistration(await definitions.allocateNext({ ...timerMetadata(), processId }, null, []), { state: "registered" });
+      const stored = (await timers.ofProcess(processId)).timers[0]!;
+      await timers.replace(stored, { ...stored, readAtEpochMs });
+    }
+    assert.deepEqual(await timers.listDue(1_000_000, 100), ["C", "B", "D", "A"]);
+    assert.deepEqual(await timers.listDue(1_000_000, 2), ["C", "B"]);
+  } finally {
+    await dispose();
+  }
+});

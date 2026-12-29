@@ -1,15 +1,8 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { readOwn, requireArray, requireExactKeys, requireNonemptyString, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
+import { readOwn, requireArray, requireExactKeys, requireNonemptyString, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
-import { decodePublicApiErrorResponse } from "./definition-decoders.js";
-import { definitionVersionsPath } from "./definition-routes.js";
-import { matchDefinitionVersionSubpath } from "./definition-schedule-routes.js";
-import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
-
-/** How many timers the list names at most, those with something that did not happen first. */
-export const maximumListedTimerStarts = 100;
 
 /** What an operator, a deployment or the installation can want of the timer of a version. */
 export const TimerStartWish = {
@@ -46,6 +39,8 @@ export const TimerStartSetter = {
   Engine: "engine",
   /** The version was deployed before timers started instances by themselves. */
   Update: "update",
+  /** The platform had lost this version or the one before it: the engine's state, and held where the engine had no timer for it. */
+  Recovered: "recovered",
 } as const;
 
 export type TimerStartSetter = typeof TimerStartSetter[keyof typeof TimerStartSetter];
@@ -92,52 +87,15 @@ export type PublicTimerStart = DeepReadonly<{
   revision: number;
   /** The engine has not confirmed the state yet, so a held timer may still start an instance and an active one may not. */
   pending: boolean;
-  setBy: { by: TimerStartSetter; actorId: string | null; at: string };
+  /** `actorId` is told of `operator` and `fromVersion`, the version it was taken over from, of `inherited`; otherwise they are `null`. */
+  setBy: { by: TimerStartSetter; actorId: string | null; fromVersion: number | null; at: string };
   /** The next date, of a held timer the first one it would keep if it were released now; `null` while none is known. */
   nextDueAt: string | null;
+  /** The date whose start the engine is asked for now, and whose instance may still begin after a hold; `lastStart` tells it once it began. */
+  startingDueAt: string | null;
   lastStart: { dueAt: string; processInstanceId: string } | null;
   notMade: TimerStartNotMade[];
 }>;
-
-export type TimerStartListResponse = DeepReadonly<{ timerStarts: PublicTimerStart[]; more: boolean }>;
-
-/** `revision` is the one the wish was made on. */
-export type PutTimerStartRequest = Readonly<{ state: TimerStartWish; revision: number }>;
-
-export const TimerStartApiErrorCodes = [
-  PublicApiErrorCode.InvalidRequest,
-  PublicApiErrorCode.MethodNotAllowed,
-  PublicApiErrorCode.UnsupportedMediaType,
-  PublicApiErrorCode.PayloadTooLarge,
-  PublicApiErrorCode.NotFound,
-  PublicApiErrorCode.Conflict,
-  PublicApiErrorCode.Forbidden,
-  PublicApiErrorCode.InternalFailure,
-] as const;
-
-const timerStartsBasePath = "/api/v1/timer-starts";
-
-export function timerStartsPath(): string {
-  return timerStartsBasePath;
-}
-
-/** Whether the path is the list's; a query on it is refused. */
-export function matchTimerStartsPath(pathAndQuery: string): boolean {
-  const [pathname, query] = pathAndQuery.split("?", 2);
-  if (pathname !== timerStartsBasePath) return false;
-  if (query !== undefined) throw new TypeError("the list of timers takes no query");
-  return true;
-}
-
-export function definitionTimerStartPath(processId: string, version: number): string {
-  if (!Number.isSafeInteger(version) || version <= 0) throw new RangeError("version must be a positive safe integer");
-  return `${definitionVersionsPath(processId)}/${version}/timer-start`;
-}
-
-/** Matches only the exact path of a version's timer and decodes its identity. */
-export function matchDefinitionTimerStartPath(pathname: string): Readonly<{ processId: string; version: number }> | null {
-  return matchDefinitionVersionSubpath(pathname, "timer-start");
-}
 
 const wishes: readonly TimerStartWish[] = Object.values(TimerStartWish);
 const states: readonly TimerStartState[] = Object.values(TimerStartState);
@@ -148,35 +106,14 @@ export function decodeTimerStartWish(value: unknown, label: string): TimerStartW
   return requireOneOf(wishes, value, label);
 }
 
-export function decodePutTimerStartRequest(value: unknown): PutTimerStartRequest {
-  const label = "timer change";
-  requireObject(value, label);
-  requireExactKeys(value, label, ["revision", "state"]);
-  return {
-    state: decodeTimerStartWish(readOwn(value, "state"), `${label}.state`),
-    revision: requirePositiveSafeInteger(readOwn(value, "revision"), `${label}.revision`),
-  };
-}
-
-export function decodeTimerStartListResponse(value: unknown): TimerStartListResponse {
-  const label = "timer starts";
-  requireObject(value, label);
-  requireExactKeys(value, label, ["more", "timerStarts"]);
-  const timerStarts = requireArray(readOwn(value, "timerStarts"), `${label}.timerStarts`);
-  if (timerStarts.length > maximumListedTimerStarts) throw new TypeError(`${label}.timerStarts has too many entries`);
-  return {
-    timerStarts: timerStarts.map((timer, index) => decodePublicTimerStart(timer, `${label}.timerStarts[${index}]`)),
-    more: requireBoolean(readOwn(value, "more"), `${label}.more`),
-  };
-}
-
 export function decodePublicTimerStart(value: unknown, label = "timer start"): PublicTimerStart {
   requireObject(value, label);
   requireExactKeys(value, label, [
-    "lastStart", "nextDueAt", "notMade", "pending", "processId", "revision", "schedule", "setBy", "startEventId", "state", "version",
+    "lastStart", "nextDueAt", "notMade", "pending", "processId", "revision", "schedule", "setBy", "startEventId", "startingDueAt", "state", "version",
   ]);
   const schedule = readOwn(value, "schedule");
   const nextDueAt = readOwn(value, "nextDueAt");
+  const startingDueAt = readOwn(value, "startingDueAt");
   const lastStart = readOwn(value, "lastStart");
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
@@ -188,17 +125,10 @@ export function decodePublicTimerStart(value: unknown, label = "timer start"): P
     pending: requireBoolean(readOwn(value, "pending"), `${label}.pending`),
     setBy: decodeSetBy(readOwn(value, "setBy"), `${label}.setBy`),
     nextDueAt: nextDueAt === null ? null : decodeCanonicalUtcInstant(nextDueAt, `${label}.nextDueAt`),
+    startingDueAt: startingDueAt === null ? null : decodeCanonicalUtcInstant(startingDueAt, `${label}.startingDueAt`),
     lastStart: lastStart === null ? null : decodeTimerLastStart(lastStart, `${label}.lastStart`),
     notMade: decodeTimerStartsNotMade(readOwn(value, "notMade"), `${label}.notMade`),
   };
-}
-
-export function decodeTimerStartListApiResponse(value: unknown): TimerStartListResponse | PublicApiErrorResponse<typeof TimerStartApiErrorCodes[number]> {
-  return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodeTimerStartListResponse(value);
-}
-
-export function decodeTimerStartApiResponse(value: unknown): PublicTimerStart | PublicApiErrorResponse<typeof TimerStartApiErrorCodes[number]> {
-  return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodePublicTimerStart(value);
 }
 
 export function decodeTimerStartSchedule(value: unknown, label: string): TimerStartSchedule {
@@ -209,7 +139,7 @@ export function decodeTimerStartSchedule(value: unknown, label: string): TimerSt
       return { kind: "date", at: decodeCanonicalUtcInstant(readOwn(value, "at"), `${label}.at`) };
     case "duration":
       requireExactKeys(value, label, ["kind", "ms"]);
-      return { kind: "duration", ms: requirePositiveSafeInteger(readOwn(value, "ms"), `${label}.ms`) };
+      return { kind: "duration", ms: requireNonnegativeSafeInteger(readOwn(value, "ms"), `${label}.ms`) };
     case "cycle": {
       requireExactKeys(value, label, ["kind", "periodMs", "repetitions"]);
       const repetitions = readOwn(value, "repetitions");
@@ -257,12 +187,15 @@ function decodeNotMade(value: unknown, label: string): TimerStartNotMade {
 
 function decodeSetBy(value: unknown, label: string): PublicTimerStart["setBy"] {
   requireObject(value, label);
-  requireExactKeys(value, label, ["actorId", "at", "by"]);
+  requireExactKeys(value, label, ["actorId", "at", "by", "fromVersion"]);
   const by = requireOneOf(setters, readOwn(value, "by"), `${label}.by`);
   const actorId = readOwn(value, "actorId");
   if ((actorId !== null) !== (by === TimerStartSetter.Operator)) throw new TypeError(`${label}.actorId contradicts who decided`);
+  const fromVersion = readOwn(value, "fromVersion");
+  if ((fromVersion !== null) !== (by === TimerStartSetter.Inherited)) throw new TypeError(`${label}.fromVersion contradicts who decided`);
   return {
     by, actorId: actorId === null ? null : requireNonemptyString(actorId, `${label}.actorId`),
+    fromVersion: fromVersion === null ? null : requirePositiveSafeInteger(fromVersion, `${label}.fromVersion`),
     at: decodeCanonicalUtcInstant(readOwn(value, "at"), `${label}.at`),
   };
 }
@@ -271,8 +204,4 @@ function requireOneOf<Value extends string>(values: readonly Value[], value: unk
   const found = values.find((one) => one === value);
   if (found === undefined) throw new TypeError(`${label} is not public`);
   return found;
-}
-
-function isErrorBody(value: unknown): boolean {
-  return value !== null && typeof value === "object" && Object.hasOwn(value, "error");
 }

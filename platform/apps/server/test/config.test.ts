@@ -6,6 +6,8 @@ import {
   readPlatformServerConfig,
 } from "@bpmn-lean/platform-server";
 
+import { snapshotPlatformServerConfig } from "../src/config.ts";
+
 const engineDeployment = {
   profiles: { standard: [] },
   servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
@@ -34,6 +36,7 @@ test("provides bounded local-MVP defaults", () => {
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
     maxWorkTasks: 1000,
+    timerStartDefault: "active",
     engineDeployment,
   });
 });
@@ -58,6 +61,7 @@ test("snapshots explicit environment configuration", () => {
     PLATFORM_OPERATIONS_GROUP_ID: "process-operators",
     PLATFORM_MAX_WORK_PROCESSES: "40",
     PLATFORM_MAX_WORK_TASKS: "250",
+    PLATFORM_TIMER_START_DEFAULT: "held",
     PLATFORM_ENGINE_DEPLOYMENT_JSON,
   };
   const config = readPlatformServerConfig(environment);
@@ -83,8 +87,16 @@ test("snapshots explicit environment configuration", () => {
     operationsGroupId: "process-operators",
     maxWorkProcesses: 40,
     maxWorkTasks: 250,
+    timerStartDefault: "held",
     engineDeployment,
   });
+});
+
+test("refuses a setting for new timers that is neither active nor held", () => {
+  for (const PLATFORM_TIMER_START_DEFAULT of ["", "on", "replaced"]) {
+    assert.throws(() => readPlatformServerConfig({ PLATFORM_ENGINE_DEPLOYMENT_JSON, PLATFORM_TIMER_START_DEFAULT }), /PLATFORM_TIMER_START_DEFAULT must be active or held/u);
+  }
+  assert.throws(() => snapshotPlatformServerConfig({ ...readPlatformServerConfig({ PLATFORM_ENGINE_DEPLOYMENT_JSON }), timerStartDefault: "paused" as never }), /timerStartDefault/u);
 });
 
 test("requires the engine deployment: no profile catalog, served requirement or effect bound is defaulted", () => {
@@ -122,6 +134,7 @@ test("requires an explicit runtime credential and freshness age in shared mode",
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
     maxWorkTasks: 1000,
+    timerStartDefault: "active",
     engineDeployment,
   });
 

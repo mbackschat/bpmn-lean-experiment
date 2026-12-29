@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DefinitionTimerRejectedError } from "@bpmn-lean/platform-definitions";
+import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
+import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
+
+import { answered, hasEnded, nextOrder } from "../src/definition-timer-start-rules.js";
+
+type EngineSide = Readonly<{ state: TimerStartState; revision: number }> | null;
+
+const reference = { processId: "P", version: 1 };
+const timerOf = ({ state, revision }: NonNullable<EngineSide>): DefinitionTimer =>
+  ({ state, revision, nextDueAt: null, startingDueAt: null, lastStart: null, notMade: [], stoppedBy: null });
+const isLive = (state: TimerStartState): boolean => state === TimerStartState.Active || state === TimerStartState.Held;
+
+/** What `changeEngineTimer` promises of one timer, without its dates. */
+function ordered(engine: EngineSide, { state, revision }: DefinitionTimerOrder): Readonly<{ engine: EngineSide; answer: DefinitionTimerAnswer }> {
+  if (engine === null) {
+    if (revision !== 0 || state === TimerStartState.Replaced) return { engine, answer: { kind: "missing" } };
+    const begun = { state, revision: 1 };
+    return { engine: begun, answer: { kind: "known", timer: timerOf(begun) } };
+  }
+  if (engine.revision === revision + 1 && engine.state === state) return { engine, answer: { kind: "known", timer: timerOf(engine) } };
+  if (engine.revision !== revision || !isLive(engine.state)) return { engine, answer: { kind: "conflict", timer: timerOf(engine) } };
+  const next = { state, revision: revision + 1 };
+  return { engine: next, answer: { kind: "known", timer: timerOf(next) } };
+}
+
+const states = Object.values(TimerStartState);
+const sides: readonly EngineSide[] = [null, ...states.flatMap((state) => [1, 2, 3].map((revision) => ({ state, revision })))];
+const truths = [false, true];
+
+function* rows(): Generator<StoredTimerStart> {
+  for (const wanted of Object.values(TimerStartWish)) for (const known of sides) for (const confirmed of truths) for (const beginsHeld of truths) {
+    for (const [setBy, readAtEpochMs] of [[TimerStartSetter.Default, 1], [TimerStartSetter.Operator, 1], [TimerStartSetter.Recovered, null], [TimerStartSetter.Recovered, 1]] as const) {
+      // What the rules themselves never write.
+      if (known === null && confirmed || known !== null && (readAtEpochMs === null || confirmed && isLive(known.state) && known.state !== wanted)) continue;
+      if (wanted === TimerStartWish.Held && !beginsHeld) continue;
+      yield {
+        reference, startEventId: "S", schedule: null, wanted, revision: 1, setBy, actorId: null, fromVersion: null, setAtEpochMs: 0,
+        confirmed, beginsHeld, engine: known === null ? null : timerOf(known), readAtEpochMs, writes: 1,
+      };
+    }
+  }
+}
+
+/** One pass of the service over one timer: the orders it made and where both sides stand then. */
+function pass(row: StoredTimerStart, engineBefore: EngineSide, isSuperseded: boolean) {
+  let timer = row;
+  let engine = engineBefore;
+  const orders: string[] = [];
+  do {
+    const next = nextOrder(timer, isSuperseded);
+    if (next === null || next === "read") {
+      timer = answered(timer, null, engine === null ? { kind: "missing" } : { kind: "known", timer: timerOf(engine) }, 2);
+      orders.push("read");
+    } else {
+      const { engine: after, answer } = ordered(engine, next);
+      timer = answered(timer, next, answer, 2);
+      engine = after;
+      orders.push(`${next.state}@${next.revision}`);
+    }
+  } while (nextOrder(timer, isSuperseded) !== null && orders.length < 10);
+  return { timer, engine, orders };
+}
+
+test("wherever the records and the engine stand, a few orders bring both to one confirmed state", () => {
+  let most = 0;
+  for (const row of rows()) {
+    if (hasEnded(row)) continue;
+    for (const engineBefore of sides) for (const isSuperseded of truths) {
+      const { timer, engine, orders } = pass(row, engineBefore, isSuperseded);
+      const named = () => JSON.stringify({ row, engineBefore, isSuperseded, orders, timer, engine });
+      most = Math.max(most, orders.length);
+      assert.ok(timer.confirmed, named());
+      if (isSuperseded) assert.ok(engine === null || !isLive(engine.state), named());
+      else assert.equal(engine?.state, hasEnded(timer) ? timer.engine?.state : timer.wanted, named());
+    }
+  }
+  assert.ok(most <= 4, `the service makes at most four orders in one pass, and ${most} were needed`);
+});
+
+test("a hold that the engine was not told is never given up, and a timer the engine holds wakes only by a wish made after", () => {
+  for (const row of rows()) {
+    if (hasEnded(row)) continue;
+    for (const engineBefore of sides) {
+      if (engineBefore !== null && !isLive(engineBefore.state)) continue;
+      const { timer, orders } = pass(row, engineBefore, false);
+      const named = () => JSON.stringify({ row, engineBefore, orders, timer });
+      const isUntoldHold = row.wanted === TimerStartWish.Held && !row.confirmed && !(row.setBy === TimerStartSetter.Recovered && row.engine === null);
+      if (isUntoldHold) assert.equal(timer.wanted, TimerStartWish.Held, named());
+      // Begun held on 0, the engine's first revision is this row's own order, whose answer was lost.
+      const isOwnBeginning = row.engine === null && row.beginsHeld && engineBefore?.revision === 1;
+      if (engineBefore?.state === TimerStartState.Held && engineBefore.revision > (row.engine?.revision ?? 0) && !isOwnBeginning) assert.equal(timer.wanted, TimerStartWish.Held, named());
+      if (engineBefore === null && row.beginsHeld) assert.ok(!orders.some((order) => order === "active@0"), named());
+    }
+  }
+});
+
+test("a version that the engine does not have needs no end of its timer; the timer of the running one stays unconfirmed", () => {
+  const [row] = rows();
+  assert.ok(row !== undefined);
+  const rejected = { kind: "rejected", code: "unknown" } as const;
+  assert.equal(answered(row, { state: TimerStartState.Replaced, revision: 0 }, rejected, 2).engine?.state, TimerStartState.Replaced);
+  assert.throws(() => answered(row, { state: TimerStartWish.Active, revision: 0 }, rejected, 2), DefinitionTimerRejectedError);
+});

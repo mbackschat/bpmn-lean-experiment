@@ -1,6 +1,5 @@
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
-import type { TimerStartWish } from "@bpmn-lean/platform-contracts";
 
 import type { NewDefinitionMetadata } from "./contracts.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
@@ -9,7 +8,7 @@ import type {
 } from "./definition-timer-start-contracts.js";
 import { changedTimers, heldTimerStart, newTimerStart } from "./definition-timer-start-rules.js";
 import { decodeTimerStart, timerStartSqlColumnNames, timerStartSqlColumns, timerStartSqlValues } from "./definition-timer-start-values.js";
-import { encodePostgresqlText, requireNonemptyByteText } from "./postgresql-definition-values.js";
+import { encodePostgresqlText, requireNonemptyByteText, requirePositiveSafeInteger } from "./postgresql-definition-values.js";
 import { storedVersionNumber } from "./definition-values.js";
 
 const sqlTruth = (value: boolean): boolean => value;
@@ -27,15 +26,15 @@ export async function insertPostgresqlTimerStart(
   const processId = encodePostgresqlText(metadata.processId);
   const { rows: [before] } = await session.query({
     text: `
-      SELECT timer.wanted FROM bpmn_platform.definition_timer_starts AS timer
+      SELECT timer.version, timer.wanted FROM bpmn_platform.definition_timer_starts AS timer
       LEFT JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
       WHERE timer.process_id = $1 AND timer.version < $2 AND registration.state IS DISTINCT FROM 'refused'
       ORDER BY timer.version DESC LIMIT 1
     `,
     values: [processId, version],
   });
-  const wantedBefore: TimerStartWish | null = before === undefined ? null : decodeTimerStartWish(before.wanted, "wanted");
-  const timer = newTimerStart({ processId: metadata.processId, version }, start.startEventId, timerStart ?? heldTimerStart(), wantedBefore);
+  const timerBefore = before === undefined ? null : { version: requirePositiveSafeInteger(before, "version"), wanted: decodeTimerStartWish(before.wanted, "wanted") };
+  const timer = newTimerStart({ processId: metadata.processId, version }, start.startEventId, timerStart ?? heldTimerStart(), timerBefore);
   const values = timerStartSqlValues(timer, sqlTruth);
   await session.query({
     text: `INSERT INTO bpmn_platform.definition_timer_starts (process_id, version, ${timerStartSqlColumns}) VALUES ($1, $2${
@@ -80,14 +79,6 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
       values: [limit],
     });
     return rows.map(decodeRow);
-  }
-
-  async listDue(nowEpochMs: number, limit: number, afterProcessId: string | null): Promise<readonly string[]> {
-    const { rows } = await this.runtime.query({
-      text: `${dueTimerProcessesSql("$1::bigint")} AND ($2::bytea IS NULL OR timer.process_id > $2) ORDER BY timer.process_id LIMIT $3`,
-      values: [nowEpochMs, afterProcessId === null ? null : encodePostgresqlText(afterProcessId), limit],
-    });
-    return rows.map((row) => requireNonemptyByteText(row, "process_id"));
   }
 }
 
