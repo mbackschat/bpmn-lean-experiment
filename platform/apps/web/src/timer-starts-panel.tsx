@@ -177,7 +177,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
       {timers.length === 0 ? null : (
         <DataTable
           aria-label="Timers"
-          columns={timerColumns(nowMs, busy, openInstance, (timer, wish) => { setAsked({ timer, wish }); })}
+          columns={timerColumns(nowMs, busy, openInstance, (timer, wish) => { setAsked({ timer, wish }); }, (timer) => { onChange(timer, TimerStartWish.Held); })}
           responsiveMode={DataTableResponsiveMode.Cards}
           rowDetails={{ title: "details", content: (timer) => <TimerDetails timer={timer} /> }}
           rowId={timerName}
@@ -224,6 +224,7 @@ function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"]): reado
 
 function timerColumns(
   nowMs: number, busy: boolean, openInstance: TimerStartsProps["openInstance"], ask: (timer: PublicTimerStart, wish: TimerStartWish) => void,
+  onHoldAgain: (timer: PublicTimerStart) => void,
 ): readonly DataTableColumn<PublicTimerStart>[] {
   const instance = (processInstanceId: string) => openInstance === undefined ? <code>{processInstanceId}</code> : (
     <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
@@ -271,7 +272,14 @@ function timerColumns(
           return <Button aria-label={`Hold timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { ask(timer, TimerStartWish.Held); }}>Hold timer</Button>;
         case TimerStartState.Held:
           return timer.pending
-            ? "Can be released once the engine has confirmed that it is held"
+            ? (
+              <div className={styles.cell}>
+                <span>Can be released once the engine has confirmed that it is held</span>
+                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onHoldAgain(timer); }}>
+                  Ask the engine again
+                </Button>
+              </div>
+            )
             : <Button aria-label={`Release timer of ${timerName(timer)}`} isDisabled={busy} onPress={() => { ask(timer, TimerStartWish.Active); }}>Release timer</Button>;
         case TimerStartState.Finished:
         case TimerStartState.Replaced:

@@ -47,7 +47,10 @@ test("only the dates that nobody is done with stand apart, each with its Done", 
 test("a held timer can be released once the engine confirmed the hold, and an ended one cannot be changed", () => {
   const held = { ...timer, state: "held", startingDueAt: null } as const;
   assert.match(render([held]), /Automatic starts are paused\. Starts by hand are available\..*<button[^>]*aria-label="Release timer of Nightly, version 4"/su);
-  assert.doesNotMatch(render([{ ...held, pending: true }]), /Release timer/u);
+  assert.doesNotMatch(render([held]), /Ask the engine again/u);
+  const pending = render([{ ...held, pending: true }]);
+  assert.doesNotMatch(pending, /Release timer/u);
+  assert.match(pending, /<button[^>]*aria-label="Ask the engine again to hold the timer of Nightly, version 4"[^>]*>Ask the engine again<\/button>/u);
   assert.doesNotMatch(render([{ ...held, state: "finished" }]), /Release timer|Hold timer/u);
 });
 

@@ -100,13 +100,16 @@ test("a change that somebody else made first is told, and the timer is read agai
 test("a hold that the engine has not confirmed is no success, and the page tells by itself once it is, without taking the focus or an open question", async ({ page }) => {
   await page.clock.install();
   const engine = { silent: true };
-  await openTimers(page, engine);
+  const sent = await openTimers(page, engine);
   const timers = page.getByRole("table", { name: "Timers", exact: true });
   const hold = timers.getByRole("button", { name: `Hold timer of ${processId}, version 4`, exact: true });
   await hold.click();
   await page.getByRole("dialog").getByRole("button", { name: "Hold timer", exact: true }).click();
   await expect(told(page, "Not held yet.")).toBeFocused();
   await expect(timers).toContainText("Can be released once the engine has confirmed that it is held");
+  await timers.getByRole("button", { name: `Ask the engine again to hold the timer of ${processId}, version 4`, exact: true }).click();
+  await expect(told(page, "Not held yet.")).toBeFocused();
+  expect(sent).toEqual([{ state: "held", revision: 7 }, { state: "held", revision: 8 }]);
   const refresh = page.getByRole("button", { name: "Refresh timers", exact: true });
   await refresh.focus();
   engine.silent = false;

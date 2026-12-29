@@ -57,10 +57,18 @@ test("the source of a state names the version or the person it came from", () =>
   assert.equal(sourceText({ setBy: { by: "engine", actorId: null, fromVersion: 3, at } }), "Held because the version before it was held in the engine");
 });
 
+const endless = [{ kind: "cycle", periodMs: 60_000, repetitions: null }, { kind: "cron", expression: "0 0 6 * * ?" }] as const;
+const ending = [{ kind: "cycle", periodMs: 60_000, repetitions: 3 }, { kind: "date", at }, { kind: "duration", ms: 60_000 }, null] as const;
+
 test("the next date of a held timer is told as the one after a release", () => {
   assert.equal(nextText(timer, readMs, berlin), "29 December 2026, 02:00 UTC (03:00 Europe/Berlin)");
   assert.equal(nextText({ ...timer, state: "held" }, readMs, "UTC"), "None while it is held. Released now, it would start next on 29 December 2026, 02:00 UTC");
-  assert.equal(nextText({ ...timer, state: "held", nextDueAt: null }, readMs), "None while it is held. No further date is known.");
+  for (const schedule of ending) {
+    assert.equal(nextText({ ...timer, state: "held", nextDueAt: null, schedule }, readMs), "None while it is held. No further date is known.");
+  }
+  for (const schedule of endless) {
+    assert.equal(nextText({ ...timer, state: "held", nextDueAt: null, schedule }, readMs), "None while it is held. Released, it goes on with its next date.");
+  }
   assert.equal(nextText({ ...timer, nextDueAt: null }, readMs), "Not known yet");
   assert.equal(nextText({ ...timer, state: "finished", nextDueAt: null }, readMs), "None");
 });
@@ -112,8 +120,9 @@ test("before a change somebody reads what it does and what it does not", () => {
   assert.deepEqual([hold.consequences.length, hold.consequences.at(-1)], [3, "The start for 29 December 2026, 02:00 UTC is already requested, so its instance can still begin."]);
   assert.equal(changeQuestion(timer, "held").consequences.length, 2);
   assert.match(changeQuestion(timer, "active").consequences.join(" "), /first date after the release\. Dates that passed while the timer was held are not made up\./u);
-  const withoutDate = changeQuestion({ ...timer, state: "held", nextDueAt: null }, "active").consequences;
-  assert.equal(withoutDate[0], "The page knows no further date of this timer. If its only date has passed, nothing will start.");
+  const first = (schedule: PublicTimerStart["schedule"]) => changeQuestion({ ...timer, state: "held", nextDueAt: null, schedule }, "active").consequences[0];
+  for (const schedule of ending) assert.equal(first(schedule), "The page knows no further date of this timer. If its last date has passed, nothing will start.");
+  for (const schedule of endless) assert.equal(first(schedule), "The process starts instances by itself again, from the first date after the release.");
   assert.match(changedText({ ...timer, state: "held" }, [5]), /paused.* Version 5, which waits for the engine, is held as well\.$/u);
 });
 
@@ -124,7 +133,7 @@ test("a change that the engine has not confirmed begins with what is not so yet"
 });
 
 test("the choice at a deployment says of an inherited hold that it stays, and of a passed date that it starts one instance", () => {
-  assert.match(choiceText(null), /^A held timer stays held, .* An active timer whose date has passed starts one instance at once\.$/u);
+  assert.match(choiceText(null), /^A held timer stays held\. The timer of a new process is active, unless this installation holds new timers\. An active timer whose date has passed starts one instance at once\.$/u);
   assert.match(choiceText("active"), /date has already passed, one instance starts at once/u);
   assert.match(choiceText("held"), /starts no instance until somebody releases it/u);
 });

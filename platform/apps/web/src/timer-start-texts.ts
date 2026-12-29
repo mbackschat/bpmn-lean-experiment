@@ -8,7 +8,7 @@ export const pausedText = "Automatic starts are paused. Starts by hand are avail
 export function choiceText(choice: TimerStartWish | null): string {
   switch (choice) {
     case null:
-      return "A held timer stays held, and a new process follows the setting of this installation. An active timer whose date has passed starts one instance at once.";
+      return "A held timer stays held. The timer of a new process is active, unless this installation holds new timers. An active timer whose date has passed starts one instance at once.";
     case TimerStartWish.Active:
       return "If the timer's date has already passed, one instance starts at once.";
     case TimerStartWish.Held:
@@ -119,14 +119,28 @@ export function scheduleText(schedule: TimerStartSchedule | null, timeZone?: str
   }
 }
 
+/** Whether a timer can have no further date. One of a version older than this page can. */
+function canRunOut(schedule: TimerStartSchedule | null): boolean {
+  switch (schedule?.kind) {
+    case "cycle":
+      return schedule.repetitions !== null;
+    case "cron":
+      return false;
+    case "date":
+    case "duration":
+    case undefined:
+      return true;
+  }
+}
+
 export const untilDeployedText = "None until the process is deployed again";
 
 /** A timer that runs is read again within this time after each of its dates. */
 const lateDateMs = 60_000;
 
-/** The next date, of a held timer the one it would keep. `nowMs` is when the timer was read. */
+/** The next date, of a held timer the one it would keep, which is not known between its passing and the next reading. `nowMs` is when the timer was read. */
 export function nextText(
-  { state, nextDueAt, pending, engineLacks }: Pick<PublicTimerStart, "state" | "nextDueAt" | "pending" | "engineLacks">, nowMs: number, timeZone?: string,
+  { state, nextDueAt, pending, engineLacks, schedule }: Pick<PublicTimerStart, "state" | "nextDueAt" | "pending" | "engineLacks" | "schedule">, nowMs: number, timeZone?: string,
 ): string {
   if (engineLacks !== null) return untilDeployedText;
   switch (state) {
@@ -135,7 +149,8 @@ export function nextText(
       return nowMs - Date.parse(nextDueAt) <= lateDateMs ? zonedDate(nextDueAt, timeZone)
         : `Was due on ${zonedDate(nextDueAt, timeZone)}; the engine has not told what became of it`;
     case TimerStartState.Held:
-      return nextDueAt === null ? "None while it is held. No further date is known." : `None while it is held. Released now, it would start next on ${zonedDate(nextDueAt, timeZone)}`;
+      if (nextDueAt !== null) return `None while it is held. Released now, it would start next on ${zonedDate(nextDueAt, timeZone)}`;
+      return `None while it is held. ${canRunOut(schedule) ? "No further date is known." : "Released, it goes on with its next date."}`;
     case TimerStartState.Finished:
     case TimerStartState.Replaced:
     case TimerStartState.Stopped:
@@ -207,8 +222,8 @@ export function changeQuestion(timer: PublicTimerStart, wish: TimerStartWish, ti
     return {
       title: `Release the timer of ${name}?`, confirm: "Release timer", cancel: "Keep it held",
       consequences: [
-        timer.nextDueAt === null
-          ? "The page knows no further date of this timer. If its only date has passed, nothing will start."
+        timer.nextDueAt === null && canRunOut(timer.schedule)
+          ? "The page knows no further date of this timer. If its last date has passed, nothing will start."
           : "The process starts instances by itself again, from the first date after the release.",
         "Dates that passed while the timer was held are not made up.",
       ],
