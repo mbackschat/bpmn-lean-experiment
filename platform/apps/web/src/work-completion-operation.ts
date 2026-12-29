@@ -205,7 +205,7 @@ export function resolveCompletionError(
     closeDetail: false,
     view: error.code === "formValidationFailed"
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
-      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 },
+      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 || error.status === 413 },
   };
 }
 
@@ -219,6 +219,8 @@ function completionRefusalMessage(error: WorkApiError): string {
     case 404:
     case 409:
       return "Completion was not accepted because the task claim is no longer current.";
+    case 413:
+      return "Completion was not accepted because all entries together are too long. Nothing was sent: shorten the longest texts and complete the task again.";
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:

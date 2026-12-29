@@ -49,6 +49,7 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
+import { formNotices } from "./form-notices.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -216,7 +217,7 @@ export class DefinitionDeploymentService {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: [...compilation.notices.map(cloneNotice), ...numberNotices(processId, definition.version, plan, unreadable),
+          notices: [...compilation.notices.map(cloneNotice), ...formNotices(catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut]],
           timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),

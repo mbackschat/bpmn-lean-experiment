@@ -6,6 +6,7 @@ import {
   decodeWorkClaimResult,
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
+  engineValueMaximumBytes,
   parseStrictJson,
   workCompletionCanonicalJsonByteLength,
 } from "@bpmn-lean/platform-contracts";
@@ -145,7 +146,7 @@ function snapshotStructuredCompletion(
       throw new TypeError("structured completion patch must contain submitted values");
     }
     const exact = { key: requireString(binding.key, "structured completion key"), value };
-    if (workCompletionCanonicalJsonByteLength(value) > 16_384 ||
+    if (workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes ||
         workCompletionCanonicalJsonByteLength(exact) > 20_480) {
       throw new TypeError("structured completion binding exceeds its canonical ceiling");
     }

@@ -353,6 +353,28 @@ test("incompatible form and mismatched retained content never call the engine", 
   }
 });
 
+test("a text of a generated form that the engine cannot store is refused at its field, and one that fits completes", async () => {
+  const harness = await createHarness({ stringField: true });
+  try {
+    await claim(harness);
+    const before = harness.audit.length;
+    const submit = (actionId: string, value: string) => {
+      const { taskId, expectedClaimGeneration } = completionRequest();
+      return harness.service.completeTask(actionId, { taskId, expectedClaimGeneration, submittedValues: [{ key: "approved", value: { kind: "string", value } }] });
+    };
+    for (const [actionId, value] of [["letters", "a".repeat(1_025)], ["umlauts", "ä".repeat(513)]] as const) {
+      assert.deepEqual(await submit(actionId, value), {
+        kind: "formValidationFailed", issues: [{ code: "valueTooLarge", target: { kind: "field", key: "approved" } }],
+      });
+    }
+    assert.deepEqual([harness.completionCalls, harness.audit.length], [0, before]);
+    const fitting = await submit("complete-1", "a".repeat(1_024));
+    assert.equal(fitting.kind === "result" ? fitting.result.state : fitting.kind, "committed");
+  } finally {
+    await harness.close();
+  }
+});
+
 test("semantic rejection and exact process-closed receipt remain distinct results", async () => {
   const cases: readonly (readonly [CompletionResult, unknown])[] = [
     ...(["rolledBack", "rejected", "semanticFailure", "unsupported"] as const).map(
@@ -560,6 +582,8 @@ type CompletionResult =
 
 type HarnessOptions = Readonly<{
   detailVariables?: readonly EngineInputVariable[];
+  /** Whether the task's one form field is a text instead of a Boolean. */
+  stringField?: true;
   complete?: (commandId: string) => Promise<CompletionResult>;
 }>;
 
@@ -570,7 +594,8 @@ async function createHarness(options: HarnessOptions = {}) {
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
   });
-  const openTasks: PublicWorkTask["task"][] = [structuredClone(task)];
+  const shown = options.stringField === undefined ? task : withStringField(task);
+  const openTasks: PublicWorkTask["task"][] = [structuredClone(shown)];
   const openTasksByHost = new Map<string, PublicWorkTask["task"][]>([
     ["host-1", openTasks],
   ]);
@@ -594,7 +619,7 @@ async function createHarness(options: HarnessOptions = {}) {
     readWorkDetail: async () => ({
       status: "found" as const,
       detail: {
-        task: structuredClone(task),
+        task: structuredClone(shown),
         inputVariables: structuredClone(options.detailVariables ?? []),
       },
     }),
@@ -665,6 +690,12 @@ async function createHarness(options: HarnessOptions = {}) {
       await rm(root, { recursive: true, force: true });
     },
   };
+}
+
+function withStringField(shown: PublicWorkTask["task"]): PublicWorkTask["task"] {
+  const { metadata } = shown;
+  assert.ok(metadata !== undefined && "form" in metadata);
+  return { ...shown, metadata: { ...metadata, form: { fields: [{ ...metadata.form.fields[0], type: "string" }] } } };
 }
 
 async function auditStores(harness: Awaited<ReturnType<typeof createHarness>>) {

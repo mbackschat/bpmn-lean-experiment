@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 import {
+  engineValueMaximumBytes,
   FormValidationIssueCode,
+  textFieldRoom,
   workCompletionCanonicalJsonByteLength,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -38,11 +40,9 @@ export type StructuredFormComputationResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
-const publicValueByteLimit = 16_384;
 const bindingByteLimit = 20_480;
 const patchByteLimit = 65_536;
 const requestCandidateByteLimit = 131_072;
-const textByteLimit = 8_192;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
 /**
@@ -62,6 +62,9 @@ export function computeStructuredFormCompletion(
       FormValidationIssueCode.UnknownResolutionAction,
       { kind: "resolutionAction" },
     )]);
+  }
+  if (textFieldRoom(action.resolutionValue) < 0) {
+    return rejected([issue(FormValidationIssueCode.ValueTooLarge, { kind: "resolutionAction" })]);
   }
   const fieldsByKey = new Map(taskDefinition.form.fields.map((field) => [field.key, field]));
   const currentByKey = new Map(currentFields.map((field) => [field.key, field]));
@@ -213,14 +216,11 @@ export function isCurrentValueCompatible(
 
 function schemaFor(field: StructuredFieldV1): z.ZodType {
   const wireString = z.string().refine(
-    (value) => value.isWellFormed() && utf8Bytes(value) <= textByteLimit,
+    (value) => value.isWellFormed() && textFieldRoom(value) >= 0,
   );
   switch (field.kind) {
     case "text":
-      return wireString.refine((value) => {
-        const length = [...value].length;
-        return length >= field.minLength && length <= field.maxLength;
-      });
+      return wireString.refine((value) => [...value].length >= field.minLength && textFieldRoom(value, field.maxLength) >= 0);
     case "boolean":
       return z.boolean();
     case "integer":
@@ -290,7 +290,7 @@ function classifyInvalidValue(
   switch (field.kind) {
     case "text":
       if (typeof value !== "string") return FormValidationIssueCode.WrongValueKind;
-      return utf8BytesSafely(value) > textByteLimit
+      return !value.isWellFormed() || textFieldRoom(value) < 0
         ? FormValidationIssueCode.ValueTooLarge
         : FormValidationIssueCode.ValueOutOfRange;
     case "boolean":
@@ -326,7 +326,7 @@ function exceedsCanonicalCeiling(
 ): boolean {
   try {
     if (submittedValues.some(({ value }) =>
-      workCompletionCanonicalJsonByteLength(value) > publicValueByteLimit
+      workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes
     )) return true;
     if (submittedValues.some((binding) =>
       workCompletionCanonicalJsonByteLength(binding) > bindingByteLimit
@@ -394,14 +394,6 @@ function compareScalarStrings(left: string, right: string): number {
     if (difference !== 0) return difference;
   }
   return a.length - b.length;
-}
-
-function utf8Bytes(value: string): number {
-  return new TextEncoder().encode(value).length;
-}
-
-function utf8BytesSafely(value: string): number {
-  return value.isWellFormed() ? utf8Bytes(value) : Number.POSITIVE_INFINITY;
 }
 
 function isExactRecord(

@@ -199,6 +199,50 @@ test("a current Integer below the field's minimum leaves the form open and the f
   assert.doesNotMatch(html, /unavailable/u);
 });
 
+test("a text field says how much still fits, by its own maximum or by what the engine stores, and never cuts a text silently", () => {
+  assert.match(reasonField(""), /<p[^>]*>Room for 1,024 more characters, fewer with letters such as ä or é and with symbols\.<\/p>/u);
+  assert.match(reasonField("a".repeat(1_023)), />Room for 1 more character, fewer/u);
+  assert.match(reasonField("", 200), />Room for 200 more characters\.</u, "a number no letter can lower stands alone");
+  assert.match(reasonField("a".repeat(1_024)), />Room for 0 more characters\.</u);
+  assert.doesNotMatch(reasonField(""), /maxlength/iu);
+  const [, described] = /<textarea[^>]*aria-describedby="([^"]+)"/u.exec(reasonField("")) ?? [];
+  assert.ok(described?.split(" ").some((id) => reasonField("").includes(`id="${id}">Room for`)), "the note belongs to its field");
+});
+
+test("a text above what the engine stores is told at the field while one types, is not submitted, and names what to do", () => {
+  for (const [value, excess] of [["a".repeat(1_025), "1 character"], ["ä".repeat(513), "1 character"], ["a".repeat(2_000), "976 characters"]] as const) {
+    const html = reasonField(value);
+    assert.match(html, new RegExp(`Too long by ${excess}\\. Shorten the text\\.`, "u"));
+    assert.match(html, /<textarea[^>]*aria-invalid="true"/u);
+    const prepared = module.prepareStructuredFormSubmission(form, "abort", {
+      ...module.initialStructuredFormDraft(form), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: value,
+    });
+    assert.deepEqual(prepared, { kind: "rejected", issues: [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }] });
+    const refused = reasonField(value, 2_048, [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }]);
+    assert.equal(refused.match(new RegExp(`Too long by ${excess}`, "gu"))?.length, 2, "in the summary and at the field");
+  }
+  const fits = module.prepareStructuredFormSubmission(form, "abort", {
+    ...module.initialStructuredFormDraft(form), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: "a".repeat(1_024),
+  });
+  assert.equal(fits.kind, "accepted");
+});
+
+test("a text outside its field's own bounds says by how much", () => {
+  const issues = [{ code: "valueOutOfRange", target: { kind: "field", key: "resolutionReason" } }] as const;
+  assert.match(reasonField("a".repeat(203), 200, issues), /Too long by 3 characters\. Shorten the text\./u);
+  assert.match(reasonField("", 200, issues), /Enter at least 1 character\./u);
+});
+
+test("an action whose own value the engine cannot store says that no entry helps", () => {
+  const { taskDefinition } = form;
+  const [approve, ...others] = taskDefinition.form.actions;
+  const broken = { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, actions: [{ ...approve!, resolutionValue: "a".repeat(1_025) }, ...others] } } } as unknown as PublicStructuredTaskFormV1;
+  const result = module.prepareStructuredFormSubmission(broken, "approve", module.initialStructuredFormDraft(broken));
+  assert.deepEqual(result, { kind: "rejected", issues: [{ code: "valueTooLarge", target: { kind: "resolutionAction" } }] });
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: broken, issues: result.issues, onSubmit: () => undefined }));
+  assert.match(html, /This choice cannot be submitted, whatever you enter: its own value in the process model is longer than the engine can store\./u);
+});
+
 test("renders every field kind and ordered action without leaking server details", () => {
   const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
     form,
@@ -271,6 +315,16 @@ test("changes the state key when exact task or catalog identity changes", () => 
     catalogIdentity: { ...form.catalogIdentity, sourceSha256: "b".repeat(64) },
   }));
 });
+
+/** The rendered form whose *Resolution reason*, shown for every action, starts with `value`. */
+function reasonField(value: string, maxLength = 2_048, issues: readonly FormValidationIssue[] = []): string {
+  const { taskDefinition } = form;
+  const fields = taskDefinition.form.fields.map((field) =>
+    field.kind === "text" && field.key === "resolutionReason" ? { ...field, visibleForActions: "all" as const, defaultValue: value, maxLength } : field);
+  const started = { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields } } } as PublicStructuredTaskFormV1;
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: started, issues, onSubmit: () => undefined }));
+  return html.slice(0, html.indexOf('data-validation-target="requestReference"')) + html.slice(html.indexOf('data-validation-target="resolutionReason"'));
+}
 
 /** The form with `bounds` on its *Approved amount* field and `value` as the field's current value. */
 function withAmount(bounds: Readonly<{ minimum?: number }>, value: number): PublicStructuredTaskFormV1 {

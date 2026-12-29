@@ -58,7 +58,8 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(outdatesTaskDetail(resolution), firstSubmission !== "transportFailed");
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
-      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "listCeilingExceeded");
+      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "listCeilingExceeded" || code === "payloadTooLarge");
+      assert.equal(view.message.includes("shorten the longest texts"), code === "payloadTooLarge");
       assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
       assert.equal(view.message.includes(`server reason for ${code}`), code === "listCeilingExceeded");
     }

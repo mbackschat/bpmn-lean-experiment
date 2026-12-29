@@ -124,6 +124,23 @@ test("persists the exact accepted catalog atomically with its definition version
   });
 });
 
+test("a form that allows more text than the engine stores is deployed, and its sender is told each such field", async () => {
+  await withRepository(async ({ repository }) => {
+    const [review] = catalog.tasks;
+    const text = (key: string, maxLength: number) => ({
+      kind: "text", key, label: key, helpText: null, defaultValue: null, visibleForActions: "all", requiredForActions: [], multiline: true, minLength: 0, maxLength,
+    } as const);
+    const wide: HumanTaskCatalogV1 = {
+      ...catalog, tasks: [{ ...review!, form: { ...review!.form, fields: [text("fits", 1_024), text("reason", 1_025), text("history", 8_192)] } }],
+    };
+    const provenance = { kind: "exactBpmnSource", processId: catalog.processId, semanticProfile: catalog.semanticProfile, sourceSha256: catalog.sourceSha256 } as const;
+    const service = new DefinitionDeploymentService(acceptedCompiler(), new MemoryArtifactStore(), repository, { project: () => ({ kind: "catalog", catalog: wide, provenance }) });
+    const result = await service.deploy({ bytes: source, decisionFiles: [], sourceId: "expense-exception-review.bpmn", semanticProfile: profile, expectedSha256: sourceSha256 });
+    assert.equal(result.status, DefinitionDeploymentStatus.Deployed);
+    assert.deepEqual(result.notices, ["reason", "history"].map((detail) => ({ code: "platform.formTextLimited", element: "ReviewException", detail })));
+  });
+});
+
 test("deploys a source without the structured rendering under the standards profile and stores no catalog", async () => {
   await withRepository(async ({ repository }) => {
     const artifacts = new MemoryArtifactStore();
