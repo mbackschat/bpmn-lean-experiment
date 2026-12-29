@@ -248,9 +248,40 @@ export function readOrRefusal<T>(what: "malformed-command" | "malformed-program"
   }
 }
 
-/** A caller's stimulus as the input `route` takes, or the refusal the caller gets, which both hosts answer alike. */
-export function decodeRouted<P, S, I>(port: KernelPort<P, S, I>, route: Route, stimulus: JsonValue): ReadOrRefused<DecodedStimulus<I>> {
-  const decoded = readOrRefusal("malformed-stimulus", () => port.decodeStimulus(stimulus));
+/** The instance an input is about to be applied to. */
+export interface Receiver<P, S> {
+  readonly program: P;
+  readonly state: S;
+}
+
+/** The kind of a value in a User Task's completion that stands for the value which that name of the task has now. */
+const keptKind = "kept";
+
+const isKept = (binding: JsonValue): binding is { readonly name: string } =>
+  isRecord(binding) && isRecord(binding["value"]) && binding["value"]["kind"] === keptKind;
+
+/**
+ * `stimulus` with each kept value of a User Task's completion replaced by the value the task shows under its name in
+ * `now` (`KernelPort.taskValues`), or by null where it shows none. The kernel then takes a completion like any other: a
+ * host applies it to the very state the value is read from, so no write between a form's reading and its completion is
+ * undone. A task that is not open has no values, and the kernel rejects the completion itself.
+ */
+function withKeptValues<P, S, I>(port: KernelPort<P, S, I>, now: Receiver<P, S> | null, stimulus: JsonValue): JsonValue {
+  if (!isRecord(stimulus) || !isRecord(stimulus["action"])) return stimulus;
+  const { occurrence, action } = stimulus as Readonly<Record<string, JsonValue>> & { readonly action: Readonly<Record<string, JsonValue>> };
+  const values = action["values"];
+  if (action["kind"] !== "completeUserTask" || !Array.isArray(values) || !values.some(isKept)) return stimulus;
+  const held = now === null ? null
+    : port.taskValues(now.program, now.state, occurrence as unknown as OccurrenceId, values.filter(isKept).map(({ name }) => name)) as readonly Binding[] | null;
+  const present = new Map((held ?? []).map(({ name, value }) => [name, value]));
+  return { ...stimulus, action: { ...action, values: values.map((binding: JsonValue) =>
+    isKept(binding) ? { name: binding.name, value: present.get(binding.name) ?? { kind: "null" } } : binding) } } as JsonValue;
+}
+
+/** A caller's stimulus as the input `route` takes on the instance `now`, or the refusal the caller gets, which both hosts answer alike. */
+export function decodeRouted<P, S, I>(port: KernelPort<P, S, I>, route: Route, stimulus: JsonValue,
+  now: Receiver<P, S> | null): ReadOrRefused<DecodedStimulus<I>> {
+  const decoded = readOrRefusal("malformed-stimulus", () => port.decodeStimulus(withKeptValues(port, now, stimulus)));
   return "read" in decoded && port.route(decoded.read.input) !== route ? { refused: "wrong-update" } : decoded;
 }
 

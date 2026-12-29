@@ -169,7 +169,7 @@ export interface ProcessHost {
    */
   release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number): Promise<ReleaseAnswer>;
   observation(workflowId: string): Promise<JsonValue>;
-  /** As `observation`, with what the open User Task `task` sees under each of `names`. */
+  /** As `observation`, with what the open User Task `task` shows under each of `names`. */
   taskObservation(workflowId: string, task: OccurrenceId, names: readonly string[]): Promise<TaskObservation>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   /**

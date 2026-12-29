@@ -345,7 +345,7 @@ export function observationJson(program: Program, state: State): Result<JsonValu
   return observationOf(program, state, hostView(program, state));
 }
 
-/** What the open User Task `task` sees under each of `names` (`taskValues`), `null` where no such task is open. */
+/** What the open User Task `task` shows under each of `names` (`taskValues`), `null` where no such task is open. */
 export function taskValuesJson(program: Program, state: State, task: OccurrenceRef, names: readonly string[]): JsonValue {
   return nullable(taskValues(program, state, task, names), bindingsToJson);
 }

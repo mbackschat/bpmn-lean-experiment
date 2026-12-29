@@ -612,7 +612,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (refused !== null) return startFailed("rejected", capacityCode(refused));
     const start = timed(args.start);
     if (start === null) return startFailed("rejected", hostOwnsLogicalTime);
-    const decoded = decodeRouted(port, Route.Start, start);
+    const decoded = decodeRouted(port, Route.Start, start, null);
     if ("refused" in decoded) return startFailed("rejected", decoded.refused);
     const started = commit(decoded.read.commandId, decoded.read.input);
     if (!started.committed) return startFailed(started.capacity ? "rejected" : started.outcome, started.code);
@@ -625,7 +625,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
     const clocked = timed(stimulus);
     if (clocked === null) throw rejection(hostOwnsLogicalTime);
-    const decoded = decodeRouted(port, route, clocked);
+    const decoded = decodeRouted(port, route, clocked, instance === null ? null : { program, state: instance.state });
     if ("refused" in decoded) throw rejection(decoded.refused);
     return decoded.read;
   };

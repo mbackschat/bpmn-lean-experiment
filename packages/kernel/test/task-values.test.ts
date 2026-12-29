@@ -1,14 +1,14 @@
 /**
- * What an open User Task sees under a name (`Host.taskValues`): the variable nearest to it, which is the one a completion
- * under CIB-EXT-0005 replaces. So a form shows what the person who completes it overwrites, as CIB's does
- * (`FormFieldHandler.java:86` reads the task's execution outward).
+ * What an open User Task shows under a name (`Host.taskValues`): what a completion with that name replaces. Under
+ * CIB-EXT-0005 that is the variable nearest to the task, which CIB's form shows as well (`FormFieldHandler.java:86` reads
+ * the task's execution outward); otherwise the item that the Data Output of the name is copied to (BPMN 2.0.2 §10.4.2).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { fixture } from "./lean-paired.ts";
 import {
-  activity, base, end, eventSubProcess, flow, literalValue, loop, mapping, message, model, scope, start, text as named, userWork, wired, withOptions,
+  activity, base, end, eventSubProcess, flow, literalValue, loop, mapping, message, model, scope, start, text as named, userWork, variable, wired, withOptions,
   type Json,
 } from "./admission-refusal-support.ts";
 
@@ -82,6 +82,30 @@ test("each instance of a repeated task in a repeated Sub-Process sees its own it
   const pairs = [1, 2, 3, 4].map((activation) => seenIn(shape, [], at("T", activation), ["outer", "item"]));
   assert.deepEqual(pairs, [["one", "one"], ["one", "two"], ["two", "one"], ["two", "two"]]
     .map(([outer, item]) => [bound("outer", text(outer!)), bound("item", text(item!))]));
+});
+
+/**
+ * `S -> P(PS -> T -> U -> PE) -> E` under `bpmn-2.0.2`: the Sub-Process declares the item `Own`, the process `Top`, and
+ * `T` copies its Data Outputs `amount` to `Own`, `limit` to `Top` and `both` to each of the two.
+ */
+const copying = (): Json => wired(model(
+  [start("S"), scope("P", "embedded", { items: ["Own"] }), end("E"), start("PS", null, [], "P"),
+    activity("T", userWork(), { outputs: [["Own", "amount"], ["Top", "limit"], ["Own", "both"], ["Top", "both"]]
+      .map(([target, source]) => mapping(target!, variable(source!), "dataAssociation")) }, "P"),
+    activity("U", userWork(), { outputs: [mapping("Own", variable("amount"), "dataAssociation")] }, "P"), end("PE", "none", "P")],
+  [flow("s", "S", "P"), flow("p", "P", "E"), flow("ps", "PS", "T"), flow("t", "T", "U"), flow("u", "U", "PE")])(base()));
+const integer = (value: number): Json => ({ kind: "integer", value });
+
+test("under BPMN's OutputSet a task shows the item its Data Output is copied to, never a variable named like the output", () => {
+  const begin: Json = { kind: "start", commandId: "start", instanceId: "I", variables: [
+    bound("Own", integer(1)), bound("Top", integer(500)), bound("amount", integer(2)), bound("limit", integer(3)), bound("unnamed", integer(4))] };
+  const shown = (commands: readonly Json[], task: Json, names: readonly string[]): unknown =>
+    fixture("taskValues", [copying()], { stimuli: [begin, ...commands], task, names });
+  assert.deepEqual(shown([], at("T"), ["amount", "limit"]), [bound("limit", integer(500))],
+    "the Sub-Process's item is unset, and the variable of its name around it does not stand in for it");
+  assert.deepEqual(shown([], at("T"), ["both", "unnamed", "Top"]), [], "no single item, or no Data Output of the name");
+  const typed = completing(at("T"), [bound("amount", integer(7)), bound("both", integer(8)), bound("limit", integer(9))]);
+  assert.deepEqual(shown([typed], at("U"), ["amount"]), [bound("amount", integer(8))]);
 });
 
 test("a task that is not open sees nothing, which is no empty answer", () => {

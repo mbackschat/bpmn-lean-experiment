@@ -211,7 +211,7 @@ def observationOf (program : Program) (state : State) (view : Host.View) : Excep
 def observationJson (program : Program) (state : State) : Except Failure Json :=
   observationOf program state (Host.hostView program state)
 
-/-- What the open User Task `task` sees under each of `names` (`Host.taskValues`), `null` where no such task is open. -/
+/-- What the open User Task `task` shows under each of `names` (`Host.taskValues`), `null` where no such task is open. -/
 def taskValuesJson (program : Program) (state : State) (task : OccurrenceRef) (names : List String) : Json :=
   nullable (Host.taskValues program state task names) Codec.bindingsToJson
 

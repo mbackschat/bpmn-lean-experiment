@@ -3,8 +3,9 @@
  * arguments, the Updates that carry inputs, the queries, and the Activities. The data types live in
  * `host-contract.ts`, free of the SDK; this module adds the SDK definitions.
  *
- * Inputs travel as scenario stimuli, decoded by the kernel's own stimulus codec, so the host adds no input format of
- * its own. A rejected Update is refused by its validator and never enters Event History.
+ * Inputs travel as scenario stimuli, decoded by the kernel's own stimulus codec. The host adds one form of its own, which
+ * it replaces before the codec reads the stimulus: a User Task's completion may give a name the value `{"kind":"kept"}`,
+ * the value that name of the task has when the completion is applied (`host-machine.ts`, `withKeptValues`). A rejected Update is refused by its validator and never enters Event History.
  */
 import { defineQuery, defineSignal, defineUpdate } from "@temporalio/workflow";
 

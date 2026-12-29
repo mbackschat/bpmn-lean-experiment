@@ -14,10 +14,11 @@ import {
   engineProcessWorkflowId,
   observeOpenWork,
   readWorkDetail,
+  setEngineProcessVariables,
   startBpmnDefinitionVersion,
 } from "@bpmn-lean/engine-api";
 
-import type { EngineOccurrenceId, EngineProfile, EngineValue } from "@bpmn-lean/engine-api";
+import type { EngineCompletionValue, EngineOccurrenceId, EngineProfile, EngineValue } from "@bpmn-lean/engine-api";
 import { NotTakenError } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
@@ -54,14 +55,12 @@ test("a running process shows its open User Task with the kernel's task detail",
   assert.equal(work.openUserTasks[0]?.detail.kind, "userTask");
 });
 
-test("task detail carries the requested instance variables that exist, in the requested order", async () => {
+test("a standards task without a Data Output of the name asked shows no value, and one that is not open is not found", async () => {
   const host = await started();
   const detail = await readWorkDetail({
     host, locator, hostingProcessInstanceId: "work-instance", taskId, inputVariableNames: ["absent", "requester"] });
   assert.equal(detail.status, EngineWorkDetailStatus.Found);
-  if (detail.status === EngineWorkDetailStatus.Found) {
-    assert.deepEqual(detail.detail.inputVariables, [{ name: "requester", value: { kind: "string", value: "ada" } }]);
-  }
+  if (detail.status === EngineWorkDetailStatus.Found) assert.deepEqual(detail.detail.inputVariables, []);
   const other = await readWorkDetail({
     host, locator, hostingProcessInstanceId: "work-instance", taskId: { ...taskId, activation: 2 }, inputVariableNames: [] });
   assert.equal(other.status, EngineWorkDetailStatus.NotFound);
@@ -342,6 +341,83 @@ test("sending back what a form showed changes no variable, wherever each stands"
   assert.deepEqual(await values(), before);
   const [behind] = await open("Last");
   assert.deepEqual(await shown(behind!, names), [...read.slice(0, 2), { name: "note", value: text("the top's note") }]);
+});
+
+const integer = (value: number): EngineValue => ({ kind: "integer", value });
+const outputs = ["approvedAmount", "costCenter", "expenseDate", "notifySubmitter", "requestReference", "resolution", "resolutionReason", "riskFlags"];
+
+/** The shipped expense review with a task behind "changes requested", so that what the completion wrote can be read. */
+async function reviewing(initialVariables: readonly Name[]) {
+  const shipped = new TextDecoder().decode(await scenarioBytes("expense-exception-review/process.bpmn"));
+  // The rendering is read by the platform alone; the engine under test here has no reader for it.
+  const bytes = new TextEncoder().encode(shipped.replace(/<bpmn:rendering [^]*<\/bpmn:rendering>/u, "")
+    .replace(`<bpmn:endEvent id="End_ChangesRequested" name="Changes requested">
+      <bpmn:incoming>Flow_ChangesRequested</bpmn:incoming>`, `<bpmn:userTask id="Change"/><bpmn:sequenceFlow id="Flow_Changed" sourceRef="Change" targetRef="End_ChangesRequested"/>
+    <bpmn:endEvent id="End_ChangesRequested" name="Changes requested">`)
+    .replace('sourceRef="Resolution" targetRef="End_ChangesRequested"', 'sourceRef="Resolution" targetRef="Change"'));
+  const host = testHost();
+  const start = await startBpmnDefinitionVersion(await deployed({
+    host, bytes, sourceId: "expenses", expectedSha256: await sha256(bytes), profile: standardProfile,
+    expectedProcessId: "Process_ExpenseExceptionReview", version: 1, processInstanceId: "work-instance", limits, initialVariables,
+  }));
+  assert.equal(start.status, EngineDefinitionStartStatus.Started, JSON.stringify(start));
+  const at = { host, locator, hostingProcessInstanceId: "work-instance" };
+  const review = { processInstanceId: "work-instance", elementId: "ReviewException", activation: 1 };
+  const shown = async () => {
+    const detail = await readWorkDetail({ ...at, taskId: review, inputVariableNames: outputs });
+    assert.ok(detail.status === EngineWorkDetailStatus.Found, detail.status);
+    return detail.detail.inputVariables;
+  };
+  const requestChanges = async (approvedAmount: EngineCompletionValue) => {
+    const typed: Readonly<Record<string, EngineCompletionValue>> = { approvedAmount, resolution: text("changes-requested") };
+    const completed = await completeWork({ ...at, completion: { commandId: "request-changes", taskId: review,
+      values: outputs.map((name) => ({ name, value: typed[name] ?? { kind: "null" } })) } }, Infinity);
+    assert.ok(completed.kind === "semantic" && completed.outcome === "committed", JSON.stringify(completed));
+    const work = await observeOpenWork(at);
+    assert.deepEqual(work.status === EngineOpenWorkStatus.Open && work.openUserTasks.map(({ id }) => id.elementId), ["Change"]);
+  };
+  const amount = async () => {
+    const { variables } = await host.processes.observation(engineProcessWorkflowId(testPopulation, "work-instance")) as unknown as
+      Readonly<{ variables: readonly Name[] }>;
+    return variables.find(({ name }) => name === "Property_ApprovedAmount")?.value;
+  };
+  return { at, shown, requestChanges, amount };
+}
+
+test("the shipped expense review shows the amount stored in its Property, and requesting changes, which hides it, leaves it", async () => {
+  const { shown, requestChanges, amount } = await reviewing([
+    { name: "Property_ApprovedAmount", value: integer(500) }, { name: "Property_RequestReference", value: text("R-1") },
+    { name: "approvedAmount", value: integer(7) }, { name: "costCenter", value: text("sales") }]);
+  assert.deepEqual(await shown(), [{ name: "approvedAmount", value: integer(500) }, { name: "requestReference", value: text("R-1") }]);
+  await requestChanges({ kind: "kept" });
+  assert.deepEqual(await amount(), integer(500));
+});
+
+test("a kept value is the one of the moment of completion, not of the moment the form was read", async () => {
+  const { at, shown, requestChanges, amount } = await reviewing([{ name: "Property_ApprovedAmount", value: integer(100) }]);
+  assert.deepEqual(await shown(), [{ name: "approvedAmount", value: integer(100) }]);
+  const set = await setEngineProcessVariables({ ...at, commandId: "set", subject: { processInstanceId: "work-instance" },
+    values: [{ name: "Property_ApprovedAmount", value: integer(120) }] }, Infinity);
+  assert.ok(set.kind === "semantic" && set.outcome === "committed", JSON.stringify(set));
+  await requestChanges({ kind: "kept" });
+  assert.deepEqual(await amount(), integer(120));
+});
+
+test("a kept value of an item without a value is null, since a completion writes every Data Output", async () => {
+  const { shown, requestChanges, amount } = await reviewing([]);
+  assert.deepEqual([await shown(), await amount()], [[], undefined]);
+  await requestChanges({ kind: "kept" });
+  assert.deepEqual(await amount(), { kind: "null" });
+  const clearing = await reviewing([{ name: "Property_ApprovedAmount", value: integer(500) }]);
+  await clearing.requestChanges({ kind: "null" });
+  assert.deepEqual(await clearing.amount(), { kind: "null" }, "a null that is submitted still clears the item");
+});
+
+test("keeping a value of a task that is no longer open is the kernel's own rejection", async () => {
+  const host = await started();
+  const result = await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion: {
+    commandId: "stale", taskId: { ...taskId, activation: 7 }, values: [{ name: "amount", value: { kind: "kept" } }] } }, Infinity);
+  assert.ok(result.kind === "semantic" && result.outcome === "rejected" && result.code === "unknown-user-task", JSON.stringify(result));
 });
 
 test("a finished instance has no form to show, and a Worker that does not know the question is told as unavailable, not as a form without values", async () => {

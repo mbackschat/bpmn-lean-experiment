@@ -556,7 +556,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const clocked = chain.config.scheduling === Scheduling.Durable
       ? clockStimulus(stimulus, hostInstant(this.port, chain.instance?.state ?? null, this.now()))
       : stimulus;
-    return clocked === null ? { refused: hostOwnsLogicalTime } : decodeRouted(this.port, route, clocked);
+    return clocked === null ? { refused: hostOwnsLogicalTime } : decodeRouted(this.port, route, clocked,
+      chain.instance === null ? null : { program: chain.program, state: chain.instance.state });
   }
 
   /** A caller's input. One over a bound is the caller's rejection, as the Workflow's validator refuses it. */

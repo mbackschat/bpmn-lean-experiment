@@ -250,7 +250,7 @@ export interface KernelPort<P, S, I> {
   readonly logicalTimeMs: (state: S) => number;
   /** The canonical state observation (`Kernel.Run.observationJson`). */
   readonly observation: (program: P, state: S) => JsonValue;
-  /** What the open User Task `task` sees under each of `names` that has a value (`Kernel.Run.taskValuesJson`), `null` where no such task is open. */
+  /** What the open User Task `task` shows under each of `names` that has a value (`Kernel.Run.taskValuesJson`), `null` where no such task is open. */
   readonly taskValues: (program: P, state: S, task: OccurrenceId, names: readonly string[]) => JsonValue;
   readonly encodeState: (state: S) => JsonValue;
   /** A state `encodeState` wrote for `program`, which the decode checks against that program's identity bound. */
