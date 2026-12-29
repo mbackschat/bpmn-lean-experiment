@@ -133,6 +133,7 @@ export const PublicApiErrorCode = {
   EngineVersionsUnavailable: "engineVersionsUnavailable",
   EngineDeploymentsFull: "engineDeploymentsFull",
   EngineUnanswered: "engineUnanswered",
+  StartUndecided: "startUndecided",
 } as const;
 
 export type PublicApiErrorCode =
@@ -155,8 +156,21 @@ export const LegacyPublicApiErrorCodes = [
   PublicApiErrorCode.Conflict,
 ] as const satisfies readonly PublicApiErrorCode[];
 
-/** The start of a definition version tells besides that the engine has it and fails again and again to carry it on. */
-export const DefinitionStartApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing] as const;
+/**
+ * The start of a definition version tells besides that its outcome is open. `startFailing`: the engine has it and fails again and
+ * again to carry it on. `startUndecided`: it cannot be confirmed yet, and the instance may already exist. The caller waits and then
+ * repeats the PUT to exactly the same URL with the same body, which cannot create a second instance; another version or another
+ * `startId` can. `internalFailure` stands for damaged data too, where a repeat does not help.
+ *
+ * `startUndecided` is a 503 and no 202, because every 2xx answer of this route carries an instance, and there is no resource to ask
+ * for the result but the same PUT.
+ */
+export const DefinitionStartApiErrorCodes = [
+  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided,
+] as const;
+
+/** The pause before a start answered with `startUndecided` is repeated, in seconds: the `Retry-After` of that answer. */
+export const undecidedStartRetrySeconds = 5;
 
 export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[number];
 

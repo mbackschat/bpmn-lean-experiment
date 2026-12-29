@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { undecidedStartRetrySeconds } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 
-import { DefinitionStartAttempts, keepFailingStart, rememberedStarts, repeatStartHere } from "../src/definition-start-attempt.ts";
+import { DefinitionStartAttempts, keepFailingStart, rememberedStarts, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/submission-refusal.ts";
 
@@ -39,8 +40,9 @@ const rejected: ProcessInstanceStartResult = { status: "rejected", definition, f
 function page(...answers: ReadonlyArray<ProcessInstanceStartResult | Error>) {
   const left = [...answers];
   const sent: string[] = [];
+  const waits: number[] = [];
   let made = 0;
-  const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`);
+  const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`, async (seconds) => { waits.push(seconds); });
   const start = (value: string, version = 1) => attempts.start({
     start: async (_definition, startId) => {
       sent.push(startId);
@@ -49,7 +51,7 @@ function page(...answers: ReadonlyArray<ProcessInstanceStartResult | Error>) {
       return answer;
     },
   }, { ...definition, version }, valued(value)).then(({ status }) => status, messageOf);
-  return { sent, start };
+  return { sent, waits, start };
 }
 const unanswered = new DefinitionApiError(500, "internalFailure", "No answer in time.");
 
@@ -73,6 +75,35 @@ test("a start the engine keeps failing at is never to be started anew, and start
   assert.equal(await start("a"), `It fails. ${keepFailingStart}`);
   assert.equal(await start("a"), "started");
   assert.deepEqual(sent, ["start-1", "start-1"]);
+});
+
+const undecided = new DefinitionApiError(503, "startUndecided", "It cannot be confirmed yet.");
+
+test("a start whose outcome is open is repeated by itself with the same identity until its instance is known", async () => {
+  const { sent, waits, start } = page(undecided, undecided, started, started);
+  assert.equal(await start("a"), "started");
+  assert.deepEqual([sent, waits], [["start-1", "start-1", "start-1"], [undecidedStartRetrySeconds, undecidedStartRetrySeconds]]);
+  await start("a");
+  assert.equal(sent.at(-1), "start-2");
+});
+
+test("the page stops repeating a start and then tells that its outcome is unknown, not that it failed", async () => {
+  const asked = Array.from({ length: undecidedStartRepeats + 1 }, () => undecided);
+  const { sent, waits, start } = page(...asked, started);
+  assert.equal(await start("a"), undecidedStart);
+  assert.deepEqual([sent.length, waits.length], [undecidedStartRepeats + 1, undecidedStartRepeats]);
+  assert.match(undecidedStart, /^It is not known yet whether the instance was started\. That does not mean that the start failed/u);
+  assert.match(undecidedStart, /gives the same instance and no second one/u);
+  assert.doesNotMatch(undecidedStart, /URL|startId/u);
+  assert.equal(await start("a"), "started");
+  assert.equal(new Set(sent).size, 1);
+});
+
+test("another answer to a repeat of an open start is told as after any repeat", async () => {
+  const { sent, start } = page(undecided, new DefinitionApiError(404, "notFound", "Not found."), undecided, new DefinitionApiError(503, "startFailing", "It fails."));
+  assert.equal(await start("a"), `Not found. ${repeatStartHere}`);
+  assert.equal(await start("a"), `It fails. ${keepFailingStart}`);
+  assert.equal(new Set(sent).size, 1);
 });
 
 test("a changed form is another start", async () => {

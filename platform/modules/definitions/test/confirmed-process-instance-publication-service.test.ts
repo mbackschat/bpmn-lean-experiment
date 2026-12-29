@@ -15,6 +15,7 @@ import type {
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceState as ConfirmedProcessInstanceStateValue,
+  DirectProcessInstanceDescription,
 } from "@bpmn-lean/platform-definitions";
 import { readyStart } from "./support/direct-start-host.ts";
 import { judgedIn } from "./support/judged-row.ts";
@@ -390,7 +391,7 @@ test("definitive direct-start rejection converges after recovery marks the dispa
   );
 });
 
-test("a request that loses the dispatch right never describes or demotes the owner's starting row", async () => {
+test("a request that loses the dispatch right asks the engine once its wait is over, and never demotes the owner's starting row", async () => {
   const repository = new DispatchRightLostRepository(null);
   const host = countingHost();
   const service = directPublicationService(repository, 120);
@@ -398,7 +399,7 @@ test("a request that loses the dispatch right never describes or demotes the own
   const result = await service.startDirect(directReservation(), host);
 
   assert.equal(result.state, ConfirmedProcessInstanceState.Starting, "the wait for the owner ends");
-  assert.deepEqual(host.calls, { starts: 0, describes: 0 });
+  assert.deepEqual(host.calls, { starts: 0, describes: 1 });
   assert.notEqual(
     await repository.compareAndSetState(
       await judgedIn(ConfirmedProcessInstanceState.Starting, repository.get(publication.instance.processInstanceId)),
@@ -440,6 +441,33 @@ test("a request that finds the start in another's hands waits for its outcome, a
     assert.equal((await answer).state, state);
     assert.deepEqual(host.calls, { starts: 0, describes });
   }
+});
+
+test("a request that finds a start whose sender is gone settles it by what the engine tells, and sends nothing", async () => {
+  for (const [status, state] of [
+    ["matching", "confirmed"], ["notCommitted", "integrityFailure"], ["divergent", "addressTaken"],
+    ["pending", "starting"], ["failing", "starting"], ["missing", "starting"], ["unavailable", "starting"],
+  ] as const) {
+    const repository = new InMemoryConfirmedProcessInstanceRepository();
+    await repository.compareAndSetState((await repository.reserveDirect(directReservation())).record, ConfirmedProcessInstanceState.Starting);
+    const host = { ...countingHost(), describe: async () => ({ status }) as DirectProcessInstanceDescription };
+    const answer = directPublicationService(repository, 0).startDirect(directReservation(), host);
+    if (state === "integrityFailure" || state === "addressTaken") await assert.rejects(answer, { name: "ConfirmedProcessInstanceIntegrityError" });
+    else assert.equal((await answer).state, state, status);
+    assert.equal((await repository.get(publication.instance.processInstanceId))?.state, state, status);
+    assert.equal(host.calls.starts, 0);
+  }
+});
+
+test("a sender that stores its outcome while a request asks the engine has the last word", async () => {
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  const starting = await repository.compareAndSetState((await repository.reserveDirect(directReservation())).record, ConfirmedProcessInstanceState.Starting);
+  assert(starting !== null);
+  const host = { ...countingHost(), describe: async () => {
+    await repository.compareAndSetState(starting, ConfirmedProcessInstanceState.Confirmed);
+    return { status: "pending" as const };
+  } };
+  assert.equal((await directPublicationService(repository, 0).startDirect(directReservation(), host)).state, ConfirmedProcessInstanceState.Confirmed);
 });
 
 /** Lets another dispatcher win reserved-to-starting just before the request's own compare-and-set. */

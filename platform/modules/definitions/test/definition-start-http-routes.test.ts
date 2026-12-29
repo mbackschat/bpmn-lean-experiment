@@ -5,6 +5,7 @@ import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
 import {
   ProcessInstanceStartStatus,
   PublicApiErrorCode,
+  undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
@@ -136,7 +137,7 @@ test("a start the engine fails to carry on is told as such, and the cause goes t
   assert.equal(internal.reports[0]?.error, failing);
 });
 
-test("a start whose outcome is open is told as such, so that the same request is sent again", async () => {
+test("a start whose outcome is open has a code of its own, tells to repeat the same request and when, and is no internal failure", async () => {
   const internal = recordingInternalFailures();
   const undecided = new DefinitionStartUndecidedError(storedDefinition, { cause: new Error("private engine detail") });
   const refused = async (): Promise<never> => { throw undecided; };
@@ -148,12 +149,13 @@ test("a start whose outcome is open is told as such, so that the same request is
 
   const response = await routes.handle(startRequest({ initialVariables: [] }));
 
-  assert.equal(response?.status, 500);
+  assert.equal(response?.status, 503);
+  assert.equal(response.headers.get("retry-after"), String(undecidedStartRetrySeconds));
   assert.deepEqual(await responseJson(response), { error: {
-    code: PublicApiErrorCode.InternalFailure,
-    message: "It is not known yet whether the instance was started. The same start sent again begins no second instance, and its answer tells the outcome once it is known.",
+    code: PublicApiErrorCode.StartUndecided,
+    message: "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can.",
   } });
-  assert.equal(internal.reports[0]?.error, undecided);
+  assert.deepEqual(internal.reports, []);
 });
 
 test("returns 404 for an unknown exact version without entering engine start", async () => {
@@ -316,18 +318,18 @@ test("rejects malformed references and leaves unknown paths unclaimed", async ()
   );
 });
 
-test("maps engine and start-integrity failures to the same generic 500", async () => {
-  for (const behavior of [StartBehavior.Throw, StartBehavior.IntegrityFailure]) {
+test("tells a start the engine gave no answer to as open, damaged data as a failure, and private detail of neither", async () => {
+  for (const [behavior, status, reports] of [[StartBehavior.Throw, 503, 0], [StartBehavior.IntegrityFailure, 500, 1]] as const) {
     const recorded = recordingInternalFailures();
     const fixture = createFixture(behavior, [storedDefinition], recorded.reporter);
     const response = await fixture.routes.handle(startRequest());
-    assert.equal(response?.status, 500, behavior);
+    assert.equal(response?.status, status, behavior);
     assert.doesNotMatch(
       await response!.text(),
       /private start detail|bounded opaque evidence|sha256/u,
       behavior,
     );
-    assert.equal(recorded.reports.length, 1, behavior);
+    assert.equal(recorded.reports.length, reports, behavior);
   }
 });
 

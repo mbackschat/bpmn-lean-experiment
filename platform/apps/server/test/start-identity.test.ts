@@ -46,7 +46,7 @@ for (const [when, asked] of [
       server.engine.answerAgain();
       const deadline = Date.now() + 5_000;
       let repeated = await start("once");
-      while (repeated.status === 500 && Date.now() < deadline) repeated = await start("once");
+      while ((repeated.status === 500 || repeated.status === 503) && Date.now() < deadline) repeated = await start("once");
       await server.restart();
       assert.deepEqual(await instances(), [instanceOf(repeated)]);
       assert.equal((await start("once")).status, 200);
@@ -59,7 +59,7 @@ test("two starts of one identity at once give one instance", { timeout: 30_000 }
     const answers = await Promise.all(Array.from({ length: 6 }, () => start("both")));
     assert.equal(answers.filter(({ status }) => status === 201).length, 1);
     // One that meets the other's start under way is told that it is undecided.
-    for (const { status } of answers) assert.ok(status !== undefined && [200, 201, 500].includes(status));
+    for (const { status } of answers) assert.ok(status !== undefined && [200, 201, 503].includes(status));
     const again = await start("both");
     assert.equal(again.status, 200);
     assert.deepEqual(await instances(), [instanceOf(again)]);

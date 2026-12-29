@@ -5,7 +5,9 @@ import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
  * Nobody else would: one given up for good stays, and an item that has the same key later would never be claimed. A Worker
  * that holds the lease finds it lost.
  *
- * The lease row is locked first, as a Worker locks it before the item's own row, so that the two never wait for each other.
+ * The lease row is locked first, as a Worker locks it before the item's own row, so where there is one the two never wait for each
+ * other. An item that no Worker claimed yet has none, and one that claims it just then can still meet the removal in a deadlock,
+ * which PostgreSQL ends by failing one of the two: the Worker asks again, and a removal that failed changed nothing and can be repeated.
  */
 export async function removeRecoveryItem(
   session: PostgresqlSession,

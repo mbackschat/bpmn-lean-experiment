@@ -59,7 +59,7 @@ export class ConfirmedProcessInstancePublicationService {
 
   /**
    * Dispatches only from a freshly won reserved-to-starting transition; a lost one is left to its winner, whose outcome is
-   * waited for. A host that cannot make the start ready leaves the row `reserved`, since nothing was sent.
+   * waited for. A winner that stores none in that time may be gone, so the engine is asked then, and nothing is sent. A host that cannot make the start ready leaves the row `reserved`, since nothing was sent.
    */
   async startDirect(
     reservation: DirectProcessInstanceReservation,
@@ -136,10 +136,13 @@ export class ConfirmedProcessInstancePublicationService {
         record = await this.#describeOnly(record, snapshot, host);
       }
     } else {
-      // Without the dispatch right only `indeterminate` is described. A `starting` row belongs to the dispatcher that
-      // won it: a description now answers `missing` while that start is in flight and would demote the owner's row.
+      // A `starting` row belongs to the dispatcher that won it: a description answers `missing` while that start is in flight,
+      // which must not demote the owner's row. What the engine tells for good the owner would store as well.
       record = await this.#awaitSender(record);
-      if (record.state === ConfirmedProcessInstanceState.Indeterminate) record = await this.#describeOnly(record, snapshot, host);
+      const isStarting = record.state === ConfirmedProcessInstanceState.Starting;
+      if (isStarting || record.state === ConfirmedProcessInstanceState.Indeterminate) {
+        record = await this.#describeOnly(record, snapshot, host, isStarting);
+      }
     }
 
     switch (record.state) {
@@ -324,10 +327,17 @@ export class ConfirmedProcessInstancePublicationService {
     return record;
   }
 
+  /** Tells why nobody knows yet what became of the start of `processInstanceId`, where nothing else was told of it. */
+  reportUndecided(processInstanceId: string): void {
+    this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.DirectStartUndecided, { processInstanceId }));
+  }
+
+  /** `ownedElsewhere` says that another dispatcher may still send the start, so that an open answer changes nothing. */
   async #describeOnly(
     record: ConfirmedProcessInstanceRecord,
     reservation: DirectProcessInstanceReservation,
     host: DirectProcessInstanceHost,
+    ownedElsewhere = false,
   ): Promise<ConfirmedProcessInstanceRecord> {
     let description;
     try {
@@ -343,6 +353,7 @@ export class ConfirmedProcessInstancePublicationService {
       case "failing":
       case "missing":
       case "unavailable":
+        if (ownedElsewhere) return await this.#requireStart(record);
         if (record.state === ConfirmedProcessInstanceState.Starting) {
           return (await this.#repository.compareAndSetState(
             record,

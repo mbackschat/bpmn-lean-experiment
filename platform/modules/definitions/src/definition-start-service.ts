@@ -303,6 +303,7 @@ export class DefinitionStartService {
         throw new DefinitionStartFailingError(reference);
       case "pending":
       case "unavailable":
+        this.#confirmedInstances.reportUndecided(own.instance.processInstanceId);
         throw new DefinitionStartUndecidedError(reference);
       case "notCommitted":
         throw new DefinitionStartIntegrityError(reference);
@@ -337,7 +338,12 @@ export class DefinitionStartService {
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
       const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
-      throw failing ? new DefinitionStartFailingError(reference, options) : new DefinitionStartUndecidedError(reference, options);
+      if (failing) throw new DefinitionStartFailingError(reference, options);
+      // Why a start could not be sent, or got no answer, was told where it happened.
+      if (record.state !== ConfirmedProcessInstanceState.Reserved && dispatchFailure === undefined) {
+        this.#confirmedInstances.reportUndecided(record.instance.processInstanceId);
+      }
+      throw new DefinitionStartUndecidedError(reference, options);
     }
     return {
       status: DefinitionVersionStartStatus.Started,
