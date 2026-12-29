@@ -16,13 +16,13 @@ import { ProcessClient, ResultKind, Scheduling, type HostConfig, type JsonValue 
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, type EffectHandler } from "@bpmn-lean/temporal-host/worker";
 
-import { completeTask, instanceId } from "./fixtures/capacity-journey.ts";
-import { hasUserTask, probe, servedBy, until } from "./fixtures/live-instance.ts";
-import { flows, model, service, user } from "./fixtures/service-tasks.ts";
+import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
+import { hasUserTask, probe, servedBy, until } from "../fixtures/live-instance.ts";
+import { flows, model, service, user } from "../fixtures/service-tasks.ts";
 
-const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
-const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
-const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../dist/untaken-steps.js", import.meta.url).href) as typeof import("../src/untaken-steps.ts");
+const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
+const { handlerQueue } = await import(new URL("../../dist/handler-queue.js", import.meta.url).href) as typeof import("../../src/handler-queue.ts");
+const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../../dist/untaken-steps.js", import.meta.url).href) as typeof import("../../src/untaken-steps.ts");
 
 /** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
 const pendingScheduled = 1;
@@ -33,7 +33,7 @@ let environment: TestWorkflowEnvironment;
 
 before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "effect-serving",
-    downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)) });
+    downloadDirectory: fileURLToPath(new URL("../../../../.cache/temporal-cli/", import.meta.url)) });
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
@@ -267,7 +267,7 @@ test("forty parallel steps, thirty-two of which nobody serves: the eight others 
     flows(["Start", "Split"], ["Split", "U"], ["U", "Then"], ...beside("Split", away), ...beside("Then", here), ["Join", "End"]));
   const processes = new ProcessClient(environment.client, queue);
   const id = `served-${randomUUID()}`;
-  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/quick-loans.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/quick-loans.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
   const connection = environment.nativeConnection;
   const called: string[] = [];
   const serving = (topic: string) => Worker.create({ connection, taskQueue: handlerQueue(queue, { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: topic }),
