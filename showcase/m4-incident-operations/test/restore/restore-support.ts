@@ -75,7 +75,8 @@ export async function startTemporal(file: string): Promise<Temporal> {
 
 /** Copies the state of a running Temporal as it is at one moment. */
 export function backUpTemporal(file: string, backup: string): void {
-  const database = new DatabaseSync(file, { timeout: 5_000 });
+  // Temporal's own schema writes the paths of its generated columns in double quotes.
+  const database = new DatabaseSync(file, { timeout: 5_000, enableDoubleQuotedStringLiterals: true });
   try {
     database.prepare("VACUUM INTO ?").run(backup);
   } finally {
