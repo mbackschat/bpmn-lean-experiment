@@ -1,9 +1,11 @@
 /** A task or an incident that somebody dealt with leaves the shared list at once, not only when its instance is read again. */
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 
 import { PostgresqlIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import type { BoundIncidentAction, IncidentActionResult } from "@bpmn-lean/platform-operate";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
 
@@ -42,8 +44,8 @@ if (baseUrl === undefined) {
   });
 
   /** Sends Retry for the instance's incident and records what the engine answered. */
-  async function retry(id: string, outcome: Outcome): Promise<void> {
-    const repository = new PostgresqlIncidentActionRepository(runtime);
+  async function retry(id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
+    const repository = new PostgresqlIncidentActionRepository(over);
     const { instance: hostingInstance, locator } = processPublication(id);
     const { incident } = failedEffect(id);
     const interaction = { kind: "retryIncident", incidentId: incident.id } as const;
@@ -58,8 +60,8 @@ if (baseUrl === undefined) {
   }
 
   /** Claims the instance's task, completes it and records what the engine answered. */
-  async function complete(id: string, outcome: Outcome): Promise<void> {
-    const repository = new PostgresqlWorkRepository(runtime);
+  async function complete(id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
+    const repository = new PostgresqlWorkRepository(over);
     const task: WorkTaskReference = { hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation: 1 } };
     const own = <Event extends object>(event: Event) => ({ ...event, ...task });
     const { audit: { claimed, idempotent, conflict }, ...claim } = claimInput(`claim-${id}`, "ada", 0, `claim-${id}`);
@@ -71,6 +73,37 @@ if (baseUrl === undefined) {
       binding, audit: completionAudit(binding, outcome),
       outcome: outcome === "rejected" ? { kind: "semanticRejected", outcome } : { kind: outcome },
     })).kind, "recorded");
+  }
+
+  /** A database whose transaction stops between the number of its committed event and its own commit. */
+  function pausedAtItsNumber(): Readonly<{ database: PostgresqlRuntime; numbered: Promise<void>; goOn: () => void }> {
+    const [numbered, commit] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const transaction: PostgresqlRuntime["transaction"] = async (run) => await runtime.transaction(async (session) => await run({
+      query: async (query) => {
+        const result = await session.query(query);
+        if (/INSERT INTO bpmn_platform\.\w+_audit_outbox/u.test(query.text) && query.values?.includes("committed")) {
+          numbered.resolve();
+          await commit.promise;
+        }
+        return result as never;
+      },
+    }));
+    const database: PostgresqlRuntime = {
+      transaction,
+      query: runtime.query.bind(runtime),
+      withDedicatedSession: runtime.withDedicatedSession.bind(runtime),
+      databaseClockEpochMs: runtime.databaseClockEpochMs.bind(runtime),
+      close: runtime.close.bind(runtime),
+    };
+    return { database, numbered: numbered.promise, goOn: commit.resolve };
+  }
+
+  async function somebodyWaitsForALock(): Promise<void> {
+    for (;;) {
+      const { rows } = await runtime.query({ text: "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'" });
+      if (rows.length > 0) return;
+      await setTimeout(20);
+    }
   }
 
   for (const [index, finish] of [[0, retry], [1, complete]] as const) {
@@ -109,6 +142,29 @@ if (baseUrl === undefined) {
         await Promise.all([runtime.transaction(answer.apply), finish(ids[number]!, "committed")]);
       }
       assert.deepEqual(await told(), []);
+    });
+
+    test(`${list.name}: a commit that has its number but is not visible yet is missed by no reading, although another one follows`, { timeout: 20_000 }, async () => {
+      const shared = lists({ sharedForMs: 60_000 })[index];
+      await start("first", "open", "second");
+      await turn(list);
+      await setTimeout(3);
+      const nextRound = await list.list(1);
+      assert.equal(nextRound.length, 3);
+      const { database, numbered, goOn } = pausedAtItsNumber();
+      const first = finish("first", "committed", database);
+      await numbered;
+      const second = finish("second", "committed");
+      // Were the second one to get the next number and commit, a reading from here on would take the first one for known.
+      await Promise.race([second, somebodyWaitsForALock()]);
+      assert.ok((await told(shared)).includes("first"));
+      const answers = [];
+      for (const key of nextRound) answers.push(await list.prepare(key));
+      goOn();
+      await Promise.all([first, second]);
+      assert.deepEqual(await told(shared), ["open"]);
+      for (const answer of answers) if ("apply" in answer && answer.apply !== undefined) await runtime.transaction(answer.apply);
+      assert.deepEqual(await told(), ["open"]);
     });
 
     test(`${list.name}: what the engine refused, or gave no answer to, stays`, async () => {
