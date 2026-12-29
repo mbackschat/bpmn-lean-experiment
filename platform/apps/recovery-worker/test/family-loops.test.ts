@@ -254,7 +254,6 @@ test("every outcome of a family's step reaches the loop as the same outcome with
     ["Operate", mapOperateRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "registrationAndProjection", cause }), "fail"],
     ["Work snapshot", mapWorkSnapshotRecoveryStep(complete), "complete"],
     ["Work snapshot", mapWorkSnapshotRecoveryStep(undecided), "undecided"],
-    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "generationItem", cause }), "fail"],
   ] as const) {
     assert.equal(outcome.kind, expected, family);
     assert.equal(outcome.cause, cause, `${family} ${expected}`);

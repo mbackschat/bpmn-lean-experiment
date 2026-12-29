@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicHeldStep, PublicIncident, PublicIncidentSnapshot, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps } from "@bpmn-lean/platform-contracts";
+import type { PublicAgedReadings, PublicHeldStep, PublicIncident, PublicIncidentSnapshot, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -25,11 +25,13 @@ import { RefreshNote } from "./refresh-note.tsx";
 import type { HeldStepReleases } from "./held-steps.tsx";
 import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
 import { LatestRequest } from "./latest-request.ts";
-import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
+import { IncidentCollection } from "./incident-collection.tsx";
+import { incidentKey, namedIncidentOf } from "./incident-key.ts";
+import type { NamedIncident } from "./incident-key.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
-import { awaitsNewInstances, NewInstances, UnreadInstances } from "./unread-instances.tsx";
+import { AgedReadings, awaitsNewInstances, NewInstances, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -55,6 +57,8 @@ export function IncidentsPanel({
   const [held, setHeld] = useState<readonly PublicHeldStep[]>([]);
   const [untaken, setUntaken] = useState<PublicUntakenSteps | null>(null);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
+  const [aged, setAged] = useState<PublicAgedReadings | null>(null);
+  const [omitted, setOmitted] = useState<OmittedCounts>({});
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
   const [shown, setShown] = useState(false);
@@ -68,7 +72,7 @@ export function IncidentsPanel({
   const rowRefs = useRef(new Map<string, RefObject<HTMLButtonElement | null>>());
   const selectionGeneration = useRef(0);
   const retainedAction = useRef(false);
-  const requestedIncident = useRef<PublicIncident | null>(null);
+  const requestedIncident = useRef<NamedIncident | null>(null);
   const active = useRef(isActive);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const routed = navigation !== undefined;
@@ -89,6 +93,8 @@ export function IncidentsPanel({
     setHeld(snapshot.heldSteps ?? []);
     setUntaken(snapshot.untakenSteps ?? null);
     setUnread(snapshot.unread ?? null);
+    setAged(snapshot.aged ?? null);
+    setOmitted({ incidents: snapshot.omittedIncidents, heldSteps: snapshot.omittedHeldSteps });
   }, []);
 
   /** The snapshot as it is shown now, or `null` when none came or a later reading took its place. */
@@ -118,7 +124,7 @@ export function IncidentsPanel({
   // The list of the unknown instances last, so that its answer is awaited and no other reading takes its place.
   const instanceReleases = useInstanceReleases(api, useCallback(async () => { await Promise.all([loadCollection(), loadUnknown()]); }, [loadCollection, loadUnknown]));
 
-  const openIncident = useCallback(async (incident: PublicIncident): Promise<void> => {
+  const openIncident = useCallback(async (incident: NamedIncident): Promise<void> => {
     if (retainedAction.current) return;
     selectionGeneration.current += 1;
     requestedIncident.current = incident;
@@ -154,7 +160,7 @@ export function IncidentsPanel({
     };
   }, [isActive, loadCollection, openIncident, routed]);
 
-  // The page reads its list when it is opened. Only while the list lacks new instances is it read again, so that they appear by themselves.
+  // The page reads its list when it is opened. Only while the list lacks new instances is it read again, so that what they have is added by itself.
   useEffect(() => {
     if (!isActive || loading || detailSelection !== null || (routed && routeIncident !== undefined) || !awaitsNewInstances(unread)) return;
     const timer = window.setTimeout(() => {
@@ -181,29 +187,17 @@ export function IncidentsPanel({
       void loadCollection();
       return;
     }
-    let current = true;
-    void (async () => {
-      try {
-        const snapshot = await api.listIncidents();
-        if (!current) return;
-        show(snapshot);
-        setLoading(false);
-        const incident = snapshot.incidents.find((candidate) => incidentKey(candidate) === routeIncident);
-        if (incident === undefined) {
-          throw new Error(snapshot.unread === undefined
-            ? "No matching current public incident was found."
-            : "It may belong to a Process instance that has not been or could not be read. Try again in a moment.");
-        }
-        await openIncident(incident);
-      } catch (cause: unknown) {
-        if (current) setLookupError(collectionErrorMessage(cause));
-      }
-    })();
+    // The list may be missing, or may not show the incident: a link opens it by its own identity.
+    const named = namedIncidentOf(routeIncident);
+    if (named === null) {
+      setLookupError("This link names no incident.");
+      return;
+    }
+    void openIncident(named);
     return () => {
-      current = false;
       detailLoader.current.clear(() => undefined);
     };
-  }, [api, isActive, loadCollection, openIncident, routeIncident, routed, show]);
+  }, [isActive, loadCollection, openIncident, routeIncident, routed]);
 
   useEffect(() => {
     const pending = restoreCollectionFocus.current;
@@ -283,7 +277,7 @@ export function IncidentsPanel({
 
   return (
     <IncidentsOverview
-      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} omitted={omitted} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
       loading={loading} shown={shown} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -302,12 +296,17 @@ export function IncidentsPanel({
   );
 }
 
+/** How many entries the list has beyond those it shows. */
+type OmittedCounts = Readonly<{ incidents?: number | undefined; heldSteps?: number | undefined }>;
+
 type IncidentsOverviewProps = Readonly<{
   incidents: readonly PublicIncident[];
   unsupported: readonly PublicUnsupportedIncident[];
   held: readonly PublicHeldStep[];
   untaken: PublicUntakenSteps | null;
   unread: PublicUnreadInstances | null;
+  aged: PublicAgedReadings | null;
+  omitted: OmittedCounts;
   failing: FailingInstancesView;
   losses: HistoryLossesView;
   engine: EnginePopulationView;
@@ -328,7 +327,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, failing, losses, engine, search, unknown, instanceReleases, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  incidents, unsupported, held, untaken, unread, aged, omitted, failing, losses, engine, search, unknown, instanceReleases, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -348,9 +347,16 @@ export function IncidentsOverview({
         : shown ? <RefreshNote>Loading current incidents…</RefreshNote>
           : <p role="status" className={styles.status}>Loading current incidents…</p>}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
+      <AgedReadings aged={aged} />
+      <OmittedEntries entries={[
+        { name: "incidents", shown: incidents.length, omitted: omitted.incidents },
+        { name: "held steps", shown: held.length, omitted: omitted.heldSteps },
+      ]}>
+        They are those of the Process instances that the platform has known longest. The others appear as these are dealt with.
+      </OmittedEntries>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
       {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
-        ? <p className={styles.empty}>No current incidents.</p>
+        ? <p className={styles.empty}>{aged === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
       {tellsUnrecordedInstance(search) ? <InstanceSearchSection view={search} /> : null}

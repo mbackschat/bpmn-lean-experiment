@@ -8,7 +8,7 @@ import {
   type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
 
-import { currentListCeilings, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, TimerStartWish } from "@bpmn-lean/platform-contracts";
 
 import { PlatformConfigurationError } from "./configuration-error.js";
 import {
@@ -59,7 +59,9 @@ export type PlatformServerConfig = Readonly<{
   fakeActorId: string;
   fakeActorGroups: readonly string[];
   operationsGroupId: string;
+  /** How many instances one look at the task list asks the engine for in local mode; in shared mode recovery asks them. */
   maxWorkProcesses: number;
+  /** How many tasks the list shows; the rest are counted. */
   maxWorkTasks: number;
   /** What the timer of a process deployed for the first time does where the deployment does not say; `active` when absent. */
   timerStartDefault?: TimerStartWish;
@@ -154,12 +156,12 @@ export function readPlatformServerConfig(
     maxWorkProcesses: readPositiveSafeInteger(
       environment,
       "PLATFORM_MAX_WORK_PROCESSES",
-      currentListCeilings.openInstances,
+      currentListSizes.askedInstances,
     ),
     maxWorkTasks: readPositiveSafeInteger(
       environment,
       "PLATFORM_MAX_WORK_TASKS",
-      currentListCeilings.entries,
+      currentListSizes.shownEntries,
     ),
     timerStartDefault: requireTimerStartDefault(environment.PLATFORM_TIMER_START_DEFAULT ?? TimerStartWish.Active, "PLATFORM_TIMER_START_DEFAULT"),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.

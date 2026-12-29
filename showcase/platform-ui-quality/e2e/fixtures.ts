@@ -2,8 +2,6 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
-import { listCeilingMessage } from "../../../platform/contracts/src/list-ceiling.ts";
-
 export enum FixtureWorkState {
   Normal = "normal",
   Empty = "empty",
@@ -13,10 +11,9 @@ export enum FixtureWorkState {
   Unsupported = "unsupported",
   Incomplete = "incomplete",
   NewInstance = "newInstance",
-  AboveCeiling = "aboveCeiling",
+  Aged = "aged",
+  Silent = "silent",
 }
-
-export const workCeilingMessage = listCeilingMessage({ counted: "openInstances", limit: 100 }, "installation");
 
 export enum FixtureTaskDetailState {
   Compatible = "compatible",
@@ -94,6 +91,7 @@ export async function installPublicApiFixtures(
   let completionAttempt = 0;
   let newUntil: number | undefined;
   let detailRequested = false;
+  const claims: FixtureClaims = new Map();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -108,16 +106,13 @@ export async function installPublicApiFixtures(
           },
         }, 503);
       }
-      if (work === FixtureWorkState.AboveCeiling) {
-        return json(route, { error: { code: "listCeilingExceeded", message: workCeilingMessage } }, 503);
-      }
       if (
         work === FixtureWorkState.Empty ||
         (work === FixtureWorkState.EmptyAfterDetail && detailRequested)
       ) {
         return json(route, { tasks: [] });
       }
-      const candidates = taskCandidates(options);
+      const candidates = taskCandidates(options, claims);
       if (work === FixtureWorkState.Unsupported) {
         const [{ hostingInstance, task }] = candidates;
         const { processInstanceId, elementId } = task.id;
@@ -129,7 +124,22 @@ export async function installPublicApiFixtures(
       if (work === FixtureWorkState.Incomplete) {
         return json(route, { tasks: candidates, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
       }
+      if (work === FixtureWorkState.Aged || work === FixtureWorkState.Silent) {
+        const oldestEpochMs = 1_798_372_800_000;
+        return json(route, {
+          tasks: candidates, omittedTasks: 12,
+          aged: { processInstances: 30, ofProcessInstances: 512, oldestEpochMs, nothingReadSinceEpochMs: work === FixtureWorkState.Silent ? oldestEpochMs + 20_000 : null },
+        });
+      }
       return json(route, { tasks: candidates });
+    }
+    if (request.method() === "PUT" && path.endsWith("/claim")) {
+      const claimed = taskFromPath(path.slice(0, -"/claim".length), taskCandidates(options, claims));
+      if (claimed !== undefined) {
+        const claim = { actorId: "demo-user", generation: claimed.claimGeneration + 1 };
+        claims.set(claimed.task.id.activation, claim);
+        return json(route, { taskId: claimed.task.id, claim }, 201);
+      }
     }
     if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) {
       detailRequested = true;
@@ -142,7 +152,7 @@ export async function installPublicApiFixtures(
         completionAttempt,
       );
     }
-    return fulfillPublicRequest(route, options);
+    return fulfillPublicRequest(route, options, claims);
   });
 }
 
@@ -167,6 +177,7 @@ export const fixtureLabels = longText;
 async function fulfillPublicRequest(
   route: Route,
   options: PublicApiFixtureOptions,
+  claims: FixtureClaims,
 ): Promise<void> {
   const request = route.request();
   const url = new URL(request.url());
@@ -211,7 +222,7 @@ async function fulfillPublicRequest(
     }
   }
   if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) {
-    const task = taskFromPath(path, taskCandidates(options));
+    const task = taskFromPath(path, taskCandidates(options, claims));
     if (task !== undefined) {
       return json(route, taskDetail(
         task,
@@ -262,7 +273,19 @@ function taskFromPath(
   );
 }
 
-function taskCandidates(options: PublicApiFixtureOptions) {
+/** What was claimed on the page, by the task's activation, which differs between the fixture's tasks. */
+type FixtureClaims = Map<number, Readonly<{ actorId: string; generation: number }>>;
+
+function taskCandidates(options: PublicApiFixtureOptions, claims: FixtureClaims) {
+  const [first, ...others] = fixtureTasks(options);
+  const current = (task: ReturnType<typeof workTask>): ReturnType<typeof workTask> => {
+    const claim = claims.get(task.task.id.activation);
+    return claim === undefined ? task : { ...task, claim, claimGeneration: claim.generation };
+  };
+  return [current(first), ...others.map(current)] as const;
+}
+
+function fixtureTasks(options: PublicApiFixtureOptions) {
   if (options.taskDetail !== FixtureTaskDetailState.CalledProcess) return tasks;
   const selected = tasks[0];
   if (selected === undefined) return tasks;

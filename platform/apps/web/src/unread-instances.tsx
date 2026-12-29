@@ -1,7 +1,8 @@
 import { UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { PublicUnreadInstance, PublicUnreadInstances } from "@bpmn-lean/platform-contracts";
+import type { PublicAgedReadings, PublicUnreadInstance, PublicUnreadInstances } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
+import type { ReactNode } from "react";
 
 import styles from "./unsupported-entries.module.css";
 
@@ -46,7 +47,37 @@ export function awaitsNewInstances(unread: PublicUnreadInstances | null | undefi
 }
 
 /**
- * The line about instances that began after the list was read. It stands behind the entries, so that they stay in their place
+ * The line that says how old a list is. It stands before the entries, because a person judges them by it. Only that the
+ * engine is silent is announced: on a busy platform the other changes with every reading.
+ */
+export function AgedReadings({ aged }: Readonly<{ aged: PublicAgedReadings | null | undefined }>) {
+  if (aged === null || aged === undefined) return null;
+  const { processInstances, ofProcessInstances, oldestEpochMs, nothingReadSinceEpochMs } = aged;
+  return (
+    <div className={styles.notices} data-ui="aged-readings">
+      {nothingReadSinceEpochMs !== null
+        ? <p role="status">Nothing has been read from the engine since <Since epochMs={nothingReadSinceEpochMs} />. This list is as it was then, and its oldest reading is from <Since epochMs={oldestEpochMs} />.</p>
+        : <p>{`${processInstances} of ${ofProcessInstances} open Process instances ${processInstances === 1 ? "was" : "were"} read some time ago, the oldest at `}<Since epochMs={oldestEpochMs} />. What they show here may have changed since.</p>}
+    </div>
+  );
+}
+
+/** Says how many entries are not shown, and by `children` when they will be. */
+export function OmittedEntries({ entries, children }: Readonly<{
+  entries: readonly Readonly<{ name: string; shown: number | undefined; omitted: number | undefined }>[];
+  children: ReactNode;
+}>) {
+  const lines = entries.flatMap(({ name, shown = 0, omitted }) =>
+    omitted === undefined ? [] : [`${shown} of ${shown + omitted} ${name} are shown.`]);
+  return lines.length === 0 ? null : (
+    <div className={styles.notices} data-ui="omitted-entries">
+      <p>{lines.map((line) => `${line} `)}{children}</p>
+    </div>
+  );
+}
+
+/**
+ * The line about instances that no reading of the list has come to yet, most often because they are new. It stands behind the entries, so that they stay in their place
  * when it comes and goes, and is not announced, because on a busy platform it changes with every reading.
  */
 export function NewInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances | null | undefined; entries: "open tasks" | "incidents, held steps or untaken steps" }>) {
@@ -54,7 +85,7 @@ export function NewInstances({ unread, entries }: Readonly<{ unread: PublicUnrea
   if (count === 0) return null;
   return (
     <div className={styles.notices} data-ui="new-instances">
-      <p>{count === 1 ? "1 new Process instance has" : `${count} new Process instances have`} not been read yet. If {count === 1 ? "it has" : "they have"} {entries}, {count === 1 ? "they" : "these"} appear here by themselves.</p>
+      <p>{count === 1 ? "1 Process instance has" : `${count} Process instances have`} not been read yet. If {count === 1 ? "it has" : "they have"} {entries}, {count === 1 ? "they" : "these"} are added here by themselves.</p>
     </div>
   );
 }
@@ -87,6 +118,9 @@ export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUn
             <li key={cause}>{summaries[cause](processInstances)}, since <Since epochMs={sinceEpochMs} />.</li>
           ))}
         </ul>
+        {unread.unnamed === undefined ? null : (
+          <p>{unread.unnamed === 1 ? "The record of 1 of them is damaged, so that it cannot be named here." : `The records of ${unread.unnamed} of them are damaged, so that they cannot be named here.`}</p>
+        )}
       </div>
       {instances === undefined ? null : (
         <DataTable

@@ -8,7 +8,6 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
-  listCeilingMessage,
   matchIncidentActionPath,
   matchIncidentAuditPath,
   matchIncidentDetailPath,
@@ -22,7 +21,6 @@ import type {
   IncidentActionRequest,
   IncidentAuditPage,
   InternalFailureReporter,
-  ListCeiling,
   NormalizedIncidentAuditRequest,
   PublicApiErrorCatalogCode,
   PublicApiErrorResponse,
@@ -42,6 +40,7 @@ import type {
 
 import { readBoundedBody } from "./bounded-body.js";
 import {
+  IncidentEntryNotFoundError,
   IncidentSnapshotUnavailableError,
 } from "./incident-contracts.js";
 import type {
@@ -138,7 +137,11 @@ export class IncidentHttpRoutes {
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
       if (error instanceof IncidentSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable() : ceilingExceeded(error.ceiling);
+        return snapshotUnavailable(route.kind === RouteKind.Detail || route.kind === RouteKind.Action
+          ? error instanceof IncidentEntryNotFoundError
+            ? "This incident or held step was not found. It is probably dealt with already, but not every open Process instance was read recently, so that is not certain."
+            : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
+          : IncidentSnapshotUnavailableMessage);
       }
       return this.#internalFailure(request, error);
     }
@@ -346,16 +349,12 @@ function conflict(): Response {
   );
 }
 
-function snapshotUnavailable(): Response {
+function snapshotUnavailable(message: string): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.IncidentSnapshotUnavailable,
-    IncidentSnapshotUnavailableMessage,
+    message,
   );
-}
-
-function ceilingExceeded(ceiling: ListCeiling): Response {
-  return errorResponse(503, PublicApiErrorCode.ListCeilingExceeded, listCeilingMessage(ceiling, "version"));
 }
 
 function internalFailure(): Response {

@@ -1,12 +1,12 @@
 /**
- * What a person does with one task, one incident or one held step depends on no whole list: over the HTTP routes of the
- * shared server it succeeds beside more open instances than a list may cover, and with a list older than it may be.
+ * What a person sees in the two lists and does with one task, one incident or one held step, over the HTTP routes of the
+ * shared server: neither many open instances nor an old or damaged reading takes a list or an entry from anybody.
  */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { incidentActionPath, incidentDetailPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath } from "@bpmn-lean/platform-contracts";
-import type { IncidentActionRequest, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
+import { incidentActionPath, incidentDetailPath, incidentsPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import type { IncidentActionRequest, PublicIncidentSnapshot, PublicWorkTask, WorkClaimResult, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import {
   decodeOperateRecoveryCandidateKey,
@@ -67,6 +67,9 @@ if (baseUrl === undefined) {
     try {
       const [ann, otto] = await Promise.all(servers.map(async (server) => await server.listen()));
       assert.equal(await openInstances(), 101);
+      const [tasksAbove, incidentsAbove] = await bothLists(ann!, otto!);
+      assert.deepEqual([tasksAbove.tasks.length, tasksAbove.unread, tasksAbove.aged], [4, undefined, undefined]);
+      assert.deepEqual([incidentsAbove.incidents.length, incidentsAbove.heldSteps?.length, incidentsAbove.unread, incidentsAbove.aged], [4, 4, undefined, undefined]);
       await actOnEach(ann!, otto!, "above");
 
       for (const id of others) {
@@ -78,6 +81,11 @@ if (baseUrl === undefined) {
         UPDATE ${name}s SET observed_after_at = clock_timestamp() - interval '31 seconds' WHERE state = 'completed';
       `).join("") });
       assert.equal(await openInstances(), withEntries.length);
+      const [tasksOld, incidentsOld] = await bothLists(ann!, otto!);
+      for (const { aged } of [tasksOld, incidentsOld]) {
+        assert.deepEqual([aged?.processInstances, aged?.ofProcessInstances], [withEntries.length, withEntries.length]);
+        assert.ok(Date.now() - aged!.oldestEpochMs >= 31_000);
+      }
       await actOnEach(ann!, otto!, "old");
     } finally {
       await Promise.all(servers.map(async (server) => { await server.close(); }));
@@ -85,6 +93,44 @@ if (baseUrl === undefined) {
     assert.deepEqual(completed, rounds.map((round) => `task-${round}`));
     assert.deepEqual(reports, []);
   });
+
+  test("one damaged instance and more entries than a list shows take neither list from anybody, and are told", async () => {
+    await runtime.query({ text: "TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_generations, bpmn_platform.work_processes, bpmn_platform.work_snapshot_generations CASCADE; INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1); INSERT INTO bpmn_platform.work_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1)" });
+    for (const entries of [tasks, incidents, holds]) entries.clear();
+    const ids = Array.from({ length: 502 }, (_, index) => `many-${String(index).padStart(3, "0")}`);
+    for (const id of ids) {
+      tasks.set(id, reviewTask(id));
+      incidents.set(id, failedEffect(id));
+      await operate.recordConfirmed(processPublication(id));
+      await work.recordConfirmedProcessInstance(processPublication(id));
+    }
+    await readBothLists(ids.length);
+    await runtime.query({ text: `
+      UPDATE bpmn_platform.work_snapshot_tasks SET task_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
+      UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
+    ` });
+    const told: unknown[] = [];
+    const servers = await Promise.all(["ann", "otto"].map(async (actorId) =>
+      await createSharedReplica({ connectionString: database.connectionString, engine: engine(), reports: told, actorId })));
+    try {
+      const [ann, otto] = await Promise.all(servers.map(async (server) => await server.listen()));
+      const last = tasks.get("many-501")!.id;
+      await requestJson(ann!, workTaskClaimPath(last), 201, put({ actionId: "claim-last", expectedGeneration: 0 }));
+      const [listed, failed] = await bothLists(ann!, otto!);
+      assert.deepEqual([listed.tasks.length, listed.omittedTasks], [500, 1]);
+      assert.deepEqual(listed.tasks.slice(0, 2).map(({ task }) => task.id.processInstanceId), ["many-501", "many-000"], "what Ann works on comes first, then what waits longest");
+      assert.deepEqual([failed.incidents.length, failed.omittedIncidents], [500, 1]);
+      for (const { unread } of [listed, failed]) assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
+      await requestJson(otto!, incidentDetailPath(incidents.get("many-501")!.incident.id), 200);
+    } finally {
+      await Promise.all(servers.map(async (server) => { await server.close(); }));
+    }
+    assert.equal(told.length, 2, "each damage is reported once, by the server whose list has it");
+  });
+
+  async function bothLists(ann: string, otto: string): Promise<readonly [WorkTaskSnapshot, PublicIncidentSnapshot]> {
+    return [await requestJson(ann, workTasksPath(), 200) as WorkTaskSnapshot, await requestJson(otto, incidentsPath(), 200) as PublicIncidentSnapshot];
+  }
 
   /** Ann works on tasks and Otto on incidents, each with the identities that they have on an open page or in a link. */
   async function actOnEach(ann: string, otto: string, round: "above" | "old"): Promise<void> {
@@ -151,7 +197,7 @@ if (baseUrl === undefined) {
   }
 
   /** One round of each list, as the recovery Workers read it. */
-  async function readBothLists(): Promise<void> {
+  async function readBothLists(instances = 101): Promise<void> {
     const attempt = { deadlineEpochMs: Date.now() + 30_000 };
     const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({ runtime, maxIncidentsPerProcess: 10, gateway: { observeIncidents: observedIncidents } });
     const workStep = new PostgresqlWorkSnapshotRecoveryStep({
@@ -169,7 +215,7 @@ if (baseUrl === undefined) {
     };
     const incidentKeys = await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, 30_000);
     const workKeys = await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1_000, 30_000);
-    assert.deepEqual([new Set(incidentKeys.map(decodeOperateRecoveryCandidateKey)).size, workKeys.length], [101, 101]);
+    assert.deepEqual([new Set(incidentKeys.map(decodeOperateRecoveryCandidateKey)).size, workKeys.length], [instances, instances]);
     for (const key of incidentKeys) await apply(await incidentStep.prepare(key, attempt));
     for (const key of workKeys) await apply(await workStep.prepare(key, attempt));
   }

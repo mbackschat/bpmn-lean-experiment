@@ -21,8 +21,9 @@ export type StoredIncidentSubject = Readonly<{
 }>;
 
 /**
- * Finds what one action is about in the newest complete generation by its own key, however old that generation is and
- * however many instances are open: the engine judges the command, which names exactly this incident or hold.
+ * Finds what one action is about by its own key in the generation that the list tells, however old that generation is and
+ * however many instances are open: the engine judges the command, which names exactly this incident or hold. Before the first
+ * generation is complete the list tells the one being built, and whoever sees an entry there can act on it.
  *
  * The hosting instance is the first column of the key. Where the action names a called instance, which has no registration,
  * only the stored entry tells which one hosts it, and the one generation is searched for it.
@@ -121,7 +122,7 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
       ${columns}
     FROM bpmn_platform.operate_incident_snapshot_control AS control
     JOIN ${table} AS entry
-      ON entry.generation = control.completed_generation
+      ON entry.generation = COALESCE(control.completed_generation, control.building_generation)
         AND entry.process_instance_id = ${instance}
         AND ${named}
     WHERE control.singleton = true
@@ -130,7 +131,7 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
       ${columns}
     FROM bpmn_platform.operate_incident_snapshot_control AS control
     JOIN ${table} AS entry
-      ON entry.generation = control.completed_generation
+      ON entry.generation = COALESCE(control.completed_generation, control.building_generation)
         AND entry.process_instance_id <> ${instance}
         AND ${named}
     WHERE control.singleton = true

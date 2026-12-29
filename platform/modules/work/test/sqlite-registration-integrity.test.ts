@@ -39,10 +39,10 @@ test("lists what is not closed in turn, and never reads what is", async () => {
     database.close();
     const ids = async (...page: Parameters<SqliteWorkRepository["listNonclosed"]>) =>
       (await repository.listNonclosed(...page)).map(({ instance }) => instance.processInstanceId);
-    assert.deepEqual(await ids(10), ["a", "c", "d"]);
-    assert.deepEqual(await ids(2), ["a", "c"]);
+    assert.deepEqual(await ids(10), ["d", "a", "c"]);
+    assert.deepEqual(await ids(2), ["d", "a"]);
     const [first] = await repository.listNonclosed(1);
-    assert.deepEqual(await ids(1, first), ["c"]);
+    assert.deepEqual(await ids(1, first), ["a"]);
     await assert.rejects(repository.listNonclosed(0), TypeError);
   } finally {
     repository.close();

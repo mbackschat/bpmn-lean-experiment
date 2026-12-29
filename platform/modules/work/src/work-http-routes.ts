@@ -12,7 +12,6 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
-  listCeilingMessage,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -28,7 +27,6 @@ import type {
   PublicApiErrorResponse,
   FormValidationIssue,
   InternalFailureReporter,
-  ListCeiling,
   PublicTaskDetail,
   PublicWorkTaskId,
   WorkAuditPage,
@@ -45,6 +43,7 @@ import type {
 import {
   WorkSnapshotUnavailableError,
   WorkTaskNeedsNotKnownError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
@@ -143,7 +142,7 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable(error) : ceilingExceeded(error.ceiling);
+        return snapshotUnavailable(unavailableMessage(error));
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
@@ -399,16 +398,20 @@ function forbidden(): Response {
   return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
 }
 
-function snapshotUnavailable(error: WorkSnapshotUnavailableError): Response {
-  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, error instanceof WorkTaskNeedsNotKnownError
-    ? "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform."
-    : error instanceof WorkTaskNotKnownError
-    ? "Whether this task is still open is not known at the moment. Try again in a moment."
-    : "The current Work snapshot is unavailable.");
+function snapshotUnavailable(message: string): Response {
+  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, message);
 }
 
-function ceilingExceeded(ceiling: ListCeiling): Response {
-  return errorResponse(503, PublicApiErrorCode.ListCeilingExceeded, listCeilingMessage(ceiling, "installation"));
+function unavailableMessage(error: WorkSnapshotUnavailableError): string {
+  if (error instanceof WorkTaskNotFoundError) {
+    return "This task was not found. It is probably done already, but not every open Process instance was read recently, so that is not certain. A claim on it stays as it is.";
+  }
+  if (error instanceof WorkTaskNeedsNotKnownError) {
+    return "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform.";
+  }
+  return error instanceof WorkTaskNotKnownError
+    ? "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is."
+    : "The current Work snapshot is unavailable.";
 }
 
 function internalFailure(): Response {

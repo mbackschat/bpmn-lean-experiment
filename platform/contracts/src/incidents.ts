@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import type { PublicAgedReadings } from "./aged-readings.js";
 import { compareStrings } from "./decoder-primitives.js";
 import type { PublicHeldStep, PublicReleaseHeldStepInteraction } from "./held-steps.js";
 import type { IncidentAuditPage } from "./incident-audit.js";
@@ -76,6 +77,9 @@ export type PublicIncident = DeepReadonly<{
  * `heldSteps` is present exactly when an open instance has a held step.
  * `untakenSteps` is present exactly when no Worker has taken a step of an open instance, or when that is not known of one that was read.
  * `unread` is present exactly when an open instance could not be read, so its incidents, held steps and untaken steps are missing here.
+ * `aged` is present exactly when an instance was read longer ago than the permitted age.
+ * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
+ * of the instances registered first.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
@@ -83,6 +87,9 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
   unread?: PublicUnreadInstances;
+  aged?: PublicAgedReadings;
+  omittedIncidents?: number;
+  omittedHeldSteps?: number;
 }>;
 
 /**

@@ -13,7 +13,6 @@ import {
   FixturePresentationState,
   FixtureTaskDetailState,
   FixtureWorkState,
-  workCeilingMessage,
   fixtureLabels,
   installPublicApiFixtures,
   waitForStableUi,
@@ -293,7 +292,7 @@ test("an incomplete inbox says so above its tasks without naming the instance @r
 
 test("a new instance is told in a line behind the tasks, which goes by itself once its task is there @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.NewInstance });
-  const line = page.getByText("1 new Process instance has not been read yet. If it has open tasks, they appear here by themselves.");
+  const line = page.getByText("1 Process instance has not been read yet. If it has open tasks, they are added here by themselves.");
   const tasks = page.getByRole("table", { name: "Current tasks" });
   await expect(line).toBeVisible();
   await expect(tasks).not.toContainText(fixtureLabels.task);
@@ -348,9 +347,21 @@ test("task snapshot errors are explicit", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("The current Work snapshot is unavailable.");
 });
 
-test("a task list above its ceiling says which limit it met", async ({ page }) => {
-  await openFixture(page, { work: FixtureWorkState.AboveCeiling });
-  await expect(page.getByRole("alert")).toHaveText(workCeilingMessage);
+test("an old and long inbox says so above its tasks, which stay usable @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Aged });
+  const age = page.locator('[data-ui="aged-readings"]');
+  const table = page.getByRole("table", { name: "Current tasks" });
+  await expect(age).toContainText("30 of 512 open Process instances were read some time ago, the oldest at");
+  await expect(page.locator('[data-ui="omitted-entries"]')).toContainText("4 of 16 tasks are shown.");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await age.boundingBox())!.y).toBeLessThan((await table.boundingBox())!.y);
+  await expect(table.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeEnabled();
+});
+
+test("an inbox that no longer gets readings says since when", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Silent });
+  await expect(page.getByRole("status")).toContainText("Nothing has been read from the engine since");
+  await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
 });
 
 test("a stored value that the generated form cannot show is told beside an empty choice and can be left", async ({ page }) => {

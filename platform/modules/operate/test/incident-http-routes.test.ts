@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  IncidentEntryNotFoundError,
   IncidentSnapshotUnavailableError,
   IncidentHttpRoutes,
 } from "@bpmn-lean/platform-operate";
 import type {
   IncidentMutationResult,
 } from "@bpmn-lean/platform-operate";
-import { currentListCeilings } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentActionRequest,
   IncidentAuditPage,
@@ -76,6 +76,9 @@ const incident = {
   },
   availableInteractions: [retry, cancel],
 } as const;
+
+const entryNotKnown = "Whether this incident or held step is still current is not known at the moment. Try again in a moment.";
+const entryNotFound = "This incident or held step was not found. It is probably dealt with already, but not every open Process instance was read recently, so that is not certain.";
 
 test("serves strict list, exact detail, and normalized audit filters after outbox reconciliation", async () => {
   const calls = counters();
@@ -306,7 +309,7 @@ test("one incident is served without the list, and one nobody can tell of now is
   const routes = createRoutes({ calls, unread, findIncident: async (id) => {
     if (id.effectId.elementId === incident.incident.id.effectId.elementId) return { value: incident, freshness: { observedAfterEpochMs: 7, maxAgeMs: 5_000 } };
     if (known) return null;
-    throw new IncidentSnapshotUnavailableError();
+    throw new IncidentEntryNotFoundError();
   } });
   assert.deepEqual(await (await routes.handle(request("/api/v1/incidents")))?.json(), { incidents: [incident], unread });
   const path = "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1";
@@ -317,7 +320,7 @@ test("one incident is served without the list, and one nobody can tell of now is
   known = false;
   const absent = await routes.handle(other);
   assert.equal(absent?.status, 503);
-  await assertError(absent, "incidentSnapshotUnavailable", "The current incident snapshot is unavailable.");
+  await assertError(absent, "incidentSnapshotUnavailable", entryNotFound);
   assert.equal(calls.aggregations, 1, "only the list reads the list");
 });
 
@@ -341,7 +344,7 @@ test("maps incomplete fresh snapshots to 503 while complete absence conflicts wi
       response,
       incomplete ? "incidentSnapshotUnavailable" : "conflict",
       incomplete
-        ? "The current incident snapshot is unavailable."
+        ? entryNotKnown
         : "The incident action conflicts with current state.",
     );
     assert.equal(reservations, 0);
@@ -360,41 +363,17 @@ test("maps incomplete list and detail aggregates to only the canonical 503 error
     calls,
     aggregateFailure: new IncidentSnapshotUnavailableError(),
   });
-  for (const path of [
-    "/api/v1/incidents",
-    "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1",
-  ]) {
+  for (const [path, message] of [
+    ["/api/v1/incidents", "The current incident snapshot is unavailable."],
+    ["/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1", entryNotKnown],
+  ] as const) {
     const response = await routes.handle(request(path));
     assert.equal(response?.status, 503);
     await assertError(
       response,
       "incidentSnapshotUnavailable",
-      "The current incident snapshot is unavailable.",
+      message,
     );
-  }
-});
-
-test("answers a list above its ceiling with a code and words of its own to the list, the detail and a new action", async () => {
-  for (const [ceiling, counted] of [
-    [{ counted: "openInstances", limit: currentListCeilings.openInstances }, "100 Process instances"],
-    [{ counted: "entries", limit: currentListCeilings.entries }, "1,000 entries"],
-  ] as const) {
-    const exceeded = new IncidentSnapshotUnavailableError(undefined, ceiling);
-    const recorded = recordingInternalFailures();
-    const routes = createRoutes({
-      calls: counters(), aggregateFailure: exceeded, submit: async () => { throw exceeded; }, reportInternalFailure: recorded.reporter,
-    });
-    for (const each of [
-      request("/api/v1/incidents"),
-      request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
-      actionRequest("unseen-action", retry),
-    ]) {
-      const response = await routes.handle(each);
-      assert.equal(response?.status, 503);
-      await assertError(response, "listCeilingExceeded", `More than ${counted} are open, which is more than this list can hold. ` +
-        "This is a limit of this version, not a failure. The list comes back once there are fewer.");
-    }
-    assert.deepEqual(recorded.reports, []);
   }
 });
 
@@ -412,14 +391,10 @@ test("reports the cause of an incomplete snapshot to the list, the detail and a 
     request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
     actionRequest("unseen-action", retry),
   ];
-  for (const each of requests) {
+  for (const [index, each] of requests.entries()) {
     const response = await routes.handle(each);
     assert.equal(response?.status, 503);
-    await assertError(
-      response,
-      "incidentSnapshotUnavailable",
-      "The current incident snapshot is unavailable.",
-    );
+    await assertError(response, "incidentSnapshotUnavailable", index === 0 ? "The current incident snapshot is unavailable." : entryNotKnown);
   }
   assert.deepEqual(recorded.reports.map(({ error }) => error), [unavailable, unavailable, unavailable]);
 });

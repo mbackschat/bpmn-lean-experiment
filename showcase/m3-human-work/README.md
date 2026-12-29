@@ -10,6 +10,8 @@ The [structured Human Work journey](e2e/structured-human-work-journey.spec.ts) d
 
 The [task without a form](e2e/task-without-form.spec.ts) is claimed and completed without entries, after a deployment that names a task without a group.
 
+The [journey among many instances](e2e/work-among-many-instances.spec.ts) keeps 101 instances open, more than one look at the list asks the engine for. A person finds all of them in the list, claims one, opens it by its link and after a reload, and completes it.
+
 The [changed decision table](e2e/changed-decision-table.spec.ts) shows what a new version of a DMN file does. To try it by hand:
 
 1. Under Definitions, deploy [discount.bpmn](models/discount.bpmn) together with [discount.dmn](models/discount.dmn) under the profile `cibseven-2.2.0`, and start version 1.

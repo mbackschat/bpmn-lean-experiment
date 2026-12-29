@@ -5,8 +5,14 @@
  */
 export const silenceLimitMs = 5_000;
 
-/** Why an open registration is missing from a read. Only the engine tells the last two. */
-type UnreadCause = "unanswered" | "unknown" | "unreadable";
+/** The age from which on a local list says how old a reading is, as long as the delivered shared deployment permits. */
+export const localReadingMaxAgeMs = 30_000;
+
+/** Why a registration that was asked is missing from a read. Only the engine tells the last two. */
+type AskedCause = "unanswered" | "unknown" | "unreadable";
+
+/** Why an open registration is missing from a read. */
+type UnreadCause = AskedCause | "notReadYet";
 
 /** The answers that give no reading of an instance; every other status is a reading. */
 type NoReading =
@@ -16,7 +22,7 @@ type NoReading =
 type Failure<Registration> = Readonly<{ registration: Registration; cause: unknown }>;
 
 export type OpenRegistrationsOptions<Registration, Observation extends Readonly<{ status: string }>> = Readonly<{
-  /** The most registrations that are not closed a complete list may cover. */
+  /** The most registrations that one read asks the engine for. */
   limit: number;
   /** What tells one registration from every other. */
   key(registration: Registration): string;
@@ -30,120 +36,119 @@ export type OpenRegistrationsOptions<Registration, Observation extends Readonly<
 }>;
 
 /**
- * The readings of the open instances and the ones that could not be read; or no list at all, with the first failure of this
- * read: because there are more open instances than `exceededLimit`, or because the engine answered for none it was asked for.
- * Without an answer nobody knows how many of them have ended, so that is told as the engine's silence and not as the limit.
- * One silent instance can end a read above the ceiling before anyone answered, so an answer to the read before counts too.
+ * The last readings of the open instances with their times, and the ones that could not be read; or nothing at all, with the
+ * first failure of this read, while the engine answers for none and nothing is known from before.
  */
 export type OpenRegistrationsRead<Registration, Observation> =
   | Readonly<{
       complete: true;
-      readings: readonly Readonly<{ registration: Registration; observed: Exclude<Observation, NoReading> }>[];
+      readings: readonly Readonly<{ registration: Registration; observed: Exclude<Observation, NoReading>; readEpochMs: number }>[];
       unread: readonly Readonly<{ registration: Registration; cause: UnreadCause; sinceEpochMs: number }>[];
     }>
-  | Readonly<{ complete: false; exceededLimit?: number; failure?: Failure<Registration> }>;
+  | Readonly<{ complete: false; failure?: Failure<Registration> }>;
+
+type Mark = Readonly<{ cause: AskedCause; sinceEpochMs: number }>;
+
+type Known<Observation> = Readonly<{
+  /** In which read the instance was asked last, so that every one has its turn. */
+  askedIn: number;
+  reading: Readonly<{ observed: Exclude<Observation, NoReading>; readEpochMs: number }> | null;
+  mark: Mark | null;
+}>;
+
+const pageSize = 1_000;
 
 /**
- * What a local list has to cover: every registration that is not closed, each asked once and all at the same time, so that
- * silent instances cost a list one wait together.
+ * What a local list tells of every registration that is not closed. Each read asks at most `limit` of them, all at the same
+ * time, so that silent instances cost it one wait together: those never asked first, then those asked longest ago. Up to
+ * `limit` open instances a list is therefore as new as the look at it. Above, it goes on with the last readings of the
+ * others, and one that no read has come to is told as not read yet.
  *
- * Only the engine tells that an instance has ended, so a list that asked nobody while it is above its ceiling would stay
- * there for good. Above the ceiling each read therefore asks the registrations in turn whether they have ended, and goes
- * on where the last read stopped. It asks no more of them than a complete list may cover, and no further one once an
- * instance does not answer, so that a silent engine costs a read one wait and not one for each instance.
+ * Only the engine tells that an instance has ended, so a list may show an entry of one that ended after its reading.
  *
- * The turn, whether the last read was answered, and the time since when an instance is unread live in memory: a restart
- * delays a recovery, can make the first read above the ceiling name no limit, begins the time anew, and loses nothing else.
+ * Where nobody answers, a read tells the last readings again, because that is no news of any instance. The readings, the
+ * turn and the time since when an instance is unread live in memory: after a restart they are gathered anew, and nothing
+ * else is lost.
  */
 export class OpenRegistrations<Registration, Observation extends Readonly<{ status: string }>> {
   readonly #options: OpenRegistrationsOptions<Registration, Observation>;
-  #last: Registration | undefined;
-  #answered = false;
-  #marks: ReadonlyMap<string, Readonly<{ cause: UnreadCause; sinceEpochMs: number }>> = new Map();
+  readonly #known = new Map<string, Known<Observation>>();
+  #reads = 0;
 
   constructor(options: OpenRegistrationsOptions<Registration, Observation>) {
     this.#options = options;
   }
 
   async read(): Promise<OpenRegistrationsRead<Registration, Observation>> {
-    const answeredBefore = this.#answered;
-    const open = await this.#withinCeiling();
-    if ("registrations" in open) {
-      const read = await this.#readAll(open.registrations);
-      this.#answered = read.complete;
-      return read;
-    }
-    this.#answered = open.answered;
-    return {
-      complete: false,
-      ...open.answered || answeredBefore ? { exceededLimit: this.#options.limit } : {},
-      ...open.failure === undefined ? {} : { failure: open.failure },
-    };
-  }
-
-  async #readAll(registrations: readonly Registration[]): Promise<OpenRegistrationsRead<Registration, Observation>> {
-    const { key, observe, record, reportFailure } = this.#options;
-    const replies = await askWhileAnswered(registrations, observe);
-    const readings: { registration: Registration; observed: Exclude<Observation, NoReading> }[] = [];
-    const unread: { registration: Registration; cause: UnreadCause; sinceEpochMs: number }[] = [];
-    const marks = new Map<string, Readonly<{ cause: UnreadCause; sinceEpochMs: number }>>();
-    let answered = registrations.length === 0;
-    let first: Failure<Registration> | undefined;
-    for (const [index, registration] of registrations.entries()) {
-      const reply = replies[index]!;
+    const { limit, key, observe, record, reportFailure } = this.#options;
+    const open = await this.#listAll();
+    const askedIn = (registration: Registration) => this.#known.get(key(registration))?.askedIn ?? 0;
+    const asked = open.toSorted((left, right) => askedIn(left) - askedIn(right)).slice(0, limit);
+    this.#reads += 1;
+    const now = this.#reads;
+    // Noted before anybody is asked, so that a read beside this one asks others.
+    for (const id of asked.map(key)) this.#known.set(id, { reading: null, mark: null, ...this.#known.get(id), askedIn: now });
+    const replies = await askWhileAnswered(asked, observe);
+    const isAnswered = asked.length === 0 || replies.some((reply) => {
       const missing = missingBecause(reply);
-      if (missing === null || missing === "unreadable") answered = true;
+      return missing === null || missing === "unreadable";
+    });
+    const closed = new Set<string>();
+    let first: Failure<Registration> | undefined;
+    for (const [index, registration] of asked.entries()) {
+      const reply = replies[index]!;
+      const id = key(registration);
+      const missing = missingBecause(reply);
       if (missing === null) {
         const { observed } = reply as Readonly<{ observed: Observation | NoReading }>;
-        const closed = observed.status === "closed";
-        await record(registration, closed ? "closed" : "active");
-        if (!closed) readings.push({ registration, observed: observed as Exclude<Observation, NoReading> });
+        if (observed.status === "closed") closed.add(id);
+        await record(registration, observed.status === "closed" ? "closed" : "active");
+        this.#known.set(id, { askedIn: now, mark: null, reading: { observed: observed as Exclude<Observation, NoReading>, readEpochMs: Date.now() } });
         continue;
       }
       await record(registration, "indeterminate");
-      const earlier = this.#marks.get(key(registration));
-      const cause = missing === "unanswered" ? earlier?.cause ?? missing : missing;
-      const mark = { cause, sinceEpochMs: earlier?.sinceEpochMs ?? Date.now() };
-      marks.set(key(registration), mark);
-      unread.push({ registration, ...mark });
+      const earlier = this.#known.get(id);
+      const cause = missing === "unanswered" ? earlier?.mark?.cause ?? missing : missing;
+      this.#known.set(id, {
+        askedIn: now,
+        // Beside others that answer it is the instance that is silent, and its last reading is no longer told.
+        reading: isAnswered ? null : earlier?.reading ?? null,
+        mark: { cause, sinceEpochMs: earlier?.mark?.sinceEpochMs ?? Date.now() },
+      });
       const failure = failureOf(reply);
       if (failure === null) continue;
       first ??= { registration, cause: failure.cause };
-      if (earlier === undefined || (missing === "unreadable" && earlier.cause !== "unreadable")) reportFailure(registration, failure.cause);
+      if (!earlier?.mark || (missing === "unreadable" && earlier.mark.cause !== "unreadable")) reportFailure(registration, failure.cause);
     }
-    this.#marks = marks;
-    if (!answered) return { complete: false, ...first === undefined ? {} : { failure: first } };
-    return { complete: true, readings, unread };
+    const remaining = open.filter((registration) => !closed.has(key(registration)));
+    const kept = new Set(remaining.map(key));
+    for (const id of this.#known.keys()) if (!kept.has(id)) this.#known.delete(id);
+    return this.#tell(remaining, isAnswered, first);
   }
 
-  async #withinCeiling(): Promise<
-    Readonly<{ registrations: readonly Registration[] }> | Readonly<{ answered: boolean; failure: Failure<Registration> | undefined }>
-  > {
-    const { limit, list, observe, record } = this.#options;
-    const within = async () => {
-      const registrations = await list(limit + 1);
-      return registrations.length <= limit ? { registrations } : null;
-    };
-    const open = await within();
-    if (open !== null) return open;
-    const behind = await list(limit, this.#last);
-    const turn = behind.length === limit ? behind : [...behind, ...await list(limit - behind.length)];
-    let answered = false;
-    let failure: Failure<Registration> | undefined;
-    for (const registration of turn) {
-      this.#last = registration;
-      const [reply] = await askWhileAnswered([registration], observe);
-      const failed = failureOf(reply!);
-      if (failed !== null) failure ??= { registration, cause: failed.cause };
-      const missing = missingBecause(reply!);
-      if (missing === "unanswered") return { answered, failure };
-      if (missing !== "unknown") answered = true;
-      if (missing !== null || (reply as Readonly<{ observed: Observation | NoReading }>).observed.status !== "closed") continue;
-      await record(registration, "closed");
-      const remaining = await within();
-      if (remaining !== null) return remaining;
+  async #listAll(): Promise<readonly Registration[]> {
+    const open: Registration[] = [];
+    for (;;) {
+      const page = await this.#options.list(pageSize, open.at(-1));
+      open.push(...page);
+      if (page.length < pageSize) return open;
     }
-    return { answered, failure };
+  }
+
+  #tell(
+    open: readonly Registration[],
+    isAnswered: boolean,
+    failure: Failure<Registration> | undefined,
+  ): OpenRegistrationsRead<Registration, Observation> {
+    const readings: { registration: Registration; observed: Exclude<Observation, NoReading>; readEpochMs: number }[] = [];
+    const unread: { registration: Registration; cause: UnreadCause; sinceEpochMs: number }[] = [];
+    for (const registration of open) {
+      const item = this.#known.get(this.#options.key(registration));
+      if (item?.reading) readings.push({ registration, ...item.reading });
+      else unread.push({ registration, ...item?.mark ?? { cause: "notReadYet", sinceEpochMs: Date.now() } });
+    }
+    if (!isAnswered && readings.length === 0) return { complete: false, ...failure === undefined ? {} : { failure } };
+    return { complete: true, readings, unread };
   }
 }
 
@@ -182,7 +187,7 @@ export async function answerOrSilence<Answer>(ask: () => Promise<Answer>): Promi
   return reply.observed;
 }
 
-function missingBecause(reply: Reply<Readonly<{ status: string }>>): UnreadCause | null {
+function missingBecause(reply: Reply<Readonly<{ status: string }>>): AskedCause | null {
   if (reply === null || "failed" in reply) return "unanswered";
   switch (reply.observed.status) {
     case "unavailable":

@@ -11,7 +11,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-operate";
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { ListCeiling, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 function aggregation(
   options: Omit<IncidentAggregationServiceOptions, "reportUnread" | "hasUnrecordedInstances"> & Readonly<{ unrecorded?: boolean }>,
@@ -20,30 +20,6 @@ function aggregation(
   const { unrecorded = false, ...rest } = options;
   return new IncidentAggregationService({ ...rest, hasUnrecordedInstances: async () => unrecorded, reportUnread: (failure) => { reported.push(failure); } });
 }
-
-/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
-function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
-  return (error) => {
-    assert.ok(error instanceof IncidentSnapshotUnavailableError);
-    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
-    return true;
-  };
-}
-
-test("a list above its ceiling keeps the answer nobody could read as the cause, and names no ceiling while the engine is silent", async () => {
-  await withRepository(async (repository) => {
-    for (const id of ["first", "second"]) await repository.recordConfirmed(publication(id));
-    const cause = new TypeError("damaged");
-    const read = async (answer: unknown) =>
-      await aggregation({ repository, gateway: { observeIncidents: async () => answer as never }, maxRegistrations: 1 }).currentSnapshot();
-    await assert.rejects(read({ status: "unreadable", cause }), (error: unknown) => {
-      assert.ok(error instanceof IncidentSnapshotUnavailableError && error.cause instanceof DiagnosedFailure);
-      assert.deepEqual([error.ceiling, error.cause.cause], [{ counted: "openInstances", limit: 1 }, cause]);
-      return true;
-    });
-    await assert.rejects(read({ status: "unavailable" }), exceeding(null));
-  });
-});
 
 test("tells an instance that does not answer beside the incidents of the others until it answers", async () => {
   await withRepository(async (repository) => {
@@ -59,8 +35,6 @@ test("tells an instance that does not answer beside the incidents of the others 
         observeIncidents: async ({ hostingProcessInstanceId }) =>
           structuredClone(outcomes.get(hostingProcessInstanceId)),
       },
-      maxRegistrations: 10,
-      maxIncidents: 10,
     });
 
     const { incidents, unread } = await service.currentSnapshot();
@@ -122,7 +96,7 @@ test("tells damage in what the engine published apart from an engine that does n
   });
 });
 
-test("sorts by exact scalar identity and enforces both positive ceilings", async () => {
+test("sorts by exact scalar identity, shows as many as the list may and counts the rest", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("\u{1f300}"));
     await repository.recordConfirmed(publication("\ue000"));
@@ -135,8 +109,6 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
           incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
         }),
       },
-      maxRegistrations: 2,
-      maxIncidents: 2,
     });
     assert.deepEqual(
       (await service.currentSnapshot()).incidents.map(
@@ -144,79 +116,77 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
       ),
       ["\ue000", "\u{1f300}"],
     );
-    await assert.rejects(
-      aggregation({
-        repository,
-        gateway: { observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }) },
-        maxRegistrations: 1,
-        maxIncidents: 10,
-      }).currentSnapshot(),
-      exceeding({ counted: "openInstances", limit: 1 }),
-    );
-    await assert.rejects(
-      aggregation({
-        repository,
-        gateway: {
-          observeIncidents: async ({ hostingProcessInstanceId }) => ({
-            status: "observed",
-            heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
-            incidents: [operationsIncident(hostingProcessInstanceId, "A"), operationsIncident(hostingProcessInstanceId, "B")],
-          }),
-        },
-        maxRegistrations: 10,
-        maxIncidents: 3,
-      }).currentSnapshot(),
-      exceeding({ counted: "entries", limit: 3 }),
-    );
+    const two = aggregation({
+      repository, shownEntries: 3,
+      gateway: {
+        observeIncidents: async ({ hostingProcessInstanceId }) => ({
+          status: "observed",
+          heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
+          incidents: [operationsIncident(hostingProcessInstanceId, "A"), operationsIncident(hostingProcessInstanceId, "B")],
+        }),
+      },
+    });
+    const { incidents, omittedIncidents } = await two.currentSnapshot();
+    assert.deepEqual([incidents.map(({ hostingInstance, incident }) => [hostingInstance.processInstanceId, incident.id.effectId.elementId]), omittedIncidents],
+      [[["\ue000", "A"], ["\u{1f300}", "A"], ["\u{1f300}", "B"]], 1], "the instance registered first is told whole");
   });
   assert.throws(
     () => aggregation({
       repository: {} as never,
       gateway: {} as never,
-      maxRegistrations: 0,
-      maxIncidents: 1,
+      askedInstances: 0,
     }),
     /positive safe integer/u,
   );
+  assert.throws(() => aggregation({ repository: {} as never, gateway: {} as never, shownEntries: 0 }), /positive safe integer/u);
 });
 
-test("registrations over the ceiling recover by themselves once enough instances have ended", async () => {
+test("one hundred and one open instances are told by two looks, and a held step of a called one is found and proved gone among them", async () => {
   await withRepository(async (repository) => {
-    for (const id of ["a", "b", "c"]) await repository.recordConfirmed(publication(id));
-    const ended = new Set<string>();
-    let asked: string[] = [];
-    const service = aggregation({
-      repository,
-      gateway: {
-        observeIncidents: async ({ hostingProcessInstanceId }) => {
-          asked.push(hostingProcessInstanceId);
-          return ended.has(hostingProcessInstanceId) ? { status: "closed" } : { status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
-        },
-      },
-      maxRegistrations: 1,
-    });
-    const read = async () => {
-      asked = [];
-      return await service.currentSnapshot().then(() => asked, () => ["unavailable", ...asked]);
+    const ids = Array.from({ length: 101 }, (_, index) => `instance-${String(index).padStart(3, "0")}`);
+    for (const id of ids) await repository.recordConfirmed(publication(id));
+    // The gateway tells a called instance's incident as one that cannot be presented, and its held step as any other.
+    const own = operationsIncident(ids[100]!, "Task");
+    const held = { id: { life: "life-1", number: 3, occurrence: { ...own.incident.id.effectId, processInstanceId: "called" } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" } as const;
+    let isGone = false;
+    const gateway = {
+      observeIncidents: async ({ hostingProcessInstanceId: id }: { hostingProcessInstanceId: string }) => ({
+        status: "observed", untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
+        ...(id === ids[100] && !isGone ? { incidents: [own], heldSteps: [held] } : { incidents: [], heldSteps: [] }),
+      }),
     };
-    assert.deepEqual(await read(), ["unavailable", "a"]);
-    ended.add("a").add("c");
-    assert.deepEqual(await read(), ["unavailable", "b"]);
-    assert.deepEqual(await read(), ["unavailable", "c"]);
-    assert.deepEqual(await read(), ["a", "b"]);
-    assert.equal((await repository.getRegistration("b"))?.observation, "active");
+    const list = aggregation({ repository, gateway });
+    const first = await list.currentSnapshot();
+    assert.deepEqual([first.incidents.length, first.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])], [0, [["notReadYet", 1]]]);
+    const second = await list.currentSnapshot();
+    assert.deepEqual([second.incidents.length, second.heldSteps?.length, second.unread], [1, 1, undefined]);
+
+    const service = aggregation({ repository, gateway });
+    const release = { kind: "releaseHeldStep", heldStepId: held.id } as const;
+    assert.equal((await service.publishedSubject(release))?.registration.instance.processInstanceId, ids[100]);
+    assert.equal((await service.findIncident(own.incident.id))?.hostingInstance.processInstanceId, ids[100]);
+    assert.equal(await service.publishedSubject({ ...release, heldStepId: { ...held.id, number: 4 } }), null);
+    isGone = true;
+    assert.equal(await service.publishedSubject(release), null, "the last reading still has the step, and the instance itself has not");
   });
 });
 
-test("an incident list above its ceiling keeps the cause of a state nobody can read", async () => {
+test("an entry that the list only counts is found all the same", async () => {
   await withRepository(async (repository) => {
-    for (const id of ["a", "b"]) await repository.recordConfirmed(publication(id));
-    const cause = new TypeError("damaged state");
-    const service = aggregation({
-      repository, gateway: { observeIncidents: async () => ({ status: "unreadable", cause }) }, maxRegistrations: 1,
-    });
-    await assert.rejects(service.currentSnapshot(), (error: unknown) => error instanceof IncidentSnapshotUnavailableError &&
-      error.cause instanceof DiagnosedFailure && error.cause.processInstanceId === "a" && error.cause.cause === cause);
+    await repository.recordConfirmed(publication("caller"));
+    const incidents = ["A", "B"].map((elementId) => operationsIncident("caller", elementId));
+    const heldSteps = [1, 2].map((number) => ({
+      id: { life: "life-1", number, occurrence: { processInstanceId: "called", elementId: "Held", activation: number } },
+      heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
+    } as const));
+    const service = aggregation({ repository, shownEntries: 1, gateway: {
+      observeIncidents: async () => ({ status: "observed", incidents, heldSteps, untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
+    } });
+    const { omittedIncidents, omittedHeldSteps } = await service.currentSnapshot();
+    assert.deepEqual([omittedIncidents, omittedHeldSteps], [1, 1]);
+    assert.equal((await service.findIncident(incidents[1]!.incident.id))?.incident.id.effectId.elementId, "B");
+    const release = { kind: "releaseHeldStep", heldStepId: heldSteps[1]!.id } as const;
+    assert.deepEqual((await service.publishedSubject(release))?.subject, { interaction: release });
   });
 });
 
@@ -264,7 +234,7 @@ test("accepts any positive engine generation and orders by it after the effect o
   });
 });
 
-test("keeps the readable incidents beside the ones it cannot present, under one ceiling", async () => {
+test("keeps the readable incidents beside the ones it cannot present", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("second"));
     await repository.recordConfirmed(publication("first"));
@@ -282,12 +252,10 @@ test("keeps the readable incidents beside the ones it cannot present, under one 
       hostingInstance.processInstanceId, entry.elementId, entry.reason,
     ]), [["first", "Timer", "timer"], ["second", "Job", "job"], ["second", "Timer", "timer"]]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-    const limited = aggregation({ repository, gateway, maxIncidents: 4 });
-    await assert.rejects(limited.currentSnapshot(), exceeding({ counted: "entries", limit: 4 }));
   });
 });
 
-test("lists the held steps of every instance by instance and number, under the ceiling of the incidents", async () => {
+test("lists the held steps of every instance by instance and number, shows as many as the list may and counts the rest", async () => {
   await withRepository(async (repository) => {
     for (const id of ["second", "first"]) await repository.recordConfirmed(publication(id));
     const step = (processInstanceId: string, number: number) => ({
@@ -304,19 +272,21 @@ test("lists the held steps of every instance by instance and number, under the c
         untakenSteps: { known: true, untaken: [] },
       }),
     };
-    const snapshot = await aggregation({ repository, gateway, maxIncidents: 5 }).currentSnapshot();
+    const snapshot = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(snapshot.heldSteps?.map(({ hostingInstance, heldStep }) => [hostingInstance.processInstanceId, heldStep]), [
       ["first", step("called", 2)], ["first", step("called", 10)], ["second", step("second", 1)],
     ]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-    await assert.rejects(aggregation({ repository, gateway, maxIncidents: 4 }).currentSnapshot(), exceeding({ counted: "entries", limit: 4 }));
+    const { heldSteps, omittedHeldSteps, omittedIncidents, incidents } = await aggregation({ repository, gateway, shownEntries: 2 }).currentSnapshot();
+    // "second" was registered before "first", so its step is shown before the later one of "first".
+    assert.deepEqual([heldSteps, omittedHeldSteps, incidents.length, omittedIncidents], [[snapshot.heldSteps?.[0], snapshot.heldSteps?.[2]], 1, 2, undefined]);
     numbers = [10, 2];
     const disordered = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(disordered.unread?.instances?.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["first", "unreadable"]]);
   });
 });
 
-test("tells the steps no Worker has taken by handler, outside the ceiling of the incidents, and counts where it is not known", async () => {
+test("tells the steps no Worker has taken by handler, outside what the list shows of the incidents, and counts where it is not known", async () => {
   await withRepository(async (repository) => {
     for (const id of ["second", "first"]) await repository.recordConfirmed(publication(id));
     const steps = (operation: string, since: string) =>
@@ -329,7 +299,7 @@ test("tells the steps no Worker has taken by handler, outside the ceiling of the
           : { known: false, untaken: [steps("ship", early), steps("bill", late)] },
       }),
     };
-    const snapshot = await aggregation({ repository, gateway, maxIncidents: 1 }).currentSnapshot();
+    const snapshot = await aggregation({ repository, gateway, shownEntries: 1 }).currentSnapshot();
     assert.deepEqual(snapshot.untakenSteps?.handlers.map(({ handler, steps: count, instances, since, example }) =>
       [handler?.operation, count, instances, since, example.processInstanceId]), [["ship", 2, 2, early, "second"], ["bill", 1, 1, late, "second"]]);
     assert.equal(snapshot.untakenSteps?.unknownInstances, 1);
@@ -374,7 +344,7 @@ test("an incident and a held step are found by their own instance at one hundred
       [async () => ({ status: "unreadable", cause: damage }), damage], [async () => { throw damage; }, damage],
     ] as const) {
       answer = silent;
-      const refused = (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.ceiling === null && error.cause === cause;
+      const refused = (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.cause === cause;
       await assert.rejects(service.publishedSubject(retry), refused);
       await assert.rejects(service.findIncident(retry.incidentId), refused);
     }

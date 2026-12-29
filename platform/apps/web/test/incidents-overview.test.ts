@@ -23,7 +23,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, omitted: {}, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -65,7 +65,7 @@ test("unknown instances and released ones that run again stand before the incide
 test("new instances that were not read yet keep the page from calling itself empty, and are no alarm", () => {
   const unread = { causes: [{ cause: "notReadYet", processInstances: 2, sinceEpochMs: 1 }] };
   const html = render({ unread, incidents: [incident] });
-  const line = "2 new Process instances have not been read yet. If they have incidents, held steps or untaken steps, these appear here by themselves.";
+  const line = "2 Process instances have not been read yet. If they have incidents, held steps or untaken steps, these are added here by themselves.";
   assert.ok(html.indexOf("Charge") < html.indexOf(line));
   assert.doesNotMatch(render({ unread }), /No current incidents\.|incomplete|role="alert"/u);
 });
@@ -106,6 +106,18 @@ test("reading the page again adds only the note that takes no room", () => {
 });
 
 /** Builds the page without the detail of one incident, whose diagram needs a browser. */
+test("a list says how old it is and how much of it is shown, and an old empty one is not called empty now", () => {
+  const aged = { processInstances: 3, ofProcessInstances: 512, oldestEpochMs: 1_798_372_800_000, nothingReadSinceEpochMs: null };
+  const listed = render({ incidents: [incident], aged, omitted: { incidents: 41, heldSteps: undefined } });
+  assert.match(listed, /3 of 512 open Process instances were read some time ago, the oldest at <time/u);
+  assert.match(listed, /1 of 42 incidents are shown\./u);
+  assert.doesNotMatch(listed, /held steps are shown|role="(?:status|alert)"/u);
+  const silent = render({ aged: { ...aged, nothingReadSinceEpochMs: 1_798_372_820_000 } });
+  assert.match(silent, /role="status">Nothing has been read from the engine since <time/u);
+  assert.match(silent, /There were no incidents then\./u);
+  assert.doesNotMatch(silent, /No current incidents/u);
+});
+
 async function loadPage(): Promise<Readonly<{ IncidentsOverview: ComponentType<Record<string, unknown>> }>> {
   const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
   const detail = /incident-detail-load/u;

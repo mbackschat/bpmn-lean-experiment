@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { AuditSearchService, SqliteAuditRepository } from "@bpmn-lean/platform-audit";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
-import { IncidentHttpRoutes, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 import { createStderrInternalFailureReporter } from "@bpmn-lean/platform-server";
 import { WorkHttpRoutes } from "@bpmn-lean/platform-work";
 
@@ -69,7 +69,7 @@ test("a stored SQLite value never reaches the log line of the request it fails",
   }
 });
 
-test("a stored PostgreSQL value never reaches the log line of the snapshot it makes unavailable", async () => {
+test("a stored PostgreSQL value never reaches the log line of the instance that it leaves unread", async () => {
   const { instance } = registration;
   const columns = {
     ordinal: 1,
@@ -84,27 +84,22 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
   const row = {
     ...columns,
     ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
-    valid: true,
+    sound: true,
     now_epoch_ms: 1_000,
     population_head: 1,
-    completed_generation: 1,
+    served_generation: 1,
     incident_count: 1,
-    generation_state: "completed",
     target_population_head: 1,
-    materialized_through: 1,
-    succeeded_count: 1,
-    closed_count: 0,
-    item_count: 1,
+    completed_at: new Date(999),
     registration_count: 1,
     uncovered_count: 0,
     open_item_count: 1,
     not_read_yet_count: 0,
-    not_read_yet: null,
-    closed_content_count: 0,
-    actual_settled_count: 1,
-    actual_observed_after_at: null,
+    not_read_yet: false,
+    observed_after_at: new Date(999),
+    last_reading_at: new Date(999),
+    told_population_ordinal: 1,
     item_state: "succeeded",
-    item_population_ordinal: 1,
     current_population_ordinal: 1,
     item_observed_at: new Date(999),
     item_process_instance_id: columns.process_instance_id,
@@ -115,26 +110,16 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     unread_since_at: null,
     incident_json: `{"${marker}":?}`,
   };
-  const reader = new PostgresqlIncidentSnapshotReader({
-    runtime: { query: async () => ({ rows: [row] }) } as never,
-    maxAgeMs: 1_000,
-    maxProcesses: 10,
-    maxIncidents: 10,
-    maxIncidentsPerProcess: 10,
-  });
   const lines = await linesOf(async (reportInternalFailure) => {
-    const response = await new IncidentHttpRoutes({
-      actors: { resolveActor: () => ({ id: "operator-1", groups: [] }) },
-      authorization: { decide: () => "permitted" },
-      aggregation: { currentSnapshot: async () => await reader.read() },
-      mutations: {},
-      audit: {},
-      outbox: { reconcileAll: async () => undefined },
-      reportInternalFailure,
-    } as never).handle(new Request("http://platform.test/api/v1/incidents"));
-    assert.equal(response?.status, 503);
+    const reader = new PostgresqlIncidentSnapshotReader({
+      runtime: { query: async () => ({ rows: [row] }) } as never,
+      maxAgeMs: 1_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: (error) => reportInternalFailure({ ...report, error }),
+    });
+    const { value } = await reader.read();
+    assert.deepEqual(value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
+    assert.equal(JSON.stringify(value).includes(marker), false);
   });
-  assertPrivate(lines, ["IncidentSnapshotUnavailableError", "SyntaxError"]);
+  assertPrivate(lines, ["DiagnosedFailure", "SyntaxError"]);
 });
 
 test("nothing a thrown value says of itself reaches the line, however it is thrown", async () => {

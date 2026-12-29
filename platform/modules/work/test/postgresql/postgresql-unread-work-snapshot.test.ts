@@ -102,7 +102,7 @@ if (baseUrl === undefined) {
     const recovered = new Set<string>();
     const answer = (id: string) => id === "damaged" ? damaged : recovering.includes(id) && !recovered.has(id) ? silent : readNothing;
     const replica = () => new PostgresqlWorkSnapshotReader({
-      runtime, maxAgeMs: 60_000, maxProcesses: 100, maxTasks: 100,
+      runtime, maxAgeMs: 60_000, reportUnread: () => assert.fail("no stored row is damaged"),
     });
     const read = async (reader = replica()) => (await reader.read()).value.unread;
 
@@ -171,7 +171,7 @@ if (baseUrl === undefined) {
       await list(undefined, 1);
       for (const key of await list(undefined, 1)) {
         const result = await step.prepare(key, attempt);
-        if ("apply" in result) await runtime.transaction(result.apply);
+        if ("apply" in result && result.apply !== undefined) await runtime.transaction(result.apply);
       }
       await letTimePass(runtime, unansweredTasksGraceMs + 1);
       answer = readNothing;
@@ -193,6 +193,76 @@ if (baseUrl === undefined) {
     }
   });
 
+  for (const [failure, damage, repair] of [
+    ["whose stored rows are damaged", `
+      UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = '{' || expected_public_instance_json WHERE process_instance_id = convert_to('broken', 'UTF8')
+    `, null],
+    ["whose result can never be written", `
+      CREATE FUNCTION bpmn_platform.refuse_broken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+      CREATE TRIGGER refuse_broken BEFORE UPDATE ON bpmn_platform.work_snapshot_generation_items FOR EACH ROW
+      WHEN (NEW.state = 'succeeded' AND NEW.process_instance_id = convert_to('broken', 'UTF8')) EXECUTE FUNCTION bpmn_platform.refuse_broken()
+    `, "DROP TRIGGER refuse_broken ON bpmn_platform.work_snapshot_generation_items; DROP FUNCTION bpmn_platform.refuse_broken()"],
+  ] as const) {
+    test(`an instance ${failure} is told as unreadable, takes the list from nobody, and is read again once that is repaired`, async () => {
+      await reset();
+      const repository = new PostgresqlWorkRepository(runtime);
+      for (const id of ["broken", "good"]) await repository.recordConfirmedProcessInstance(publicationOf(id));
+      const reader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60_000, reportUnread: () => undefined });
+      const told = async () => {
+        const { value } = await reader.read();
+        return value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]);
+      };
+      const completed = async () => (await runtime.query({ text: "SELECT completed_generation AS generation FROM bpmn_platform.work_snapshot_control" })).rows[0]?.generation;
+      try {
+        await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
+        await runtime.query({ text: damage });
+        const loop = worker(() => readNothing, 60_000);
+        await loop.runOnce();
+        await loop.runOnce();
+        assert.deepEqual([await told(), await completed()], [[["broken", "unreadable"]], null]);
+        await letTimePass(runtime, unansweredTasksGraceMs + 1);
+        await loop.runOnce();
+        assert.notEqual(await completed(), null, "the round ends without it");
+        assert.deepEqual(await told(), [["broken", "unreadable"]]);
+        assert.deepEqual(await failedLeases(), []);
+      } finally {
+        if (repair !== null) await runtime.query({ text: repair });
+      }
+      // The next round takes the rows of the registration again, whose copy alone was damaged.
+      const until = Date.now() + 10_000;
+      const loop = worker(() => readNothing, 1);
+      while ((await told()).length > 0) {
+        assert.ok(Date.now() < until, "it is repaired and still told as unread");
+        await loop.runOnce();
+      }
+    });
+  }
+
+  test("one Worker that ends says nothing of its instance, a second one that it cannot be read, and the engine's silence replaces that", async () => {
+    await reset();
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["good", "one"]) await repository.recordConfirmedProcessInstance(publicationOf(id));
+    const list = async () => await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
+    const told = async () => {
+      const { value } = await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60_000, reportUnread: () => assert.fail("no stored row is damaged") }).read();
+      return value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]).toSorted();
+    };
+    await list();
+    await runtime.query({ text: `
+      INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, lease_token, worker_id, lease_expires_at, attempt_count)
+      VALUES ($1, convert_to('one', 'UTF8'), 'leased', $2, 'dead', clock_timestamp() - interval '1 second', 1)
+    `, values: [family, randomUUID()] });
+    await list();
+    assert.deepEqual(await told(), [["good", "notReadYet"], ["one", "notReadYet"]]);
+    await runtime.query({ text: "UPDATE bpmn_platform.recovery_leases SET attempt_count = 2 WHERE family = $1", values: [family] });
+    await list();
+    assert.deepEqual(await told(), [["good", "notReadYet"], ["one", "unreadable"]]);
+    const loop = worker((id) => id === "one" ? silent : readNothing, 60_000);
+    await loop.runOnce();
+    await loop.runOnce();
+    assert.deepEqual(await told(), [["one", "unanswered"]]);
+  });
+
   test("an instance that stays silent beyond the attempt is marked by the worker's own loop", async () => {
     await reset();
     const repository = new PostgresqlWorkRepository(runtime);
@@ -203,7 +273,7 @@ if (baseUrl === undefined) {
     await letTimePass(runtime, unansweredTasksGraceMs + 1);
     await loop.runOnce();
     const { value } = await new PostgresqlWorkSnapshotReader({
-      runtime, maxAgeMs: 60_000, maxProcesses: 10, maxTasks: 10,
+      runtime, maxAgeMs: 60_000, reportUnread: () => assert.fail("no stored row is damaged"),
     }).read();
     assert.deepEqual(value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["silent", "unanswered"]]);
   });
@@ -214,9 +284,7 @@ function outcome(result: PostgresqlWorkSnapshotStepResult): RecoveryHandlerOutco
     case PostgresqlWorkSnapshotStepKind.Complete:
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlWorkSnapshotStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
-    case PostgresqlWorkSnapshotStepKind.Fail:
-      return { kind: RecoveryHandlerOutcomeKind.Fail, cause: result.cause, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: result.cause, ...(result.apply === undefined ? {} : { apply: result.apply }) };
   }
 }
 

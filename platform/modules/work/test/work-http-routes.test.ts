@@ -10,6 +10,7 @@ import {
 import {
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import {
@@ -193,25 +194,11 @@ test("answers a type error of the work as an internal failure and only one of th
   assert.equal((await createRoutes({}).handle(broken))?.status, 400);
 });
 
-test("answers a list above its ceiling with a code and words of its own", async () => {
-  for (const [ceiling, counted] of [
-    [{ counted: "openInstances", limit: 250 }, "250 Process instances"],
-    [{ counted: "entries", limit: 2_500 }, "2,500 entries"],
-  ] as const) {
-    const routes = createRoutes({ listTasks: async () => { throw new WorkSnapshotUnavailableError(undefined, ceiling); } });
-    const response = await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
-    assert.equal(response?.status, 503);
-    assert.deepEqual(await response?.json(), { error: {
-      code: "listCeilingExceeded",
-      message: `More than ${counted} are open, which is more than this list can hold. ` +
-        "This is a limit of this installation, not a failure. The list comes back once there are fewer.",
-    } });
-  }
-});
-
-test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says to try again", async () => {
+test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says what is known", async () => {
   const caused = new WorkTaskNotKnownError(new TypeError("damaged"));
-  for (const [failure, reports] of [[new WorkTaskNotKnownError(), []], [caused, [caused]]] as const) {
+  const unread = "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is.";
+  const notFound = "This task was not found. It is probably done already, but not every open Process instance was read recently, so that is not certain. A claim on it stays as it is.";
+  for (const [failure, message, reports] of [[new WorkTaskNotKnownError(), unread, []], [caused, unread, [caused]], [new WorkTaskNotFoundError(), notFound, []]] as const) {
     const recorded = recordingInternalFailures();
     const fail = async () => { throw failure; };
     const routes = createRoutes({ getTaskDetail: fail, claimTask: fail }, undefined, recorded.reporter);
@@ -220,7 +207,7 @@ test("a task nobody can tell of now is no 404 to whoever opens it or acts on it,
       assert.equal(response?.status, 503);
       assert.deepEqual(await response?.json(), { error: {
         code: "workSnapshotUnavailable",
-        message: "Whether this task is still open is not known at the moment. Try again in a moment.",
+        message,
       } });
     }
     assert.deepEqual(recorded.reports.map(({ error }) => error), [...reports, ...reports]);

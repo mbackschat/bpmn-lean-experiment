@@ -346,7 +346,7 @@ Readers do not need the screenshot tooling. Maintainers regenerate the complete 
 ./scripts/pnpm.sh run walkthrough:screenshots:refresh
 ```
 
-The command allocates a dynamic loopback port, starts an isolated Compose project with fresh temporary volumes, drives only public accessible UI landmarks in one Chromium browser, writes every 1440 by 900 image in the [screenshot catalog](../showcase/platform-browser-walkthrough/src/screenshot-catalog.ts), and removes the isolated containers and volumes after success or failure. It does not reuse or delete the ordinary evaluation distribution's state.
+The command allocates a dynamic loopback port, starts an isolated Compose project with fresh temporary volumes, drives only public accessible UI landmarks in one Chromium browser, writes every 1440 by 900 image in the [screenshot catalog](../showcase/platform-browser-walkthrough/src/screenshot-catalog.ts), then runs the [journey among many instances](../showcase/platform-browser-walkthrough/e2e/work-among-many-instances.spec.ts), and removes the isolated containers and volumes after success or failure. It does not reuse or delete the ordinary evaluation distribution's state.
 
 Screenshot refresh is not part of ordinary commit CI and performs no pixel comparison. The manual or tagged [evaluation distribution workflow](../.github/workflows/evaluation-distribution.yml) can regenerate and upload the catalog as a review artifact. Direct execution against an already-running origin is an advanced package-level path documented in the [screenshot project README](../showcase/platform-browser-walkthrough/README.md).
 

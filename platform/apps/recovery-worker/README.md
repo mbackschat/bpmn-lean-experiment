@@ -14,7 +14,7 @@ The explicit PostgreSQL 18 witness is separate:
 ./scripts/with-postgresql-18.sh ./scripts/pnpm.sh --filter @bpmn-lean/platform-recovery-worker test:postgresql
 ```
 
-The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which it proactively replaces completed projection generations. Set it below the API's `PLATFORM_PROJECTION_MAX_AGE_MS` so rebuilding starts before readers reach their fail-closed freshness boundary.
+The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which it proactively replaces completed projection generations. Set it below the API's `PLATFORM_PROJECTION_MAX_AGE_MS` so rebuilding starts before the age is reached. From then on the lists of tasks and incidents [say how old they are](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is), and the other projections are unavailable.
 
 The families `operate.incident-snapshot` and `work.snapshot` build the two lists. In each recovery Worker, each of them asks the engine about four open instances at a time, or more if `PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY` is higher. It takes its whole round as one batch, up to `PLATFORM_RECOVERY_CANDIDATE_LIMIT` instances; a longer round takes several. A list is as old as its last round took. An instance that does not answer holds up only one of the four questions, but the round ends only after its attempt, which takes ten seconds at most in the shipped setting.
 
@@ -64,7 +64,7 @@ What fails stays where it fails, and the line above tells the cause. A failed wr
 
 ### Items given up for good
 
-An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice that names the reason. The Incidents page [counts and names](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) the instances whose execution or steps were given up, the families `operate.committed-execution` and `operate.flow-node-occurrence`; no page shows another item, and no readiness check any.
+An item that cannot come right by trying again is given up: no Worker takes it again, also after a restart, and there is no command that has it tried once more. It has one line, written when that is stored; a Worker that dies between the two leaves only what is stored. The line is the only notice that names the reason. The Incidents page [counts and names](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incomplete-histories) the instances whose execution or steps were given up, the families `operate.committed-execution` and `operate.flow-node-occurrence`; no page shows another item, and no readiness check any. The two families that build the lists of tasks and incidents give no instance up: one whose stored rows are damaged is reported, tried again less and less often, and [told as unreadable in the list](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-a-snapshot-could-not-read). One that a version before gave up stays given up and is told the same way.
 
 | `reason` | Meaning |
 |---|---|

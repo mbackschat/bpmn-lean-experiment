@@ -97,11 +97,11 @@ if (baseUrl === undefined) {
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
     const authorization = new TaskAuthorizationPolicy();
     const snapshot = new PostgresqlWorkSnapshotService({
+      shownTasks: 10,
       reader: new PostgresqlWorkSnapshotReader({
         runtime: counted.runtime,
         maxAgeMs: 30_000,
-        maxProcesses: 10,
-        maxTasks: 10,
+        reportUnread: () => assert.fail("no stored row is damaged"),
       }),
       lookup: new PostgresqlWorkTaskLookup({ runtime: counted.runtime, maxAgeMs: 30_000 }),
       registrations: repository,
@@ -267,6 +267,26 @@ if (baseUrl === undefined) {
     assert.equal((await mutations.claimTask(otherTask.id, { actionId: "claim-2", expectedGeneration: 0 })).kind, "claimed");
     assert.equal((await details.getTaskDetail(otherTask.id))?.workTask.task.id.processInstanceId, "other-host");
     assert.equal((await mutations.releaseTask(otherTask.id, { actionId: "release-2", generation: 1 })).kind, "released");
+  });
+
+  test("a called instance's task that the first round lists is found before that round is complete, and no other is known to be absent", async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["caller", "waiting"]) await repository.recordConfirmedProcessInstance(publication(id));
+    const step = new PostgresqlWorkSnapshotRecoveryStep({
+      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
+      gateway: { observeOpenWork: async () => ({ status: "open", unsupportedTasks: [], openUserTasks: [openTask("called")] }) },
+    });
+    const keys = await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 60_000);
+    const prepared = await step.prepare(keys.find((key) => decodeWorkSnapshotCandidateKey(key) === "caller")!, { deadlineEpochMs: Date.now() + 10_000 });
+    assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
+    if (prepared.kind === PostgresqlWorkSnapshotStepKind.Complete) await runtime.transaction(prepared.apply);
+
+    const { value } = await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 30_000, reportUnread: () => assert.fail("no stored row is damaged") }).read();
+    assert.deepEqual([value.tasks.map(({ task }) => task.id.processInstanceId), value.unread.map(({ cause }) => cause)], [["called"], ["notReadYet"]]);
+    const lookup = new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 });
+    assert.equal((await lookup.find(openTask("called").id))?.registration.instance.processInstanceId, "caller");
+    assert.equal(await lookup.isKnownAbsent(openTask("absent").id), false);
   });
 
   test("a stored task is found by its key alone, and an absent one is known to be only from a whole list within the permitted age", async () => {

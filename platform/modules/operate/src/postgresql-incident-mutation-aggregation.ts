@@ -1,6 +1,6 @@
 import type { ProjectionRead, PublicEffectIncidentId, PublicIncident } from "@bpmn-lean/platform-contracts";
 
-import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
+import { IncidentEntryNotFoundError } from "./incident-contracts.js";
 import type { IncidentOperationsGateway, OperateProcessRegistration } from "./incident-contracts.js";
 import type { IncidentMutationAggregation } from "./incident-mutation-service.js";
 import { incidentIn, namedInstanceId, observedOperations, subjectIn } from "./incident-subjects.js";
@@ -54,13 +54,16 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
     return registration === null ? null : structuredClone(registration);
   }
 
-  /** The instance to ask for an entry that is not stored; `null` only where it is certain that no instance has the entry. */
+  /**
+   * The instance to ask for an entry that is not stored; `null` only where it is certain that no instance has the entry. The
+   * pages link a called instance's entry from the list alone, so whoever follows a link had it from a reading that is no newer.
+   */
   async #registrationNamed(interaction: PublishedInteraction): Promise<OperateProcessRegistration | null> {
     const registration = await this.options.repository.getRegistration(namedInstanceId(interaction));
     if (registration !== null) return registration;
     // An instance called by another, or one that Product 2 has not taken up: nobody tells whom to ask.
     if (await this.options.hasUnrecordedInstances() || !await this.options.lookup.isKnownAbsent(interaction)) {
-      throw new IncidentSnapshotUnavailableError();
+      throw new IncidentEntryNotFoundError();
     }
     return null;
   }

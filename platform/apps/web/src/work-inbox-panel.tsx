@@ -1,4 +1,5 @@
 import {
+  skipToken,
   useMutation,
   useQuery,
   useQueryClient,
@@ -14,7 +15,9 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
+  PublicTaskDetail,
   PublicWorkTask,
+  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
 import type { WorkApiClient } from "./work-tasks-api";
@@ -33,10 +36,11 @@ import type {
   WorkCompletionResolution,
   WorkCompletionView,
 } from "./work-completion-operation";
-import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskRowId } from "./task-detail-reading.ts";
+import { LinkedWorkTask } from "./linked-work-task.tsx";
+import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskIdOfRow, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
-import { NewInstances, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -84,10 +88,20 @@ export function WorkInboxPanel({
     retry: false,
   });
   const routeTask = navigation?.search.task;
-  const selected = navigation === undefined ? localSelected
+  const listed = navigation === undefined ? localSelected
     : routeTask === undefined ? null
     : localSelected !== null && workTaskRowId(localSelected) === routeTask ? localSelected
-    : tasks.data?.tasks.find((task) => task.claim !== null && workTaskRowId(task) === routeTask) ?? null;
+    : tasks.data?.tasks.find((task) => isClaimedAs(task, routeTask)) ?? null;
+  // The list may be missing, or may not show the task: a link opens it by its own identity.
+  const linkedId = routeTask === undefined || listed !== null ? null : workTaskIdOfRow(routeTask);
+  const linkedQueryKey = ["work", "linked-task", routeTask ?? null] as const;
+  const linked = useQuery({
+    queryKey: linkedQueryKey,
+    queryFn: linkedId === null ? skipToken : () => api.getTask(linkedId),
+    retry: false,
+  });
+  const selected = listed ??
+    (routeTask !== undefined && linked.data !== undefined && isClaimedAs(linked.data.workTask, routeTask) ? linked.data.workTask : null);
   useEffect(() => {
     if (selected === localSelected) return;
     if (selected === null) {
@@ -122,10 +136,18 @@ export function WorkInboxPanel({
   const refresh = async (): Promise<void> => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+      queryClient.invalidateQueries({ queryKey: ["work", "linked-task"] }),
       selected === null ? undefined : queryClient.invalidateQueries({ queryKey: ["work", "task", workTaskRowId(selected)] }),
     ]);
   };
   const toldRef = useRef(new Set<string>());
+  /** Shows what a claim or a release answered at once, also where the list cannot be read again. */
+  const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
+    const rowId = workTaskRowId(task);
+    const claimed = (shown: PublicWorkTask): PublicWorkTask => workTaskRowId(shown) === rowId ? { ...shown, claim, claimGeneration } : shown;
+    queryClient.setQueryData<WorkTaskSnapshot>(tasksQueryKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) });
+    queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
+  };
   const claim = useMutation({
     mutationFn: async (task: PublicWorkTask) => {
       const actionId = createActionId();
@@ -134,14 +156,22 @@ export function WorkInboxPanel({
       return await (withoutForm?.claimUnlessHopeless(api, task, actionId, toldRef.current) ??
         api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration }));
     },
-    onSuccess: refresh,
+    onMutate: () => { release.reset(); },
+    onSuccess: async ({ claim: held }, task) => {
+      showClaim(task, held, held.generation);
+      await refresh();
+    },
   });
   const release = useMutation({
     mutationFn: (task: PublicWorkTask) => api.release(task.task.id, {
       actionId: createActionId(),
       generation: task.claim?.generation ?? task.claimGeneration,
     }),
-    onSuccess: refresh,
+    onMutate: () => { claim.reset(); },
+    onSuccess: async ({ claimGeneration }, task) => {
+      showClaim(task, null, claimGeneration);
+      await refresh();
+    },
   });
   const applyResolution = (resolution: WorkCompletionResolution): void => {
     completionOperationRef.current = resolution.operation;
@@ -245,7 +275,8 @@ export function WorkInboxPanel({
       </div>
     ),
   }], [claim, release, complete, completionOperation, navigation]);
-  const error = tasks.error ?? reading.error ?? claim.error ?? release.error;
+  // What the person did comes first. A task's own page does not rest on the list, so it says nothing of it.
+  const error = selected === null ? claim.error ?? release.error ?? tasks.error : reading.error;
   const detailMismatch = selected !== null && detail !== undefined &&
     workTaskRowId(detail.workTask) !== workTaskRowId(selected);
   const backToTasks = () => {
@@ -268,8 +299,14 @@ export function WorkInboxPanel({
   if (routeTask !== undefined && selected === null) {
     return (
       <WorkTaskPage completionView={completionView} earlierMayComplete={earlierMayComplete} onBack={backToTasks} onRetry={retryCompletion}>
-        <p role="status">{tasks.isPending ? "Loading current tasks…" : "This task is unavailable. Return to tasks to see current claimed work."}</p>
-        {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
+        <LinkedWorkTask
+          link={routeTask}
+          detail={linked.data}
+          isPending={linkedId !== null && linked.isPending}
+          error={claim.variables !== undefined && workTaskRowId(claim.variables) === routeTask ? claim.error ?? linked.error : linked.error}
+          isClaiming={claim.isPending}
+          onClaim={(task) => { claim.mutate(task); }}
+        />
       </WorkTaskPage>
     );
   }
@@ -320,10 +357,14 @@ export function WorkInboxPanel({
       </div>
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
+      <AgedReadings aged={tasks.data?.aged} />
+      <OmittedEntries entries={[{ name: "tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
+        Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. The others appear as those before them are done.
+      </OmittedEntries>
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
       {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined
-        ? <p>No current tasks.</p>
+        ? <p>{tasks.data.aged === undefined ? "No current tasks." : "There were no open tasks then."}</p>
         : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
         <div className={styles.taskTable}>
@@ -340,6 +381,10 @@ export function WorkInboxPanel({
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );
+}
+
+function isClaimedAs(task: PublicWorkTask, rowId: string): boolean {
+  return task.claim !== null && workTaskRowId(task) === rowId;
 }
 
 function errorMessage(value: unknown): string {

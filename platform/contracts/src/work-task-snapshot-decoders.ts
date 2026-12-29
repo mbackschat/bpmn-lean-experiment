@@ -1,5 +1,4 @@
 import {
-  compareStrings,
   readOwn,
   requireExactKeys,
   requireNonemptyString,
@@ -7,6 +6,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedTask } from "./unsupported-entries.js";
@@ -57,13 +57,17 @@ export function decodePublicWorkTask(
   };
 }
 
-/** Decodes the stable-order Work snapshot. */
+/** Decodes the Work snapshot. The order of its tasks is the server's, which alone knows how long each one waits. */
 export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   requireObject(value, "Work task snapshot");
+  const hasAged = Object.hasOwn(value, "aged");
+  const omits = Object.hasOwn(value, "omittedTasks");
   const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
   const hasUnread = Object.hasOwn(value, "unread");
   const lacksUnrecorded = Object.hasOwn(value, "unrecordedInstances");
   requireExactKeys(value, "Work task snapshot", [
+    ...(hasAged ? ["aged"] : []),
+    ...(omits ? ["omittedTasks"] : []),
     "tasks",
     ...(hasUnread ? ["unread"] : []),
     ...(lacksUnrecorded ? ["unrecordedInstances"] : []),
@@ -79,18 +83,13 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   const tasks = tasksValue.map((task, index) =>
     decodePublicWorkTask(task, `Work task snapshot.tasks[${index}]`)
   );
-  for (let index = 1; index < tasks.length; index += 1) {
-    const previous = tasks[index - 1];
-    const current = tasks[index];
-    if (previous === undefined || current === undefined) {
-      throw new TypeError("Work task snapshot contains an unreachable sparse position");
-    }
-    if (compareWorkTasks(previous, current) >= 0) {
-      throw new TypeError("Work task snapshot.tasks must use canonical strict ascending order");
-    }
-  }
+  const identities = tasks.map(({ hostingInstance, task: { id } }) =>
+    JSON.stringify([hostingInstance.processInstanceId, id.processInstanceId, id.elementId, id.activation]));
+  if (new Set(identities).size !== tasks.length) throw new TypeError("Work task snapshot.tasks must hold each task once");
   return {
     tasks,
+    ...(omits ? { omittedTasks: requirePositiveSafeInteger(readOwn(value, "omittedTasks"), "Work task snapshot.omittedTasks") } : {}),
+    ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "Work task snapshot.aged") } : {}),
     ...(hasUnsupported
       ? { unsupportedTasks: decodePublicUnsupportedEntries(
           readOwn(value, "unsupportedTasks"),
@@ -276,15 +275,6 @@ export function requireWireString(
 export function requireBoolean(value: unknown, label: string): boolean {
   if (typeof value !== "boolean") throw new TypeError(`${label} must be a Boolean`);
   return value;
-}
-
-function compareWorkTasks(left: PublicWorkTask, right: PublicWorkTask): number {
-  return (right.catalogPresentation?.worklistPriority ?? 50) -
-      (left.catalogPresentation?.worklistPriority ?? 50) ||
-    compareStrings(left.hostingInstance.processInstanceId, right.hostingInstance.processInstanceId) ||
-    compareStrings(left.task.id.processInstanceId, right.task.id.processInstanceId) ||
-    compareStrings(left.task.id.elementId, right.task.id.elementId) ||
-    left.task.id.activation - right.task.id.activation;
 }
 
 function hasBoundarySpace(value: string): boolean {

@@ -47,8 +47,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       },
     },
   });
-  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxIncidentsPerProcess: 10, maxIncidents: 1_000 });
-  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, maxProcesses: 1_000, maxTasks: 1_000 });
+  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 1_000, reportUnread: () => undefined });
+  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined });
   return [{
     name: "incidents", tables: incidentSnapshotTables, registrations: "bpmn_platform.operate_process_instances",
     list: async (refreshAfterMs = maxAgeMs) => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, refreshAfterMs),
@@ -57,7 +57,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await incidentReader.read();
-      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.instances ?? [], from: freshness!.observedAfterEpochMs };
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.instances ?? [], aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }, {
     name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
@@ -67,7 +67,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await workReader.read();
-      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread, from: freshness!.observedAfterEpochMs };
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread, aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }] as const;
 }

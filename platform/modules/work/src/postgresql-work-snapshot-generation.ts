@@ -4,7 +4,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
-import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, isUnsettledItemSql, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage, SnapshotTables } from "@bpmn-lean/platform-recovery-runtime";
 
 import { WorkRepositoryIntegrityError } from "./work-contracts.js";
@@ -62,6 +62,7 @@ export class PostgresqlWorkSnapshotGeneration {
       if (generation !== null) {
         await coverPopulation(session, generation, control.populationHead);
         await materializeNextBatch(session, generation, limit);
+        await markUnsettled(session, generation);
         await settleUnanswered(session, generation);
         await completeWorkSnapshotGenerationIfReady(session, generation);
       }
@@ -84,8 +85,10 @@ export class PostgresqlWorkSnapshotGeneration {
 
 /**
  * Notes that the engine gave no reading of an instance, from the first time on. The item stays a candidate, and silence
- * replaces nothing the engine told of the instance before. A question may outlast its generation: into a replaced one nothing
- * is written, because the clean-up deletes it, and the next question notes the silence in the generation in use.
+ * replaces nothing the engine told of the instance before: that it does not know the instance, or in the last complete
+ * generation an answer that cannot be read. A mark of an attempt that settled nothing is replaced, because this one came as
+ * far as the engine. A question may outlast its generation: into a replaced one nothing is written, because the clean-up
+ * deletes it, and the next question notes the silence in the generation in use.
  */
 export async function recordUnansweredWorkSnapshotItem(
   session: PostgresqlSession,
@@ -95,8 +98,13 @@ export async function recordUnansweredWorkSnapshotItem(
 ): Promise<void> {
   await session.query({
     text: `
-      UPDATE bpmn_platform.work_snapshot_generation_items
-      SET unread_cause = CASE WHEN $3::text = 'unanswered' THEN COALESCE(unread_cause, $3::text) ELSE $3::text END,
+      UPDATE bpmn_platform.work_snapshot_generation_items AS item
+      SET unread_cause = CASE WHEN $3::text = 'unanswered' AND (unread_cause = 'unknown' OR (unread_cause = 'unreadable' AND EXISTS (
+            SELECT 1 FROM bpmn_platform.work_snapshot_control AS control
+            JOIN bpmn_platform.work_snapshot_generation_items AS told
+              ON told.generation = control.completed_generation AND told.population_ordinal = item.population_ordinal
+            WHERE control.singleton = true AND told.unread_cause = 'unreadable' AND told.observed_at IS NOT NULL
+          ))) THEN unread_cause ELSE $3::text END,
           unread_since_at = COALESCE(unread_since_at, clock_timestamp())
       WHERE generation = $1 AND population_ordinal = $2 AND state <> 'succeeded' AND observed_at IS NULL
         AND generation = (
@@ -289,6 +297,23 @@ async function coverPopulation(session: PostgresqlSession, generation: number, p
         )
     `,
     values: [generation, populationHead],
+  });
+}
+
+/**
+ * Marks as unreadable, from now on, what an attempt could not settle and left without a mark: stored rows that are damaged, a
+ * write that fails, or an instance on which one Worker after another ends. Whatever keeps an instance from being read, the
+ * round goes on without it after the grace.
+ */
+async function markUnsettled(session: PostgresqlSession, generation: number): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.work_snapshot_generation_items AS item
+      SET unread_cause = 'unreadable', unread_since_at = clock_timestamp()
+      WHERE item.generation = $1 AND item.state = 'pending' AND item.unread_since_at IS NULL
+        AND ${isUnsettledItemSql("work.snapshot", "item.process_instance_id")}
+    `,
+    values: [generation],
   });
 }
 

@@ -107,6 +107,7 @@ export type {
   StoredProcessInstance,
 } from "./contracts.js";
 export {
+  IncidentEntryNotFoundError,
   IncidentSnapshotUnavailableError,
   OperateIncidentIntegrityError,
   OperateIncidentStoredValueError,
@@ -118,7 +119,6 @@ export type {
   BoundIncidentAction,
   CancelIncidentProcessInteraction,
   ConfirmedProcessOperationsPublication,
-  CurrentIncident,
   EffectIncident,
   HeldStepRelease,
   InstanceCancellation,

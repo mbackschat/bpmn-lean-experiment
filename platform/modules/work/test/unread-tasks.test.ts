@@ -16,6 +16,7 @@ const causes = [{ cause: "unreadable", processInstances: 1, sinceEpochMs: 1_000 
 
 function service(value: SystemWorkSnapshot, group: string) {
   return new PostgresqlWorkSnapshotService({
+    shownTasks: 10,
     reader: { read: async () => ({ value, freshness: null }) },
     lookup: { find: async () => assert.fail("a list looks for no task"), isKnownAbsent: async () => assert.fail("a list looks for no task") },
     registrations: { getProcessRegistration: async () => assert.fail("nor for its instance"), getClaim: async () => assert.fail("nor for its claim") },
@@ -31,6 +32,18 @@ test("everybody learns that instances are missing, only the operations group lea
   assert.deepEqual((await service(system, "reviewers").listTasks()).value, { tasks: [], unread: { causes } });
   assert.deepEqual((await service(system, "operators").listTasks()).value, { tasks: [], unread: { causes, instances: unread } });
   assert.deepEqual((await service({ ...system, unread: [] }, "operators").listTasks()).value, { tasks: [] });
+  const unnamed = { ...system, unread: [], unnamedSinceEpochMs: [1_000] };
+  assert.deepEqual((await service(unnamed, "reviewers").listTasks()).value, { tasks: [], unread: { causes } });
+  assert.deepEqual((await service(unnamed, "operators").listTasks()).value, { tasks: [], unread: { causes, unnamed: 1 } });
+});
+
+test("recovery tries an instance with damaged stored rows again and names the damage, so that it comes back once repaired", async () => {
+  const { kind, cause, ...rest } = await new PostgresqlWorkSnapshotRecoveryStep({
+    runtime: { query: async () => ({ rows: [{ public_instance_json: "{" }] }) } as never,
+    gateway: { observeOpenWork: async () => assert.fail("damaged rows name nobody to ask") },
+    catalogs: { readHumanTaskCatalog: async () => null }, ends: { hasKnownEnd: async () => false }, maxTasks: 10,
+  }).prepare(new TextEncoder().encode("damaged"), { deadlineEpochMs: Date.now() + 200 });
+  assert.deepEqual([kind, cause?.error instanceof Error, rest], ["undecided", true, {}]);
 });
 
 test("recovery asks for the end of an instance the engine does not know, and an end it cannot learn stays undecided", async () => {

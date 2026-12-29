@@ -1,25 +1,17 @@
-import {
-  comparePublicIncidents,
-  currentListCeilings,
-  DiagnosedFailure,
-  FailureDiagnosis,
-  publicHeldSteps,
-  publicUnreadInstances,
-  publicUnsupportedEntries,
-  publicUntakenSteps,
-} from "@bpmn-lean/platform-contracts";
-import type { PublicEffectIncidentId, PublicHeldStep, PublicIncident, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
-import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
+import { currentListSizes, DiagnosedFailure, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
+import type { PublicEffectIncidentId, PublicIncident } from "@bpmn-lean/platform-contracts";
+import { localReadingMaxAgeMs, OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
-  CurrentIncident,
   IncidentObservationResult,
   IncidentOperationsGateway,
   IncidentSnapshot,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import { IncidentSnapshotUnavailableError, OperateIncidentIntegrityError } from "./incident-contracts.js";
+import { IncidentEntryNotFoundError, IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { ProcessInstanceRepository } from "./contracts.js";
+import { currentIncidentList } from "./incident-list.js";
+import type { IncidentListParts, ReadInstance } from "./incident-list.js";
 import { incidentIdsEqual, incidentIn, namedInstanceId, observedOperations, subjectIn } from "./incident-subjects.js";
 import type { HostedSubject, PublishedInteraction } from "./incident-subjects.js";
 import {
@@ -30,8 +22,10 @@ import {
 export type IncidentAggregationServiceOptions = Readonly<{
   repository: ProcessInstanceRepository;
   gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
-  maxRegistrations?: number;
-  maxIncidents?: number;
+  /** How many instances one look at the list asks the engine for. */
+  askedInstances?: number;
+  /** How many incidents, and how many held steps, the list shows; the rest are counted. */
+  shownEntries?: number;
   /** Whether the engine has instances that Product 2 has not taken up, so that no list and no registration tells of them. */
   hasUnrecordedInstances(): Promise<boolean>;
   /** Told once when an instance begins to be missing from the list by a failure, because the list itself goes on. */
@@ -42,12 +36,12 @@ function unreadableIncidents({ instance: { processInstanceId } }: OperateProcess
   return new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, { processInstanceId, cause });
 }
 
-/** Freshly projects one current snapshot over every nonclosed registration, and tells which of them it could not read. */
+/** Tells the incidents of every nonclosed registration, as new as the look at them where there are not too many, and which ones it could not read. */
 export class IncidentAggregationService {
   readonly #repository: Pick<ProcessInstanceRepository, "getRegistration">;
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   readonly #open: OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>;
-  readonly #maxIncidents: number;
+  readonly #shownEntries: number;
   readonly #hasUnrecordedInstances: () => Promise<boolean>;
 
   constructor(options: IncidentAggregationServiceOptions) {
@@ -55,17 +49,14 @@ export class IncidentAggregationService {
     this.#gateway = options.gateway;
     this.#hasUnrecordedInstances = options.hasUnrecordedInstances;
     this.#open = new OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>({
-      limit: requirePositiveSafeInteger(options.maxRegistrations ?? currentListCeilings.openInstances, "maxRegistrations"),
+      limit: requirePositiveSafeInteger(options.askedInstances ?? currentListSizes.askedInstances, "askedInstances"),
       key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
       observe: async (registration) => await this.#observe(registration),
       record: async ({ instance }, observation) => await options.repository.recordObservation(instance.processInstanceId, observation),
       reportFailure: (registration, cause) => options.reportUnread(unreadableIncidents(registration, cause)),
     });
-    this.#maxIncidents = requirePositiveSafeInteger(
-      options.maxIncidents ?? currentListCeilings.entries,
-      "maxIncidents",
-    );
+    this.#shownEntries = requirePositiveSafeInteger(options.shownEntries ?? currentListSizes.shownEntries, "shownEntries");
   }
 
   async #observe({ locator, instance: { processInstanceId } }: OperateProcessRegistration): Promise<IncidentObservationResult> {
@@ -78,91 +69,73 @@ export class IncidentAggregationService {
   }
 
   async currentSnapshot(): Promise<IncidentSnapshot> {
+    return currentIncidentList(await this.#parts(), this.#shownEntries);
+  }
+
+  async #parts(): Promise<IncidentListParts> {
     const read = await this.#open.read();
     if (!read.complete) {
-      throw new IncidentSnapshotUnavailableError(
-        read.failure && unreadableIncidents(read.failure.registration, read.failure.cause),
-        read.exceededLimit === undefined ? null : { counted: "openInstances", limit: read.exceededLimit },
-      );
+      throw new IncidentSnapshotUnavailableError(read.failure && unreadableIncidents(read.failure.registration, read.failure.cause));
     }
-    const incidents: CurrentIncident[] = [];
-    const unsupported: PublicUnsupportedIncident[] = [];
-    const held: PublicHeldStep[] = [];
-    for (const { registration: { instance }, observed } of read.readings) {
-      for (const { incident, interactions } of observed.incidents) {
-        incidents.push({
-          hostingInstance: structuredClone(instance),
+    const times = read.readings.map(({ readEpochMs }) => readEpochMs);
+    return {
+      read: read.readings.map(({ registration: { instance: hostingInstance }, observed }) => ({
+        hostingInstance: structuredClone(hostingInstance),
+        incidents: observed.incidents.map(({ incident, interactions }) => ({
+          hostingInstance: structuredClone(hostingInstance),
           incident: structuredClone(incident),
           availableInteractions: structuredClone(interactions),
-        });
-      }
-      for (const entry of observed.unsupportedIncidents) unsupported.push({ hostingInstance: structuredClone(instance), entry });
-      for (const heldStep of observed.heldSteps) held.push({ hostingInstance: structuredClone(instance), heldStep });
-    }
-    if (incidents.length + unsupported.length + held.length > this.#maxIncidents) {
-      throw new IncidentSnapshotUnavailableError(undefined, { counted: "entries", limit: this.#maxIncidents });
-    }
-    incidents.sort(comparePublicIncidents);
-    const unsupportedIncidents = publicUnsupportedEntries(unsupported);
-    const heldSteps = publicHeldSteps(held);
-    // Not counted against the ceiling: they are told by handler, in a bounded number of lines.
-    const untakenSteps = publicUntakenSteps(read.readings.map(({ registration: { instance }, observed }) =>
-      ({ hostingInstance: structuredClone(instance), reading: observed.untakenSteps })));
-    const unread = publicUnreadInstances(read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })));
-    return {
-      incidents,
-      ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
-      ...(heldSteps === null ? {} : { heldSteps }),
-      ...(untakenSteps === null ? {} : { untakenSteps }),
-      ...(unread === null ? {} : { unread }),
+        })),
+        unsupportedIncidents: observed.unsupportedIncidents,
+        heldSteps: observed.heldSteps,
+        untakenSteps: observed.untakenSteps,
+      })),
+      unread: read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })),
+      aged: publicAgedReadings(times, {
+        openInstances: times.length + read.unread.length, lastReadingEpochMs: Math.max(0, ...times), nowEpochMs: Date.now(), maxAgeMs: localReadingMaxAgeMs,
+      }),
     };
   }
 
   /**
    * The incident or held step that `interaction` names. Only its own instance is asked where that is registered, so neither
-   * the ceiling of the list nor another instance's silence keeps anybody from it. Nobody tells which instance hosts a
-   * called one, so for an entry of such all are asked.
+   * the number of instances nor another one's silence keeps anybody from it. Nobody tells which instance hosts a called one,
+   * so an entry of such is looked for in all of them.
    */
   async publishedSubject(interaction: PublishedInteraction): Promise<HostedSubject | null> {
-    const named = await this.registration(namedInstanceId(interaction));
-    if (named !== null) {
-      const observed = await observedOperations(this.#gateway, named);
-      const subject = observed === null ? null : subjectIn(observed, interaction);
-      return subject === null ? null : { registration: named, subject };
-    }
-    const snapshot = await this.currentSnapshot();
-    const entries = [
-      ...snapshot.incidents.map(({ hostingInstance, incident, availableInteractions }) =>
-        ({ hostingInstance, incidents: [{ incident, interactions: availableInteractions }], heldSteps: [] })),
-      ...(snapshot.heldSteps ?? []).map(({ hostingInstance, heldStep }) => ({ hostingInstance, incidents: [], heldSteps: [heldStep] })),
-    ];
-    for (const entry of entries) {
-      const subject = subjectIn(entry, interaction);
-      if (subject === null) continue;
-      const registration = await this.registration(entry.hostingInstance.processInstanceId);
-      if (registration === null) throw new OperateIncidentIntegrityError("the subject of the action has no exact registration");
-      return { registration, subject };
-    }
-    await this.#requireComplete(snapshot);
-    return null;
+    const registration = await this.registration(namedInstanceId(interaction)) ??
+      await this.#hostOf((instance) => subjectIn(published(instance), interaction) !== null);
+    const observed = registration === null ? null : await observedOperations(this.#gateway, registration);
+    const subject = observed === null ? null : subjectIn(observed, interaction);
+    return registration === null || subject === null ? null : { registration, subject };
   }
 
   /** One incident, found as `publishedSubject` finds it. */
   async findIncident(incidentId: PublicEffectIncidentId): Promise<PublicIncident | null> {
-    const named = await this.registration(incidentId.effectId.processInstanceId);
-    if (named !== null) {
-      const observed = await observedOperations(this.#gateway, named);
-      return observed === null ? null : incidentIn(observed, named.instance, incidentId);
-    }
-    const snapshot = await this.currentSnapshot();
-    const incident = snapshot.incidents.find((candidate) => incidentIdsEqual(candidate.incident.id, incidentId));
-    if (incident === undefined) await this.#requireComplete(snapshot);
-    return incident ?? null;
+    const registration = await this.registration(incidentId.effectId.processInstanceId) ??
+      await this.#hostOf(({ incidents }) => incidents.some(({ incident }) => incidentIdsEqual(incident.id, incidentId)));
+    const observed = registration === null ? null : await observedOperations(this.#gateway, registration);
+    return registration === null || observed === null ? null : incidentIn(observed, registration.instance, incidentId);
   }
 
-  /** An entry absent from the list may belong to an instance that is missing from it, so that it is gone is not known. */
-  async #requireComplete({ unread }: IncidentSnapshot): Promise<void> {
-    if (unread !== undefined || await this.#hasUnrecordedInstances()) throw new IncidentSnapshotUnavailableError();
+  /**
+   * The instance whose last reading has what `isHost` looks for; the instance itself is to be asked again, as that may be an
+   * older one. A look asks a part of many instances only, so it goes on while each one still brings some that nobody has read.
+   */
+  async #hostOf(isHost: (instance: ReadInstance) => boolean): Promise<OperateProcessRegistration | null> {
+    // Asked before the list, which then has an instance that is taken up between the two.
+    const isAllRecorded = !await this.#hasUnrecordedInstances();
+    let parts = await this.#parts();
+    const host = () => parts.read.find(isHost);
+    for (let before = Infinity; host() === undefined && notReadYet(parts) > 0 && notReadYet(parts) < before;) {
+      before = notReadYet(parts);
+      parts = await this.#parts();
+    }
+    const found = host();
+    if (found !== undefined) return await this.registration(found.hostingInstance.processInstanceId);
+    // It may belong to an instance that is missing here or was read before it, so that it is gone is not known.
+    if (parts.unread.length !== 0 || parts.aged !== null || !isAllRecorded) throw new IncidentEntryNotFoundError();
+    return null;
   }
 
   async registration(
@@ -171,4 +144,12 @@ export class IncidentAggregationService {
     const registration = await this.#repository.getRegistration(processInstanceId);
     return registration === null ? null : structuredClone(registration);
   }
+}
+
+function published({ incidents, heldSteps }: ReadInstance) {
+  return { incidents: incidents.map(({ incident, availableInteractions }) => ({ incident, interactions: availableInteractions })), heldSteps };
+}
+
+function notReadYet({ unread }: IncidentListParts): number {
+  return unread.filter(({ cause }) => cause === UnreadCause.NotReadYet).length;
 }

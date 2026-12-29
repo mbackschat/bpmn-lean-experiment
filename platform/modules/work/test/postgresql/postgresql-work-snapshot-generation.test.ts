@@ -32,8 +32,8 @@ import {
 } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
-import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -158,6 +158,7 @@ if (baseUrl === undefined) {
     assert.notEqual((await reader.read()).value.tasks[0]?.task.name, "mutated by caller");
 
     const service = new PostgresqlWorkSnapshotService({
+      shownTasks: 500,
       reader,
       lookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }),
       registrations: repository,
@@ -170,6 +171,7 @@ if (baseUrl === undefined) {
     assert.equal(publicRead.value.tasks[0]?.catalogPresentation?.worklistPriority, 90);
     assert.equal("unsupportedTasks" in publicRead.value, false);
     const operations = new PostgresqlWorkSnapshotService({
+      shownTasks: 500,
       reader,
       lookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }),
       registrations: repository,
@@ -185,7 +187,7 @@ if (baseUrl === undefined) {
     assert.equal(counted.closes(), 0);
   });
 
-  test("closed registrations do not count toward the Process ceiling, which still bounds the open ones", async () => {
+  test("closed registrations are neither asked nor told", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     for (const id of ["open-1", "closed-1", "closed-2", "open-2"]) {
@@ -196,51 +198,49 @@ if (baseUrl === undefined) {
     const candidates = await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
     assert.deepEqual(candidates.map(decodeWorkSnapshotCandidateKey), ["open-1", "open-2"]);
     await completeOpenCandidates(runtime, candidates, "Review");
-    const read = await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 2 }).read();
+    const read = await new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read();
     assert.deepEqual(read.value.tasks.map(({ registration }) => registration.instance.processInstanceId), ["open-1", "open-2"]);
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 1 }).read(),
-      exceeding({ counted: "openInstances", limit: 1 }),
-    );
+    assert.deepEqual(read.value.unread, []);
   });
 
-  test("the ceilings count what is open when the list is read, not when the generation was built", async () => {
+  test("the list has every open instance as it is when it is read, however many there are, and says how old it is", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
     for (const id of ids) await repository.recordConfirmedProcessInstance(publication(id));
     const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const candidates = await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 200, 60_000);
-    await completeOpenCandidates(runtime, candidates, "Review");
-    const read = async () => await new PostgresqlWorkSnapshotReader({
-      runtime, maxAgeMs: 60_000, maxProcesses: 100, maxTasks: 100,
-    }).read();
-    const exceeded = exceeding({ counted: "openInstances", limit: 100 });
-    await assert.rejects(read(), exceeded);
-    const answeredEarlier = async (difference: string) => {
-      await runtime.query({ text: `UPDATE bpmn_platform.work_snapshot_generation_items SET observed_at = observed_at ${difference}` });
-    };
-    await answeredEarlier("- interval '1 day'");
-    await assert.rejects(read(), exceeding(null), "an engine silent for so long tells nobody how many have ended");
-    await answeredEarlier("+ interval '1 day'");
+    const read = async () => (await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxAgeMs: 60_000 }).read()).value;
+    const told = async () => (await read()).tasks.map(({ registration }) => registration.instance.processInstanceId);
+
+    // Before the first round is complete there is what it has read, and the rest is told as not read yet.
+    await completeOpenCandidates(runtime, candidates.slice(0, 40), "Review");
+    const partly = await read();
+    assert.deepEqual([partly.tasks.length, partly.unread.length, new Set(partly.unread.map(({ cause }) => cause))], [40, 61, new Set(["notReadYet"])]);
+    await completeOpenCandidates(runtime, candidates.slice(40), "Review");
+    assert.deepEqual(await told(), ids);
+    assert.equal("aged" in await read(), false);
+
     await repository.recordObservation("host-050", "closed");
-    assert.deepEqual((await read()).value.tasks.map(({ registration }) => registration.instance.processInstanceId),
-      ids.filter((id) => id !== "host-050"));
-    // A start leaves the generation behind the registrations, and the list is above its ceiling all the same.
+    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET observed_at = observed_at - interval '1 day'" });
+    const old = await read();
+    assert.deepEqual([old.tasks.length, old.unread, old.aged?.processInstances, old.aged?.ofProcessInstances], [100, [], 100, 100]);
+    assert.ok(Date.now() - old.aged!.oldestEpochMs >= 86_400_000 && old.aged!.nothingReadSinceEpochMs !== null);
     await repository.recordConfirmedProcessInstance(publication("host-101"));
-    await assert.rejects(read(), exceeded);
+    const { unread, aged } = await read();
+    assert.deepEqual([unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), aged?.ofProcessInstances], [[["host-101", "notReadYet"]], 101]);
   });
 
-  test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
+  test("an open registration left out as closed is told as unreadable, and nothing of a closed one is told", async () => {
     const notice = { processInstanceId: "damaged", elementId: "Assigned", reason: "assignee" };
     const markClosed = "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_observation = 'closed'";
     const close = "UPDATE bpmn_platform.work_processes SET observation = 'closed'";
-    for (const [tasks, notices, damages, unavailable] of [
+    for (const [tasks, notices, damages, unreadable] of [
       [[], [], [markClosed], true],
       [[], [notice], [], false],
       [[], [notice], [markClosed], true],
-      [[], [notice], [markClosed, close], true],
-      [[openTask("damaged", "Review", 1)], [], [markClosed, close], true],
+      [[], [notice], [markClosed, close], false],
+      [[openTask("damaged", "Review", 1)], [], [markClosed, close], false],
       [[openTask("damaged", "Review", 1)], [notice], [close], false],
     ] as const) {
       await resetDatabase(runtime);
@@ -258,12 +258,14 @@ if (baseUrl === undefined) {
       if (step.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("the item did not complete");
       await runtime.transaction(step.apply);
       for (const text of damages) await runtime.query({ text });
-      const read = new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read();
-      if (unavailable) {
-        await assert.rejects(read, (error: unknown) => error instanceof WorkSnapshotUnavailableError && error.cause instanceof TypeError);
-      } else {
-        assert.equal((await read).value.unsupportedTasks.length, damages.length === 0 ? 1 : 0);
+      const reported: DiagnosedFailure[] = [];
+      const reader = new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), reportUnread: (failure) => { reported.push(failure); } });
+      for (let read = 0; read < 2; read += 1) {
+        const { value } = await reader.read();
+        assert.deepEqual([value.tasks, value.unsupportedTasks.length], [[], damages.length === 0 ? 1 : 0]);
+        assert.deepEqual(value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), unreadable ? [["damaged", "unreadable"]] : []);
       }
+      assert.deepEqual(reported.map(({ processInstanceId, cause }) => [processInstanceId, cause instanceof TypeError]), unreadable ? [["damaged", true]] : [], "told once while it lasts");
     }
   });
 
@@ -288,13 +290,9 @@ if (baseUrl === undefined) {
     assert.deepEqual(value.unread, [{
       hostingInstance: publication("generation-H-plus-1").instance, cause: "notReadYet", sinceEpochMs: freshness?.observedAfterEpochMs,
     }]);
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 1 }).read(),
-      exceeding({ counted: "openInstances", limit: 1 }),
-    );
   });
 
-  test("a canonical public registration identity change invalidates the completed image", async () => {
+  test("an instance whose registration is no longer what was read is told as unreadable", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication("identity-drift"));
@@ -319,13 +317,10 @@ if (baseUrl === undefined) {
         JSON.stringify(changedInstance),
       ],
     });
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    assert.deepEqual(await unreadIn(runtime, []), [0, [["identity-drift", "unreadable"]]]);
   });
 
-  test("active to indeterminate registration drift invalidates the completed image", async () => {
+  test("an instance whose answer the registration contradicts is told as unreadable", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication("observation-drift"));
@@ -338,10 +333,7 @@ if (baseUrl === undefined) {
     await completeOpenCandidates(runtime, candidates, "observation");
     await repository.recordObservation("observation-drift", "indeterminate");
 
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    assert.deepEqual(await unreadIn(runtime, []), [0, [["observation-drift", "unreadable"]]]);
   });
 
   test("an instance without an answer stays undecided and stale callbacks cannot replace a newer generation", async () => {
@@ -425,7 +417,7 @@ if (baseUrl === undefined) {
     assert.equal(await scalar(runtime, "SELECT count(*)::text AS value FROM bpmn_platform.work_snapshot_tasks"), "0");
   });
 
-  test("expired, incomplete, and corrupt generations fail unavailable", async () => {
+  test("an old image is told with its age, a corrupt one as unreadable, and one that lacks rows not at all", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication("corrupt"));
@@ -450,10 +442,7 @@ if (baseUrl === undefined) {
         )
       `,
     });
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    assert.deepEqual(await unreadIn(runtime, []), [0, [["corrupt", "unreadable"]]]);
 
     await runtime.query({
       text: `
@@ -461,10 +450,7 @@ if (baseUrl === undefined) {
         UPDATE bpmn_platform.work_snapshot_generations SET observed_after_at = NULL
       `,
     });
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    assert.deepEqual(await unreadIn(runtime, []), [0, [["corrupt", "unreadable"]]]);
 
     await runtime.query({
       text: `
@@ -474,10 +460,8 @@ if (baseUrl === undefined) {
         SET observed_after_at = clock_timestamp() - interval '1 hour'
       `,
     });
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxAgeMs: 1 }).read(),
-      WorkSnapshotUnavailableError,
-    );
+    const old = (await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxAgeMs: 1 }).read()).value;
+    assert.deepEqual([old.tasks.length, old.aged?.processInstances, old.aged?.ofProcessInstances], [1, 1, 1]);
 
     await runtime.query({
       text: `
@@ -491,10 +475,7 @@ if (baseUrl === undefined) {
         SET task_json = regexp_replace(task_json, '^\\{', '{ ')
       `,
     });
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    assert.deepEqual(await unreadIn(runtime, []), [0, [["corrupt", "unreadable"]]]);
 
     await runtime.query({
       text: `
@@ -504,10 +485,7 @@ if (baseUrl === undefined) {
       `,
       values: [Buffer.from("redundant-drift", "utf8")],
     });
-    await assert.rejects(
-      new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read(),
-      WorkSnapshotUnavailableError,
-    );
+    assert.deepEqual(await unreadIn(runtime, []), [0, [["corrupt", "unreadable"]]]);
 
     await runtime.query({
       text: "UPDATE bpmn_platform.work_snapshot_generations SET succeeded_count = 0",
@@ -641,7 +619,7 @@ function catalog(elementId: string) {
 }
 
 function readerOptions(runtime: PostgresqlRuntime) {
-  return { runtime, maxAgeMs: 30_000, maxProcesses: 100, maxTasks: 100 };
+  return { runtime, maxAgeMs: 30_000, reportUnread: () => assert.fail("no stored row is damaged") };
 }
 
 function countingRuntime(
@@ -671,6 +649,11 @@ function countingRuntime(
     queries: () => queryCount,
     closes: () => closeCount,
   };
+}
+
+async function unreadIn(runtime: PostgresqlRuntime, reported?: unknown[]) {
+  const { value } = await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), ...(reported === undefined ? {} : { reportUnread: (failure: DiagnosedFailure) => { reported.push(failure); } }) }).read();
+  return [value.tasks.length, value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause])];
 }
 
 async function scalar(runtime: PostgresqlRuntime, text: string): Promise<string> {
@@ -741,13 +724,4 @@ function createRuntime(connectionString: string): PostgresqlRuntime {
     lockTimeoutMs: 2_000,
     idleInTransactionSessionTimeoutMs: 5_000,
   });
-}
-
-/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
-function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
-  return (error) => {
-    assert.ok(error instanceof WorkSnapshotUnavailableError);
-    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
-    return true;
-  };
 }

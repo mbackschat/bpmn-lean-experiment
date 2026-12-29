@@ -261,7 +261,6 @@ function retainForRepeat(operation: RetainedCompletionOperation): RetainedComple
 }
 
 function completionRefusalMessage(error: WorkApiError): string {
-  if (error.code === "listCeilingExceeded") return `Completion was not accepted, and nothing was sent. ${error.message}`;
   switch (error.status) {
     case 404:
     case 409:
@@ -271,7 +270,7 @@ function completionRefusalMessage(error: WorkApiError): string {
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:
-      return "Completion was not accepted because the current tasks cannot be read completely now. Nothing was sent; try again in a moment.";
+      return "Completion was not accepted because the current state of this task cannot be read now. Nothing was sent; try again in a moment.";
     default:
       return "Completion was not accepted by the Work API.";
   }

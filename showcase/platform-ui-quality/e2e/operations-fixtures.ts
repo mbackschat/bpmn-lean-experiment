@@ -2,8 +2,6 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
-import { listCeilingMessage } from "../../../platform/contracts/src/list-ceiling.ts";
-
 import {
   installPublicApiFixtures,
 } from "./fixtures.ts";
@@ -19,10 +17,8 @@ export enum FixtureIncidentCollectionState {
   Untaken = "untaken",
   Incomplete = "incomplete",
   NewInstance = "newInstance",
-  AboveCeiling = "aboveCeiling",
+  Aged = "aged",
 }
-
-export const incidentCeilingMessage = listCeilingMessage({ counted: "openInstances", limit: 100 }, "version");
 
 export enum FixtureIncidentActionState {
   Stable = "stable",
@@ -245,8 +241,11 @@ async function fulfillIncidentCollection(
         "The current incident snapshot is unavailable.",
         "incidentSnapshotUnavailable",
       ), 503);
-    case FixtureIncidentCollectionState.AboveCeiling:
-      return json(route, apiError(incidentCeilingMessage, "listCeilingExceeded"), 503);
+    case FixtureIncidentCollectionState.Aged:
+      return json(route, {
+        incidents: [primaryIncident, secondaryIncident], omittedIncidents: 40,
+        aged: { processInstances: 1, ofProcessInstances: 512, oldestEpochMs: 1_798_372_800_000, nothingReadSinceEpochMs: null },
+      });
   }
 }
 

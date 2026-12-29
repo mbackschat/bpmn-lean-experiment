@@ -31,7 +31,6 @@ import {
 import {
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 
 import { processPublication } from "../support/process-instance-repository-contract.ts";
@@ -185,7 +184,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("closed registrations do not count toward the Process ceiling, which still bounds the open ones", async () => {
+  test("closed registrations are neither asked nor told", async () => {
     await resetOperateDatabase(runtime);
     const repository = new PostgresqlProcessInstanceRepository(runtime);
     for (const id of ["open-1", "closed-1", "closed-2", "open-2"]) {
@@ -195,63 +194,62 @@ if (baseUrl === undefined) {
     const keys = await list(candidates(runtime), 10);
     assert.deepEqual(keys.map(decodeOperateRecoveryCandidateKey), ["open-1", "open-2"]);
     await completeCandidates(runtime, keys, "open");
-    const read = await reader(runtime, { processes: 2 }).read();
+    const read = await reader(runtime).read();
     assert.deepEqual(read.value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["open-1", "open-2"]);
-    await assert.rejects(reader(runtime, { processes: 1 }).read(), exceeding({ counted: "openInstances", limit: 1 }));
+    assert.equal(read.value.unread, undefined);
   });
 
-  test("the ceilings count what is open when the list is read, not when the generation was built", async () => {
+  test("the list has every open instance as it is when it is read, however many there are, and says how old it is", async () => {
     await resetOperateDatabase(runtime);
     const repository = new PostgresqlProcessInstanceRepository(runtime);
     const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
     for (const id of ids) await repository.recordConfirmed(processPublication(id));
-    await completeCandidates(runtime, await list(candidates(runtime), 200), "open");
-    const read = async () => await reader(runtime, { processes: 100, total: 100 }).read();
-    const exceeded = exceeding({ counted: "openInstances", limit: 100 });
-    await assert.rejects(read(), exceeded);
-    const answeredEarlier = async (difference: string) => {
-      await runtime.query({ text: `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET observed_at = observed_at ${difference}` });
-    };
-    await answeredEarlier("- interval '1 day'");
-    await assert.rejects(read(), exceeding(null), "an engine silent for so long tells nobody how many have ended");
-    await answeredEarlier("+ interval '1 day'");
+    const keys = await list(candidates(runtime), 200);
+    const read = async () => (await reader(runtime, { shown: 200 }).read()).value;
+
+    // Before the first round is complete there is what it has read, and the rest is told as not read yet.
+    await completeCandidates(runtime, keys.slice(0, 40), "open");
+    const partly = await read();
+    assert.deepEqual([partly.incidents.length, partly.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])], [40, [["notReadYet", 61]]]);
+    await completeCandidates(runtime, keys.slice(40), "open");
+    const whole = await read();
+    assert.deepEqual([whole.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), whole.unread, whole.aged], [ids, undefined, undefined]);
+
     await repository.recordObservation("host-050", "closed");
-    assert.deepEqual((await read()).value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId),
-      ids.filter((id) => id !== "host-050"));
-    // A start leaves the generation behind the registrations, and the list is above its ceiling all the same.
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET observed_at = observed_at - interval '1 day'" });
+    const old = await read();
+    assert.deepEqual([old.incidents.length, old.unread, old.aged?.processInstances, old.aged?.ofProcessInstances], [100, undefined, 100, 100]);
+    assert.ok(Date.now() - old.aged!.oldestEpochMs >= 86_400_000 && old.aged!.nothingReadSinceEpochMs !== null);
     await repository.recordConfirmed(processPublication("host-101"));
-    await assert.rejects(read(), exceeded);
+    const { unread, aged } = await read();
+    assert.deepEqual([unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), aged?.ofProcessInstances], [[["notReadYet", 1]], 101]);
   });
 
-  test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
+  test("an open registration left out as closed is told as unreadable, and nothing of a closed one is told", async () => {
     const markClosed = "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET expected_observation = 'closed'";
     const close = "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed'";
     const forget = "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET untaken_steps_json = NULL";
     const incident = operationsIncident("damaged", "Task");
-    for (const [incidents, unsupportedIncidents, damages, unavailable] of [
-      // Even the reading that every step was taken is content; the rows that forget it fail by what they name besides.
-      [[], [], [markClosed, close], true],
+    for (const [incidents, unsupportedIncidents, damages, unreadable] of [
+      [[], [], [markClosed, close], false],
       [[], [], [markClosed, forget], true],
       [[], [], [markClosed, close, forget], false],
       [[], [notice("damaged")], [], false],
       [[], [notice("damaged")], [markClosed], true],
-      [[], [notice("damaged")], [markClosed, close, forget], true],
-      [[incident], [], [markClosed, close, forget], true],
+      [[], [notice("damaged")], [markClosed, close, forget], false],
+      [[incident], [], [markClosed, close, forget], false],
       [[incident], [notice("damaged")], [close], false],
     ] as const) {
       await resetOperateDatabase(runtime);
       await completeOne(async () => ({ status: "observed", incidents, unsupportedIncidents, heldSteps: [], untakenSteps: { known: true, untaken: [] } }));
       for (const text of damages) await runtime.query({ text });
-      const read = reader(runtime).read();
-      if (unavailable) {
-        await assert.rejects(read, (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.cause instanceof TypeError);
-      } else {
-        assert.equal((await read).value.unsupportedIncidents?.length, damages.length === 0 ? 1 : undefined);
-      }
+      const { value } = await reader(runtime, { reported: [] }).read();
+      assert.deepEqual([value.incidents, value.unsupportedIncidents?.length], [[], damages.length === 0 ? 1 : undefined]);
+      assert.deepEqual(value.unread?.instances?.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), unreadable ? [["damaged", "unreadable"]] : undefined);
     }
   });
 
-  test("notices count toward the ceiling of their Process in the reader as in the writer", async () => {
+  test("notices count toward what is told of their Process in the reader as in the writer", async () => {
     for (const [incidents, notices, fits] of [[0, 1, true], [1, 0, true], [1, 1, false], [0, 2, false]] as const) {
       await resetOperateDatabase(runtime);
       const observed = {
@@ -260,9 +258,7 @@ if (baseUrl === undefined) {
         heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: Array.from({ length: notices }, (_, index) => ({ ...notice("damaged"), elementId: `Timer-${String(index)}` })),
       };
       await completeOne(async () => observed);
-      const read = reader(runtime, { perProcess: 1, total: 100 }).read();
-      if (fits) await read;
-      else await assert.rejects(read, IncidentSnapshotUnavailableError);
+      assert.deepEqual((await unreadIn(reader(runtime, { perProcess: 1, reported: [] })))[1], fits ? [] : [["damaged", "unreadable"]]);
       const [key] = await list(candidates(runtime), 10, 1);
       assert.ok(key);
       const prepared = await recovery(runtime, async () => observed, 1).prepare(key, attempt);
@@ -284,7 +280,7 @@ if (baseUrl === undefined) {
     await runtime.transaction(prepared.apply);
   }
 
-  test("a complete H tells H+1 as not read yet by one query, and becomes unavailable after nonclosed registration drift", async () => {
+  test("a complete H tells H+1 as not read yet by one query, and an instance as unreadable whose answer the registration contradicts", async () => {
     await resetOperateDatabase(runtime);
     const repository = new PostgresqlProcessInstanceRepository(runtime);
     await repository.recordConfirmed(processPublication("generation-H"));
@@ -298,23 +294,21 @@ if (baseUrl === undefined) {
     assert.deepEqual(value.unread?.instances, [{
       hostingInstance: processPublication("generation-H-plus-1").instance, cause: "notReadYet", sinceEpochMs: freshness?.observedAfterEpochMs,
     }]);
-    await assert.rejects(reader(runtime, { processes: 1 }).read(), exceeding({ counted: "openInstances", limit: 1 }));
 
     await resetOperateDatabase(runtime);
     await repository.recordConfirmed(processPublication("observation-drift"));
     await completeCandidates(runtime, await list(candidates(runtime), 10), "drift");
     await repository.recordObservation("observation-drift", "indeterminate");
-    await assert.rejects(reader(runtime).read(), IncidentSnapshotUnavailableError);
+    assert.deepEqual(await unreadIn(reader(runtime, { reported: [] })), [0, [["observation-drift", "unreadable"]]]);
   });
 
-  test("reader rejects canonical, redundant, item, head, and timestamp corruption", async () => {
+  test("reader tells canonical, redundant, item, and timestamp corruption as one unreadable instance, and refuses a list that lacks registrations", async () => {
     const damages = [
       `UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_json = '{}';`,
       `UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_element_id = decode('78', 'hex');`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET expected_process_locator = decode('78', 'hex');`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET held_steps_json = '[ ]';`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET untaken_steps_json = '{ "known": true, "untaken": [] }';`,
-      `UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = population_head + 1;`,
       `UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET observed_at = clock_timestamp() + interval '1 day';`,
     ];
     for (const damage of damages) {
@@ -323,8 +317,12 @@ if (baseUrl === undefined) {
         .recordConfirmed(processPublication("corruption"));
       await completeCandidates(runtime, await list(candidates(runtime), 10), "corrupt");
       await runtime.query({ text: damage });
-      await assert.rejects(reader(runtime).read(), IncidentSnapshotUnavailableError);
+      const reported: unknown[] = [];
+      assert.deepEqual(await unreadIn(reader(runtime, { reported })), [0, [["corruption", "unreadable"]]], damage);
+      assert.equal(reported.length, 1);
     }
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = population_head + 1" });
+    await assert.rejects(reader(runtime).read(), IncidentSnapshotUnavailableError);
   });
 
   test("an item stored before the untaken steps were asked for tells them as not known, until its instance is read again", async () => {
@@ -337,7 +335,7 @@ if (baseUrl === undefined) {
     assert.deepEqual([incidents.length, untakenSteps], [1, { handlers: [], moreHandlers: 0, unknownInstances: 1 }]);
   });
 
-  test("reader enforces both ceilings, detaches results, uses one query, and leaves runtime open", async () => {
+  test("reader shows as many entries as the list may and counts the rest, detaches results, uses one query, and leaves runtime open", async () => {
     await resetOperateDatabase(runtime);
     await new PostgresqlProcessInstanceRepository(runtime)
       .recordConfirmed(processPublication("ceiling"));
@@ -360,9 +358,9 @@ if (baseUrl === undefined) {
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("unreachable");
     await runtime.transaction(prepared.apply);
-    await assert.rejects(reader(runtime, { perProcess: 3 }).read(), IncidentSnapshotUnavailableError);
-    await assert.rejects(reader(runtime, { total: 3 }).read(), exceeding({ counted: "entries", limit: 3 }));
-    await assert.rejects(reader(runtime, { total: 1 }).read(), exceeding({ counted: "entries", limit: 1 }));
+    assert.deepEqual(await unreadIn(reader(runtime, { perProcess: 3, reported: [] })), [0, [["ceiling", "unreadable"]]]);
+    const { incidents, omittedIncidents, heldSteps, omittedHeldSteps } = (await reader(runtime, { shown: 1 }).read()).value;
+    assert.deepEqual([incidents.length, omittedIncidents, heldSteps?.length, omittedHeldSteps], [1, 1, 1, undefined]);
 
     const counted = countingRuntime(runtime);
     const projectionReader = reader(counted.runtime);
@@ -456,15 +454,20 @@ function operationsIncident(processInstanceId: string, elementId: string) {
 
 function reader(
   runtime: PostgresqlRuntime,
-  ceilings: Readonly<{ processes?: number; perProcess?: number; total?: number }> = {},
+  { perProcess = 10, shown = 100, reported }: Readonly<{ perProcess?: number; shown?: number; reported?: unknown[] }> = {},
 ) {
   return new PostgresqlIncidentSnapshotReader({
     runtime,
     maxAgeMs: 60_000,
-    maxProcesses: ceilings.processes ?? 100,
-    maxIncidentsPerProcess: ceilings.perProcess ?? 10,
-    maxIncidents: ceilings.total ?? 100,
+    maxIncidentsPerProcess: perProcess,
+    shownEntries: shown,
+    reportUnread: (failure) => { (reported ?? assert.fail(failure)).push(failure); },
   });
+}
+
+async function unreadIn(incidents: PostgresqlIncidentSnapshotReader) {
+  const { value } = await incidents.read();
+  return [value.incidents.length, (value.unread?.instances ?? []).map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause])];
 }
 
 async function scalar(runtime: PostgresqlRuntime, text: string): Promise<unknown> {
@@ -489,13 +492,4 @@ function countingRuntime(delegate: PostgresqlRuntime) {
     },
   };
   return { runtime, queries: () => queryCount, closes: () => closeCount };
-}
-
-/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
-function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
-  return (error) => {
-    assert.ok(error instanceof IncidentSnapshotUnavailableError);
-    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
-    return true;
-  };
 }

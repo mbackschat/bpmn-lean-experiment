@@ -17,7 +17,7 @@ export const UnreadCause = {
   Unanswered: "unanswered",
   /** The engine does not know the instance. */
   Unknown: "unknown",
-  /** The engine answered, and what it published does not follow its contract. */
+  /** The engine answered with what does not follow its contract, or the platform cannot use or store what it has of the instance. */
   Unreadable: "unreadable",
 } as const;
 
@@ -38,35 +38,58 @@ export type PublicUnreadCause = Readonly<{
 
 /**
  * What a list lacks. A list that carries it is incomplete, so neither its length nor its emptiness is a total. The causes
- * are for every reader of the list; the instances are named only where the reader may see every instance.
+ * are for every reader of the list; the instances are named only where the reader may see every instance. `unnamed` counts
+ * those of the unreadable ones whose own registration is damaged, so that nobody can say which they are; it is present
+ * exactly when there are any, and only beside the names or in their place.
  */
 export type PublicUnreadInstances = Readonly<{
   causes: readonly [PublicUnreadCause, ...PublicUnreadCause[]];
   instances?: readonly [PublicUnreadInstance, ...PublicUnreadInstance[]];
+  unnamed?: number;
 }>;
 
-/** The note of a list, `null` where every open instance was read. */
-export function publicUnreadInstances(unread: readonly PublicUnreadInstance[]): Required<PublicUnreadInstances> | null {
+/** The note of a list, `null` where every open instance was read. `unnamedSinceEpochMs` has one time for each instance without a name. */
+export function publicUnreadInstances(
+  unread: readonly PublicUnreadInstance[],
+  unnamedSinceEpochMs: readonly number[] = [],
+): PublicUnreadInstances | null {
   const instances = unread.toSorted(compareUnread);
-  const causes = causesOf(instances);
-  return isNonempty(instances) && isNonempty(causes) ? { causes, instances } : null;
+  const causes = causesOf([...instances, ...unnamedSinceEpochMs.map((sinceEpochMs) => ({ cause: UnreadCause.Unreadable, sinceEpochMs }))]);
+  if (!isNonempty(causes)) return null;
+  return {
+    causes,
+    ...(isNonempty(instances) ? { instances } : {}),
+    ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamed: unnamedSinceEpochMs.length }),
+  };
 }
 
 export function decodePublicUnreadInstances(value: unknown, label: string): PublicUnreadInstances {
   requireObject(value, label);
   const named = Object.hasOwn(value, "instances");
-  requireExactKeys(value, label, named ? ["causes", "instances"] : ["causes"]);
+  const lacksNames = Object.hasOwn(value, "unnamed");
+  requireExactKeys(value, label, ["causes", ...(named ? ["instances"] : []), ...(lacksNames ? ["unnamed"] : [])]);
   const causes = decodeItems(readOwn(value, "causes"), `${label}.causes`, decodePublicUnreadCause);
   if (!isNonempty(causes) || !isStrictlyAscending(causes, (left, right) => compareStrings(left.cause, right.cause))) {
     throw new TypeError(`${label}.causes must be nonempty, in canonical strict ascending order`);
   }
-  if (!named) return { causes };
-  const instances = decodeItems(readOwn(value, "instances"), `${label}.instances`, decodePublicUnreadInstance);
-  if (!isNonempty(instances) || !isStrictlyAscending(instances, compareUnread) ||
-      JSON.stringify(causesOf(instances)) !== JSON.stringify(causes)) {
+  if (!named && !lacksNames) return { causes };
+  const unnamed = lacksNames ? requirePositiveSafeInteger(readOwn(value, "unnamed"), `${label}.unnamed`) : 0;
+  const instances = named ? decodeItems(readOwn(value, "instances"), `${label}.instances`, decodePublicUnreadInstance) : [];
+  if ((named && !isNonempty(instances)) || !isStrictlyAscending(instances, compareUnread) || !agree(causes, instances, unnamed)) {
     throw new TypeError(`${label}.instances must be in canonical strict ascending order and agree with the causes`);
   }
-  return { causes, instances };
+  return { causes, ...(isNonempty(instances) ? { instances } : {}), ...(lacksNames ? { unnamed } : {}) };
+}
+
+/** Whether the causes count exactly the named instances and `unnamed` unreadable ones, whose time only the cause itself tells. */
+function agree(causes: readonly PublicUnreadCause[], instances: readonly PublicUnreadInstance[], unnamed: number): boolean {
+  const unreadable = causes.find(({ cause }) => cause === UnreadCause.Unreadable);
+  if (unnamed > 0 && unreadable === undefined) return false;
+  const counted = causesOf([
+    ...instances,
+    ...Array.from({ length: Math.min(unnamed, unreadable?.processInstances ?? 0) }, () => ({ cause: UnreadCause.Unreadable, sinceEpochMs: unreadable!.sinceEpochMs })),
+  ]);
+  return JSON.stringify(counted) === JSON.stringify(causes);
 }
 
 export function decodeUnreadCause(value: unknown, label: string): UnreadCause {
@@ -102,7 +125,7 @@ function decodeItems<Item>(value: unknown, label: string, decode: (value: object
   });
 }
 
-function causesOf(instances: readonly PublicUnreadInstance[]): readonly PublicUnreadCause[] {
+function causesOf(instances: readonly Pick<PublicUnreadInstance, "cause" | "sinceEpochMs">[]): readonly PublicUnreadCause[] {
   return Object.values(UnreadCause).toSorted(compareStrings).flatMap((cause) => {
     const since = instances.filter((item) => item.cause === cause).map(({ sinceEpochMs }) => sinceEpochMs);
     return since.length === 0 ? [] : [{ cause, processInstances: since.length, sinceEpochMs: Math.min(...since) }];

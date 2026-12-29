@@ -13,7 +13,7 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { currentListCeilings } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
@@ -348,9 +348,9 @@ function composeSharedPlatformServer(
   const incidentReader = new PostgresqlIncidentSnapshotReader({
     runtime: database,
     maxAgeMs: projectionMaxAgeMs,
-    maxProcesses: currentListCeilings.openInstances,
     maxIncidentsPerProcess: maximumIncidentsPerProcess,
-    maxIncidents: currentListCeilings.entries,
+    shownEntries: currentListSizes.shownEntries,
+    reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotService(incidentReader);
   const incidentOutbox = new IncidentActionAuditOutboxService(
@@ -385,9 +385,9 @@ function composeSharedPlatformServer(
     reader: new PostgresqlWorkSnapshotReader({
       runtime: database,
       maxAgeMs: projectionMaxAgeMs,
-      maxProcesses: config.maxWorkProcesses,
-      maxTasks: config.maxWorkTasks,
+      reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     }),
+    shownTasks: config.maxWorkTasks,
     lookup: new PostgresqlWorkTaskLookup({ runtime: database, maxAgeMs: projectionMaxAgeMs }),
     registrations: workRepository,
     hasUnrecordedInstances,

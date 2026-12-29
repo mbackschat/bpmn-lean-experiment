@@ -396,7 +396,7 @@ export async function createSharedReplica({ connectionString, engine, reports, a
     fakeActorGroups: ["reviewers", "operators"],
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
-    maxWorkTasks: 1_000,
+    maxWorkTasks: 500,
   } as const;
   return await createPlatformServer(config, {
     createSharedServer: async (validated) => await createSharedPlatformServer(

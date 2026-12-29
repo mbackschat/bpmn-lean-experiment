@@ -56,6 +56,12 @@ if (connectionString === undefined) {
 
     for (const id of ["caller", ...Array.from({ length: 100 }, (_, index) => `host-${index}`)]) await repository.recordConfirmed(processPublication(id));
     assert.deepEqual([await hosting(retry("host-50")), await areKnownAbsent()], [null, [false, false, false]], "no list was ever read");
+    silent.add("host-7");
+    await round();
+    // The first round waits for the silent instance, and the list tells what it has read of the others.
+    assert.equal((await runtime.query({ text: "SELECT completed_generation AS complete FROM bpmn_platform.operate_incident_snapshot_control" })).rows[0]?.complete, null);
+    assert.deepEqual([await hosting(retry("host-50")), await hosting(release("called \"\\ü")), await areKnownAbsent()], ["host-50", "caller", [false, false, false]]);
+    silent.clear();
     await round();
     const everyStored = async () => {
       assert.deepEqual([await hosting(retry("host-50")), await hosting(release("host-50", 12))], ["host-50", "host-50"]);

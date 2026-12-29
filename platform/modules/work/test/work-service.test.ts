@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -11,12 +8,11 @@ import {
 } from "@bpmn-lean/platform-identity-policy";
 
 import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { ListCeiling } from "@bpmn-lean/platform-contracts";
 
 import {
-  SqliteWorkRepository,
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 
@@ -54,8 +50,6 @@ test("keeps the readable tasks beside one it cannot present and tells only opera
   const reviewer = await createService(observations).listTasks();
   assert.deepEqual(reviewer, { tasks: operations.tasks });
 
-  const limited = createService(observations, { limits: { maxProcesses: 10, maxTasks: 3 } });
-  await assert.rejects(limited.listTasks(), exceeding({ counted: "entries", limit: 3 }));
   const unknownReason = createService({
     "host-a": { status: "open", openUserTasks: [], unsupportedTasks: [{ ...notice, reason: "weather" }] },
   }, { registrations: [registration("host-a")], reported: [] });
@@ -163,21 +157,6 @@ test("the ends of a hundred unknown instances are asked for at the same time", {
   assert.equal(asked, 100);
 });
 
-test("known ends bring a list below its ceiling again", async () => {
-  await withRepository(async (repository) => {
-    for (const id of ["host-a", "host-b", "host-c"]) {
-      const { instance, locator } = registration(id);
-      await repository.recordConfirmedProcessInstance({ instance, locator });
-    }
-    let known = false;
-    const service = createService({ "host-a": { status: "unknown" }, "host-b": { status: "unknown" }, "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } },
-      { repository, limits: { maxProcesses: 2, maxTasks: 20 }, hasKnownEnd: async () => known });
-    await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
-    known = true;
-    assert.equal((await service.listTasks()).tasks.length, 1);
-  });
-});
-
 test("projects actor-visible tasks only after exact system aggregation", async () => {
   const service = createService({
     "host-a": {
@@ -198,9 +177,9 @@ test("projects actor-visible tasks only after exact system aggregation", async (
     hostingInstance.processInstanceId,
     task.id.elementId,
   ]), [
-    ["host-a", "eligible"],
     ["host-b", "first"],
-  ]);
+    ["host-a", "eligible"],
+  ], "the instance registered first comes first");
   assert.equal("locator" in snapshot.tasks[0]!, false);
 });
 
@@ -303,85 +282,83 @@ test("classifies every registration state without producing a partial snapshot",
   assert.deepEqual(recorded, [["host-a", "indeterminate"]]);
 });
 
-test("enforces both configured aggregation ceilings", async () => {
-  const cases = [
-    {
-      name: "Process ceiling",
-      registrations: [registration("host-a"), registration("host-b")],
-      observations: { "host-a": { status: "open" as const, openUserTasks: [] }, "host-b": { status: "open" as const, openUserTasks: [] } },
-      limits: { maxProcesses: 1, maxTasks: 10 },
-      ceiling: { counted: "openInstances", limit: 1 },
-    },
-    {
-      name: "task ceiling",
-      registrations: [registration("host-a")],
-      observations: {
-        "host-a": {
-          status: "open" as const,
-          openUserTasks: [openTask("first", "reviewers", 1), openTask("second", "reviewers", 2)],
-        },
-      },
-      limits: { maxProcesses: 1, maxTasks: 1 },
-      ceiling: { counted: "entries", limit: 1 },
-    },
-  ] as const;
-  for (const example of cases) {
-    const service = createService(example.observations, {
-      registrations: example.registrations,
-      limits: example.limits,
-    });
-    await assert.rejects(service.observeSystemTasks(), exceeding(example.ceiling), example.name);
-  }
-});
-
-/** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
-function exceeding(ceiling: ListCeiling | null): (error: unknown) => boolean {
-  return (error) => {
-    assert.ok(error instanceof WorkSnapshotUnavailableError);
-    assert.deepEqual([error.ceiling, error.cause], [ceiling, undefined]);
-    return true;
+test("shows as many tasks as the list may, the actor's own ones among them, and counts the rest", async () => {
+  const tasks = ["a", "b", "c", "d"].map((elementId) => openTask(elementId, "reviewers", 1));
+  const listed = async (own: Partial<ServiceOptions>) => {
+    const service = createService({ "host-a": { status: "open", openUserTasks: tasks } }, { registrations: [registration("host-a")], limits: { maxProcesses: 10, maxTasks: 2 }, ...own });
+    const { tasks: shown, omittedTasks } = await service.listTasks();
+    return [shown.map(({ task }) => task.id.elementId), omittedTasks];
   };
-}
-
-test("a list above its ceiling keeps the answer nobody could read as the cause, and names no ceiling while the engine is silent", async () => {
-  const cause = new TypeError("damaged");
-  const read = async (observation: WorkObservation) => await createService({ "host-a": observation, "host-b": observation },
-    { registrations: [registration("host-a"), registration("host-b")], limits: { maxProcesses: 1, maxTasks: 10 } }).observeSystemTasks();
-  await assert.rejects(read({ status: "unreadable", cause }), (error: unknown) => {
-    assert.ok(error instanceof WorkSnapshotUnavailableError && error.cause instanceof DiagnosedFailure);
-    assert.deepEqual([error.ceiling, error.cause.cause], [{ counted: "openInstances", limit: 1 }, cause]);
-    return true;
-  });
-  await assert.rejects(read({ status: "unavailable" }), exceeding(null));
+  assert.deepEqual(await listed({}), [["a", "b"], 2]);
+  assert.deepEqual(await listed({ claimedElement: "d" }), [["d", "a"], 2]);
+  const exact = createService({ "host-a": { status: "open", openUserTasks: [openTask("a", "reviewers", 1)] } }, { registrations: [registration("host-a")], limits: { maxProcesses: 1, maxTasks: 1 } });
+  assert.equal("omittedTasks" in await exact.listTasks(), false);
+  for (const limits of [{ maxProcesses: 0, maxTasks: 1 }, { maxProcesses: 1, maxTasks: 0 }]) assert.throws(() => createService({}, { limits }), /positive safe integer/u);
 });
 
-test("one hundred and one open registrations over the default ceiling recover by themselves once one instance has ended", async () => {
-  await withRepository(async (repository) => {
-    const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
-    for (const id of ids) {
-      const { instance, locator } = registration(id);
-      await repository.recordConfirmedProcessInstance({ instance, locator });
-    }
-    let ended = "nobody";
-    let asked: string[] = [];
-    const service = createService({}, {
-      repository,
-      limits: { maxProcesses: 100, maxTasks: 1_000 },
-      observe: async (id) => {
-        asked.push(id);
-        return id === ended ? { status: "closed" } : { status: "open", openUserTasks: [] };
-      },
-    });
-    await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
-    assert.deepEqual(asked, ids.slice(0, 100));
-    ended = "host-099";
-    asked = [];
-    await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
-    assert.deepEqual(asked, [ids[100], ...ids.slice(0, 99)]);
-    asked = [];
-    assert.deepEqual((await service.listTasks()).tasks, []);
-    assert.deepEqual(asked, [ended, ...ids.filter((id) => id !== ended)]);
+test("a new instance's task takes the place of none that waits with the same priority", async () => {
+  const observe = async (id: string): Promise<WorkObservation> => ({
+    status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }],
   });
+  const listed = async (...ids: readonly string[]) => {
+    const { tasks, omittedTasks } = await createService({}, { observe, registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 10, maxTasks: 2 } }).listTasks();
+    return [tasks.map(({ task }) => task.id.processInstanceId), omittedTasks];
+  };
+  assert.deepEqual(await listed("m", "z"), [["m", "z"], undefined]);
+  assert.deepEqual(await listed("m", "z", "a", "n"), [["m", "z"], 2]);
+  assert.deepEqual(await listed("z", "a", "n"), [["z", "a"], 1], "the one that waited longest follows the one that is done");
+});
+
+test("an engine that falls silent leaves the last list, which says how old it is, and none where nobody was ever read", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let isSilent = false;
+  const service = createService({}, {
+    observe: async () => isSilent ? { status: "unavailable" } : { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] },
+    registrations: [registration("host-a")],
+  });
+  assert.equal("aged" in await service.listTasks(), false);
+  isSilent = true;
+  t.mock.timers.tick(30_000);
+  assert.equal("aged" in await service.listTasks(), false);
+  t.mock.timers.tick(1);
+  const old = await service.listTasks();
+  assert.equal(old.tasks.length, 1);
+  assert.deepEqual(old.aged, { processInstances: 1, ofProcessInstances: 1, oldestEpochMs: 1_000_000, nothingReadSinceEpochMs: 1_000_000 });
+  assert.equal(old.unread, undefined);
+  await assert.rejects(service.findVisibleTask({ ...old.tasks[0]!.task.id, activation: 9 }), WorkTaskNotFoundError, "an old list proves no task gone");
+  await assert.rejects(createService({ "host-a": { status: "unavailable" } }, { registrations: [registration("host-a")] }).listTasks(), WorkSnapshotUnavailableError);
+});
+
+test("two looks bring the tasks of one hundred and one open instances, and the first says that one is not read yet", async () => {
+  const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+  const service = createService({}, {
+    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, maxTasks: 500 },
+    observe: async (id) => ({ status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }] }),
+  });
+  const first = await service.listTasks();
+  assert.equal(first.tasks.length, 100);
+  assert.deepEqual(first.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["notReadYet", 1]]);
+  const second = await service.listTasks();
+  assert.deepEqual([second.tasks.length, second.unread, second.omittedTasks], [101, undefined, undefined]);
+});
+
+test("a task of a called instance is found and proved gone above the number that one look asks", async () => {
+  const ids = Array.from({ length: 250 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+  const asked = new Map<string, number>();
+  const called = openTask("Review", "reviewers", 1);
+  let isGone = false;
+  const service = createService({}, {
+    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, maxTasks: 500 },
+    observe: async (id) => {
+      asked.set(id, (asked.get(id) ?? 0) + 1);
+      return { status: "open", openUserTasks: id === "host-249" && !isGone ? [called] : [] };
+    },
+  });
+  assert.equal((await service.findVisibleTask(called.id))?.registration.instance.processInstanceId, "host-249");
+  assert.deepEqual([asked.size, asked.get("host-000")], [250, 2], "three looks, whose last one had room for the oldest again");
+  assert.equal(await service.findVisibleTask({ ...called.id, activation: 9 }), null);
+  isGone = true;
+  assert.equal(await service.findVisibleTask(called.id), null, "the last reading still has the task, and the instance itself has not");
 });
 
 test("a task is found by its own instance at one hundred and one open ones, and nobody else is asked", async () => {
@@ -444,7 +421,7 @@ test("a task of an instance nobody has registered is gone only when every instan
   assert.equal((await createService(observations, { unrecorded: true }).findVisibleTask({ ...absent, activation: 1 }))?.registration.instance.processInstanceId, "host-a");
 });
 
-test("counts only the hosts that are not closed toward the Process ceiling", async () => {
+test("asks only the hosts that are not closed", async () => {
   const service = createService({ "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } }, {
     registrations: [registration("host-a", "closed"), registration("host-b", "closed"), registration("host-c")],
     limits: { maxProcesses: 1, maxTasks: 10 },
@@ -494,22 +471,12 @@ type ServiceOptions = Readonly<{
   /** Where the reported failures go; without it a report fails the test. */
   reported?: Error[];
   readHumanTaskCatalog?: () => Promise<ReturnType<typeof humanTaskCatalog> | null>;
-  repository?: SqliteWorkRepository;
   observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
   hasKnownEnd?: (processInstanceId: string) => Promise<boolean>;
   unrecorded?: boolean;
+  /** The element whose tasks demo-user has claimed. */
+  claimedElement?: string;
 }>;
-
-async function withRepository(run: (repository: SqliteWorkRepository) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-service-"));
-  const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
-  try {
-    await run(repository);
-  } finally {
-    repository.close();
-    await rm(root, { recursive: true, force: true });
-  }
-}
 
 function createService(
   observations: Record<string, WorkObservation>,
@@ -517,7 +484,7 @@ function createService(
 ): WorkService {
   const registrations = options.registrations ?? [registration("host-b"), registration("host-a")];
   return new WorkService({
-    repository: options.repository ?? {
+    repository: {
       listNonclosed: async (limit, after) => {
         const open = registrations.filter(({ observation }) => observation !== "closed");
         const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
@@ -525,7 +492,8 @@ function createService(
       },
       getProcessRegistration: async (id) => structuredClone(registrations.find(({ instance }) => instance.processInstanceId === id) ?? null),
       recordObservation: options.recordObservation ?? (async () => undefined),
-      getClaim: async () => ({ claimGeneration: 0, claim: null }),
+      getClaim: async ({ taskId }) => taskId.elementId === options.claimedElement
+        ? { claimGeneration: 1, claim: { actorId: "demo-user", generation: 1 } } : { claimGeneration: 0, claim: null },
     },
     gateway: {
       observeOpenWork: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) =>

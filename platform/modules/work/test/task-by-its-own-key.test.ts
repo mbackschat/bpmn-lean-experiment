@@ -10,6 +10,7 @@ import {
   PostgresqlWorkTaskLookup,
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
+  WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import type { ExactCurrentWorkTaskGateway, SystemWorkTask } from "@bpmn-lean/platform-work";
@@ -41,7 +42,7 @@ type Setup = Readonly<{
   engine?: Task | "notFound" | "closed" | "unknown" | "unavailable";
 }>;
 
-/** The whole list is above its ceiling and too old all the time: whoever reads it here fails. */
+/** There is no list at all: whoever reads it here fails. */
 function tasks({ stored, registered, knownAbsent = false, unrecorded = false, engine = "notFound" }: Setup) {
   const asked: { hosting: string; names: readonly string[] }[] = [];
   const gateway: ExactCurrentWorkTaskGateway = {
@@ -59,9 +60,10 @@ function tasks({ stored, registered, knownAbsent = false, unrecorded = false, en
     gateway,
     catalogs: { readHumanTaskCatalog: async () => null },
     candidates: new PostgresqlWorkSnapshotService({
+      shownTasks: 10,
       ...policies,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-      reader: { read: async () => { throw new WorkSnapshotUnavailableError(undefined, { counted: "openInstances", limit: 100 }); } },
+      reader: { read: async () => { throw new WorkSnapshotUnavailableError(); } },
       lookup: { find: async () => stored ?? null, isKnownAbsent: async () => knownAbsent },
       registrations: {
         getProcessRegistration: async (id) => registered?.instance.processInstanceId === id ? registered : null,
@@ -73,7 +75,7 @@ function tasks({ stored, registered, knownAbsent = false, unrecorded = false, en
   return { exact, details: new WorkTaskDetailService({ work: exact, gateway: gateway as ConstructorParameters<typeof WorkTaskDetailService>[0]["gateway"] }), asked };
 }
 
-test("a stored task is opened and acted on while the whole list is above its ceiling or too old", async () => {
+test("a stored task is opened and acted on while there is no list", async () => {
   for (const hosting of ["host", "caller"]) {
     const task = taskOf(hosting === "host" ? "host" : "called");
     const { exact, details, asked } = tasks({ stored: storedItem(hosting, task), engine: task });
@@ -117,7 +119,7 @@ test("a task of an instance nobody has registered is gone only when every open i
   assert.equal(await tasks({ knownAbsent: true }).exact.findVisibleTask(id), null);
   for (const setup of [{ knownAbsent: false }, { knownAbsent: true, unrecorded: true }]) {
     const { exact, asked } = tasks(setup);
-    await assert.rejects(exact.findVisibleTask(id), WorkTaskNotKnownError);
+    await assert.rejects(exact.findVisibleTask(id), WorkTaskNotFoundError);
     assert.deepEqual(asked, []);
   }
 });
