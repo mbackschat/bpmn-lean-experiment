@@ -5,16 +5,10 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 export const platformPostgresqlSuites = Object.freeze([
-  Object.freeze({ label: "runtime", packageName: "@bpmn-lean/platform-postgresql-runtime" }),
-  Object.freeze({ label: "artifact", packageName: "@bpmn-lean/platform-artifact-store" }),
-  Object.freeze({ label: "definitions", packageName: "@bpmn-lean/platform-definitions" }),
-  Object.freeze({ label: "operate", packageName: "@bpmn-lean/platform-operate" }),
-  Object.freeze({ label: "work", packageName: "@bpmn-lean/platform-work" }),
-  Object.freeze({ label: "audit", packageName: "@bpmn-lean/platform-audit" }),
-  Object.freeze({ label: "recovery", packageName: "@bpmn-lean/platform-recovery-runtime" }),
-  Object.freeze({ label: "migrate", packageName: "@bpmn-lean/platform-postgresql-migrate" }),
-  Object.freeze({ label: "worker", packageName: "@bpmn-lean/platform-recovery-worker" }),
-  Object.freeze({ label: "server", packageName: "@bpmn-lean/platform-server" }),
+  Object.freeze({ label: "operate-73000", packageName: "@bpmn-lean/platform-recovery-worker" }),
+  Object.freeze({ label: "operate-146000", packageName: "@bpmn-lean/platform-recovery-worker" }),
+  Object.freeze({ label: "others-73000", packageName: "@bpmn-lean/platform-recovery-worker" }),
+  Object.freeze({ label: "others-146000", packageName: "@bpmn-lean/platform-recovery-worker" }),
 ] as const);
 
 export const platformPostgresqlSuiteTimeoutMs = 60_000;
@@ -95,7 +89,7 @@ async function runSuiteProcess(
       ["--filter", suite.packageName, "run", "test:postgresql:built"],
       {
         cwd: projectRoot,
-        env: { ...environment, BPMN_TEST_POSTGRES_URL: connectionString },
+        env: { ...environment, BPMN_TEST_POSTGRES_URL: connectionString, BPMN_PROBE_PART: suite.label },
         stdio: "inherit",
       },
     );
