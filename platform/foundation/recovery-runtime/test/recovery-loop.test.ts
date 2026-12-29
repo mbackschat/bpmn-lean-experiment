@@ -12,6 +12,7 @@ import {
   RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
+  RecoveryItemRefusedError,
   RecoveryLoop,
   RecoveryQueue,
   RecoveryRaceLostError,
@@ -631,6 +632,35 @@ test("an item that is given up for good is reported once with its reason, though
   waiting.complete = async (_lease, apply) => { await apply({ query: async () => ({ rows: [], rowCount: 0 }) }); throw refused; };
   await new RecoveryLoop(waiting, options).runOnce();
   assert.deepEqual(reported.splice(0), [refused], "the write was rolled back");
+});
+
+test("an item whose write says that its data can never be stored is given up through the lease, reported once, and its sibling's work stands", async () => {
+  const behind = Object.assign(new Error("duplicate key"), { code: "23505" });
+  const refusal = new RecoveryItemRefusedError("changedOverlap", Uint8Array.of(7), behind);
+  const reported: unknown[] = [];
+  let confirmed = 0;
+  const options = loopOptions({
+    reportFailure: (error) => { reported.push(error); },
+    confirmStore: async () => { confirmed += 1; },
+    handle: async ({ itemKey }) => ({
+      kind: itemKey[0] === 2 ? RecoveryHandlerOutcomeKind.Undecided : RecoveryHandlerOutcomeKind.Complete,
+      apply: async () => { if (itemKey[0] !== 3) throw refusal; }, cause: null,
+    }),
+  });
+  const store = new FakeLeaseStore([lease(1), lease(2), lease(3)]);
+  const run = await new RecoveryLoop(store, options).runOnce();
+  assert.deepEqual([run.permanentlyFailed, run.retried, run.completed, run.errors, confirmed], [2, 0, 1, 0, 0]);
+  assert.deepEqual(store.failures, [{ failureCode: "changedOverlap", failureEvidence: Uint8Array.of(7) }, { failureCode: "changedOverlap", failureEvidence: Uint8Array.of(7) }]);
+  assert.deepEqual(reported.splice(0).map((error) => error instanceof RecoveryItemGivenUpError && [[...error.itemKey], error.reason, error.cause]),
+    [[[1], "changedOverlap", refusal], [[2], "changedOverlap", refusal]]);
+
+  const lost = new FakeLeaseStore([lease(1)]);
+  lost.fail = async () => LeaseMutationResult.LeaseLost;
+  assert.deepEqual([(await new RecoveryLoop(lost, options).runOnce()).leaseLost, reported.splice(0)], [1, [refusal]], "another Worker has the item");
+
+  const plain = new FakeLeaseStore([lease(1)]);
+  const again = await new RecoveryLoop(plain, { ...options, handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => { throw behind; }, cause: null }) }).runOnce();
+  assert.deepEqual([again.permanentlyFailed, again.retried, reported.splice(0)], [0, 1, [behind]], "the same error of the database without that word");
 });
 
 test("a reporter that throws changes nothing that becomes of an item", async () => {

@@ -4,6 +4,7 @@ import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
+  RecoveryItemRefusedError,
   RecoveryRaceLostError,
   recoveryBounds,
 } from "./recovery-contracts.js";
@@ -280,7 +281,7 @@ export class RecoveryLoop {
    * given back and tried again. Only where the connection was cut during the commit may it have been stored all the same; the
    * lease is gone then, and giving the item back changes nothing. After a wait or a race lost to another transaction the same
    * work may well succeed soon; any other failure may last as long as the item's data stay as they are, so its next attempts
-   * come ever later. Says whether `write` is known to be stored.
+   * come ever later. An item that the store refused for good is given up instead. Says whether `write` is known to be stored.
    */
   async #settle(
     lease: RecoveryLease,
@@ -294,6 +295,10 @@ export class RecoveryLoop {
       recordMutation(result, batch.run, settledField);
       return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
+      if (error instanceof RecoveryItemRefusedError) {
+        await this.#fail(lease, error, { error }, batch);
+        return false;
+      }
       this.#options.reportFailure(error);
       lostToAnother = error instanceof RecoveryRaceLostError || isLostWait(error);
     }

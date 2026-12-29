@@ -219,6 +219,22 @@ export class RecoveryItemGivenUpError extends Error {
  */
 export class RecoveryRaceLostError extends Error {}
 
+/**
+ * What an item's write throws where the store refused it for what the item's data say, so that no later attempt could store
+ * them either. Nothing was written, and the item is given up for good with this code and evidence.
+ */
+export class RecoveryItemRefusedError extends Error {
+  readonly failureCode: string;
+  readonly failureEvidence: Uint8Array;
+
+  constructor(failureCode: string, failureEvidence: Uint8Array, cause: unknown) {
+    super(`the store refused an item for good: ${failureCode}`, { cause });
+    this.name = "RecoveryItemRefusedError";
+    this.failureCode = failureCode;
+    this.failureEvidence = Uint8Array.from(failureEvidence);
+  }
+}
+
 export class InvalidRecoveryInputError extends Error {
   readonly field: string;
 
