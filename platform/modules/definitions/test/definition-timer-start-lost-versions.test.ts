@@ -2,6 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DefinitionEngineRegistrationError } from "@bpmn-lean/platform-definitions";
+
+import { text } from "./support/decision-file-platform.ts";
 import { hourMs, nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
 
 const beganMs = Date.parse("2027-01-01T00:00:00.000Z");
@@ -19,6 +22,51 @@ test("a lost version that comes back under its number takes the state that its t
     const { state: told, setBy, pending, version } = (await restored.deploy(nightly("two"), "active"))!;
     assert.deepEqual([version, told, setBy.by, pending], [2, state, "recovered", false], "an explicit active is not taken, since its dates may be long past");
   }
+});
+
+/** A process that a message `order` starts, and `Nightly` a timer as well; the engine refuses the second process with that message. */
+const byMessage = (id: string, timer = ""): Uint8Array => text(new TextDecoder().decode(nightly("message", timer, id))
+  .replace(/<process /u, `<message id="M" name="order"/><interface id="I" name="I"><operation id="O" name="receive"><inMessageRef>M</inMessageRef></operation></interface><process `)
+  .replace("</process>", `<startEvent id="S2"><messageEventDefinition id="MD" messageRef="M"><operationRef>O</operationRef></messageEventDefinition></startEvent><sequenceFlow id="F2" sourceRef="S2" targetRef="E"/></process>`));
+
+for (const { way, asVersion } of [{ way: "under the number its sender names", asVersion: 2 }, { way: "as the highest one, past a number that the engine refused", asVersion: null }]) {
+  test(`a lost version that comes back ${way} takes the state that its timer has, and is held where the engine has no timer of it`, async (context) => {
+    for (const state of ["active", "held", null] as const) {
+      const clock = { nowMs: beganMs };
+      const engine = timerEngine(clock);
+      const installation = await timerInstallation(context, clock);
+      const before = installation.open(installation.file, engine);
+      await before.deploy(nightly("one"));
+      const backup = installation.backup(installation.file);
+      await before.deploy(byMessage("Other"));
+      engine.silent = state === null;
+      await before.deploy(nightly("two"), state);
+      engine.silent = false;
+      const restored = installation.open(backup, engine);
+      if (asVersion === null) {
+        await assert.rejects(restored.deploy(byMessage(processId, "<timeCycle>R/PT1H</timeCycle>"), "active"), DefinitionEngineRegistrationError);
+        assert.deepEqual([...(await restored.definitions.storedNumbers(processId)).refused], [3]);
+      }
+      const { state: told, setBy, pending, version } = (await restored.deploy(nightly("two"), null, asVersion))!;
+      assert.deepEqual([version, told, setBy.by, pending], [2, state ?? "held", "recovered", false]);
+      await restored.service.settle(processId);
+      assert.deepEqual((await restored.list()).map((timer) => [timer.version, timer.state, timer.pending]), [[2, state ?? "held", false]]);
+      await engine.run();
+      clock.nowMs += hourMs;
+      assert.equal(await engine.run(), state === "active" ? 1 : 0);
+    }
+  });
+}
+
+test("a new version whose number is passed over for an unreadable deployment has its timer too", async (context) => {
+  const clock = { nowMs: beganMs };
+  const engine = timerEngine(clock);
+  const installation = await timerInstallation(context, clock);
+  const platform = installation.open(installation.file, engine);
+  await platform.deploy(nightly("one"), "held");
+  engine.host.population.labelled = async () => null;
+  const { state, setBy, pending, version } = (await platform.deploy(nightly("two")))!;
+  assert.deepEqual([version, state, setBy.by, setBy.fromVersion, pending], [2, "held", "inherited", 1, false]);
 });
 
 test("an explicit held of a lost version that comes back is kept", async (context) => {

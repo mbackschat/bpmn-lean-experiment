@@ -9,10 +9,13 @@ import {
   OperatorAuditMaximumEventsPerStream,
   operatorAuditExportFormat,
 } from "./operator-audit-export.js";
-import type { OperatorAuditExport } from "./operator-audit-export.js";
+import type { InstanceReleaseAudit, OperatorAuditExport } from "./operator-audit-export.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { sameCanonicalJsonBytes, serializeCanonicalJsonValue } from "./canonical-json.js";
+import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeUnknownInstanceCause, requireReleaseId } from "./unknown-instances.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 import { decodeWorkAuditEvent } from "./work-task-decoders.js";
 import type { WorkAuditEvent } from "./work-tasks.js";
 import type { IncidentAuditEvent } from "./incident-audit.js";
@@ -31,6 +34,7 @@ export function decodeOperatorAuditExport(
     "format",
     "incidentActions",
     "instance",
+    "release",
     "work",
   ]);
   if (readOwn(value, "format") !== operatorAuditExportFormat) {
@@ -72,6 +76,20 @@ export function decodeOperatorAuditExport(
     instance,
     work,
     incidentActions,
+    release: decodeRelease(readOwn(value, "release"), "operator audit export.release"),
+  };
+}
+
+function decodeRelease(value: unknown, label: string): InstanceReleaseAudit | null {
+  if (value === null) return null;
+  requireObject(value, label);
+  requireExactKeys(value, label, ["actorId", "cause", "recordedAt", "releaseId", "temporalPutBack"]);
+  return {
+    releaseId: requireReleaseId(readOwn(value, "releaseId"), `${label}.releaseId`),
+    actorId: requireNonemptyString(readOwn(value, "actorId"), `${label}.actorId`),
+    recordedAt: decodeCanonicalUtcInstant(readOwn(value, "recordedAt"), `${label}.recordedAt`),
+    cause: decodeUnknownInstanceCause(readOwn(value, "cause"), `${label}.cause`),
+    temporalPutBack: requireBoolean(readOwn(value, "temporalPutBack"), `${label}.temporalPutBack`),
   };
 }
 

@@ -8,6 +8,7 @@ import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
+  PostgresqlInstanceReleaseRepository,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
@@ -67,7 +68,7 @@ if (baseUrl === undefined) {
   /** The losses, with every history at risk that was last read whole more than an hour ago. */
   const losses = async () => await readPostgresqlHistoryLosses(runtime, 3_600_000);
   const lossesWith = (over: object, withGap: object = nobody) =>
-    ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, unknown: { ...nobody, sinceEpochMs: null }, givenUp: nobody, ...over } });
+    ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, givenUp: nobody, ...over } });
   const giveUp = async () => {
     await runtime.query({
       text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
@@ -190,7 +191,7 @@ if (baseUrl === undefined) {
     assert.ok(since !== null && await databaseNow() - since < 60_000);
     assert.deepEqual([await candidates(), (await occurrenceCandidates()).length], [1, 0]);
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
-    assert.deepEqual(await losses(), lossesWith({ unknown: { ...listed, sinceEpochMs: since } }), "a warning about lost steps that nobody can read any more would never go out");
+    assert.deepEqual(await losses(), lossesWith({}), "a warning about lost steps that nobody can read any more would never go out");
     const again = await prepare({ kind: "notFound" });
     assert.deepEqual([again.kind, "apply" in again, "cause" in again ? again.cause : undefined], ["undecided", false, null]);
     await runtime.transaction(await complete(available({ ...headOnlyPage(2, true) })));
@@ -223,16 +224,16 @@ if (baseUrl === undefined) {
     const name = "convert_to('copy-' || copy, 'UTF8')";
     await copy("operate_process_instances", {
       process_instance_id: name, ordinal: "one.ordinal + copy", population_ordinal: "one.population_ordinal + copy", unknown_to_engine_since_epoch_ms: "copy",
-      public_identity_json: "jsonb_set(one.public_identity_json::jsonb, '{processInstanceId}', to_jsonb('copy-' || copy))::text",
+      // In its text, since PostgreSQL's own JSON text is not the canonical one.
+      public_identity_json: `replace(one.public_identity_json, '"${exact.instance.processInstanceId}"', '"copy-' || copy || '"')`,
     });
     await copy("operate_execution_publications", { process_instance_id: name });
     await runtime.query({ text: `INSERT INTO bpmn_platform.operate_execution_history_gaps
       SELECT convert_to('copy-' || copy, 'UTF8'), 0, 1, copy, false FROM generate_series(1, 10001) AS copy` });
-    const { withGap, recovery } = await losses();
-    for (const { count, first } of [withGap, recovery!.unknown]) {
-      assert.equal(recovery!.unknown.sinceEpochMs, 1, "the first of all, also of those that are not counted");
-      assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
-    }
+    const { withGap: { count, first } } = await losses();
+    assert.deepEqual([count, first.length, first[0]!.processInstanceId, first[49]!.processInstanceId], [10_000, 50, "copy-10001", "copy-9952"]);
+    const { withoutEnd, unknown, instances } = await new PostgresqlInstanceReleaseRepository(runtime).read(86_400_000);
+    assert.deepEqual([withoutEnd, unknown, instances.length, instances[0]!.instance.processInstanceId, instances[199]!.instance.processInstanceId], [10_000, 10_000, 200, "copy-1", "copy-200"]);
   });
 
   test("steps that lie behind an execution the engine no longer reaches stop there without a gap in it", async () => {

@@ -202,7 +202,7 @@ function requirePage(
   const current = readOwn(value, "current");
   if (current !== null) {
     if (through !== head) throw new TypeError("execution publication current appears before the head");
-    requireCurrent(current, context.processInstanceId, head);
+    requireCurrent(current, context.processInstanceId, head, isPublic);
   }
 }
 
@@ -284,16 +284,20 @@ function requireRole(value: unknown, label: string): void {
   }
 }
 
-function requireCurrent(value: unknown, processInstanceId: string, head: number): void {
+function requireCurrent(value: unknown, processInstanceId: string, head: number, isPublic: boolean): void {
   requireObject(value, "execution publication current");
   const stopped = Object.hasOwn(value, "stopped");
-  exact(value, "execution publication current", ["revision", "state", ...(stopped ? ["stopped"] : [])]);
+  const released = isPublic && Object.hasOwn(value, "released");
+  exact(value, "execution publication current", ["revision", "state", ...(stopped ? ["stopped"] : []), ...(released ? ["released"] : [])]);
   if (readOwn(value, "revision") !== head) {
     throw new TypeError("execution publication current revision does not equal head");
   }
   const { status } = requireState(readOwn(value, "state"), processInstanceId, "execution publication current.state");
   if (stopped && (status !== ProcessStatus.Running || !processStops.has(readOwn(value, "stopped")))) {
     throw new TypeError("execution publication current.stopped is no reason of a running state");
+  }
+  if (released && (stopped || status !== ProcessStatus.Running || readOwn(value, "released") !== true)) {
+    throw new TypeError("execution publication current.released belongs to a running state alone");
   }
 }
 

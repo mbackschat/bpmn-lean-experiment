@@ -1,4 +1,4 @@
-/** Migration 0041 over a database whose versions with a Timer start never started an instance by it. */
+/** Migration 0042 over a database whose versions with a Timer start never started an instance by it. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -33,7 +33,7 @@ if (baseUrl === undefined) {
     const prefix = await mkdtemp(join(tmpdir(), "held-timers-upgrade-prefix-"));
     try {
       for (const directory of migrationDirectories) for (const name of await readdir(directory)) {
-        if (Number(name.slice(0, 4)) <= 40) await copyFile(join(directory, name), join(prefix, name));
+        if (Number(name.slice(0, 4)) <= 41) await copyFile(join(directory, name), join(prefix, name));
       }
       await runPostgresqlMigrations({ connectionString, migrationDirectories: [prefix] });
     } finally { await rm(prefix, { recursive: true, force: true }); }

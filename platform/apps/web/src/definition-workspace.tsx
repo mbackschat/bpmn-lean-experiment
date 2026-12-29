@@ -282,8 +282,9 @@ function DeployedTimer({ timer }: Readonly<{ timer: PublicTimerStart }>) {
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
 function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
-  const lost = all.map((notice) => lostVersionSentence(notice)).filter((sentence) => sentence !== null);
-  const notices = all.filter((notice) => lostVersionSentence(notice) === null);
+  const allRead = !all.some(({ code }) => code === "platform.deploymentUnreadable");
+  const lost = all.map((notice) => lostVersionSentence(notice, allRead)).filter((sentence) => sentence !== null);
+  const notices = all.filter((notice) => lostVersionSentence(notice, allRead) === null);
   if (notices.length === 0) return lost.length === 0 ? null : <div className={styles.notices}>{lost.map((sentence) => <p key={sentence}>{sentence}</p>)}</div>;
   return (
     <div className={styles.notices}>
@@ -296,15 +297,18 @@ function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<D
   );
 }
 
-/** What the platform says of the versions that it lost and the engine has, and of no element of the model; `null` for any other notice. */
-function lostVersionSentence({ code, element, detail }: DeploymentNotice): string | null {
+/**
+ * What the platform says of the versions that it lost and the engine has, and of no element of the model; `null` for any other notice.
+ * Which version was the current one is known only where every deployment of the engine could be read (`allRead`).
+ */
+function lostVersionSentence({ code, element, detail }: DeploymentNotice, allRead: boolean): string | null {
   switch (code) {
     case "platform.versionRestored":
-      return `The engine had this file as version ${detail} of ${element}, which this platform had lost. It has come back under that number, and the engine starts the process by it as before.`;
+      return `The engine had this file as version ${detail} of ${element}, which this platform had lost. It has come back under that number.${allRead ? " The engine had it as the current version." : ""}`;
     case "platform.versionRestoredNotCurrent":
-      return `The version has come back under its number. It is not the current one: the engine starts ${element} by version ${detail}, as before.`;
+      return `The version has come back under its number. It is not the current one: the engine has a later one of ${element}, version ${detail}.`;
     case "platform.lostVersionReplaced":
-      return `Version ${detail} of ${element}, which this platform does not have, was the current one and is replaced by this one. What it had scheduled has ended and does not come back. Its instances go on, and the platform cannot show them until you restore that version.`;
+      return `Version ${detail} of ${element}, which this platform does not have, was the ${allRead ? "current" : "last readable"} one and is replaced by this one. What it had scheduled has ended and does not come back. Its instances go on, and the platform cannot show them until you restore that version.`;
     case "platform.deploymentUnreadable":
       return `The engine has deployments whose process and version nobody can read. Its own numbers for them: ${detail}. If one was a version that this platform lost, the version deployed now can have got its number.`;
     default:

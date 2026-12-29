@@ -49,6 +49,7 @@ const runnablePanel = transformedPanel.code
   )
   .replaceAll('"react"', JSON.stringify(import.meta.resolve("react")))
   .replaceAll('"./process-showcase-catalog.ts"', JSON.stringify(new URL("../src/process-showcase-catalog.ts", import.meta.url).href))
+  .replaceAll('"./process-stop-label.ts"', JSON.stringify(new URL("../src/process-stop-label.ts", import.meta.url).href))
   .replaceAll('"./latest-request.ts"', JSON.stringify(new URL("../src/latest-request.ts", import.meta.url).href));
 const panelModule = await import(
   `data:text/javascript;base64,${Buffer.from(runnablePanel).toString("base64")}`
@@ -57,6 +58,7 @@ const panelModule = await import(
   ProcessInstanceSearchTable: ComponentType<Readonly<{
     instances: ReadonlyArray<PublicProcessInstanceIdentity>;
     takenUp?: ReadonlySet<string>;
+    released?: ReadonlyMap<string, object>;
     onOpen?: (instance: PublicProcessInstanceIdentity, row: HTMLButtonElement) => void;
     registerRow?: (processInstanceId: string, row: HTMLButtonElement | null) => void;
   }>>;
@@ -101,10 +103,10 @@ const instance = {
 
 const inertApi: ProcessInstanceSearchApi = {
   async search() {
-    return { instances: [], takenUp: [], nextCursor: null };
+    return { instances: [], takenUp: [], released: [], nextCursor: null };
   },
   async loadMore() {
-    return { instances: [], takenUp: [], nextCursor: null };
+    return { instances: [], takenUp: [], released: [], nextCursor: null };
   },
 };
 const inertExecutionApi = {
@@ -195,6 +197,14 @@ test("tells an instance that was found in the engine from one that was started h
   }));
   assert.match(html, /<code>instance-41<\/code><p>Found in the engine<\/p>/u);
   assert.equal(html.match(/Found in the engine/gu)?.length, 1);
+});
+
+test("marks an instance that an operator released", () => {
+  const html = renderToStaticMarkup(createElement(ProcessInstanceSearchTable, {
+    instances: [instance, { ...instance, processInstanceId: "instance-41" }], released: new Map([["instance-41", {}]]),
+  }));
+  assert.match(html, /<code>instance-41<\/code><p>Unknown to Temporal, released<\/p>/u);
+  assert.equal(html.match(/Unknown to Temporal/gu)?.length, 1);
 });
 
 test("makes each exact public identity an instance-detail selection", () => {

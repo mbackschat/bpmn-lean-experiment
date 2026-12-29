@@ -1,6 +1,7 @@
 import type { ExecutionPublicationExport, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { LatestRequest } from "./latest-request.ts";
+import { isLeft } from "./process-stop-label.ts";
 import { ProcessExecutionUnavailableError } from "./process-execution-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 
@@ -59,8 +60,8 @@ export function rereadDelay(detail: ProcessExecutionDetailSelection, polled: boo
     case ProcessExecutionDetailLoadKind.Failed:
       return detail.again === null ? null : Math.min(1_000 * 2 ** detail.again.failures, 60_000);
     case ProcessExecutionDetailLoadKind.Current: {
-      const { state, stopped } = detail.publication.current;
-      return polled && state.status === "running" && stopped === undefined ? 500 : null;
+      const { current } = detail.publication;
+      return polled && current.state.status === "running" && !isLeft(current) ? 500 : null;
     }
     case ProcessExecutionDetailLoadKind.Pending:
     case undefined:

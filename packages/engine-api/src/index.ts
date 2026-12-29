@@ -129,6 +129,7 @@ export {
   engineCrossDeploymentCallCode,
   engineDefinitionNotDeployedCode,
   engineDeployedVersion,
+  engineRecordedVersion,
   engineDeploymentIds,
   engineDeploymentScope,
   engineProgramChangedCode,

@@ -21,7 +21,9 @@ import {
 } from "./process-instance-execution-detail.tsx";
 import type {
   ProcessExecutionDetailSelection,
+  InstanceRelease,
 } from "./process-instance-execution-detail.tsx";
+import { releasedLabel } from "./process-stop-label.ts";
 import styles from "./process-instance-search-panel.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -61,6 +63,7 @@ export function ProcessInstanceSearchPanel({
     ReadonlyArray<PublicProcessInstanceIdentity>
   >([]);
   const [takenUp, setTakenUp] = useState<ReadonlySet<string>>(new Set());
+  const [released, setReleased] = useState<ReadonlyMap<string, InstanceRelease>>(new Map());
   const [activeRequest, setActiveRequest] = useState<
     ProcessInstanceSearchRequest | null
   >(null);
@@ -88,7 +91,8 @@ export function ProcessInstanceSearchPanel({
   const previousFilterKey = useRef(filterKey);
   const collectionRequests = useRef(new LatestRequest());
 
-  const noteTakenUp = useCallback((page: ProcessInstanceSearchPage): void => {
+  const noteMarks = useCallback((page: ProcessInstanceSearchPage): void => {
+    if (page.released.length > 0) setReleased((known) => new Map([...known, ...page.released.map((release) => [release.processInstanceId, release] as const)]));
     if (page.takenUp.length > 0) setTakenUp((known) => new Set([...known, ...page.takenUp]));
   }, []);
 
@@ -100,7 +104,7 @@ export function ProcessInstanceSearchPanel({
       if (!collectionRequests.current.isCurrent(generation)) return;
       setError(null);
       setInstances(page.instances);
-      noteTakenUp(page);
+      noteMarks(page);
       setActiveRequest(request);
       setNextCursor(page.nextCursor);
       setSearched(true);
@@ -109,7 +113,7 @@ export function ProcessInstanceSearchPanel({
     } finally {
       if (collectionRequests.current.isCurrent(generation)) setBusy(null);
     }
-  }, [api, noteTakenUp]);
+  }, [api, noteMarks]);
 
   useEffect(() => {
     if (!isActive && !routed) detailLoader.current.clear(executionApi, setDetail);
@@ -142,7 +146,7 @@ export function ProcessInstanceSearchPanel({
         if (instance === undefined) {
           const page = await api.search({ processInstanceId: routeInstance, limit: 2 });
           if (!current) return;
-          noteTakenUp(page);
+          noteMarks(page);
           instance = page.instances.find((candidate) => candidate.processInstanceId === routeInstance);
         }
         if (instance === undefined) throw new Error("No matching public Process instance was found.");
@@ -155,7 +159,7 @@ export function ProcessInstanceSearchPanel({
       current = false;
       detailLoader.current.invalidate(executionApi);
     };
-  }, [api, executionApi, initialInstance, isActive, noteTakenUp, routeInstance, routed]);
+  }, [api, executionApi, initialInstance, isActive, noteMarks, routeInstance, routed]);
 
   useEffect(() => {
     if (!routed || !isActive || routeInstance !== undefined) return;
@@ -249,6 +253,7 @@ export function ProcessInstanceSearchPanel({
         state={detail}
         takenUp={detailInstance !== undefined
           && (takenUp.has(detailInstance.processInstanceId) || (initialFound && detailInstance.processInstanceId === initialInstance?.processInstanceId))}
+        released={detailInstance === undefined ? null : released.get(detailInstance.processInstanceId) ?? null}
         {...(navigation === undefined ? {} : { navigation })}
       />
     );
@@ -296,7 +301,7 @@ export function ProcessInstanceSearchPanel({
       if (!collectionRequests.current.isCurrent(generation)) return;
       setError(null);
       setInstances((current) => [...current, ...page.instances]);
-      noteTakenUp(page);
+      noteMarks(page);
       setNextCursor(page.nextCursor);
     } catch (cause: unknown) {
       if (collectionRequests.current.isCurrent(generation)) setError(errorMessage(cause));
@@ -375,6 +380,7 @@ export function ProcessInstanceSearchPanel({
         <ProcessInstanceSearchTable
           instances={instances}
           takenUp={takenUp}
+          released={released}
           onOpen={(instance, row) => {
             returnFocusKey.current = instance.processInstanceId;
             rowRefs.current.set(instance.processInstanceId, row);
@@ -404,12 +410,15 @@ export function ProcessInstanceSearchPanel({
 export function ProcessInstanceSearchTable({
   instances,
   takenUp = new Set(),
+  released = new Map(),
   onOpen = () => undefined,
   registerRow = () => undefined,
 }: Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
   /** The IDs of those that the platform found in the engine. */
   takenUp?: ReadonlySet<string>;
+  /** Those that an operator released, by their IDs. */
+  released?: ReadonlyMap<string, InstanceRelease>;
   onOpen?: (instance: PublicProcessInstanceIdentity, row: HTMLButtonElement) => void;
   registerRow?: (processInstanceId: string, row: HTMLButtonElement | null) => void;
 }>) {
@@ -436,7 +445,7 @@ export function ProcessInstanceSearchTable({
         cell: (instance) => <strong>{findProcessShowcase(instance.definition)?.title ?? instance.definition.processId}</strong>,
       }, {
         id: "instance", header: "Instance ID", responsiveLabel: "Instance ID",
-        cell: (instance) => <><code>{instance.processInstanceId}</code>{takenUp.has(instance.processInstanceId) ? <p>Found in the engine</p> : null}</>,
+        cell: (instance) => <><code>{instance.processInstanceId}</code>{takenUp.has(instance.processInstanceId) ? <p>Found in the engine</p> : null}{released.has(instance.processInstanceId) ? <p>{releasedLabel}</p> : null}</>,
       }, {
         id: "version", header: "Definition version", responsiveLabel: "Definition version",
         cell: (instance) => <span>{instance.definition.version}</span>,

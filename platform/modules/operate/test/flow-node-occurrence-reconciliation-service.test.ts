@@ -270,7 +270,7 @@ test("waits, without marking anything, for an execution that is not whole or not
   }
 });
 
-const noTotals = { instances: 0, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, withGap: 0, steps: [] } as const;
+const noTotals = { instances: 0, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, withGap: 0, released: 0, steps: [] } as const;
 
 test("asks the engine again after it was away, from the head it had stored, and the metrics recover with it", async () => {
   await withProjections(async ({ databaseFile, executions, occurrences, registration }) => {

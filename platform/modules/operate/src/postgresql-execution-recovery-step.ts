@@ -104,7 +104,7 @@ export class PostgresqlExecutionRecoveryStep {
       }
       throw error;
     }
-    if (stored === null) {
+    if (stored === null || stored.image?.status === ExecutionPublicationProjectionStatus.Released) {
       return completeWithoutDatabaseChange();
     }
     if (stored.image?.status === ExecutionPublicationProjectionStatus.Gap) {

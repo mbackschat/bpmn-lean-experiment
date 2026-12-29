@@ -40,7 +40,7 @@ import type {
 import { unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
 import { occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
-import { registeredVersion, type RegisteredDefinitionVersion } from "./registered-versions.js";
+import { recordedVersion, registeredVersion, type NumberedDefinition, type RecordedDefinitionVersion, type RegisteredDefinitionVersion } from "./registered-versions.js";
 
 export const ProcessIncidentObservationStatus = EngineIncidentObservationStatus;
 
@@ -205,10 +205,15 @@ export class BpmnProcessOperationsGateway {
     return engineInstancesSince(this.#host, sinceEpochMs, page, sendBeforeEpochMs, running);
   }
 
-  /** The version that the engine registered under a number, `null` where nobody can tell it any more (`engineDeployedVersion`). */
+  /** The version that the engine registered under a number, `null` where nobody can tell it: its Workflow is lost, or it names no version (`engineDeployedVersion`). */
   async deployedVersion(deploymentId: number, sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersion | null> {
     const deployed = await engineDeployedVersion(this.#host, deploymentId, sendBeforeEpochMs);
     return deployed === null ? null : registeredVersion(deployed);
+  }
+
+  /** What the engine recorded for a version, `null` where it has no record of it; it needs no deployment that names its version. */
+  recordedVersion(version: NumberedDefinition, sendBeforeEpochMs: number): Promise<RecordedDefinitionVersion | null> {
+    return recordedVersion(this.#host, version, sendBeforeEpochMs);
   }
 
   /** What the engine says of the start of one of them (`engineInstanceStart`). */

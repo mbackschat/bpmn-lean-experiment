@@ -19,7 +19,6 @@ import {
   DefinitionCorrelatedMessageService,
   DefinitionDeploymentService,
   DefinitionDeploymentStatus,
-  DefinitionEngineRegistrationError,
   DefinitionScheduleService,
   MessageStartPublicationService,
   PostgresqlDefinitionsRecoveryStepKind,
@@ -125,6 +124,7 @@ test("a version left without an answer of the engine registers later with its fi
   const silent = new DefinitionDeploymentService({
     compileDefinition: (request) => engine.compileDefinition(request), registerDefinitionVersion: async () => { throw new Error("no answer"); },
     registeredVersions: (sendBeforeEpochMs) => engine.registeredVersions(sendBeforeEpochMs),
+    recordedVersion: (version, sendBeforeEpochMs) => engine.recordedVersion(version, sendBeforeEpochMs),
   }, artifacts, definitions);
   await assert.rejects(silent.deploy({ bytes: ruleProcess("P"), decisionFiles: files, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined }), /no answer/u);
   assert.equal((await definitions.listPendingEngineRegistrations()).length, 1);
@@ -133,19 +133,14 @@ test("a version left without an answer of the engine registers later with its fi
   assert.deepEqual([failures, await definitions.listPendingEngineRegistrations(), (await definitions.listVersions("P")).length], [[], [], 1]);
 });
 
-test("a lost version sent with another table is refused by the engine only where nobody can read which version it was, and tells the version so", async () => {
+test("a lost version sent with another table gets a number of its own, also where nobody can read which version it was", async () => {
   const before = decisionPlatform();
   await before.deploy(ruleProcess("P"));
   const restored = decisionPlatform(before.host);
-  const { labelled } = before.host.population;
   before.host.population.labelled = async () => null;
-  await assert.rejects(restored.deploy(ruleProcess("P"), [{ name: "rate.dmn", bytes: table("6") }]), DefinitionEngineRegistrationError);
-  before.host.population.labelled = labelled;
-  assert.equal((await storedVersionRegistration(restored.definitions, "P", 1))?.registration, "refused");
-  const again = decisionPlatform(before.host);
-  assert.equal((await again.deploy(ruleProcess("P"))).status, DefinitionDeploymentStatus.Deployed);
-  assert.equal((await storedVersionRegistration(again.definitions, "P", 1))?.registration, "registered");
-  assert.equal(await storedVersionRegistration(again.definitions, "P", 2), null);
+  assert.equal((await restored.deploy(ruleProcess("P"), [{ name: "rate.dmn", bytes: table("6") }])).status, DefinitionDeploymentStatus.Deployed);
+  assert.equal(await storedVersionRegistration(restored.definitions, "P", 1), null);
+  assert.equal((await storedVersionRegistration(restored.definitions, "P", 2))?.registration, "registered");
 });
 
 test("a version is told although another one of its process cannot be read", async () => {

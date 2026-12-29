@@ -17,11 +17,12 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
   StoredDecisionFile,
+  StoredNumbers,
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
-import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
 import {
   decodeBoundHumanTaskCatalog,
@@ -79,12 +80,16 @@ export class PostgresqlDefinitionRepository implements
     return await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, (session, processId) => freeVersion(session, processId, version));
   }
 
-  async storedNumbers(processId: string): Promise<ReadonlySet<number>> {
+  async storedNumbers(processId: string): Promise<StoredNumbers> {
     const { rows } = await this.#runtime.query({
-      text: "SELECT version FROM bpmn_platform.definition_versions WHERE process_id = $1",
+      text: `
+        SELECT definition.version, registration.state FROM bpmn_platform.definition_versions AS definition
+        LEFT JOIN bpmn_platform.definition_engine_registrations AS registration ON registration.process_id = definition.process_id AND registration.version = definition.version
+        WHERE definition.process_id = $1
+      `,
       values: [encodePostgresqlText(processId)],
     });
-    return new Set(rows.map(({ version }) => storedVersionNumber(version)).filter((version) => version !== null));
+    return storedNumbersOf(rows);
   }
 
   /** Inserts a version under the number that `place` finds in the same transaction, or nothing where it finds none. */

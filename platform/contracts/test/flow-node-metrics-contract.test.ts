@@ -28,7 +28,7 @@ function availableMetrics() {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0 },
+      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 },
       flowNodes: [{
         elementId: "Activity_A",
         frequency: 3,
@@ -62,7 +62,7 @@ test("decodes exact available, empty-population, and unavailable metric results"
     kind: FlowNodeMetricsResultKind.Available,
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0 },
+      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 },
       flowNodes: [],
     },
   };
@@ -120,10 +120,12 @@ test("tells the instances with a gap apart from the stopped and the new ones, an
   const { population } = available.snapshot;
   const withPopulation = (changed: object, flowNodes: readonly unknown[] = available.snapshot.flowNodes) =>
     ({ ...available, snapshot: { ...available.snapshot, population: { ...population, ...changed }, flowNodes } });
-  for (const value of [withPopulation({ withGap: 2 }), withPopulation({ withGap: 3 }, []), withPopulation({ withGap: 1, notYetCounted: 1 })]) {
+  for (const value of [withPopulation({ withGap: 2 }), withPopulation({ withGap: 3 }, []), withPopulation({ withGap: 1, notYetCounted: 1 }), withPopulation({ withGap: 2, released: 2 })]) {
     assert.deepEqual(decodeFlowNodeMetricsResult(value, definition), value);
   }
   for (const [value, refusal] of [
+    [withPopulation({ withGap: 1, released: 2 }), /released counts more/u],
+    [withPopulation({ withGap: 3, released: 2, stopped: { ...population.stopped, stoppedUnknown: 2 } }, []), /released counts more/u],
     [withPopulation({ withGap: 4 }, []), /withGap counts more/u],
     [withPopulation({ withGap: 2, notYetCounted: 2 }, []), /withGap counts more/u],
     [withPopulation({ withGap: 3 }), /without an instance that adds steps/u],

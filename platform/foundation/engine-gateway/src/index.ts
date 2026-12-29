@@ -59,7 +59,9 @@ import {
   type ProfileRelations,
 } from "./gateway-context.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
-import { RegisteredVersions, type RegisteredDefinitionVersion, type RegisteredDefinitionVersions } from "./registered-versions.js";
+import {
+  RegisteredVersions, recordedVersion, type NumberedDefinition, type RecordedDefinitionVersion, type RegisteredDefinitionVersion, type RegisteredDefinitionVersions,
+} from "./registered-versions.js";
 import { BpmnProcessOperationsGateway } from "./process-operations-gateway.js";
 import {
   BpmnProcessExecutionPublicationGateway,
@@ -82,7 +84,9 @@ export type DefinitionStartIntent = EngineIntent;
 export type DefinitionDeploymentScope = EngineDeploymentScope;
 export type DefinitionDiagnostic = EngineDiagnostic;
 export type DefinitionNotice = EngineDefinitionNotice;
-export type { DefinitionIdentity, EngineHostRuntime, HeldDefinition, ProfileRelations, RegisteredDefinitionVersion, RegisteredDefinitionVersions };
+export type {
+  DefinitionIdentity, EngineHostRuntime, HeldDefinition, NumberedDefinition, ProfileRelations, RecordedDefinitionVersion, RegisteredDefinitionVersion, RegisteredDefinitionVersions,
+};
 
 /** The refusal of a definition whose profile the deployment's catalog does not hold. */
 export const unknownProfileCode = "platform.profileUnknown";
@@ -214,6 +218,8 @@ export interface DefinitionVersionRegistrar {
   registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult>;
   /** What the engine registered so far, whether its caller knows of it or not; what gives no answer before `sendBeforeEpochMs` is thrown. */
   registeredVersions(sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersions>;
+  /** What the engine recorded for one version, `null` where it has no record of it; without an answer in time as above. */
+  recordedVersion(version: NumberedDefinition, sendBeforeEpochMs: number): Promise<RecordedDefinitionVersion | null>;
 }
 
 export interface DefinitionCompiler {
@@ -244,6 +250,10 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
 
   registeredVersions(sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersions> {
     return this.#registered.all(sendBeforeEpochMs);
+  }
+
+  recordedVersion(version: NumberedDefinition, sendBeforeEpochMs: number): Promise<RecordedDefinitionVersion | null> {
+    return recordedVersion(this.#context.host, version, sendBeforeEpochMs);
   }
 
   async compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult> {

@@ -12,7 +12,7 @@ const { IncidentsOverview } = await loadPage();
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } };
 const [nobody, one] = [{ count: 0, first: [] }, { count: 1, first: [instance] }];
-const recovery = { atRisk: { instances: 0, oldestReadAt: null }, unknown: { ...nobody, since: null }, givenUp: nobody };
+const recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: nobody };
 const whole = { withGap: nobody, recovery, retentionMs: 86_400_000 };
 const atRisk = { ...whole, recovery: { ...recovery, atRisk: { instances: 1, oldestReadAt: null } } };
 const incident = {
@@ -23,7 +23,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, loading: false, shown: true, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -34,7 +34,6 @@ test("old losses are no incident, and what an operator can still act on is not p
     assert.equal(says(quiet), true, JSON.stringify(quiet));
   }
   assert.equal(says(atRisk), false);
-  assert.equal(says({ ...whole, recovery: { ...recovery, unknown: { ...one, since: "2026-12-28T00:00:00.000Z" } } }), false);
   assert.match(render({ losses: { ...whole, withGap: one } }), /No current incidents\.[\s\S]*Incomplete histories/u);
 });
 
@@ -48,6 +47,19 @@ test("instances without a record keep the page from calling itself empty and sta
   }
   const html = render({ search: nothing, incidents: [incident] });
   assert.ok(html.indexOf("Instances without a record") > html.indexOf("Charge"));
+});
+
+test("unknown instances and released ones that run again stand before the incidents, and past releases behind them", () => {
+  const none = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], runningAgain: nobody };
+  const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "operator", recordedAt: "2026-12-28T10:00:00.000Z", instances: 1, temporalPutBack: false };
+  for (const quiet of [null, "unknown", none, { ...none, releases: [release] }]) assert.match(render({ unknown: quiet }), /No current incidents\./u);
+  for (const unknown of [{ ...none, population: "other", withoutEnd: 1, unknown: 1 }, { ...none, runningAgain: one }]) {
+    assert.doesNotMatch(render({ unknown }), /No current incidents\./u);
+    const html = render({ unknown, incidents: [incident] });
+    assert.ok(0 < html.indexOf("Instances Temporal does not know") && html.indexOf("Instances Temporal does not know") < html.indexOf("Charge"));
+  }
+  const html = render({ unknown: { ...none, releases: [release] }, incidents: [incident] });
+  assert.ok(html.indexOf("Instances Temporal does not know") > html.indexOf("Charge"));
 });
 
 test("new instances that were not read yet keep the page from calling itself empty, and are no alarm", () => {

@@ -93,7 +93,7 @@ function available(definition: DeployedDefinitionVersion) {
     kind: FlowNodeMetricsResultKind.Available,
     snapshot: {
       definition,
-      population: { processInstances: 1, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0 },
+      population: { processInstances: 1, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 },
       flowNodes: [],
     },
   } as const;

@@ -102,7 +102,7 @@ if (connectionString === undefined) {
         await expectJson(origin, "/api/v1/definitions", 200, { definitions: [] });
         await expectJson(origin, "/api/v1/process-instances", 200, {
           instances: [],
-          takenUp: [], nextCursor: null,
+          takenUp: [], released: [], nextCursor: null,
         });
         const work = await expectJson(origin, "/api/v1/work-tasks", 200, {
           tasks: [],

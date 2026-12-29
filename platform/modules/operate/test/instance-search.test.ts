@@ -33,7 +33,7 @@ function platform({ pageSize = 500 } = {}) {
     /** The version that the engine registered under a number, and whether it tells one. */
     numbers: new Map<number, number>(), numberless: false, /** Numbers without an answer, for which the question takes all the time it has. */
     silent: new Set<number>(), /** What the platform's list refuses, and how many entries the short round's page has. */
-    listless: false, shortPage: 500, sources: [] as number[],
+    listless: false, /** What the look for the released instances answers, and until when each may ask. */ releasedFailure: null as { error: unknown } | null, askedReleased: [] as number[], shortPage: 500, sources: [] as number[],
     /** The times from which the short rounds read the running instances. */
     short: [] as number[],
     /** Told after each request to the engine, as something that happens meanwhile. */
@@ -96,6 +96,7 @@ function platform({ pageSize = 500 } = {}) {
       },
       unregistered: async () => at.unregistered,
     },
+    askSetAside: async (sendBefore) => { at.askedReleased.push(sendBefore); return at.releasedFailure; },
     takeUp: async (found) => {
       if (at.refused.has(found.instance.processInstanceId)) throw error;
       at.taken.push(found);
@@ -400,6 +401,20 @@ test("nothing is taken up where the engine is another one after the question tha
   at.meanwhile = () => { at.look = "other"; };
   await step();
   assert.deepEqual([at.asked, at.taken], [["elsewhere"], []]);
+});
+
+test("the released instances are looked for once the search came to its rest, in half of the time that is left, and a failure is told", async () => {
+  const { at, service, step, error } = platform({ pageSize: 1 });
+  at.held = [direct("one", at.now - day), direct("two", at.now - day)];
+  while (at.askedReleased.length === 0) assert.equal((await step()).again, at.askedReleased.length === 0);
+  assert.ok(at.pages.length > 1);
+  at.releasedFailure = { error };
+  at.now += day;
+  const before = Date.now();
+  let last = await service.step(before + 60_000);
+  while (last.again) last = await service.step(before + 60_000);
+  assert.deepEqual([last.failure, at.askedReleased.length], [{ error }, 2]);
+  assert.ok(at.askedReleased[1]! >= before + 30_000 && at.askedReleased[1]! < before + 60_000);
 });
 
 test("many are taken up in portions, and the page says that the search goes on until all are through", async () => {

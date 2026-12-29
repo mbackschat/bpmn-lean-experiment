@@ -131,6 +131,7 @@ export const PublicApiErrorCode = {
   StartFailing: "startFailing",
   VersionNotRestorable: "versionNotRestorable",
   EngineVersionsUnavailable: "engineVersionsUnavailable",
+  EngineUnanswered: "engineUnanswered",
 } as const;
 
 export type PublicApiErrorCode =

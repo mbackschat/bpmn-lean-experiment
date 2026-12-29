@@ -39,6 +39,7 @@ import type {
   OperationsAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
+import { readBoundedBody } from "./bounded-body.js";
 import {
   IncidentSnapshotUnavailableError,
 } from "./incident-contracts.js";
@@ -265,35 +266,8 @@ async function requireEmptyGet(request: Request): Promise<null> {
   return null;
 }
 
-async function readBody(request: Request): Promise<Uint8Array> {
-  const claimed = request.headers.get("content-length");
-  if (claimed !== null) {
-    if (!/^[0-9]+$/u.test(claimed)) throw invalidTransport();
-    const length = Number(claimed);
-    if (!Number.isSafeInteger(length)) throw invalidTransport();
-    if (length > IncidentMutationBodyByteLimit) throw payloadTooLarge();
-  }
-  if (request.body === null) return new Uint8Array();
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    if (next.value.byteLength > IncidentMutationBodyByteLimit - length) {
-      await reader.cancel().catch(() => undefined);
-      throw payloadTooLarge();
-    }
-    chunks.push(next.value);
-    length += next.value.byteLength;
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+function readBody(request: Request): Promise<Uint8Array> {
+  return readBoundedBody(request, IncidentMutationBodyByteLimit, { invalid: invalidTransport, tooLarge: payloadTooLarge });
 }
 
 function incidentMutationResponse(result: IncidentMutationResult): Response {

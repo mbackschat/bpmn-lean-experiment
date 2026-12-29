@@ -52,7 +52,7 @@ export function stoppedInstanceTexts({ population: { stopped } }: FlowNodeMetric
 }
 
 /** That every step number leaves instances out, `null` while none does. */
-export function missingStepsText({ population: { processInstances, withoutSteps, notYetCounted, withGap } }: FlowNodeMetricsSnapshot): string | null {
+export function missingStepsText({ population: { processInstances, withoutSteps, notYetCounted, withGap, released } }: FlowNodeMetricsSnapshot): string | null {
   if (notYetCounted > 0 && notYetCounted === processInstances) {
     return `No steps have been read yet: ${processInstances === 1 ? "the only Process instance is" : `all ${processInstances} Process instances are`} new.`;
   }
@@ -62,7 +62,8 @@ export function missingStepsText({ population: { processInstances, withoutSteps,
   const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
   const stopped = withoutSteps === 0 ? null : `${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`;
   const unread = notYetCounted === 0 ? null : `${instances(notYetCounted, "new")}, whose steps have not been read yet`;
-  const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, whose steps the platform could not count in full`;
+  const unknown = released === 0 ? "" : ` (${released} of them ${released === 1 ? "was" : "were"} unknown to Temporal and released by an operator)`;
+  const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, whose steps the platform could not count in full${unknown}`;
   const left = [stopped, gap, unread].filter((text) => text !== null);
   if (left.length === 0) return null;
   const last = left.pop()!;

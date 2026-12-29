@@ -1,23 +1,28 @@
 import {
-  EngineSightingKind, engineDeploymentIds, engineDeployedVersion, engineSighting, sendingBefore,
+  EngineSightingKind, engineDeploymentIds, engineDeployedVersion, engineRecordedVersion, engineSighting, sendingBefore,
   type EngineHost, type EngineDeployedVersion,
 } from "@bpmn-lean/engine-api";
 
 import { platformIdentity, type DefinitionIdentity } from "./gateway-context.js";
 
+/** All that the engine names a version by; its DMN files are not in it. */
+export type NumberedDefinition = DefinitionIdentity & Readonly<{ version: number; sourceSha256: string }>;
+
 /** A definition version as the engine registered it, with the digests of its DMN files in ascending order. */
-export type RegisteredDefinitionVersion = DefinitionIdentity & Readonly<{
+export type RegisteredDefinitionVersion = NumberedDefinition & Readonly<{
   /** The engine's own number: of one process the highest is the current one. */
   deploymentId: number;
-  version: number;
-  sourceSha256: string;
   decisionFiles: readonly string[];
 }>;
+
+/** What the engine recorded for a version: its own number of it, or `null` where it refused it. */
+export type RecordedDefinitionVersion = Readonly<{ deploymentId: number | null }>;
 
 /** All the engine registered, by its own numbers in ascending order, with the numbers of those that nobody can tell a version of. */
 export type RegisteredDefinitionVersions = Readonly<{ versions: readonly RegisteredDefinitionVersion[]; unreadable: readonly number[] }>;
 
-type Remembered = Readonly<{ runId: string; version: RegisteredDefinitionVersion }>;
+/** `version` is `null` where the deployment names none, which it never will. */
+type Remembered = Readonly<{ runId: string; version: RegisteredDefinitionVersion | null }>;
 
 /** How many deployments are read at a time. */
 const readAtOnce = 10;
@@ -48,14 +53,12 @@ export class RegisteredVersions {
     const read = new Map(proved ? remembered : []);
     this.#read = read;
     const unknown = deploymentIds.filter((deploymentId) => !read.has(deploymentId));
-    const unreadable: number[] = [];
     for (let from = 0; from < unknown.length; from += readAtOnce) {
       if (Date.now() >= sendBeforeEpochMs) throw new Error("the engine was not asked for every deployment in time");
       const asked = unknown.slice(from, from + readAtOnce);
       const answers = await Promise.all(asked.map((deploymentId) => engineDeployedVersion(this.host, deploymentId, sendBeforeEpochMs)));
-      for (const [index, answer] of answers.entries()) {
-        if (answer === null) unreadable.push(asked[index]!);
-        else read.set(answer.deploymentId, { runId: answer.runId, version: registeredVersion(answer) });
+      for (const answer of answers) {
+        if (answer !== null) read.set(answer.deploymentId, { runId: answer.runId, version: registeredVersion(answer) });
       }
     }
     const after = await shown();
@@ -63,10 +66,23 @@ export class RegisteredVersions {
       this.#read = new Map();
       throw new Error("the server showed another engine after the question for its deployments");
     }
-    return { versions: deploymentIds.map((deploymentId) => read.get(deploymentId)?.version).filter((version) => version !== undefined), unreadable };
+    const versionOf = (deploymentId: number): RegisteredDefinitionVersion | null => read.get(deploymentId)?.version ?? null;
+    return { versions: deploymentIds.map(versionOf).filter((version) => version !== null), unreadable: deploymentIds.filter((deploymentId) => versionOf(deploymentId) === null) };
   }
 }
 
-export function registeredVersion({ deploymentId, definition, decisionFiles }: EngineDeployedVersion): RegisteredDefinitionVersion {
+/** What the engine recorded for a version, `null` where it has no record of it (`engineRecordedVersion`). */
+export function recordedVersion(
+  host: EngineHost, { processId, semanticProfile, sourceOverlay, version, sourceSha256 }: NumberedDefinition, sendBeforeEpochMs: number,
+): Promise<RecordedDefinitionVersion | null> {
+  return engineRecordedVersion(host, {
+    ref: { definitionKey: processId, version, sha256: sourceSha256 }, profile: semanticProfile,
+    sourceOverlay: sourceOverlay === null ? null : { id: sourceOverlay.id, sha256: sourceOverlay.sha256 },
+  }, sendBeforeEpochMs);
+}
+
+export function registeredVersion({ deploymentId, registered }: EngineDeployedVersion): RegisteredDefinitionVersion | null {
+  if (registered === null) return null;
+  const { definition, decisionFiles } = registered;
   return { ...platformIdentity(definition), deploymentId, version: definition.ref.version!, sourceSha256: definition.ref.sha256, decisionFiles };
 }

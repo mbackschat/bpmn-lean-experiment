@@ -68,7 +68,8 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   } as const satisfies PublicProcessInstanceIdentity;
   const input = {
     instances: [instance, instance, changedOperation],
-    takenUp: [changedOperation.processInstanceId], nextCursor: "v1.NDE",
+    takenUp: [changedOperation.processInstanceId],
+    released: [{ processInstanceId: instance.processInstanceId, releasedAt: "2026-12-28T10:00:00.000Z", lastReadAt: null }], nextCursor: "v1.NDE",
   } as const satisfies ProcessInstanceSearchPage;
 
   const decoded = decodeProcessInstanceSearchPage(input);
@@ -87,13 +88,13 @@ test("decodes a closed page while preserving identity multiplicity and order", (
 
 test("rejects private fields recursively instead of stripping them", () => {
   const privatePages = [
-    { instances: [{ ...instance, workflowId: "private-workflow" }], takenUp: [], nextCursor: null },
+    { instances: [{ ...instance, workflowId: "private-workflow" }], takenUp: [], released: [], nextCursor: null },
     {
       instances: [{
         ...instance,
         definition: { ...definition, firstExecutionRunId: "private-run" },
       }],
-      takenUp: [], nextCursor: null,
+      takenUp: [], released: [], nextCursor: null,
     },
     {
       instances: [{
@@ -109,9 +110,9 @@ test("rejects private fields recursively instead of stripping them", () => {
           },
         },
       }],
-      takenUp: [], nextCursor: null,
+      takenUp: [], released: [], nextCursor: null,
     },
-    { instances: [instance], takenUp: [], nextCursor: null, ordinal: 42 },
+    { instances: [instance], takenUp: [], released: [], nextCursor: null, ordinal: 42 },
   ];
 
   for (const privatePage of privatePages) {
@@ -124,20 +125,28 @@ test("rejects private fields recursively instead of stripping them", () => {
 
 test("rejects missing, malformed, unsafe, and unknown page fields", () => {
   const malformedPages = [
-    { value: { takenUp: [], nextCursor: null }, message: /search page must contain exactly/u },
-    { value: { instances: {}, takenUp: [], nextCursor: null }, message: /instances must be an array/u },
+    { value: { takenUp: [], released: [], nextCursor: null }, message: /search page must contain exactly/u },
+    { value: { instances: {}, takenUp: [], released: [], nextCursor: null }, message: /instances must be an array/u },
     ...[["another"], [instance.processInstanceId, instance.processInstanceId], [1], {}, null].map((takenUp) =>
-      ({ value: { instances: [instance], takenUp, nextCursor: null }, message: /takenUp must name instances of the page, each once/u })),
+      ({ value: { instances: [instance], takenUp, released: [], nextCursor: null }, message: /takenUp must name instances of the page, each once/u })),
+    ...[["another"], [instance.processInstanceId, instance.processInstanceId]].map((ids) => ({
+      value: { instances: [instance], takenUp: [], released: ids.map((processInstanceId) => ({ processInstanceId, releasedAt: "2026-12-28T10:00:00.000Z", lastReadAt: null })), nextCursor: null },
+      message: /released must name instances of the page, each once/u,
+    })),
     {
-      value: { instances: [instance], takenUp: [], nextCursor: "ordinal:42" },
+      value: { instances: [instance], takenUp: [], released: [{ processInstanceId: instance.processInstanceId, releasedAt: "2026-12-28T10:00:00.000Z", lastReadAt: null, actorId: "operator" }], nextCursor: null },
+      message: /released\[0\] must contain exactly/u,
+    },
+    {
+      value: { instances: [instance], takenUp: [], released: [], nextCursor: "ordinal:42" },
       message: /nextCursor must be an opaque versioned cursor/u,
     },
     {
-      value: { instances: [instance], takenUp: [], nextCursor: "v1.padding=" },
+      value: { instances: [instance], takenUp: [], released: [], nextCursor: "v1.padding=" },
       message: /nextCursor must be an opaque versioned cursor/u,
     },
     {
-      value: { instances: new Array<unknown>(1), takenUp: [], nextCursor: null },
+      value: { instances: new Array<unknown>(1), takenUp: [], released: [], nextCursor: null },
       message: /instances\[0\] must be an object/u,
     },
   ];

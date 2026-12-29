@@ -128,6 +128,18 @@ test("a page of the platform always names what is missing between its batches, i
   assert.throws(() => decodeExecutionPublicationExport(undeclared, publicationIdentity), TypeError);
 });
 
+test("the platform alone tells that an instance was released, and only of one that ran when it was last read", () => {
+  const page = executionPublicationPage();
+  const current = (state: object, more: object = { released: true }) => ({ ...page, gaps: [], current: { ...page.current!, state: { ...page.current!.state, ...state }, ...more } });
+  const running = current({ status: "running" });
+  assert.deepEqual(decodePublicExecutionPublicationPage(running, context), running);
+  const { gaps: _gaps, ...ofTheEngine } = running;
+  assert.throws(() => decodePage(ofTheEngine), /public fields/u);
+  for (const wrong of [current({ status: "completed" }), current({ status: "running" }, { released: true, stopped: "stoppedByEngine" }), current({ status: "running" }, { released: false })]) {
+    assert.throws(() => decodePublicExecutionPublicationPage(wrong, context), TypeError);
+  }
+});
+
 test("only an unavailable result tells that the instance ended outside the engine, and no other reason", () => {
   const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
   assert.deepEqual(decodeExecutionPublicationResult(ended, context), ended);

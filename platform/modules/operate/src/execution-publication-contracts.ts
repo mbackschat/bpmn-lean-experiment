@@ -21,10 +21,12 @@ export enum ExecutionPublicationProjectionStatus {
    * not. It is asked for again all the same, and only a page the engine answers or a contradiction ends this.
    */
   EndedOutside = "endedOutside",
+  /** An operator released the instance, which the engine did not know. What is retained is the last there is, and no reading changes this. */
+  Released = "released",
 }
 
 /** What a reading without a page makes of a projection. */
-export type ExecutionPublicationMark = Exclude<ExecutionPublicationProjectionStatus, ExecutionPublicationProjectionStatus.Healthy>;
+export type ExecutionPublicationMark = Exclude<ExecutionPublicationProjectionStatus, ExecutionPublicationProjectionStatus.Healthy | ExecutionPublicationProjectionStatus.Released>;
 
 export type ExecutionPublicationProjectionImage = Readonly<{
   identity: PublicationIdentity;
@@ -38,6 +40,8 @@ export type ExecutionPublicationProjectionImage = Readonly<{
 }>;
 
 export interface ExecutionPublicationRepository {
+  /** Notes since when the engine does not know the instance; the next page takes that back. */
+  noteUnknown(processInstanceId: string): Promise<void>;
   get(processInstanceId: string): Promise<ExecutionPublicationProjectionImage | null>;
   /**
    * With `gap`, `page` is the one after it: both are stored together, and the occurrences then stop for good

@@ -20,6 +20,7 @@ import {
   engineDeploymentIds,
   engineProcessLocatorForCanonicalProcess,
   engineDeployedVersion,
+  engineRecordedVersion,
   listEngineTimerStartOccurrences,
   observeEngineProcessExecution,
   observeOpenWork,
@@ -417,12 +418,15 @@ test("the engine tells of each deployment the version, its overlay and its DMN f
   const [deploymentId] = await engineDeploymentIds(host, Infinity);
   const { runId, ...version } = (await engineDeployedVersion(host, deploymentId!, Infinity))!;
   assert.equal(typeof runId, "string");
-  assert.deepEqual(version, { deploymentId,
-    definition: { ref: { definitionKey: "Process_BonusLater", version: 3, sha256: request.expectedSha256 }, profile: profile.id, sourceOverlay: null },
-    decisionFiles: files.map((resource) => resource.sha256) });
+  const definition = { ref: { definitionKey: "Process_BonusLater", version: 3, sha256: request.expectedSha256 }, profile: profile.id, sourceOverlay: null };
+  assert.deepEqual(version, { deploymentId, registered: { definition, decisionFiles: files.map((resource) => resource.sha256) } });
   const { program } = (await host.population.registered(deploymentId!))!;
   assert.ok("deploymentId" in await host.population.registerDeployment({ deploymentRequestId: "another client's", label: null, digest: "d", program }));
   assert.deepEqual(await engineDeploymentIds(host, Infinity), [deploymentId, deploymentId! + 1]);
-  assert.equal(await engineDeployedVersion(host, deploymentId! + 1, Infinity), null);
-  assert.equal(await engineDeployedVersion(host, deploymentId! + 2, Infinity), null);
+  assert.deepEqual({ ...await engineDeployedVersion(host, deploymentId! + 1, Infinity), runId: "" }, { deploymentId: deploymentId! + 1, runId: "", registered: null });
+  assert.equal(await engineDeployedVersion(host, deploymentId! + 2, Infinity), null, "nothing is behind that number");
+  // The record of a version needs neither its label nor its Workflow.
+  host.population.labelled = async () => null;
+  assert.deepEqual(await engineRecordedVersion(host, definition, Infinity), { deploymentId });
+  assert.equal(await engineRecordedVersion(host, { ...definition, ref: { ...definition.ref, version: 4 } }, Infinity), null);
 });

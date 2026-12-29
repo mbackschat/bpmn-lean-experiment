@@ -96,6 +96,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>, options: FlowNo
         withoutSteps,
         notYetCounted: options.notYetCounted === true ? 2 : 0,
         withGap: 0,
+        released: 0,
       },
       flowNodes: [{
         elementId: "EndEvent_1",

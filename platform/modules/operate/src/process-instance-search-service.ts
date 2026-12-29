@@ -52,6 +52,10 @@ export class ProcessInstanceSearchService {
         snapshotProcessInstanceIdentity(instance)
       ),
       takenUp: pageRows.filter(({ takenUp }) => takenUp).map(({ instance }) => instance.processInstanceId),
+      released: pageRows.flatMap(({ instance, released }) => released === null ? [] : [{
+        processInstanceId: instance.processInstanceId, releasedAt: new Date(released.recordedAtEpochMs).toISOString(),
+        lastReadAt: released.lastReadAtEpochMs === null ? null : new Date(released.lastReadAtEpochMs).toISOString(),
+      }]),
       nextCursor: hasMore && last !== undefined
         ? encodeCursor(last.ordinal)
         : null,

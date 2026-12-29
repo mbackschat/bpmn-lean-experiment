@@ -45,10 +45,12 @@ import {
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
   EnginePopulationService,
+  InstanceReleaseService,
   InstanceSearchService,
   takingUp,
   enginePopulationLines,
   PostgresqlEnginePopulationRepository,
+  PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
@@ -279,7 +281,10 @@ function createDomainRecoveryBindings(
       throw new Error("interactive incident aggregation is unavailable in recovery-worker");
     },
   };
+  const releases = new PostgresqlInstanceReleaseRepository(database);
+  const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentMutations = new IncidentMutationService({
+    isReleased,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.OperateIncidentAction, error),
     aggregation: recoveryOnlyAggregation,
     repository: incidentActions,
@@ -303,7 +308,9 @@ function createDomainRecoveryBindings(
     hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
     ...enginePopulationLines(config, (line) => { process.stdout.write(line); }),
   });
+  const instanceReleases = new InstanceReleaseService({ repository: releases, population: enginePopulation, engine: engine.processOperations });
   const instanceSearch = new InstanceSearchService({
+    askSetAside: async (sendBeforeEpochMs) => await instanceReleases.askSetAside(sendBeforeEpochMs),
     repository: new PostgresqlInstanceSearchRepository(database),
     engine: engine.processOperations,
     population: enginePopulation,
@@ -370,6 +377,7 @@ function createDomainRecoveryBindings(
   const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({
     runtime: database,
     gateway: engine.processFlowNodeOccurrences,
+    population: enginePopulation,
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotRecoveryStep({
     runtime: database,
@@ -383,6 +391,7 @@ function createDomainRecoveryBindings(
   const workCompletion = new PostgresqlWorkCompletionRecoveryStep({
     runtime: database,
     gateway: engine.processWork,
+    isReleased,
     auditEvents: new AuditEventFactory({
       generateId: randomUUID,
       now: () => new Date(),
@@ -392,7 +401,7 @@ function createDomainRecoveryBindings(
     runtime: database,
     gateway: engine.processWork,
     ends: {
-      // Operate closes a registration only when the engine told the end or when the end is retained.
+      // Operate closes a registration only when the engine told the end, when the end is retained or when an operator released the instance.
       hasKnownEnd: async (processInstanceId) =>
         (await operate.getRegistration(processInstanceId))?.observation === "closed",
     },

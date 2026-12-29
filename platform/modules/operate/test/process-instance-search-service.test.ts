@@ -35,7 +35,7 @@ test("pages newest-first with an opaque stable insertion boundary", async () => 
     first.instances.map(({ processInstanceId }) => processInstanceId),
     ["newest", "middle"],
   );
-  assert.deepEqual(first.takenUp, ["middle"]);
+  assert.deepEqual([first.takenUp, first.released], [["middle"], [{ processInstanceId: "newest", releasedAt: "1970-01-02T00:00:00.000Z", lastReadAt: null }]]);
   assert.match(first.nextCursor ?? "", /^v1\.[A-Za-z0-9_-]+$/u);
   assert.notEqual(first.nextCursor, "2");
   if (first.nextCursor === null) {
@@ -52,6 +52,7 @@ test("pages newest-first with an opaque stable insertion boundary", async () => 
     ["oldest"],
   );
   assert.deepEqual([second.takenUp, second.nextCursor], [[], null]);
+  assert.deepEqual(second.released, [{ processInstanceId: "oldest", releasedAt: "1970-01-02T00:00:00.000Z", lastReadAt: "1970-01-01T00:00:00.000Z" }]);
 });
 
 test("applies exact filters and validates direct service input", async () => {
@@ -104,6 +105,7 @@ class MemoryRepository implements ProcessInstanceRepository {
     this.rows.push({
       ordinal,
       takenUp: candidate.instance.processInstanceId === "middle",
+      released: ({ oldest: { recordedAtEpochMs: 86_400_000, lastReadAtEpochMs: 0 }, newest: { recordedAtEpochMs: 86_400_000, lastReadAtEpochMs: null } } as const)[candidate.instance.processInstanceId] ?? null,
       instance: structuredClone(candidate.instance),
       locator: candidate.locator,
       observation: "active",

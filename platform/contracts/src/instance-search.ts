@@ -34,8 +34,9 @@ export type PublicInstanceSearch = DeepReadonly<{
   /** Whether there are more versions or deployments than are named. */
   moreVersions: boolean;
   /**
-   * What the engine began by itself in versions the platform does not have. It tells only the number of their deployment, and the process
-   * and file behind it, `null` where the server no longer holds them. At most `maximumUnrecordedVersions`, in the order of the numbers.
+   * What the engine began by itself in versions the platform does not have, or that nobody can match with one of its own. It tells only
+   * the number of their deployment, and the process and file behind it, `null` where nobody told them: the platform may then have the
+   * version. At most `maximumUnrecordedVersions`, in the order of the numbers.
    */
   deployments: { number: number; processId: string | null; sourceSha256: string | null; instances: number }[];
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */

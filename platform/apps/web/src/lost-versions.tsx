@@ -13,7 +13,7 @@ export function LostVersionsQuestion({ api, disabled }: Readonly<{ api: Definiti
     api.listLostVersions().then((answer) => { if (!left) setLost(answer); }, () => { if (!left) setLost("unknown"); });
     return () => { left = true; };
   }, [api]);
-  if (lost === null) return null;
+  if (lost === null) return <p>Asking the engine for lost versions…</p>;
   if (lost === "unknown") {
     return <p role="status">The engine did not say whether it has versions that this platform lost. A deployment asks it again and stores nothing without an answer.</p>;
   }

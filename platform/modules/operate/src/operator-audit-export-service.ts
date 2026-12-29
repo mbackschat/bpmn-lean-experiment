@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentAuditEvent,
+  InstanceReleaseAudit,
   OperatorAuditStream,
   PublicProcessInstanceIdentity,
   WorkAuditEvent,
@@ -25,6 +26,7 @@ export type OperatorAuditExportServiceOptions = Readonly<{
   incidentOutbox: AuditOutbox;
   workAudit: AuditSnapshotRepository<WorkAuditEvent>;
   incidentAudit: AuditSnapshotRepository<IncidentAuditEvent>;
+  releases: Readonly<{ audit(processInstanceId: string): Promise<InstanceReleaseAudit | null> }>;
 }>;
 
 const snapshotLimits = {
@@ -32,7 +34,7 @@ const snapshotLimits = {
   maxStoredBytes: OperatorAuditMaximumStoredJsonBytesPerStream,
 } as const;
 
-/** Reconciles and captures two complete independent audit streams for one confirmed instance. */
+/** Reconciles and captures two complete independent audit streams for one confirmed instance, and its release. */
 export class OperatorAuditExportService {
   constructor(private readonly options: OperatorAuditExportServiceOptions) {}
 
@@ -53,6 +55,7 @@ export class OperatorAuditExportService {
       instance,
       work,
       incidentActions,
+      release: await this.options.releases.audit(instance.processInstanceId),
     }, instance);
   }
 }

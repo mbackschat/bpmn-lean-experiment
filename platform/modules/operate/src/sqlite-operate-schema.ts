@@ -10,6 +10,7 @@ import {
   stepOnlyDatabaseSchemaEpoch,
   unboundDatabaseSchemaEpoch,
   uncountedDatabaseSchemaEpoch,
+  unreleasedDatabaseSchemaEpoch,
   unsearchedDatabaseSchemaEpoch,
 } from "./database-schema-epoch.js";
 
@@ -121,7 +122,23 @@ const occurrencePublicationsSql = (statuses: string) => `
   ) STRICT
 `;
 
-const populationTotalsSql = (gapColumn: string) => `
+const executionPublicationsSql = (statuses: string) => `
+  CREATE TABLE execution_publications (
+    process_instance_id TEXT PRIMARY KEY NOT NULL,
+    identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
+    status TEXT NOT NULL CHECK (status IN (${statuses})),
+    head_revision INTEGER NOT NULL CHECK (
+      head_revision >= 0 AND head_revision <= 9007199254740991
+    ),
+    producer_head_revision INTEGER CHECK (
+      producer_head_revision >= head_revision
+      AND producer_head_revision <= 9007199254740991
+    ),
+    current_json TEXT
+  ) STRICT
+`;
+
+const populationTotalsSql = (addedColumns: string) => `
   CREATE TABLE step_population_totals (
     process_id TEXT NOT NULL,
     definition_version INTEGER NOT NULL CHECK (definition_version > 0),
@@ -130,10 +147,12 @@ const populationTotalsSql = (gapColumn: string) => `
     stopped_by_engine INTEGER NOT NULL,
     ended_outside_engine INTEGER NOT NULL,
     stopped_unknown INTEGER NOT NULL,
-    without_steps INTEGER NOT NULL,${gapColumn}
+    without_steps INTEGER NOT NULL,${addedColumns}
     PRIMARY KEY (process_id, definition_version, source_sha256)
   ) STRICT
 `;
+
+const gapColumn = " with_gap INTEGER NOT NULL DEFAULT 0,";
 
 /** What each finished instance adds to the statistics of its definition version, and the sums (`sqlite-step-statistics.ts`). */
 const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
@@ -143,7 +162,7 @@ const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
       contribution_json TEXT NOT NULL CHECK (length(contribution_json) > 0)
     ) STRICT
   `],
-  ["step_population_totals", populationTotalsSql(" with_gap INTEGER NOT NULL DEFAULT 0,")],
+  ["step_population_totals", populationTotalsSql(`${gapColumn} released INTEGER NOT NULL DEFAULT 0,`)],
   ["step_totals", `
     CREATE TABLE step_totals (
       process_id TEXT NOT NULL,
@@ -237,6 +256,38 @@ const engineStartObjects: ReadonlyArray<readonly [string, string]> = [
   `],
 ];
 
+/** When each running instance was last read and since when the engine does not know it, and the releases of those (`instance-release.ts`). */
+const releaseObjects: ReadonlyArray<readonly [string, string]> = [
+  ["engine_readings", `
+    CREATE TABLE engine_readings (
+      process_instance_id TEXT PRIMARY KEY NOT NULL,
+      read_at_epoch_ms INTEGER CHECK (read_at_epoch_ms >= 0),
+      unknown_since_epoch_ms INTEGER CHECK (unknown_since_epoch_ms >= 0)
+    ) STRICT
+  `],
+  ["instance_releases", `
+    CREATE TABLE instance_releases (
+      release_id TEXT PRIMARY KEY NOT NULL,
+      actor_id TEXT NOT NULL CHECK (length(actor_id) > 0),
+      recorded_at_epoch_ms INTEGER NOT NULL CHECK (recorded_at_epoch_ms >= 0),
+      first_run_id TEXT NOT NULL CHECK (length(first_run_id) > 0),
+      temporal_put_back INTEGER NOT NULL CHECK (temporal_put_back IN (0,1)),
+      instances INTEGER NOT NULL CHECK (instances BETWEEN 1 AND 200)
+    ) STRICT
+  `],
+  ["released_instances", `
+    CREATE TABLE released_instances (
+      process_instance_id TEXT PRIMARY KEY NOT NULL,
+      release_id TEXT NOT NULL,
+      cause TEXT NOT NULL CHECK (cause IN ('expected','tooEarly')),
+      unknown_since_epoch_ms INTEGER NOT NULL CHECK (unknown_since_epoch_ms >= 0),
+      last_read_at_epoch_ms INTEGER CHECK (last_read_at_epoch_ms >= 0),
+      asks_at_epoch_ms INTEGER NOT NULL CHECK (asks_at_epoch_ms >= 0),
+      running_since_epoch_ms INTEGER CHECK (running_since_epoch_ms >= 0)
+    ) STRICT
+  `],
+];
+
 const schemaObjects = new Map<string, string>([
   ["process_instances", processInstanceTableSql],
   ["process_instances_process_id_ordinal", `
@@ -278,21 +329,7 @@ const schemaObjects = new Map<string, string>([
       UNIQUE (action_id, action_outcome)
     ) STRICT
   `],
-  ["execution_publications", `
-    CREATE TABLE execution_publications (
-      process_instance_id TEXT PRIMARY KEY NOT NULL,
-      identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
-      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
-      head_revision INTEGER NOT NULL CHECK (
-        head_revision >= 0 AND head_revision <= 9007199254740991
-      ),
-      producer_head_revision INTEGER CHECK (
-        producer_head_revision >= head_revision
-        AND producer_head_revision <= 9007199254740991
-      ),
-      current_json TEXT
-    ) STRICT
-  `],
+  ["execution_publications", executionPublicationsSql("'healthy','gap','unavailable','endedOutside','released'")],
   ["execution_publication_batches", `
     CREATE TABLE execution_publication_batches (
       process_instance_id TEXT NOT NULL,
@@ -379,15 +416,22 @@ const schemaObjects = new Map<string, string>([
   ...instanceSearchObjects,
   ["taken_up_instances", takenUpInstancesSql],
   ...engineStartObjects,
+  ...releaseObjects,
 ]);
 
-/** What an epoch lacks that this release opens by adding it alone. */
+/** What an epoch lacks that this release opens by adding it and widening the tables that take a release. */
 const addedObjects: ReadonlyMap<number, ReadonlyArray<readonly [string, string]>> = new Map([
-  [unboundDatabaseSchemaEpoch, [["engine_population", enginePopulationSql], ...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql], ...engineStartObjects]],
-  [unsearchedDatabaseSchemaEpoch, [...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql], ...engineStartObjects]],
-  [onlyFindingDatabaseSchemaEpoch, [["taken_up_instances", takenUpInstancesSql], ...engineStartObjects]],
-  [callersOnlyDatabaseSchemaEpoch, engineStartObjects],
+  [unboundDatabaseSchemaEpoch, [["engine_population", enginePopulationSql], ...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql], ...engineStartObjects, ...releaseObjects]],
+  [unsearchedDatabaseSchemaEpoch, [...instanceSearchObjects, ["taken_up_instances", takenUpInstancesSql], ...engineStartObjects, ...releaseObjects]],
+  [onlyFindingDatabaseSchemaEpoch, [["taken_up_instances", takenUpInstancesSql], ...engineStartObjects, ...releaseObjects]],
+  [callersOnlyDatabaseSchemaEpoch, [...engineStartObjects, ...releaseObjects]],
+  [unreleasedDatabaseSchemaEpoch, releaseObjects],
 ]);
+
+const unreleasedExecutionsSql = executionPublicationsSql("'healthy','gap','unavailable','endedOutside'");
+const executionColumns = "process_instance_id, identity_json, status, head_revision, producer_head_revision, current_json";
+const countedColumns = `process_id, definition_version, source_sha256, instances, stopped_by_engine,
+  ended_outside_engine, stopped_unknown, without_steps`;
 
 const incidentOnlyActionColumns = `action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
   incident_activation, incident_generation, action_kind, binding_json, state, result_json`;
@@ -417,32 +461,35 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else if (added !== undefined) {
-      const expected = new Map(schemaObjects);
+      const expected = new Map(schemaObjects).set("execution_publications", unreleasedExecutionsSql).set("step_population_totals", populationTotalsSql(gapColumn));
       for (const [name] of added) expected.delete(name);
       requireExactSchema(objects, expected, database);
       for (const [, sql] of added) database.exec(sql);
+      widen(database, "execution_publications", executionColumns);
+      widen(database, "step_population_totals", `${countedColumns}, with_gap`);
       requireExactSchema(readSchemaObjects(database), schemaObjects, database);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else if (earlier !== undefined) {
       const counted = version === gaplessDatabaseSchemaEpoch;
       const expected = new Map(schemaObjects).set("incident_actions", earlier.sql)
         .set("flow_node_occurrence_publications", occurrencePublicationsSql("'healthy','gap','unavailable','endedOutside'"))
+        .set("execution_publications", unreleasedExecutionsSql)
         .set("step_population_totals", populationTotalsSql(""));
       expected.delete("execution_history_gaps");
       expected.delete("engine_population");
       expected.delete("taken_up_instances");
-      for (const [name] of [...instanceSearchObjects, ...engineStartObjects]) expected.delete(name);
+      for (const [name] of [...instanceSearchObjects, ...engineStartObjects, ...releaseObjects]) expected.delete(name);
       if (!counted) for (const [name] of stepStatisticsObjects) expected.delete(name);
       requireExactSchema(objects, expected, database);
       if (earlier.sql !== actionsSql) widen(database, "incident_actions", earlier.columns);
       if (counted) {
-        widen(database, "step_population_totals", `process_id, definition_version, source_sha256, instances, stopped_by_engine,
-          ended_outside_engine, stopped_unknown, without_steps`);
+        widen(database, "step_population_totals", countedColumns);
       } else for (const [, sql] of stepStatisticsObjects) database.exec(sql);
       database.exec(schemaObjects.get("execution_history_gaps")!);
       database.exec(enginePopulationSql);
       database.exec(takenUpInstancesSql);
-      for (const [, sql] of [...instanceSearchObjects, ...engineStartObjects]) database.exec(sql);
+      for (const [, sql] of [...instanceSearchObjects, ...engineStartObjects, ...releaseObjects]) database.exec(sql);
+      widen(database, "execution_publications", executionColumns);
       widen(database, "flow_node_occurrence_publications", "process_instance_id, identity_json, status, head_revision, producer_head_revision");
       // What was a contradiction and what was only gone had one status: each is asked for once more, and a contradiction found again.
       database.exec("UPDATE flow_node_occurrence_publications SET status = 'unavailable' WHERE status = 'gap'");

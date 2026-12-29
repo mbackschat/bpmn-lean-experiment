@@ -3,7 +3,8 @@ import type { RefObject } from "react";
 
 import { ProcessStatus } from "@bpmn-lean/platform-contracts";
 import type {
-  CurrentCommittedExecution,
+  ProcessInstanceSearchPage,
+  PublicCommittedExecution,
   ExecutionPublicationExport,
   PublicProcessInstanceIdentity,
   StateInstanceFailure,
@@ -33,7 +34,7 @@ import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
-import { currentStatus, processStopLabels } from "./process-stop-label.ts";
+import { currentStatus, processStopLabels, releasedLabel } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
@@ -59,6 +60,7 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   state: ProcessExecutionDetailSelection;
   /** Whether the platform found the instance in the engine instead of starting it. */
   takenUp: boolean;
+  released: InstanceRelease | null;
 }>;
 
 /** Mounts History, Diagram, and export only after one fresh complete publication succeeds. */
@@ -73,6 +75,7 @@ export function ProcessInstanceExecutionDetailBoundary({
   onUnavailable,
   state,
   takenUp,
+  released,
   navigation,
 }: ProcessInstanceExecutionDetailBoundaryProps) {
   if (state === null) return null;
@@ -93,6 +96,7 @@ export function ProcessInstanceExecutionDetailBoundary({
       operatorAuditApi={operatorAuditApi}
       state={state}
       takenUp={takenUp}
+      released={released}
       {...(navigation === undefined ? {} : { navigation })}
     />
   );
@@ -112,6 +116,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
   takenUp: boolean;
+  released: InstanceRelease | null;
 }>;
 
 function ProcessInstanceExecutionDetail({
@@ -126,6 +131,7 @@ function ProcessInstanceExecutionDetail({
   operatorAuditApi,
   state,
   takenUp,
+  released,
   navigation,
 }: ProcessInstanceExecutionDetailProps) {
   const showcase = findProcessShowcase(instance.definition);
@@ -230,6 +236,7 @@ function ProcessInstanceExecutionDetail({
       </div>
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
       {takenUp ? <TakenUpNote /> : null}
+      {released === null ? null : <ReleasedNote release={released} />}
       {showcase?.showcase?.mode === "guided" ? (
         <div className={styles.demonstration}>
           <strong>{showcase.title}</strong>
@@ -251,6 +258,23 @@ function ProcessInstanceExecutionDetail({
   );
 }
 
+export type InstanceRelease = ProcessInstanceSearchPage["released"][number];
+
+/** Stands also where nothing of the instance can be read, since nothing ever was. */
+export function ReleasedNote({ release: { releasedAt, lastReadAt } }: Readonly<{ release: InstanceRelease }>) {
+  return (
+    <p data-ui="released">
+      Temporal did not know this instance, so an operator released it at <Moment at={releasedAt} />, and the platform follows it no more. What became of
+      it was not known. {lastReadAt === null ? "Steps may be missing, and nobody knows since when." : <>It was last read at <Moment at={lastReadAt} />: what happened after that is missing.</>} The
+      Operator history names who released it.
+    </p>
+  );
+}
+
+function Moment({ at }: Readonly<{ at: string }>) {
+  return <time dateTime={at}>{new Date(at).toLocaleString()}</time>;
+}
+
 export function TakenUpNote() {
   return (
     <p data-ui="taken-up">
@@ -269,7 +293,7 @@ export function TakenUpNote() {
  */
 export function CancelInstance({ cancellation, current, isActive, onDialogLost }: Readonly<{
   cancellation: InstanceCancellation;
-  current: CurrentCommittedExecution | null;
+  current: PublicCommittedExecution | null;
   isActive: boolean;
   onDialogLost: () => void;
 }>) {
@@ -327,7 +351,8 @@ export function CancellationNotice({ cancellation: { busy, notice, resubmit }, o
   );
 }
 
-function demonstrationStatus({ state: { status }, stopped }: CurrentCommittedExecution): string {
+function demonstrationStatus({ state: { status }, stopped, released }: PublicCommittedExecution): string {
+  if (released === true) return `${releasedLabel} — open History to see how far the process came.`;
   if (stopped !== undefined) return `${processStopLabels[stopped]} — open History to see how far the process came.`;
   switch (status) {
     case ProcessStatus.Running: return "Process running — progress updates automatically.";

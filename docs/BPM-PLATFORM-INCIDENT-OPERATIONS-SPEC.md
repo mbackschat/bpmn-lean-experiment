@@ -449,7 +449,7 @@ A database restored from a backup lacks the versions deployed since, while the e
 
 | What is sent | What it becomes |
 |---|---|
-| the very files of the lost version that has the highest number of its process, here and in the engine | That version, under its number. The engine is given nothing new. Sent once more without `asVersion`, they are a new version, as where nothing was lost. |
+| the very files of the lost version that has the highest number of its process, here and in the engine; a version that the engine refused does not count | That version, under its number. The engine is given nothing new. Sent once more without `asVersion`, they are a new version, as where nothing was lost. |
 | the files of an older lost version, with `asVersion` and its number | That version, under its number, however often the request is sent. The engine's current version stays the current one. |
 | the same files without `asVersion` | A new version, which becomes the current one, as a return to earlier rules does. |
 | anything else | A new version, with a number above every one that the engine or Product 2 used. Numbers can have gaps. |
@@ -458,7 +458,7 @@ A database restored from a backup lacks the versions deployed since, while the e
 - **A new version replaces the current one, lost or not.** What the replaced one had scheduled by a Timer start ends in the engine and does not come back, not even when that version is restored. The answer to the deployment says so where the replaced version is a lost one (`platform.lostVersionReplaced`).
 - **`GET /api/v1/definitions/lost-versions`** names every lost version with its number, its checksums and whether it is the current one. The form “Add BPMN definition” shows them before the button and offers to restore one.
 - **Two deployments at once** never give one number to two files, and the current version is the one that sending them one after the other leaves. If both send the files of a lost version, that version comes back once, or the later one becomes a new version of the same files.
-- **A limit: a deployment nobody can read** is one whose Workflow Temporal no longer holds, or that was registered by a release before this one. Its process and number are unknown, so a new version can get its number. The platform then never shows the instances of the lost one. Only the same BPMN file with other DMN files is refused there, with 409 `conflict`. The list, the form and the answer to every deployment name it by the engine's own number (`platform.deploymentUnreadable`).
+- **A limit: a deployment nobody can read** is one whose Workflow Temporal no longer holds, or that was registered by a release before this one. Its process and number are unknown, so a new version can get its number. The platform then never shows the instances of the lost one. The very file that such a deployment has does not get its number again: the engine still has a record of it, which Product 2 asks for before it gives the number, and the file becomes a version of its own. Which version is the current one can be told wrongly here, since only the readable ones are compared. The list, the form and the answer to every deployment name it by the engine's own number (`platform.deploymentUnreadable`).
 - **No answer, no deployment.** The engine has 5 seconds to tell its versions, and no longer than until 27 seconds after the request came in. Otherwise the answer is 503 `engineVersionsUnavailable`, and nothing is stored.
 - **A lost process keeps the names of its Message starts,** and each name can start only one process. A deployment of another process with such a name is refused with 409 `conflict`, which says so; its version is stored as refused and not listed.
 
@@ -469,7 +469,7 @@ A Timer, a Signal, a condition or a Message that another instance throws starts 
 - It was never lost, so it is not marked as taken up, is in no number of the instance search and gives no alarm.
 - One that has ended by then, or that this round missed, is found by the next round of [the search](#how-the-search-goes-on) and recorded then, as closed if it has ended.
 - This round reads 500 instances of the list at most, those of callers included. Where more began within two minutes, or went on in a new section (Run), the others wait for the next round of the search too.
-- The engine tells only the number of its deployment. Before Product 2 takes an instance up it asks the engine which version has the number, one question for each number in a step, and keeps the answer for the page alone: a Temporal put back to [an older state](#the-engine-of-this-environment) gives the numbers it lost out again. Of a deployment whose Workflow Temporal no longer holds nobody can tell the version, so its instances are told by the number alone.
+- The engine tells only the number of its deployment. Before Product 2 takes an instance up it asks the engine which version has the number, one question for each number in a step, and keeps the answer for the page alone: a Temporal put back to [an older state](#the-engine-of-this-environment) gives the numbers it lost out again. Of a deployment whose Workflow Temporal no longer holds, or that an earlier release registered, the version cannot be asked for by the number. If Product 2 remembers which version it was, it asks for the engine's record of that version, and takes the instances up where the record names the same number. Without a remembered one it does not search its versions for it: the instances are told by the number alone, stay without a record here, and the page says that no version could be matched, not that Product 2 lacks it.
 - A number that belongs to no version here is one of a version that was lost with the database, or of another deployer at the same Task Queue. `deployments` tells it, with the process and the SHA-256 of its file where the engine still has them. Bring that version [back](#versions-lost-with-the-database) as for a `missing` one, unless it is another deployer's; its instances then count among the `versions` as `present` and are taken up with the next round. Where Product 2 has a version with that file which the engine has not confirmed or has refused, the instances stand under that version as `unconfirmed` or `replaced`, and no file is asked for.
 
 #### Taking an instance up
@@ -530,15 +530,13 @@ type PublicHistoryInstances = DeepReadonly<{ count: number; first: PublicProcess
 type PublicHistoryLosses = DeepReadonly<{
   /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
   withGap: PublicHistoryInstances;
-  /** What only recovery Workers have. An instance is in one of the three at most. */
+  /** What only recovery Workers have. An instance is in one of the two at most. */
   recovery: {
     atRisk: {
-      /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
+      /** Instances that the engine knows, as far as anybody asked, and whose history was last read whole longer ago than half the retention period. */
       instances: number;
       oldestReadAt: string | null;
     };
-    /** Instances the engine does not know, the one missed last first, and since when the first of all. They are asked for again and again. */
-    unknown: { count: number; first: PublicProcessInstanceIdentity[]; since: string | null };
     /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
@@ -551,11 +549,72 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
-`unknown` need not be a loss. An instance is unknown when it ended while the platform did not read it and Temporal deleted it after its retention period, when somebody deleted it there, and after Temporal lost data. Every instance is while the platform reaches another Temporal server or Namespace than before. The Task Queue plays no part, since the platform stores the name of each instance in Temporal whole. So the page has the address checked first, because steps can be lost while it is wrong, and says that nothing brings the end of these instances back if it is right. The platform reads on by itself once the engine knows the instance again. An instance whose execution was read to its end, but not its occurrences, is not counted; the log of the recovery Worker tells it. `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of an instance in either list and the step metrics of its definition version are not available.
+`givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good). The history of such an instance and the step metrics of its definition version are not available. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
 
-What can still be saved asks for an operator: `atRisk` stands above the incidents, and with `atRisk` or `unknown` the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
+What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
 An engine that cannot tell the period, or does not within five seconds, hides nothing: the period it told last since the server started is taken, otherwise the shortest one, and then the page says so. A failure to read the store is 500 `internalFailure`, never 0. Local mode has no recovery Workers, so `recovery` is `null` and the page says beside a gap that there is no warning.
+
+### Instances Temporal does not know
+
+An instance is unknown when it ended while the platform did not read it and Temporal deleted it after its retention period, when somebody deleted it there, and after Temporal lost data or was put back from an older backup. Every instance is while the platform reaches another Temporal server or Namespace than before. The Task Queue plays no part, since the platform stores the name of each instance in Temporal whole. The platform decides nothing about such an instance by itself: it stays open in the lists, its history and the step metrics of its definition version are not available, and the platform asks for it again and reads on once Temporal knows it again. If it is gone for good, an operator can release it (owner, 2026-12-28).
+
+`GET /api/v1/unknown-instances` tells the operations group how many instances have no stored end, how many of those Temporal does not know, up to 200 of them, the last 20 releases, and the released instances that run in Temporal after all. The page shows this as a section of its own, above the incidents while an instance is unknown or runs again. In local mode, which has no recovery Workers, an instance is noted as unknown only when somebody opens it or the step metrics of its version.
+
+```ts
+type PublicUnknownInstances = DeepReadonly<{
+  /** What the last look showed of the engine of this environment. */
+  population: "same" | "other" | "absent" | "ended" | "unanswered";
+  /** Since when Temporal shows an older state of the engine than the platform saw. */
+  olderSince: string | null;
+  withoutEnd: number;
+  unknown: number;
+  /** Those of `unknown` that Temporal should still have, as far as the platform can tell. */
+  tooEarly: number;
+  /** At most 200, those missing too early first; empty unless `population` is `same`. */
+  instances: {
+    instance: PublicProcessInstanceIdentity;
+    cause: "expected" | "tooEarly";
+    unknownSince: string;
+    /** When its history was last read whole, `null` where that is not known. */
+    lastReadAt: string | null;
+    releasableFrom: string;
+  }[];
+  /** How many are left out of `instances` because their stored identity cannot be read. The log of the platform server names each. */
+  unreadable: number;
+  releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
+  runningAgain: PublicHistoryInstances;
+}>;
+```
+
+The cause changes nothing in the release. `expected` says that more time than the retention period passed between the last whole reading and the moment the instance was missing, so it can have ended and been deleted in between. The time of a reading is noted only every ten minutes, so ten minutes are added. Everything else is `tooEarly`, also where the last reading or the retention period is not known: then work was probably lost, and the operator should find out first what happened.
+
+#### Releasing them
+
+`PUT /api/v1/unknown-instances/releases/{releaseId}` with `{ processInstanceIds, temporalPutBack? }` releases 1 to 200 named instances, every one or none. The caller chooses the ID, a UUID in small letters; the same request again gets the stored answer without another question to Temporal, and another request under that ID is 409 `conflict`, or 403 where another operator used it. All of these must hold, and are looked at when the request arrives:
+
+- A look at Temporal shows [the engine of this environment](#the-engine-of-this-environment), before the platform asks for the instances and again after it, without another engine or a lost one between the two.
+- The platform has stored no end of the instance. A registration that [the search](#instances-without-a-record) closed, because it found the instance ended, is no such end.
+- The instance has been missing for an hour, and the engine has been found for an hour. So neither a short disturbance nor a Temporal server that was just put right can lose anything.
+- Temporal answers now that it does not know the instance. An answer that does not come releases nothing (503 `engineUnanswered`).
+- While Temporal shows an older state of the engine, the request confirms with `temporalPutBack: true` that Temporal was put back on purpose and that no other copy of it runs.
+
+Where one does not hold, the answer is 409 with `refused` and its reason: `unknownInstancesChanged` with each instance and why (`known`, `ended`, `released`, `tooRecent` or `unrecorded`), `populationNotConfirmed` with what the look showed, or `temporalStateOlder`. Of two operators who release the same instance, or an operator and an instance that Temporal knows again at the same moment, whoever writes first wins, and the other changes nothing.
+
+A release is final for the platform and sends nothing to Temporal:
+
+- The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays as it is and is sent no more, also when its user asks again.
+- What was read whole of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read, or that was not read to its last known step, there is no history to show.
+- The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps.
+- The list of instances and the page of the instance say that Temporal did not know it, and when it was released. Who released it stands in the section and in the [operator history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) of the instance.
+
+For 30 days the platform asks Temporal once a day for each released instance, and again after an hour where no answer came. One that runs there after all is named in the section until it has ended, and stays released: the platform does not show its tasks. An operator has to end it in Temporal.
+
+An instance whose end was read, but not all its steps, before Temporal deleted it cannot be released, since its end is known, and needs no release. Once the engine has been found for an hour, the platform gives up the missing steps by itself. A look right after the answer has to show the engine again, and while Temporal shows an older state nothing is given up. The instance then counts in `withGap`, and the step metrics of its version are available again if nothing else keeps them back.
+
+An instance whose history was [given up](#incomplete-histories) is asked for as well: every ten minutes each recovery Worker asks for up to 100 of them, chosen at random. One that Temporal does not know can be released like the others an hour later.
+
+One case has no remedy: an ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones, so the step metrics of its version stay unavailable. The log names it.
 
 ### Cancelling an instance
 
@@ -731,6 +790,7 @@ The public routes are:
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
 - `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
+- `GET /api/v1/unknown-instances` for the [instances Temporal does not know](#instances-temporal-does-not-know), with the error codes of the audit route, and `PUT /api/v1/unknown-instances/releases/{releaseId}` for [their release](#releasing-them), which adds `unsupportedMediaType` (415), `payloadTooLarge` (413, above 262,144 bytes), `conflict` (409) and `engineUnanswered` (503).
 - `GET /api/v1/engine-population` for [the engine of this environment](#the-engine-of-this-environment), with the error codes of the audit route.
 - `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.

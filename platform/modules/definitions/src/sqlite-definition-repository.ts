@@ -24,6 +24,7 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
   StoredDecisionFile,
+  StoredNumbers,
   UnregisteredVersion,
 } from "./contracts.js";
 import {
@@ -32,7 +33,7 @@ import {
 } from "./definition-capabilities.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { definitionTimerStartsTableSql } from "./definition-timer-start-sqlite-table.js";
-import { decodeEngineRegistration, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertSqliteTimerStart } from "./sqlite-definition-timer-start-repository.js";
 import {
   DefinitionSchemaResetRequiredError,
@@ -119,9 +120,12 @@ export class SqliteDefinitionRepository implements
     ).get(metadata.processId, version) === undefined ? version : null);
   }
 
-  async storedNumbers(processId: string): Promise<ReadonlySet<number>> {
-    return new Set(this.#database.prepare("SELECT version FROM definition_versions WHERE process_id = ?").all(processId)
-      .map(({ version }) => storedVersionNumber(version)).filter((version) => version !== null));
+  async storedNumbers(processId: string): Promise<StoredNumbers> {
+    return storedNumbersOf(this.#database.prepare(`
+      SELECT definition.version, registration.state FROM definition_versions AS definition
+      LEFT JOIN definition_engine_registrations AS registration ON registration.process_id = definition.process_id AND registration.version = definition.version
+      WHERE definition.process_id = ?
+    `).all(processId));
   }
 
   /** Inserts a version under the number that `place` finds in the same transaction, or nothing where it finds none. */

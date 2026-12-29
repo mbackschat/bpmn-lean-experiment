@@ -47,7 +47,7 @@ import {
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
-import { contentOf, engineVersions, lostVersions, numberNotices, planNumber, sameContent, type LostDefinitionVersion } from "./engine-numbers.js";
+import { contentOf, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -165,9 +165,13 @@ export class DefinitionDeploymentService {
         };
         const content = contentOf(metadata, decisionFiles);
         // The engine first: a version that another deployment stores and registers between the two questions is then in the store.
-        const { versions, unreadable } = await engineVersions(this.#compiler, Math.min(toldByEpochMs, Date.now() + engineAskedMs));
-        const plan = planNumber(content, asVersion, versions, await this.#repository.storedNumbers(processId));
+        const untilEpochMs = Math.min(toldByEpochMs, Date.now() + engineAskedMs);
+        const { versions, unreadable } = await engineVersions(this.#compiler, untilEpochMs);
+        const stored = await this.#repository.storedNumbers(processId);
+        const plan = planNumber(content, asVersion, versions, stored);
         if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
+        const unrecordedAfter = async (above: number): Promise<number> => await unrecordedNumber(this.#compiler, content, above, untilEpochMs);
+        let unrecorded = unreadable.length === 0 ? null : await unrecordedAfter(Math.max(plan.above, ...stored.all));
         await this.#artifacts.put({
           sha256: source.sha256,
           bytes: sourceBytes,
@@ -188,6 +192,11 @@ export class DefinitionDeploymentService {
             if (asVersion !== null) throw new DefinitionNotRestorableError(place);
             definition = null;
           }
+        }
+        while (definition === null && unrecorded !== null) {
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded, timerStart);
+          // Another server took the number in the meantime.
+          if (definition === null) unrecorded = await unrecordedAfter(unrecorded);
         }
         definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart);
         const registration = await this.#registerThrough(definition);

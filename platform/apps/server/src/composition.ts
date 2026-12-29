@@ -71,6 +71,8 @@ import {
   EnginePopulationHttpRoutes,
   EnginePopulationService,
   InstanceSearchHttpRoutes,
+  InstanceReleaseHttpRoutes,
+  InstanceReleaseService,
   InstanceSearchService,
   takingUp,
   enginePopulationLines,
@@ -88,6 +90,7 @@ import {
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
   SqliteEnginePopulationRepository,
+  SqliteInstanceReleaseRepository,
   SqliteInstanceSearchRepository,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
@@ -271,12 +274,14 @@ async function createLocalPlatformServer(
     );
     resources.push(processInstanceRepository);
     const executionPublicationRepository =
-      new SqliteExecutionPublicationRepository(processInstanceDatabaseFile);
+      new SqliteExecutionPublicationRepository(processInstanceDatabaseFile, undefined, now);
     resources.push(executionPublicationRepository);
     const flowNodeOccurrenceRepository =
       new SqliteFlowNodeOccurrenceRepository(
         processInstanceDatabaseFile,
         executionPublicationRepository,
+        undefined,
+        now,
       );
     resources.push(flowNodeOccurrenceRepository);
     const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile);
@@ -291,6 +296,9 @@ async function createLocalPlatformServer(
     });
     const instanceSearchRepository = new SqliteInstanceSearchRepository(processInstanceDatabaseFile, now);
     resources.push(instanceSearchRepository);
+    const instanceReleases = new SqliteInstanceReleaseRepository(processInstanceDatabaseFile, now);
+    resources.push(instanceReleases);
+    const instanceReleaseService = new InstanceReleaseService({ repository: instanceReleases, population: enginePopulation, engine: engineRuntime.processOperations });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
     );
@@ -335,6 +343,7 @@ async function createLocalPlatformServer(
       new FlowNodeOccurrenceReconciliationService({
         publications: flowNodeOccurrenceRepository,
         gateway: engineRuntime.processFlowNodeOccurrences,
+        population: enginePopulation,
         reconciliationMs: answerLimitMs * historyShare,
         now,
       });
@@ -351,7 +360,9 @@ async function createLocalPlatformServer(
       incidentActions,
       incidentAuditRepository,
     );
+    const isReleased = async (processInstanceId: string) => await instanceReleases.audit(processInstanceId) !== null;
     const incidentMutations = new IncidentMutationService({
+      isReleased,
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
       aggregation: incidents,
       repository: incidentActions,
@@ -393,6 +404,7 @@ async function createLocalPlatformServer(
       work,
     });
     const instanceSearch = new InstanceSearchService({
+      askSetAside: async (sendBeforeEpochMs) => await instanceReleaseService.askSetAside(sendBeforeEpochMs),
       repository: instanceSearchRepository,
       engine: engineRuntime.processOperations,
       population: enginePopulation,
@@ -561,6 +573,12 @@ async function createLocalPlatformServer(
       search: instanceSearch,
       reportInternalFailure,
     });
+    const instanceReleaseRoutes = new InstanceReleaseHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      releases: instanceReleaseService,
+      reportInternalFailure,
+    });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -597,7 +615,7 @@ async function createLocalPlatformServer(
       repository: work,
       gateway: engineRuntime.processWork,
       ends: {
-        // Operate closes a registration only when the engine told the end or when the end is retained.
+        // Operate closes a registration only when the engine told the end, when the end is retained or when an operator released the instance.
         hasKnownEnd: async (processInstanceId) =>
           (await processInstanceRepository.getRegistration(processInstanceId))?.observation === "closed",
       },
@@ -623,6 +641,7 @@ async function createLocalPlatformServer(
       details: workDetails,
       actors,
       repository: work,
+      isReleased,
       gateway: engineRuntime.processWork,
       outbox: auditOutbox,
       auditEvents: new AuditEventFactory({
@@ -664,6 +683,7 @@ async function createLocalPlatformServer(
         incidentOutbox: incidentAuditOutbox,
         workAudit: auditRepository,
         incidentAudit: incidentAuditRepository,
+        releases: instanceReleases,
       }),
       reportInternalFailure,
     });
@@ -697,6 +717,7 @@ async function createLocalPlatformServer(
         (request) => historyLossRoutes.handle(request),
         (request) => enginePopulationRoutes.handle(request),
         (request) => instanceSearchRoutes.handle(request),
+        (request) => instanceReleaseRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),

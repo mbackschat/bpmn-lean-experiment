@@ -84,6 +84,7 @@ export function announcingRegistrations(
   return {
     compileDefinition: (request) => engine.compileDefinition(request),
     registeredVersions: (sendBeforeEpochMs) => engine.registeredVersions(sendBeforeEpochMs),
+    recordedVersion: (version, sendBeforeEpochMs) => engine.recordedVersion(version, sendBeforeEpochMs),
     registerDefinitionVersion: async (request) => {
       const answer = await engine.registerDefinitionVersion(request);
       if (answer.status === DefinitionRegistrationStatus.Registered) await registered();

@@ -15,5 +15,6 @@ export function registeringEngine(): DefinitionVersionRegistrar & Readonly<{ reg
       return { status: DefinitionRegistrationStatus.Registered };
     },
     registeredVersions: async () => ({ versions: [], unreadable: [] }),
+    recordedVersion: async () => null,
   };
 }

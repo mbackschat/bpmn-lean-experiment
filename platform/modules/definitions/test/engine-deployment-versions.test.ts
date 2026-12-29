@@ -10,7 +10,7 @@ const table = { name: "rate.dmn", sha256: "7a".repeat(32), byteLength: 1, decisi
 
 /** `count` registered versions in local mode's store, which the engine holds under a hundred more than their version. */
 async function platform(count: number) {
-  const at = { asked: [] as number[], silent: new Set<number>(), held: new Map<number, RegisteredDefinitionVersion | null>(), whenAsked: () => {}, shown: true };
+  const at = { asked: [] as number[], recorded: new Map<number, number | null>(), unrecorded: false, silent: new Set<number>(), held: new Map<number, RegisteredDefinitionVersion | null>(), whenAsked: () => {}, shown: true };
   const repository = new SqliteDefinitionRepository(":memory:");
   const told = (version: number, deploymentId: number, changed: Partial<RegisteredDefinitionVersion> = {}): RegisteredDefinitionVersion =>
     ({ processId, version, deploymentId, semanticProfile: "cibseven-2.2.0", sourceOverlay: null, sourceSha256: "5f".repeat(32), decisionFiles: [table.sha256], ...changed });
@@ -28,6 +28,10 @@ async function platform(count: number) {
     at.whenAsked();
     if (at.silent.has(deploymentId)) throw new Error("no Worker answers");
     return at.held.get(deploymentId) ?? null;
+  }, recordedVersion: async ({ version }) => {
+    if (at.unrecorded) throw new Error("no record was told");
+    const deploymentId = at.recorded.get(version);
+    return deploymentId === undefined ? null : { deploymentId };
   } } });
   /** The version of each number that is told, and whether an answer is missing. */
   const of = async (numbers: readonly number[], sendBefore = Infinity) => {
@@ -53,6 +57,19 @@ test("a number that an older Temporal gave out again names the version that has 
   assert.deepEqual([await of([101, 102]), await known(101), await known(102)], [[{ 101: 3, 102: 1 }, null], 3, 1]);
   at.held.set(102, null);
   assert.deepEqual([await of([102]), await known(102)], [[{}, null], null], "and one that nobody can tell names none");
+});
+
+test("a deployment that no longer tells its version counts as the remembered one while the engine's record of that one names its number", async () => {
+  const { at, of, known } = await platform(3);
+  await of([101, 102]);
+  at.held.clear();
+  at.recorded.set(1, 101).set(2, 102).set(3, 103);
+  assert.deepEqual(await of([101, 102, 103]), [{ 101: 1, 102: 2 }, null], "without a remembered one no other version is tried");
+  at.unrecorded = true;
+  assert.deepEqual([await of([102]), await known(102)], [[{}, "no record was told"], 2], "nothing is used or forgotten without an answer");
+  at.unrecorded = false;
+  at.recorded.set(1, null).set(2, 104);
+  assert.deepEqual([await of([101, 102]), await known(101), await known(102)], [[{}, null], null, null], "a record of another number, or of a refusal, disproves it");
 });
 
 test("only the version with the very files that the engine names counts, and only once it is registered", async () => {

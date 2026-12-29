@@ -53,6 +53,7 @@ const exportValue = {
     }],
   },
   incidentActions: { headEventId: null, events: [] },
+  release: null,
 } as const satisfies OperatorAuditExport;
 
 test("uses one bodyless canonical route request and retains the exact verified bytes", async () => {

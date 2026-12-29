@@ -519,7 +519,7 @@ function notRestorable({ processId, version }: DefinitionReference): string {
     "Nothing was stored. Choose the files that version was deployed with, or deploy these as a new version.";
 }
 
-/** Only the number of a deployment whose version nobody can read any more is given again, by a store that lost that version. */
+/** Another platform on the same engine took the number after this one had asked for it. */
 function usedUpNumber({ processId, version }: DefinitionReference): string {
   return `The engine already has version ${version} of ${processId} with other DMN files than the ones sent, probably because the platform's database was restored from a backup. ` +
     `Number ${version} is used up, and the platform can never show the instances that run it. ` +

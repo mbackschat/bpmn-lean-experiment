@@ -81,6 +81,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
   readonly registered = this.#engine.registered;
   readonly registerDefinitionVersion = this.#engine.registerDefinitionVersion;
   readonly registeredVersions = this.#engine.registeredVersions;
+  readonly recordedVersion = this.#engine.recordedVersion;
   readonly #processId: string;
   readonly #gate: Promise<void>;
   readonly #timerStarts: ReadonlyArray<Readonly<{

@@ -30,7 +30,7 @@ test("Process instance cards explain values and keep technical details optional 
     },
   };
   await page.route("**/api/v1/process-instances?**", (route) => route.fulfill({ json: {
-    instances: [instance, { ...instance, processInstanceId: "another-instance" }], takenUp: [], nextCursor: null,
+    instances: [instance, { ...instance, processInstanceId: "another-instance" }], takenUp: [], released: [], nextCursor: null,
   } }));
   await page.goto("/#/operations");
   await page.getByRole("button", { name: "Search", exact: true }).click();
