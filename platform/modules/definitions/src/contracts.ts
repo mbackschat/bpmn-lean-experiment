@@ -7,6 +7,7 @@ import type {
   DefinitionSourceOverlaySelection,
 } from "@bpmn-lean/platform-engine-gateway";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
@@ -363,7 +364,8 @@ export class DefinitionEngineRegistrationError extends Error {
   readonly code: string;
 
   constructor(definition: DefinitionReference, code: string) {
-    super(`definition ${definition.processId}/${definition.version} was not registered with the engine: ${code}`);
+    super(`definition ${definition.processId}/${definition.version} was not registered with the engine: ${code}`,
+      code === definitionDeploymentsFullCode ? { cause: new DiagnosedFailure(FailureDiagnosis.EngineDeploymentsFull) } : undefined);
     this.name = "DefinitionEngineRegistrationError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;

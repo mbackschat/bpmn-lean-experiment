@@ -185,6 +185,9 @@ export const definitionDecisionFilesDriftCode: string = EngineDeploymentIntegrit
 /** The code of a refused registration with a Message start whose name another process has. */
 export const definitionMessageNameTakenCode = "deployment.messageStartName";
 
+/** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
+export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
+
 /** The code of an undecided registration whose population another version of the project made. */
 export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
 /**

@@ -9,6 +9,7 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   methodNotAllowed: 405,
   conflict: 409,
   versionNotRestorable: 409,
+  engineDeploymentsFull: 409,
   payloadTooLarge: 413,
   unsupportedMediaType: 415,
   formValueIncompatible: 422,

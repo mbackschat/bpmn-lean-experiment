@@ -16,6 +16,7 @@ import {
   capacityCode,
   chainCapacity,
   deploymentRequestConflictCode,
+  populationCapacity,
   registrationRefusedForGood,
   sendingBefore,
   type DeploymentAnswer,
@@ -222,6 +223,9 @@ export type EngineDeployedVersion = Readonly<{
 function deploymentLabel({ compilation: { definition, resources } }: CompiledDefinition): JsonValue {
   return { definition, decisionFiles: resources.map(({ sha256 }) => sha256).sort() };
 }
+
+/** How many deployments the engine takes in all. Its ordinals tell how many it took: it gives none twice, a refused registration can take one too. */
+export const engineDeploymentCapacity: number = populationCapacity.deployments;
 
 /** The ordinals of all the engine's registered deployments in deploy order. A question without an answer is thrown. */
 export async function engineDeploymentIds(host: EngineHost, sendBeforeEpochMs: number): Promise<readonly number[]> {

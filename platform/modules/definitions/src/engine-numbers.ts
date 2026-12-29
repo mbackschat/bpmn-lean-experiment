@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
+import { engineDeploymentCapacity } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionVersionRegistrar, NumberedDefinition, RegisteredDefinitionVersion, RegisteredDefinitionVersions } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionEngineVersionsUntoldError } from "./contracts.js";
@@ -96,6 +97,19 @@ export function planNumber(
   const highest = own.findLast(({ version }) => version === above);
   const comesBack = highest !== undefined && above > Math.max(0, ...[...stored.all].filter((version) => !stored.refused.has(version))) && sameContent(highest, sent);
   return { restore: comesBack ? above : null, above, current };
+}
+
+/** From four fifths of the deployments that the engine takes in all on, each one says how many it has taken. */
+const deploymentsWarnedFrom = Math.ceil(engineDeploymentCapacity * 4 / 5);
+
+/**
+ * How many deployments the engine has taken once `added` more are in, as its sender is told; `null` below the number to warn from.
+ * It is the highest of the engine's own numbers: refused registrations after it can have taken more, which nobody can see.
+ */
+export function deploymentsRunningOut(processId: string, { versions, unreadable }: RegisteredDefinitionVersions, added: number): DefinitionNotice | null {
+  const taken = Math.max(0, ...versions.map(({ deploymentId }) => deploymentId), ...unreadable) + added;
+  return taken < deploymentsWarnedFrom ? null
+    : { code: "platform.engineDeploymentsRunningOut", element: processId, detail: `${String(taken)} of ${String(engineDeploymentCapacity)}` };
 }
 
 /** What the sender of a file is told of the engine's versions that this platform lost; the page words each `code`. */

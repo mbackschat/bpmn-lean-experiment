@@ -278,6 +278,7 @@ function composeSharedPlatformServer(
     { project: projectHumanTaskCatalog },
     undefined,
     timerStarts,
+    (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
   );
   const startService = new DefinitionStartService(
     engine.gateway,
