@@ -8,6 +8,8 @@ The implemented [shared-persistence addendum](BPM-PLATFORM-SHARED-PERSISTENCE-AN
 
 Occurrence revision (2026-11-11, track M8): a schedule now names one occurrence of the version's root Timer start by its due instant, which the engine lists counting from the version's registration with the engine's population; the Schedule's action fires that occurrence through the population ingress ([kernel architecture](kernel/ARCHITECTURE-SPEC.md#population-ingress)), and the started instance takes the engine's occurrence identity. A later version of the same process supersedes the earlier version's Timer start, as CIB Seven deletes a redeployed key's Timer-start jobs ([CIB-INT-0029](CIB-BPMN-RELATION-REGISTER.md#cib-int-0029--a-timer-start-counts-from-its-deployment-and-fires-each-occurrence-once-while-the-deployment-is-current)), so its schedule ends `refused`. The sections below state the revised contract; the cold-review receipt covers the original increment only.
 
+Since 2026-12-28 a version's Timer start also begins instances by itself at every date of its model (owner decision OD5 in the [rewrite-2 proposal](REWRITE-2-PROPOSAL.md)). [Timers that start instances by themselves](#timers-that-start-instances-by-themselves) owns that contract. Everything else here is about the one-shot schedule that a user plans, and so are its exclusions.
+
 The [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md) owns the product boundary, [ARCHITECTURE.md](ARCHITECTURE.md) owns package direction, the [Timer Start Event specification](kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md) owns semantic and host-refinement meaning, and [PLAN.md](PLAN.md) owns sequencing.
 
 ## Product boundary
@@ -353,7 +355,7 @@ Optional only after the required contract is green:
 - manual refresh convenience in addition to ordinary query refetch;
 - an operator-readable opaque integrity incident message that adds no private identifier.
 
-Excluded:
+Excluded from the one-shot schedule:
 
 - recurrence, cron, calendar forms, backfill, jitter, overlap selection, pause/resume controls, mutable schedule updates, or silent replacement;
 - scheduling the latest version, retargeting after deployment, or changing a stored action;

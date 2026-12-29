@@ -156,7 +156,7 @@ Lean is the formal semantic authority as the executable specification: every sce
 
 | Mechanism | Temporal realization | Risk and witness |
 |---|---|---|
-| Start | Workflow start with the start input; scheduled starts by a schedule per timer-start definition | duplicate start after response loss; content-bound start identity |
+| Start | Workflow start with the start input; a Timer start's dates by its driver Workflow, a planned single date by a Schedule ([population ingress](#population-ingress)) | duplicate start after response loss; content-bound start identity |
 | Command | Update with occurrence identity | duplicate and stale command; command identity computed generically |
 | Delivery | Update routed by address; population ingress Workflow for cross-instance routing | ordering against timers; late delivery after scope exit |
 | Timer firing | durable timer keyed by subscription identity | cancellation on scope exit; re-arm for cycles |

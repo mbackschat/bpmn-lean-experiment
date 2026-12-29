@@ -17,7 +17,8 @@ This walkthrough uses one persistent evaluation topology to:
 5. inspect semantic History, the terminal Diagram, and exact-version metrics;
 6. create two Service Task incidents;
 7. retry one incident and cancel the other Process;
-8. inspect the resulting Product 2 audit records.
+8. inspect the resulting Product 2 audit records;
+9. let a timer start a Process, hold it and release it.
 
 ```mermaid
 flowchart LR
@@ -27,6 +28,7 @@ flowchart LR
   Work --> Operate[Inspect History, Diagram, and metrics]
   Operate --> Incidents[Retry and cancel incidents]
   Incidents --> Audit[Inspect action audit]
+  Audit --> Timers[Hold and release a timer]
 ```
 
 The browser talks only to the public Product 2 HTTP API. The API reaches the Temporal-hosted engine through the narrowed engine gateway, while PostgreSQL-backed recovery workers refresh projections outside request handling.
@@ -312,6 +314,17 @@ Return to the top-level Operations collection and open **Action history**. Your 
 Each audit stream is Product 2 evidence with its own source order. Task search shows only your actions; incident search follows Operations permissions. The streams remain distinct from semantic History and are not merged into one timeline. Expand **Show details** to read the selected record below its summary; technical payloads do not occupy a narrow table column.
 
 ![Operations Action history showing committed Retry and Cancel process outcomes with full-width incident details](assets/bpm-platform-browser-walkthrough/17-incident-action-history.png)
+
+## 11. Let a timer start a Process
+
+[`scenarios/open-rows/timer-start-population/bounded-cycle-start.bpmn`](../scenarios/open-rows/timer-start-population/bounded-cycle-start.bpmn) starts by itself every ten minutes, three times in all. The dates count from the deployment.
+
+1. **Deploy it.** Open **Definitions**, choose **Add BPMN definition**, select the file and enter profile `cibseven-2.2.0`. Leave **Timer, if the process has one** at **Same as the version before**: a new process starts by itself unless the installation holds new timers. The result says **Active. It starts instances by itself.** and names the next start. Choose **View timers in Operations**.
+2. **Hold the timer.** The tab **Timers** shows `Process_BoundedCycleBatch` with its state, who decided it and its next start. Choose **Hold timer**, read what follows from it and confirm with **Hold timer**. The state is now **Automatic starts are paused. Starts by hand are available.** Until the engine has confirmed that, the page says **Not held yet**, and **Ask the engine again** tries it at once.
+3. **Release it.** Choose **Release timer** and confirm. The timer goes on with the first date after the release. A date that passed during the hold is not made up, so release it within half an hour of the deployment, or no date is left.
+4. **See it start.** Wait for the date under **Next start** and choose **Refresh timers** about a minute after it. **Last starts** then names the date, and **Open instance** leads to the Process instance that the timer started. Its task **Review the cycle batch** is open.
+
+**Show details** of a timer tells its schedule, here **Every 10 minutes, 3 times in all**, and since when it is active or held. The [specification](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) has every rule, also what a new version of a held process does.
 
 ## Stop or retain the environment
 

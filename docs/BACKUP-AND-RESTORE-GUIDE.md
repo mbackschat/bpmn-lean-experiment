@@ -32,9 +32,9 @@ Two stores belong together. **Temporal** has the engine: every running instance 
 5. **Start the recovery Workers and the servers, and let only operators in until step 9 is done.** If you cannot keep the others out, tell them to start and deploy nothing until then. An instance that is still missing looks like one that was never started, and whoever starts it again gets a second one. Leave the programs of step 1 stopped.
 6. **Open Operations, Incidents, and look at “The engine of this environment”.** It has to name no fault. If it does, [its table](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) says what to do, and nothing else comes before that.
 7. **Wait until “Instances without a record” names a time after the one you noted.** [How long that takes](#how-long-the-search-takes) stands below. The versions it names can be brought back meanwhile.
-8. **Bring back the versions that were lost.** That section and “Add BPMN definition” name each with its number and its checksum. Restore them before you deploy anything new of the same process, for the reason under [Timer starts](#timer-starts). Begin with the one that has the highest number, which comes back by its files alone. For each older one choose the version to restore: without that choice its file becomes a new version, and the Timer starts of the current one end for good. [The specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database) has every case, also that of a version the engine had refused.
-9. **Wait for the next round,** at most ten minutes. It takes the instances of those versions up, and “Instances without a record” names no version any more.
-10. **Look for [planned starts](#timer-starts) that nothing here shows any more.** Then let everybody in and start the programs of step 1 again.
+8. **Bring back the versions that were lost.** That section and “Add BPMN definition” name each with its number and its checksum. Restore them before you deploy anything new of the same process, for the reason under [Timer starts](#timer-starts). Begin with the one that has the highest number, which comes back by its files alone. Choose “Hold the timer” with a version that must start nothing by itself for now. For each older one choose the version to restore: without that choice its file becomes a new version, and the Timer starts of the current one end for good. [The specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database) has every case, also that of a version the engine had refused.
+9. **Wait for the next round,** at most ten minutes. It takes the instances of those versions up, and “Instances without a record” names no version any more, except one that it tells as not showable, and one whose files nobody has.
+10. **Look at the timers under Operations, Timers,** in the order given [below](#before-the-users-come-back), and for [planned starts](#single-starts-that-somebody-planned) that nothing here shows any more. Then let everybody in and start the programs of step 1 again.
 11. **Look at “Instances Temporal does not know”.** An instance that ran at the time of the backup, ended since and was deleted by Temporal stands there after a while. An hour after it was first missed an operator can [release it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which cannot be undone. What was released after the backup stands there again and is released again.
 
 A list can be unavailable right after the start until it was read once, and the step metrics of a version until the histories of its instances were read.
@@ -43,17 +43,17 @@ A list can be unavailable right after the start until it was read once, and the 
 
 The search goes on from the time in the backup, in a round every ten minutes. With a backup older than that the first round begins as soon as a recovery Worker runs, else when the ten minutes are over. An instance that somebody started in the last ten minutes before a round is left to the next one, since its record may just be on its way. So everything is found at the latest 20 minutes after the start, and is in the lists soon after, unless its version is missing. The time that “Instances without a record” names stays 20 minutes behind the last round, to be certain, so it passes the time you noted within half an hour.
 
-**Until then an instance can be missing without a word in the task list.** The task list says that something may be missing from the first instance found until the last one is taken up, but not before. With a backup less than half an hour old the section on the Incidents page does not say that it is still looking either. The time it names is always right.
+**Until then an instance can be missing without a word in the task list.** The task list says that something may be missing from the first instance found until the last one is taken up, but not before. With a backup less than half an hour old the section on the Incidents page does not say that it is still looking either. The time it names is always right, so go by that time and not by the clock.
 
 ## Putting back everything
 
 1. **Stop all of Product 2, every program that deploys to it or starts instances, all engine Workers and all Workers that carry out service tasks,** and then Temporal. Note the time. Never point Product 2 at a copy of Temporal while the original still runs: both have the same identity, so Product 2 cannot tell them apart.
-2. **Find out which services cannot bear to be called again, and leave their Workers stopped until that is settled.** The instances go on from the state in Temporal's backup. Whatever was done after it is undone in the engine and not in the world: a task completed since is open again, a service that was called since can be called again, and a timer that is overdue fires as soon as the engine Workers run.
-3. **Copy what is there now, damaged or not, and keep it,** Product 2's database above all: it is often whole and newer than its backup, and has the operator history, the claims and the files of the versions deployed since. Never start a server on it.
+2. **Find out which services cannot bear to be called again, and leave their Workers stopped until that is settled.** The instances go on from the state in Temporal's backup. Whatever was done after it is undone in the engine and not in the world: a task completed since is open again, a service that was called since can be called again, and a timer that is overdue fires as soon as the engine Workers run. This includes the [timers that start processes](#when-everything-was-put-back), so count the services that such a process calls among them.
+3. **Copy what is there now, damaged or not, and keep it,** Product 2's database above all: it is often whole and newer than its backup, and has the operator history, the claims and the files of the versions deployed since. Never start a server on it. Find out from it, or from whoever operated Product 2, which timers were held or released and which versions were deployed since the backups.
 4. **Put back Temporal and its Workflow list,** then Product 2's database, each with the backups that the order above gives. What Temporal itself needs for that stands in [its own guide](https://docs.temporal.io/self-hosted-guide).
 5. **Choose the releases.** The engine Workers get the release that ran when Temporal's backup was made: another one may be unable to [carry on the instances](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#steps-the-engine-fails-to-carry-out). They must [never be older than the server](../platform/apps/server/README.md) of Product 2, which else accepts starts that they refuse for good. Product 2's database gets the release its backup belongs to, or a later one after its migrations.
 6. **Check the address, the Namespace and the Task Queue** in the settings of Product 2.
-7. **Start Temporal, then the engine Workers, then the Workers of the services that can bear it, then Product 2,** and go on with step 6 of [the list above](#putting-back-product-2s-database), again with operators alone.
+7. **Start Temporal, then the engine Workers, then the Workers of the services that can bear it, then Product 2,** and go on with step 6 of [the list above](#putting-back-product-2s-database), again with operators alone. Start the Workers left out in step 2 as soon as their case is settled: until then every step that needs one of them waits.
 
 “The engine of this environment” must not speak of an older state here. If it does, the backup of Product 2 is newer than that of Temporal: stop, and put back an older one. A start that was planned for a time between the backup and now is told as missed and does not happen any more.
 
@@ -63,11 +63,55 @@ Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-
 
 - **An instance that began after Temporal's backup** is unknown there. It can be released, and the release asks for the confirmation that Temporal was put back on purpose and that no other copy of it runs.
 - **An instance that went on after that backup** has a history here that the engine no longer knows. It can stay wrong, and Product 2 can give it up.
-- **A version that was deployed after that backup** stands here and is not known to the engine. Deploy its files again; they get a new number.
+- **A version that was deployed after that backup** stands here and is not known to the engine. Deploy its files again; they get a new number. Until then nothing starts this process by a timer.
+- **A timer** goes on from its state in that backup until Product 2 has read it, also one that was held since. [Below](#when-temporal-alone-was-put-back) is what follows.
 
 ## Timer starts
 
-What a version has scheduled by a Timer start stands in the engine. A new version of a process [ends what the current one had scheduled](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), also where the current one is a lost one, and restoring that version later does not bring it back. This is why lost versions come back before new ones, and why nobody else deploys until then.
+A version with a Timer start [begins instances by itself](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) at each date of its timer, unless the timer is held. The engine keeps the dates and makes the starts. Product 2 keeps what is wanted of each timer and shows it under Operations, Timers. So it depends on what was put back whether a timer is right afterwards.
+
+A new version of a process [ends what the current one had scheduled](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), also where the current one is a lost one, and restoring that version later does not bring it back. This is why lost versions come back before new ones, and why nobody else deploys until then.
+
+### When Product 2's database alone was put back
+
+The engine did not stop, so every timer went on as it was, active or held, and no date is started twice.
+
+- **A timer that was held or released since the backup** keeps that state. Product 2 takes it over from the engine within about five minutes. One case differs: a hold that the engine had not confirmed yet when the backup was taken is kept, also where the timer was released later.
+- **A version that was lost** goes on starting instances, stands in no list, and nobody can hold it here. Bring it back first if that does harm, with “Hold the timer”. Without that choice it takes the state that its timer has in the engine. “Start instances by itself” is not followed for it, since a date long past would start an instance at once.
+- **A new version deployed in place of a lost one** is held, since nobody can tell what was wanted of the lost one. Only a version deployed with “Start instances by itself” is active.
+
+The page can show an old timer as “Replaced. A later version starts the process now.” and “Decided after this platform had lost a version of the process”. That version was replaced by a lost one: bring the lost one back, or deploy the process again and release its timer.
+
+### When everything was put back
+
+The timers go on from Temporal's backup as soon as the engine Workers run, which is before Product 2 can show or hold one.
+
+- **An active timer whose date has passed since that backup starts one instance at once,** for the first such date, also if that date had its instance before the loss. The other dates up to now are not made up and stand under “Dates without an instance”.
+- **What was held, released or deployed after both backups is forgotten on both sides.** A timer that was held since runs again, and nothing holds it by itself. Where a version was deployed since, the timer of the version before it runs again.
+
+So nobody can hold a timer here before it has had its chance to start one instance. What protects you is step 2: as long as the Workers of the services stand still, such an instance calls none of them. Once Product 2 runs, hold again what was held, deploy again what was deployed, end the instances that are one too many, and only then start those Workers.
+
+### When Temporal alone was put back
+
+- **An active timer whose date has passed since that backup starts one instance at once,** as above.
+- **A timer that was held since** runs until Product 2 has read it and held it again. That takes up to five minutes from the moment the engine Workers and the recovery Workers run, in local mode the server, and longer with [more than about 1,500 timers](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#after-a-restored-database).
+- **A version that was deployed since** is told as “The engine has lost this version”. The engine has an earlier version for the current one and goes on with that one's timer until the same reading. Product 2 then holds it, and nothing starts by itself until the process is deployed again.
+
+### Where to hold a timer before
+
+If you can choose the time, as before a move of Temporal or an exercise, **hold every timer that must not run, wait until its state is “Automatic starts are paused”, and take the backups after that.** The hold is then in all of them and stays until somebody releases it. Before a restore of Product 2 alone the hold is enough without a new backup, since the engine keeps it and Product 2 takes it over. A hold made after Temporal's backup is not in the engine any more once that backup is put back.
+
+### Before the users come back
+
+Do this under Operations, Timers, in this order. The page shows 100 timers at most, and first those that need a look.
+
+1. **Wait until the page tells the present state.** No row says “As it was on” with a date any more, and none says that the engine has not confirmed it, except a version that the engine has lost. That takes about five minutes after the recovery Workers were started. “Refresh timers” reads the list again.
+2. **Deploy each process again whose version the engine has lost.** The new version takes over what was wanted of the lost one.
+3. **Compare each state with what you want,** and hold or release the timer. A release goes on with the first date after it and makes up none. If a hold is not confirmed, “Ask the engine again” tries it at once.
+4. **Look at “Last starts”** where a date may have started twice. “Open instance” leads to the instance, and “Cancel Process” there ends it.
+5. **Go through “Dates without an instance”.** Start by hand what is still needed, then choose “Mark as done”. Marks made after the backup are lost, so old entries can stand there again.
+
+### Single starts that somebody planned
 
 A single start that a user planned for a time stands in two places: as a Schedule in Temporal, and as a row in Product 2's database. One planned after the backup of Product 2 still fires, and nothing here shows it or can cancel it. Look in Temporal's Schedules for those that Product 2 no longer shows, and delete there what must not fire. A paused one was cancelled and fires no more.
 
@@ -79,7 +123,8 @@ After Product 2's database alone was put back:
 |---|---|---|
 | each instance that Temporal still has, with its open tasks, its incidents and its state, [once its version is here](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) | the versions deployed since, by their files | who started such an instance and when; its page says that it was found in the engine |
 | the history of such an instance, as far as Temporal still has it, with [a marked gap](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached) for the rest | the releases made since, once more | the claims of tasks, the operator history and the action history since the backup |
-| the end of a planned start that fired since, and its instance, if Temporal still has that; otherwise, and where it was cancelled since, its row says “scheduled” for good | a start planned since: it fires all the same, unless you [delete it in Temporal](#timer-starts) | the row of a start planned since |
+| the state of each timer, active or held, as [the engine has it](#when-product-2s-database-alone-was-put-back) | the timer of a version deployed since, with that version | who held or released a timer since, who started an instance by hand beside it, and which dates without an instance were marked as done |
+| the end of a planned start that fired since, and its instance, if Temporal still has that; otherwise, and where it was cancelled since, its row says “scheduled” for good | a start planned since: it fires all the same, unless you [delete it in Temporal](#single-starts-that-somebody-planned) | the row of a start planned since |
 | the end of an instance that ended meanwhile, if Temporal still has it | a start that is [sent again with the same `startId`](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored): it finds its instance, as long as Temporal still has that | an instance that began after the backup and that Temporal has deleted by now: nothing here ever names it |
 
 Where the backup is older than the retention period, send no start again before you know from elsewhere that its instance never ran. The old `startId` finds an instance that Temporal still has, and begins a second one where Temporal has none any more. A new `startId` always begins another one.

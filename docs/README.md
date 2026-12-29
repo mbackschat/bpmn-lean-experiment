@@ -112,7 +112,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [BPM-PLATFORM-IMPLEMENTATION-MAP.md](BPM-PLATFORM-IMPLEMENTATION-MAP.md) | Product 2 contributors; modules, persistence, HTTP, UI, deployment, browser evidence and platform exclusions |
 | [BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md](BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md) | Platform contributors and owner; navigation, workspace boundaries, collection-to-detail flows and responsive composition |
 | [BPM-PLATFORM-UI-DESIGN-SPEC.md](BPM-PLATFORM-UI-DESIGN-SPEC.md) | Platform contributors and owner; visual language, component patterns and the source-grounded design preflight |
-| [BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md) | Platform and host contributors; exact-version Timer Start scheduling |
+| [BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md) | Platform and host contributors; Timer starts: timers that start instances by themselves, held or active, and planned single starts |
 | [BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md) | Platform and host contributors; exact-version Message Start publication and correlated ingress |
 | [BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md) | Platform contributors; identity-only, cursor-paged discovery of Process starts |
 | [BPM-PLATFORM-HUMAN-WORK-SPEC.md](BPM-PLATFORM-HUMAN-WORK-SPEC.md) | Platform contributors and owner; task inbox, claims, typed form, retry-safe completion and audit |
