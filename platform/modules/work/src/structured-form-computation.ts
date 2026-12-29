@@ -14,6 +14,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import { publicFormValueOf } from "./engine-form-value.js";
+import type { WorkKeptValue } from "./work-contracts.js";
 
 export type ComputedWorkSubmittedValue = Exclude<
   PublicFormValue,
@@ -22,7 +23,7 @@ export type ComputedWorkSubmittedValue = Exclude<
 
 export type ComputedWorkSubmittedBinding = Readonly<{
   key: string;
-  value: ComputedWorkSubmittedValue;
+  value: ComputedWorkSubmittedValue | WorkKeptValue;
 }>;
 
 export type StructuredFormComputationResult =
@@ -81,6 +82,13 @@ export function computeStructuredFormCompletion(
 
   const submittedValues: ComputedWorkSubmittedBinding[] = [];
   for (const field of taskDefinition.form.fields) {
+    // The completion must name the task's whole OutputSet (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md), so a field
+    // hidden for this action cannot be left out. The engine reads its value as it completes the task: one sent from
+    // here would undo what another branch wrote in between. The field shows nothing, so a value it could not show is kept too.
+    if (!isVisible(field, action.id)) {
+      submittedValues.push({ key: field.key, value: { kind: "kept" } });
+      continue;
+    }
     const current = currentByKey.get(field.key);
     if (
       current === undefined ||
@@ -92,12 +100,6 @@ export function computeStructuredFormCompletion(
         FormValidationIssueCode.CurrentValueIncompatible,
         { kind: "field", key: field.key },
       ));
-      continue;
-    }
-    // The completion must name the task's whole OutputSet (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md), so a
-    // field hidden for this action is submitted as null rather than omitted.
-    if (!isVisible(field, action.id)) {
-      submittedValues.push({ key: field.key, value: { kind: "null" } });
       continue;
     }
     const supplied = Object.hasOwn(request.fields, field.key);

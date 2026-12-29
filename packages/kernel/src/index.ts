@@ -16,6 +16,7 @@ export {
   runScenario,
   runSignalStartReceivers,
   runStep,
+  taskValuesJson,
   unsupportedDeploymentResult,
   type WaitEnds,
 } from "./run.js";

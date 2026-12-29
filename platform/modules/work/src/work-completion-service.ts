@@ -181,7 +181,7 @@ export class WorkCompletionService {
     const current = projectStructuredCurrentFieldValues(
       bound.taskDefinition,
       binding.structuredCompletion.submittedValues
-        .filter(({ key }) => fieldKeys.has(key))
+        .filter(({ key, value }) => fieldKeys.has(key) && value.kind !== "kept")
         .map(({ key, value }) => ({ name: key, value })),
     );
     if (current === null) return false;

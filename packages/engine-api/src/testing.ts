@@ -187,4 +187,4 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
   };
 }
 
-export { EngineObservationIntegrityError, engineObservation, engineVariables } from "./open-waits.js";
+export { EngineObservationIntegrityError, engineObservation } from "./open-waits.js";

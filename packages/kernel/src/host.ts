@@ -56,6 +56,7 @@ import {
   type Program,
   SignalNames,
   type SignalTrigger,
+  SubmissionRule,
   type Subscription,
   TechnicalFailure,
   type Throw,
@@ -68,6 +69,7 @@ import {
   type Cause, CauseTag,
   instanceOf, instanceText,
   instanceRoot,
+  type Binding,
   type DecisionFact,
   mapDecisions,
   mapDropped,
@@ -90,12 +92,14 @@ import {
   type State,
   type Transition,
   type WaitView,
-  breadthUnitKey, issueNotAfter, itemsInOrder, ownVariables, type OccurrenceName,
+  breadthUnitKey, issueNotAfter, itemList, itemsInOrder, ownVariables, type OccurrenceName,
   issueNumber,
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedMapValues, type ScopeOccurrenceId,
   roleMember,
+  spelledRole,
   activationRolePublished,
   jobPhaseMapFlows,
+  visible,
 } from "./state.js";
 import { messageTriggerChannel, resolve, type Resolved } from "./hooks.js";
 
@@ -583,14 +587,63 @@ function publicJob(program: Program, element: ElementId, view: WaitView): WaitVi
   return { ...view, job: { ...view.job, phase: jobPhaseMapFlows((flow) => publicFlow(program, element, flow), view.job.phase) } };
 }
 
+/** Lean's `Host.waitRef`: the published identity of the open item `item`. */
+function waitRef(program: Program, state: State, item: OpenItem): OccurrenceRef {
+  return publicRef(program, {
+    processInstanceId: instanceText(instanceOf(state, item.scope)),
+    element: item.element,
+    activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
+    ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
+  });
+}
+
+/**
+ * Lean's `Host.outputItem?`: the item the Data Output `output` of `element` is copied to when one Data Association alone
+ * copies it; `null` where none does or several do, since no one value is then the output's. An admitted association with
+ * one source copies it unchanged: a transformation is refused (`mapping.expression`) and an assignment is no part of the IL.
+ */
+function outputItem(program: Program, element: ElementId, output: string): string | null {
+  const found = programElement(program, element);
+  const outputs = (found === null ? null : elementEnvelope(found))?.outputs ?? [];
+  const [association, ...others] = outputs.filter((mapping) => mapping.sources.includes(output));
+  return association === undefined || others.length > 0 ? null : association.target;
+}
+
+/** Lean's `Host.replacedBy?`: the variable or item that completing the open User Task `element` with `name` replaces, `null` where that is no single one. */
+function replacedBy(program: Program, element: ElementId, name: string): string | null {
+  switch (program.options.submission) {
+    case SubmissionRule.InstallsVariables: return name;
+    case SubmissionRule.OutputSet: return outputItem(program, element, name);
+  }
+  return assertNever(program.options.submission);
+}
+
+/**
+ * Lean's `Host.taskValues`: what the open User Task `task` shows under each of `names` that has a value, in the order of
+ * `names`: what a completion submitting that name replaces (`completeUserTask`). Under CIB-EXT-0005 that is the variable
+ * nearest to the task (`visible` from its own scope occurrence); under BPMN's OutputSet the item the Data Output of the
+ * name is copied to (`outputItem`), whose binding `visible` shows from the occurrence of its declaring Scope alone, where
+ * the write lands too. `null` where no such task is open.
+ */
+export function taskValues(program: Program, state: State, task: OccurrenceRef, names: readonly string[]): readonly Binding[] | null {
+  const item = itemList(state.openItems).find((open) => {
+    if (openKindView(open.kind).userTask === null) return false;
+    const ref = waitRef(program, state, open);
+    return ref.processInstanceId === task.processInstanceId && ref.element === task.element && ref.activation === task.activation &&
+      spelledRole(ref) === spelledRole(task);
+  });
+  if (item === undefined) return null;
+  const seen = visible(state, program, ownScope(state, item.id.occurrence, item.scope));
+  return names.flatMap((name): Binding[] => {
+    const held = replacedBy(program, item.element, name);
+    const binding = held === null ? undefined : seen.find(([key]) => key === held);
+    return binding === undefined ? [] : [[name, binding[1]]];
+  });
+}
+
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
   return {
-    id: publicRef(program, {
-      processInstanceId: instanceText(instanceOf(state, item.scope)),
-      element: item.element,
-      activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
-      ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
-    }),
+    id: waitRef(program, state, item),
     definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
     view: publicJob(program, item.element, currentInputs(state, item, openKindView(item.kind))),
   };

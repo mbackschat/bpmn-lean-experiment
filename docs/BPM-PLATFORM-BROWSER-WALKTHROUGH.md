@@ -258,6 +258,8 @@ Open **Operations → Action history**, choose **Task actions** and **Apply filt
 
 ![Operations Action history showing the current user’s task claim and completion with expanded labelled details](assets/bpm-platform-browser-walkthrough/10-task-action-history.png)
 
+A form shows what the process has stored in the item each field writes to, which is nothing yet in this example. **Request changes** and **Abort** hide the approved amount: an amount already stored stays as it is, since hiding a field never clears its value.
+
 For a validation exercise, select **Abort** before entering a required resolution reason. The form should focus the missing field. Product 2 validates the exact catalog-bound request and computes one canonical typed patch before the engine atomically commits or rejects the task occurrence.
 
 ## 6. Inspect the completed Process

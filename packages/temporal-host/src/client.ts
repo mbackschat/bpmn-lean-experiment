@@ -34,8 +34,8 @@ import type { FailingChains } from "./failing-step.js";
 import { listChains } from "./listed-chains.js";
 import { pendingSteps } from "./pending-steps.js";
 import { PageKind } from "./publication.js";
-import type { JsonValue } from "./port.js";
-import { ChainState, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import type { JsonValue, OccurrenceId } from "./port.js";
+import { ChainState, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
@@ -52,6 +52,7 @@ import {
   settleUpdate,
   startNotCommitted,
   stateQuery,
+  taskObservationQuery,
   timerFireUpdate,
   workflowClosed,
   workflowType,
@@ -412,6 +413,11 @@ export class ProcessClient implements ProcessHost {
 
   async observation(workflowId: string): Promise<JsonValue> {
     return await observationOf(this.handle(workflowId));
+  }
+
+  async taskObservation(workflowId: string, task: OccurrenceId, names: readonly string[]): Promise<TaskObservation> {
+    const handle = this.handle(workflowId);
+    return await readPages((from) => handle.query(taskObservationQuery, task, names, from)) as TaskObservation;
   }
 
   /** The chain's encoded kernel state (`stateQuery`); a closed Workflow still answers it. */

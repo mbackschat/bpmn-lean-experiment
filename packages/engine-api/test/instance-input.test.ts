@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 
-import { completeWork, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { completeWork, engineProcessLocatorForCanonicalProcess, type EngineValue } from "@bpmn-lean/engine-api";
 
 import { testHost, testPopulation } from "./support.ts";
 
@@ -33,9 +33,8 @@ test("a value nested deeper than the kernel decodes is refused before anything i
     sent.push(workflowId);
     return { outcome: "committed", code: null, revision: 1 };
   };
-  type Value = Parameters<typeof completeWork>[0]["completion"]["values"][number]["value"];
-  const lists = (depth: number): Value => Array.from({ length: depth }).reduce<Value>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" });
-  const complete = async (value: Value) => completeWork({
+  const lists = (depth: number): EngineValue => Array.from({ length: depth }).reduce<EngineValue>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" });
+  const complete = async (value: EngineValue) => completeWork({
     host: { ...host, processes: { ...host.processes, command } as typeof host.processes },
     locator: engineProcessLocatorForCanonicalProcess(testPopulation, "I"), hostingProcessInstanceId: "I",
     completion: { commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, values: [{ name: "x", value }] },

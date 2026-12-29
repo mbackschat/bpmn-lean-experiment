@@ -34,6 +34,7 @@ import {
   programProcessOf,
   programPublishesOccurrences,
   runStep,
+  taskValuesJson,
   type EffectOutcome,
   type Outcome,
   type Input,
@@ -295,6 +296,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (!observed.ok) throw new Error(`observation-invariant: ${failureCode(hostRecorded(observed.failure))}`);
     return observed.value as JsonValue;
   },
+  taskValues: (program, state, task, names) => taskValuesJson(program, state, reference(task), names),
   encodeState: (state) => internStrings(toWire(encodeState(state))),
   decodeState: (program, json) => decodeState(program, fromWire(expandStrings(json)) as WireState),
   scriptOf,

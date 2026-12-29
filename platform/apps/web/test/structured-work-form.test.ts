@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import type {
   FormValidationIssue,
+  PublicFormValue,
   PublicStructuredTaskFormV1,
 } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
@@ -236,29 +237,46 @@ test("keeps the server's field issues in sight while the form waits for the task
   assert.ok(buttons.length > 0 && buttons.every((button) => button.includes(' disabled=""')));
 });
 
-for (const [key, currentValue] of [
-  ["notifySubmitter", { kind: "string", value: "false" }], ["resolutionReason", { kind: "boolean", value: false }],
-  ["notifySubmitter", { kind: "unsupported" }], ["resolutionReason", { kind: "unsupported" }],
-] as const) {
-  test(`makes the complete form unavailable for ${key} with a ${currentValue.kind} value, including a hidden field`, () => {
-    const incompatible: PublicStructuredTaskFormV1 = {
-      ...form,
-      fields: form.fields.map((field) => field.key === key ? {
-        ...field,
-        compatibility: "incompatible",
-        currentValue,
-      } : field),
-    };
-    const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
-      form: incompatible, issues: [], onSubmit: () => assert.fail("Unavailable form must not submit"),
-    }));
-    assert.equal(/<(?:input|textarea|select|button)\b/u.test(html), false,
-      "Incompatible current values must not produce editable controls or resolution actions");
-    assert.ok(html.includes('role="alert"'));
-    assert.ok(html.includes("unavailable"));
-    assert.ok(html.includes(form.taskDefinition.form.fields.find((field) => field.key === key)!.label));
+/** The form with `currentValue`, which its field `key` cannot show. */
+function withIncompatible(key: string, currentValue: PublicFormValue): PublicStructuredTaskFormV1 {
+  return { ...form, fields: form.fields.map((field) => field.key === key ? { key, currentValue, compatibility: "incompatible" } : field) };
+}
+
+function rendered(of: PublicStructuredTaskFormV1): Readonly<{ html: string; disabled: readonly string[] }> {
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: of, issues: [], onSubmit: () => undefined }));
+  const disabled = [...html.matchAll(/<button\b([^>]*)>([^<]*)/gu)].filter(([, attributes]) => attributes!.includes(' disabled=""')).map(([, , label]) => label!);
+  return { html, disabled };
+}
+
+for (const currentValue of [{ kind: "string", value: "false" }, { kind: "unsupported" }] as const) {
+  test(`a ${currentValue.kind} value that a field of every action cannot show makes the form unavailable`, () => {
+    const { html } = rendered(withIncompatible("notifySubmitter", currentValue));
+    assert.equal(/<(?:input|textarea|select|button)\b/u.test(html), false, "no control and no action is offered");
+    assert.match(html, /role="alert"[^]*unavailable[^]*Notify submitter/u);
   });
 }
+
+for (const currentValue of [{ kind: "boolean", value: false }, { kind: "unsupported" }] as const) {
+  test(`a ${currentValue.kind} value that a field cannot show leaves the actions that hide the field`, () => {
+    const reason = withIncompatible("resolutionReason", currentValue);
+    const { html, disabled } = rendered(reason);
+    assert.deepEqual(disabled, ["Request changes", "Abort"]);
+    assert.match(html, /role="note"[^]*Request changes[^]*Resolution reason[^]*Abort[^]*Resolution reason/u);
+    const draft = { ...module.initialStructuredFormDraft(reason), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering" };
+    const approved = module.prepareStructuredFormSubmission(reason, "approve", draft);
+    assert.ok(approved.kind === "accepted" && !Object.hasOwn(approved.submission.fields, "resolutionReason"), JSON.stringify(approved));
+    assert.deepEqual(module.prepareStructuredFormSubmission(reason, "abort", { ...draft, resolutionReason: "Duplicate" }), {
+      kind: "rejected", issues: [{ code: "currentValueIncompatible", target: { kind: "field", key: "resolutionReason" } }],
+    });
+  });
+}
+
+test("the form opens with an action that can be taken, never with a field that cannot be shown", () => {
+  const { html, disabled } = rendered(withIncompatible("approvedAmount", { kind: "unsupported" }));
+  assert.deepEqual(disabled, ["Approve"]);
+  assert.doesNotMatch(html, /name="approvedAmount"/u);
+  assert.match(html, /name="resolutionReason"/u);
+});
 
 test("changes the state key when exact task or catalog identity changes", () => {
   const key = module.structuredFormStateKey(form);

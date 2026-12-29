@@ -2,7 +2,7 @@
  * Human work: the open User Task waits of a process, one task's detail with selected process variables, and task
  * completion as the kernel's `completeUserTask` command on the task's occurrence.
  */
-import { requireWireString, snapshotValue, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
+import { requireWireString, snapshotValue, type EngineBinding, type EngineOccurrenceId, type EngineValue, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import {
   ObservedKind,
@@ -12,7 +12,7 @@ import {
   submitCommand,
   type EngineCommandResult,
 } from "./process-observation.js";
-import { EngineObservationIntegrityError, engineVariables, type EngineUserTaskWait } from "./open-waits.js";
+import { EngineObservationIntegrityError, engineBindings, type EngineUserTaskWait } from "./open-waits.js";
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 
 export enum EngineOpenWorkStatus {
@@ -59,10 +59,21 @@ export type EngineWorkDetailRequest = EngineOpenWorkRequest & Readonly<{
   inputVariableNames: readonly string[];
 }>;
 
+/**
+ * What a completion gives a name: a value, or `kept` for the value which the task shows under that name (`readWorkDetail`)
+ * at the moment the completion is applied, and null where it shows none then. The engine reads it in the completion's own
+ * step, so it undoes no write that came after the caller's last reading.
+ */
+export type EngineCompletionValue = EngineValue | Readonly<{ kind: "kept" }>;
+
+/**
+ * `values` are in ascending order of their names, each once, as the kernel reads every list of values (`malformed-stimulus`
+ * otherwise). `readWorkDetail` answers in the order of the names asked, so who sends its answer back asks in that order.
+ */
 export type EngineWorkCompletion = Readonly<{
   commandId: string;
   taskId: EngineOccurrenceId;
-  values: readonly EngineBinding[];
+  values: readonly Readonly<{ name: string; value: EngineCompletionValue }>[];
 }>;
 
 export type EngineCompleteWorkRequest = EngineOpenWorkRequest & Readonly<{ completion: EngineWorkCompletion }>;
@@ -84,21 +95,24 @@ export async function observeOpenWork(request: EngineOpenWorkRequest): Promise<E
 }
 
 /**
- * The task's detail and, in the requested order, those requested variables that the task's own process instance has at its
- * top level: for a task of a called process the called instance, whose variables are not its caller's. A nearer variable
- * of the same name, which completion then writes, is not shown.
+ * The task's detail and, in the requested order, the values of those requested names that completing the task with that
+ * name replaces. Under a profile that sets what is submitted (CIB-EXT-0005) it is of each name the variable nearest to the
+ * task, from the task's own input parameters over the repetitions and Sub-Processes around it to its process instance's top
+ * level, never one of a calling process. Under BPMN's OutputSet the name is a Data Output's, and the value that of the one
+ * item it is copied to; a name that is no Data Output, or that several associations copy, has none. Task and values are of
+ * one state.
  */
 export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<EngineWorkDetailResult> {
   const taskId = requireOccurrence(request.taskId, "taskId");
   const names = request.inputVariableNames.map((name) => requireWireString(name, "inputVariableNames"));
-  const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
+  const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId,
+    names.length === 0 ? null : { task: taskId, names });
   switch (observed.kind) {
     case ObservedKind.Running: {
       const task = observed.waits.userTasks.find((wait) => sameOccurrence(wait.id, taskId));
       if (task === undefined) return { status: EngineWorkDetailStatus.NotFound };
       try {
-        const variables = engineVariables(observed.state, task.definition === null ? null : task.id.processInstanceId);
-        const inputVariables = names.flatMap((name) => variables.filter((binding) => binding.name === name));
+        const inputVariables = names.length === 0 ? [] : engineBindings(observed.values, "values");
         return { status: EngineWorkDetailStatus.Found, detail: { task, inputVariables } };
       } catch (error) {
         if (!(error instanceof EngineObservationIntegrityError)) throw error;

@@ -59,7 +59,7 @@ test("current compatible values win, defaults fill absence, and every visible fi
   });
 });
 
-test("a field hidden for the chosen action submits null so the patch names the whole OutputSet", () => {
+test("a field hidden for the chosen action keeps its item's value, which the engine reads and not this patch", () => {
   const task = definition([
     { ...integerField("approvedAmount", 7), visibleForActions: ["approve"] },
     { ...textField("resolutionReason", "default text"), visibleForActions: ["abort"] },
@@ -83,7 +83,7 @@ test("a field hidden for the chosen action submits null so the patch names the w
       value: { kind: "string", value: "approved" },
     }, {
       key: "resolutionReason",
-      value: { kind: "null" },
+      value: { kind: "kept" },
     }],
   });
 });
@@ -214,6 +214,19 @@ test("incompatible current values reject even when the request supplies a replac
       target: { kind: "field", key: "amount" },
     }],
   });
+});
+
+test("a value that its field cannot show blocks only the actions that show the field", () => {
+  const amount = { ...integerField("amount", null), visibleForActions: ["approve"] };
+  const task = definition([amount]);
+  for (const current of [
+    { key: "amount", currentValue: { kind: "string", value: "5" }, compatibility: "incompatible" },
+    { key: "amount", currentValue: { kind: "unsupported" }, compatibility: "incompatible" },
+  ] as const) {
+    assert.equal(computeStructuredFormCompletion(task, [current], request("approve", { amount: 5 })).kind, "formValidationFailed");
+    const hidden = computeStructuredFormCompletion(task, [current], request("abort", {}));
+    assert.deepEqual(hidden.kind === "accepted" ? hidden.submittedValues[0] : hidden, { key: "amount", value: { kind: "kept" } });
+  }
 });
 
 test("a current Integer outside its field's range fails that field until the request supplies one inside it", () => {

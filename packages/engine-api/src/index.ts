@@ -235,6 +235,7 @@ export {
   observeOpenWork,
   readWorkDetail,
   type EngineCompleteWorkRequest,
+  type EngineCompletionValue,
   type EngineOpenWorkRequest,
   type EngineOpenWorkResult,
   type EngineWorkCompletion,

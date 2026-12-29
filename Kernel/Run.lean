@@ -211,6 +211,10 @@ def observationOf (program : Program) (state : State) (view : Host.View) : Excep
 def observationJson (program : Program) (state : State) : Except Failure Json :=
   observationOf program state (Host.hostView program state)
 
+/-- What the open User Task `task` shows under each of `names` (`Host.taskValues`), `null` where no such task is open. -/
+def taskValuesJson (program : Program) (state : State) (task : OccurrenceRef) (names : List String) : Json :=
+  nullable (Host.taskValues program state task names) Codec.bindingsToJson
+
 /-- `code` appears only on an input that did not commit. -/
 def commandJson (commandId outcome : String) (code : Option String) : Json :=
   let fields : List (String × Json) := [("kind", "command"), ("commandId", Json.str commandId),
@@ -638,7 +642,7 @@ def closureVisitsAnswer (program : Program) : Json :=
 /-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `closureVisits`,
 `rootStarts`, `refusesSignalVariables`, `publishedReferences`, `publishedNames`,
 `registerSummary` or
-`definitionCapabilities` (as the host view renders it) or `timerOccurrences`, or one of the population functions of
+`definitionCapabilities` (as the host view renders it), `taskValues` or `timerOccurrences`, or one of the population functions of
 `Kernel.Run.Fixture`, the Signal address codec's round trip (`signalAddress`) and the ranking a stimulus decodes to
 (`conditionChoices`). -/
 def fixtureAnswer (fixture : Json) : Except String Json := do
@@ -662,6 +666,11 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
     registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds") projected
   | "definitionCapabilities" =>
     pure (capabilitiesJson (Host.definitionCapabilities (← onlyProgram (← fixturePrograms fixture))))
+  | "taskValues" =>
+    let program ← onlyProgram (← fixturePrograms fixture)
+    let state ← committedState program (← input.getObjValAs? (List Json) "stimuli")
+    let task ← Codec.occurrenceFromJson (← input.getObjVal? "task")
+    pure (taskValuesJson program state task (← input.getObjValAs? (List String) "names"))
   | "timerOccurrences" => occurrenceAnswers (← fixturePrograms fixture) input
   | "timerStartCheck" => timerChecks (← fixturePrograms fixture) input
   | "signalReceivers" =>
