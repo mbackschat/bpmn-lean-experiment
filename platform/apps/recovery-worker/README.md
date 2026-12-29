@@ -38,7 +38,7 @@ The same `recoveryFailure` of a family has one line in five minutes, but one wit
 
 ### When the worker ends
 
-What fails stays where it fails, and the line above tells the cause. A failed write of one item is rolled back whole by PostgreSQL, and the item is tried again. A family that could not list or claim its items asks again. The pauses grow to five minutes, and after a lost wait for a lock they stay short. The worker ends only when no family can work: when the database does not answer, or does not have the version and the schema epoch this worker is made for. It checks that at its start and after each such failure except a lost wait of a write. A family whose list fails every time has only this line to show for it, and its items stay as they are meanwhile.
+What fails stays where it fails, and the line above tells the cause. A failed write of one item leaves nothing of it stored, and the item is tried again after a pause that grows to five minutes. The pause stays short where another transaction only came first. A family that could not list or claim its items asks again after a pause of at most five seconds, so that its items are read soon after the fault is over. The worker ends only when no family can work: when the database does not answer, does not have the version and the schema epoch this worker is made for, or takes no lease, as when its disk is full, it can only be read or the worker lost its rights. It checks that at its start and after each such failure except a write that only came second. A family whose list fails every time has only this line to show for it, and its items stay as they are meanwhile.
 
 ### Items given up for good
 

@@ -131,7 +131,8 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
         try {
           await session.query({ text: "ROLLBACK" });
         } catch (rollbackError: unknown) {
-          // The connection was cut, and with it PostgreSQL rolled the transaction back.
+          // The connection was cut. PostgreSQL rolled the transaction back, unless the cut came during COMMIT: whether that
+          // was done is not known then, and the caller has to find out from what is stored.
           if (rollbackError === error) throw error;
           throw new AggregateError(
             [error, rollbackError],

@@ -154,15 +154,7 @@ export async function createRecoveryWorker(
     const createEngine = overrides.createEngineRuntime ?? createEngineGatewayRuntime;
     engine = createEngine(config, reportFailure);
     const store = new PostgresqlRecoveryLeaseStore(database);
-    await (overrides.checkReadiness ?? checkRecoveryWorkerReadiness)({
-      runtime: database,
-      engineRuntime: engine,
-      leaseStore: store,
-      workerId: new TextEncoder().encode(config.workerId),
-      leaseDurationMs: config.leaseDurationMs,
-      createLeaseToken: randomUUID,
-      createReadinessItemKey: () => new TextEncoder().encode(randomUUID()),
-    });
+    await (overrides.checkReadiness ?? checkRecoveryWorkerReadiness)({ ...storeCheck(database, config, store), engineRuntime: engine });
     const loops = (overrides.createLoops ?? createDomainRecoveryLoops)(
       database,
       engine,
@@ -180,6 +172,19 @@ export async function createRecoveryWorker(
     await closeOwners(engine === null ? [database] : [engine, database]);
     throw error;
   }
+}
+
+function storeCheck(
+  database: PostgresqlRuntime, config: RecoveryWorkerConfig, store: RecoveryLeaseStore,
+): Omit<RecoveryWorkerReadinessOptions, "engineRuntime"> {
+  return {
+    runtime: database,
+    leaseStore: store,
+    workerId: new TextEncoder().encode(config.workerId),
+    leaseDurationMs: config.leaseDurationMs,
+    createLeaseToken: randomUUID,
+    createReadinessItemKey: () => new TextEncoder().encode(randomUUID()),
+  };
 }
 
 function createDatabaseRuntime(config: RecoveryWorkerConfig): PostgresqlRuntime {
@@ -233,7 +238,7 @@ function createDomainRecoveryLoops(
     concurrency: config.concurrencyPerFamily,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
-    confirmStore: async () => { await requireRecoveryWorkerStore(database); },
+    confirmStore: async () => { await requireRecoveryWorkerStore(storeCheck(database, config, store)); },
     reportFailure,
   });
 }

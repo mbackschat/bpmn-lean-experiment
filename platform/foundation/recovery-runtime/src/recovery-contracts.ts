@@ -202,6 +202,12 @@ export class RecoveryItemGivenUpError extends Error {
   }
 }
 
+/**
+ * What an item's write throws where another writer changed the item's data since they were read. That is no fault: nothing was
+ * written, and the same work, done anew, may well succeed at once.
+ */
+export class RecoveryRaceLostError extends Error {}
+
 export class InvalidRecoveryInputError extends Error {
   readonly field: string;
 

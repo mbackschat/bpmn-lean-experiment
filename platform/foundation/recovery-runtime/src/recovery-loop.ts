@@ -4,10 +4,11 @@ import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
+  RecoveryRaceLostError,
   recoveryBounds,
 } from "./recovery-contracts.js";
 import { guardedFailureReport } from "./failure-report.js";
-import { recoveryBackoffMs } from "./recovery-backoff.js";
+import { longestFamilyPauseMs, recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   FailLeaseInput,
   RecoveryCause,
@@ -183,12 +184,12 @@ export class RecoveryLoop {
     let failuresInARow = 0;
     while (!signal.aborted) {
       const { run, familyFailure, storeFailure } = await this.#runBatch();
-      failuresInARow = familyFailure === null ? 0 : failuresInARow + 1;
+      failuresInARow = familyFailure === null ? 0 : run.claimed > 0 ? 1 : failuresInARow + 1;
       await observeRun({ ...run }, storeFailure);
       if (!signal.aborted) {
         const { pollingDelayMs, retryDelayMs } = this.#options;
         try {
-          await wait(failuresInARow === 0 ? pollingDelayMs : recoveryBackoffMs(retryDelayMs, failuresInARow), undefined, { signal });
+          await wait(failuresInARow === 0 ? pollingDelayMs : recoveryBackoffMs(retryDelayMs, failuresInARow, longestFamilyPauseMs), undefined, { signal });
         } catch (error: unknown) {
           if (!signal.aborted) {
             throw error;
@@ -295,8 +296,10 @@ export class RecoveryLoop {
 
   /**
    * Writes what became of an item. A write that failed was rolled back whole, the item's domain work with it, so the item is
-   * given back and tried again. After a lost wait for another transaction the same work may well succeed soon; any other failure
-   * may last as long as the item's data stay as they are, so its next attempts come ever later. Says whether `write` itself was stored.
+   * given back and tried again. Only where the connection was cut during the commit may it have been stored all the same; the
+   * lease is gone then, and giving the item back changes nothing. After a wait or a race lost to another transaction the same
+   * work may well succeed soon; any other failure may last as long as the item's data stay as they are, so its next attempts
+   * come ever later. Says whether `write` is known to be stored.
    */
   async #settle(
     lease: RecoveryLease,
@@ -304,18 +307,18 @@ export class RecoveryLoop {
     write: () => Promise<LeaseMutationResult>,
     batch: Batch,
   ): Promise<boolean> {
-    let lostWait: boolean;
+    let lostToAnother: boolean;
     try {
       const result = await write();
       recordMutation(result, batch.run, settledField);
       return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
       this.#options.reportFailure(error);
-      lostWait = isLostWait(error);
+      lostToAnother = error instanceof RecoveryRaceLostError || isLostWait(error);
     }
-    if (!lostWait && !await this.#confirmStore(batch)) return false;
+    if (!lostToAnother && !await this.#confirmStore(batch)) return false;
     try {
-      const retryDelayMs = lostWait ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
+      const retryDelayMs = lostToAnother ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
       recordMutation(await this.#store.retry(lease, { retryDelayMs }), batch.run, "retried");
     } catch (error: unknown) {
       // The lease runs out, so that the item is free again by itself.
