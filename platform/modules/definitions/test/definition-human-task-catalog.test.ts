@@ -24,6 +24,7 @@ import type {
 import {
   DefinitionDeploymentService,
   DefinitionDeploymentStatus,
+  DefinitionNotRestorableError,
   SqliteDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
 import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
@@ -139,6 +140,39 @@ test("a form that allows more text than the engine stores is deployed, and its s
     assert.equal(result.status, DefinitionDeploymentStatus.Deployed);
     assert.deepEqual(result.notices, ["reason", "history"].map((detail) => ({ code: "platform.formTextLimited", element: "ReviewException", detail })));
   });
+});
+
+test("a form that no person can ever complete is refused with its task, its field and the way out, and nothing is stored", async () => {
+  const [review] = catalog.tasks;
+  const { form } = review!;
+  const demanding = { kind: "text", key: "reason", label: "Reason", helpText: null, defaultValue: null, visibleForActions: "all", requiredForActions: [], multiline: true, maxLength: 2_000 } as const;
+  const [first, ...others] = form.actions;
+  const withForm = (changed: Partial<typeof form>): HumanTaskCatalogV1 => ({ ...catalog, tasks: [{ ...review!, form: { ...form, ...changed } }] });
+  const deploy = async (deployed: HumanTaskCatalogV1, asVersion: number | null = null) => {
+    let result: Awaited<ReturnType<DefinitionDeploymentService["deploy"]>> | undefined;
+    const artifacts = new MemoryArtifactStore();
+    await withRepository(async ({ repository }) => {
+      const provenance = { kind: "exactBpmnSource", processId: catalog.processId, semanticProfile: catalog.semanticProfile, sourceSha256: catalog.sourceSha256 } as const;
+      const service = new DefinitionDeploymentService(acceptedCompiler(), artifacts, repository, { project: () => ({ kind: "catalog", catalog: deployed, provenance }) });
+      result = await service.deploy({ bytes: source, decisionFiles: [], sourceId: "expense-exception-review.bpmn", semanticProfile: profile, expectedSha256: sourceSha256, ...(asVersion === null ? {} : { asVersion }) });
+    });
+    return { result: result!, puts: artifacts.puts.length };
+  };
+  for (const [deployed, evidence] of [
+    [withForm({ fields: [{ ...demanding, minLength: 1_025 }] }),
+      'The form field "reason" asks for at least 1025 characters, and the engine stores at most 1024 bytes in one text, so nobody could ever fill it. Set its minLength to 1024 or less.'],
+    [withForm({ actions: [{ ...first!, resolutionValue: "ä".repeat(513) }, ...others] as unknown as typeof form.actions }),
+      `The action "${first!.id}" submits a resolutionValue of 1026 bytes, and the engine stores at most 1024 in one text, so nobody could ever choose it. Shorten its resolutionValue.`],
+  ] as const) {
+    const { result, puts } = await deploy(deployed);
+    assert.ok(result.status === DefinitionDeploymentStatus.Rejected);
+    assert.deepEqual(result.diagnostics, [{ code: "unsupportedHumanTaskCatalog", element: "ReviewException", evidence }]);
+    assert.equal(puts, 0);
+  }
+  await assert.rejects(deploy(withForm({ fields: [{ ...demanding, minLength: 1_025 }] }), 3), DefinitionNotRestorableError,
+    "a lost version is not judged by its form, only looked for in the engine");
+  const { result } = await deploy(withForm({ fields: [{ ...demanding, minLength: 1_024 }] }));
+  assert.equal(result.status, DefinitionDeploymentStatus.Deployed, "a text of exactly so many plain letters fits");
 });
 
 test("deploys a source without the structured rendering under the standards profile and stores no catalog", async () => {

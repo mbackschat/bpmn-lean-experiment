@@ -49,7 +49,7 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
-import { formNotices } from "./form-notices.js";
+import { formNotices, formRefusal } from "./form-notices.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -161,6 +161,11 @@ export class DefinitionDeploymentService {
             diagnostics: [catalog.diagnostic],
             definition: undefined,
           };
+        }
+        // A version that the platform lost is taken up as it is: its instances run already.
+        const refusal = asVersion === null ? formRefusal(catalog.catalog) : null;
+        if (refusal !== null) {
+          return { status: DefinitionDeploymentStatus.Rejected, source, diagnostics: [refusal], definition: undefined };
         }
         const metadata = {
           processId,
