@@ -143,6 +143,11 @@ export function registerUnreadWorkSnapshotContract(label: string, create: () => 
     p.answers.set("good", readNothing);
     await p.turn();
     assert.deepEqual(await p.unread(), [["damaged", "unreadable"]]);
+
+    // That was a round ago now, and in all of this one the instance has been silent.
+    await p.pass(maxAgeMs + 1);
+    await p.turn();
+    assert.deepEqual(await p.unread(), [["damaged", "unanswered"]]);
   });
 
   test(`${label}: an instance the engine does not know is told as such, also where there is no other`, async () => {

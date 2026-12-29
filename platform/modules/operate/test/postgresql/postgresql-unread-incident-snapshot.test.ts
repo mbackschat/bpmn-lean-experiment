@@ -208,6 +208,31 @@ if (baseUrl === undefined) {
     });
   }
 
+  test("one Worker that ends says nothing of its instance, a second one that it cannot be read, and the engine's silence replaces that", async () => {
+    await reset();
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    for (const id of ["good", "one"]) await repository.recordConfirmed(processPublication(id));
+    const list = async () => await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
+    const told = async () => {
+      const { value } = await new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => assert.fail("no stored row is damaged") }).read();
+      return (value.unread?.instances ?? []).map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]).toSorted();
+    };
+    await list();
+    await runtime.query({ text: `
+      INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, lease_token, worker_id, lease_expires_at, attempt_count)
+      VALUES ($1, convert_to('one', 'UTF8'), 'leased', $2, 'dead', clock_timestamp() - interval '1 second', 1)
+    `, values: [family, randomUUID()] });
+    await list();
+    assert.deepEqual(await told(), [["good", "notReadYet"], ["one", "notReadYet"]]);
+    await runtime.query({ text: "UPDATE bpmn_platform.recovery_leases SET attempt_count = 2 WHERE family = $1", values: [family] });
+    await list();
+    assert.deepEqual(await told(), [["good", "notReadYet"], ["one", "unreadable"]]);
+    const loop = worker((id) => id === "one" ? silent : readNothing, 60_000);
+    await loop.runOnce();
+    await loop.runOnce();
+    assert.deepEqual(await told(), [["one", "unanswered"]]);
+  });
+
   test("an instance that stays silent beyond the attempt is marked by the worker's own loop", async () => {
     await reset();
     const repository = new PostgresqlProcessInstanceRepository(runtime);

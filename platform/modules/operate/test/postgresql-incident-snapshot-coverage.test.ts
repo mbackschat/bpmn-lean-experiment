@@ -115,8 +115,32 @@ test("an instance registered after the list was read is told as not read yet, an
 
 test("an instance's silence is noted in the generation being built, or else in the complete one, and in no other", async () => {
   for (const [building, complete, asked, noted] of [[null, 2, 2, [2]], [3, 2, 3, [3]], [3, 2, 2, []], [null, 3, 2, []]] as const) {
-    // SQLite runs the module's own statement, which needs a clock and no type names there.
-    const database = new DatabaseSync(":memory:");
+    const rows = await afterAnswer({ building, complete, asked, answer: "unanswered", before: [null, null], observed: null });
+    assert.deepEqual(rows.filter(({ cause, since }) => cause === "unanswered" && since === 1).map(({ generation }) => generation), noted, JSON.stringify([building, complete, asked]));
+  }
+});
+
+test("an instance's silence replaces the mark of a failed attempt and nothing that the engine told", async () => {
+  for (const [name, before, observed, answer, told] of [
+    ["a failed attempt of this round", [null, "unreadable"], null, "unanswered", "unanswered"],
+    ["a failed attempt of the round before", ["unreadable", "unreadable"], null, "unanswered", "unanswered"],
+    ["an unreadable answer of the round before", ["unreadable", "unreadable"], 1, "unanswered", "unreadable"],
+    ["an engine that does not know it", [null, "unknown"], null, "unanswered", "unknown"],
+    ["an earlier silence", [null, "unanswered"], null, "unknown", "unknown"],
+  ] as const) {
+    const rows = await afterAnswer({ building: 3, complete: 2, asked: 3, answer, before, observed });
+    assert.equal(rows.find(({ generation }) => generation === 3)?.cause, told, name);
+  }
+});
+
+/** The marks of one instance in the generations 2 and 3 after `answer`, where `before` are the earlier ones and `observed` is when 2 had its answer. */
+async function afterAnswer({ building, complete, asked, answer, before, observed }: Readonly<{
+  building: number | null; complete: number; asked: number; answer: "unanswered" | "unknown";
+  before: readonly [string | null, string | null]; observed: number | null;
+}>): Promise<readonly Readonly<{ generation: number; cause: string | null; since: number | null }>[]> {
+  // SQLite runs the module's own statement, which needs a clock and no type names there.
+  const database = new DatabaseSync(":memory:");
+  try {
     database.function("clock_timestamp", () => 1);
     database.exec(`
       ATTACH ':memory:' AS bpmn_platform;
@@ -125,16 +149,17 @@ test("an instance's silence is noted in the generation being built, or else in t
         generation INTEGER, population_ordinal INTEGER, state TEXT, observed_at INTEGER, unread_cause TEXT, unread_since_at INTEGER
       );
       INSERT INTO bpmn_platform.operate_incident_snapshot_control VALUES (1, ${String(building)}, ${String(complete)});
-      INSERT INTO bpmn_platform.operate_incident_snapshot_generation_items VALUES (2, 1, 'pending', NULL, NULL, NULL), (3, 1, 'pending', NULL, NULL, NULL);
     `);
+    const insert = database.prepare("INSERT INTO bpmn_platform.operate_incident_snapshot_generation_items VALUES (?, 1, 'pending', ?, ?, ?)");
+    for (const [index, cause] of before.entries()) insert.run(index + 2, index === 0 ? observed : null, cause, cause === null ? null : 0);
     const session = {
       query: async ({ text, values }: { text: string; values: readonly SQLInputValue[] }) => {
         database.prepare(text.replaceAll("::text", "")).run(Object.fromEntries(values.map((value, index) => [`$${String(index + 1)}`, value])));
       },
     };
-    await recordUnansweredIncidentSnapshotItem(session as never, asked, 1, "unanswered");
-    const marked = database.prepare("SELECT generation FROM bpmn_platform.operate_incident_snapshot_generation_items WHERE unread_cause = 'unanswered' AND unread_since_at = 1").all();
-    assert.deepEqual(marked.map(({ generation }) => generation), noted, JSON.stringify([building, complete, asked]));
+    await recordUnansweredIncidentSnapshotItem(session as never, asked, 1, answer);
+    return database.prepare("SELECT generation, unread_cause AS cause, unread_since_at AS since FROM bpmn_platform.operate_incident_snapshot_generation_items ORDER BY generation").all() as never;
+  } finally {
     database.close();
   }
-});
+}

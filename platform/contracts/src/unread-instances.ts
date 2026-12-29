@@ -17,7 +17,7 @@ export const UnreadCause = {
   Unanswered: "unanswered",
   /** The engine does not know the instance. */
   Unknown: "unknown",
-  /** The engine answered, and what it published does not follow its contract. */
+  /** The engine answered with what does not follow its contract, or the platform cannot use or store what it has of the instance. */
   Unreadable: "unreadable",
 } as const;
 
