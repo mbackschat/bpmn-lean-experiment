@@ -10,6 +10,7 @@ import type {
   DefinitionDecisionFilesResponse,
   DefinitionDeployResult,
   DefinitionListResponse,
+  DefinitionNoticesResponse,
   DefinitionVersionListResponse,
   DeploymentNotice,
   InternalFailureReporter,
@@ -68,6 +69,7 @@ const versionsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions$/u;
 const sourceRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/source$/u;
 const presentationRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/presentation$/u;
 const decisionFilesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/decision-files(?:\/([^/]*))?$/u;
+const noticesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/notices$/u;
 const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/starts\/([^/]*)$/u;
 
 const DefinitionRouteKind = {
@@ -78,6 +80,7 @@ const DefinitionRouteKind = {
   Presentation: "presentation",
   DecisionFiles: "decisionFiles",
   DecisionFile: "decisionFile",
+  Notices: "notices",
   Start: "start",
 } as const;
 
@@ -99,6 +102,11 @@ type DefinitionRoute =
     }>
   | Readonly<{
       kind: typeof DefinitionRouteKind.DecisionFiles;
+      rawProcessId: string;
+      rawVersion: string;
+    }>
+  | Readonly<{
+      kind: typeof DefinitionRouteKind.Notices;
       rawProcessId: string;
       rawVersion: string;
     }>
@@ -265,6 +273,11 @@ export class DefinitionHttpRoutes {
           return methodNotAllowed("GET");
         }
         return await this.#getDecisionFile(route.rawProcessId, route.rawVersion, route.rawName, request, url);
+      case DefinitionRouteKind.Notices:
+        if (request.method !== "GET") {
+          return methodNotAllowed("GET");
+        }
+        return await this.#getNotices(route.rawProcessId, route.rawVersion, request, url);
       case DefinitionRouteKind.Start:
         if (request.method !== "PUT") {
           return methodNotAllowed("PUT");
@@ -396,6 +409,14 @@ export class DefinitionHttpRoutes {
     return jsonResponse(200, result);
   }
 
+  async #getNotices(rawProcessId: string, rawVersion: string, request: Request, url: URL): Promise<Response> {
+    requireNoQuery(request, url);
+    const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
+    const told = await this.#deploymentService.getNotices(reference);
+    if (told === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
+    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null } satisfies DefinitionNoticesResponse);
+  }
+
   async #getDecisionFile(
     rawProcessId: string, rawVersion: string, rawName: string, request: Request, url: URL,
   ): Promise<Response> {
@@ -513,6 +534,10 @@ function matchRoute(pathname: string): DefinitionRoute | null {
     return rawName === undefined
       ? { kind: DefinitionRouteKind.DecisionFiles, rawProcessId, rawVersion }
       : { kind: DefinitionRouteKind.DecisionFile, rawProcessId, rawVersion, rawName };
+  }
+  const noticesMatch = noticesRoute.exec(pathname);
+  if (noticesMatch !== null) {
+    return { kind: DefinitionRouteKind.Notices, rawProcessId: noticesMatch[1] ?? "", rawVersion: noticesMatch[2] ?? "" };
   }
   const versionsMatch = versionsRoute.exec(pathname);
   if (versionsMatch !== null) {

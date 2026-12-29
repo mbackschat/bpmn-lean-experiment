@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { DefinitionDecisionFilesResponse, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDecisionFilesResponse, DefinitionNoticesResponse, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -42,8 +42,9 @@ const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
   LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
 }>;
-const { DefinitionWorkspace, TimerStartChoice } = await bundled("../src/definition-workspace.tsx") as Readonly<{
+const { DefinitionWorkspace, NoticesOfVersion, TimerStartChoice } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
+  NoticesOfVersion: ComponentType<Readonly<{ answer: DefinitionNoticesResponse }>>;
   TimerStartChoice: ComponentType<Readonly<{ disabled: boolean }>>;
 }>;
 
@@ -207,6 +208,22 @@ test("a form field that allows more text than the engine stores is told with the
   const html = deployedWorkspace([{ code: "platform.formTextLimited", element: "ReviewException", detail: "resolutionReason" }]);
   assert.match(html, /<strong>1 notice about this model<\/strong>/u);
   assert.match(html, /<li>Task <code>ReviewException<\/code>: its form field <code>resolutionReason<\/code> allows more text than the engine stores, which is 1,024 plain letters and fewer with letters such as ä or é\. The form says while one types how much still fits, and takes no more\. For longer texts, spread them over several fields\.<\/li>/u);
+});
+
+test("a list that no repetition fills is told with what is stored instead and with the step that uses it", () => {
+  const html = deployedWorkspace([
+    { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },
+  ]);
+  assert.match(html, /<li>Step <code>Review<\/code> is repeated and names the list <code>Results<\/code> for its results\. That list is not filled, by CIB Seven or by this engine\. Values that the repetitions store under one shared name replace each other, so only the last one stays\.<\/li>/u);
+  assert.match(html, /<li>Step <code>Report<\/code> uses the list <code>Results<\/code>, which the repeated step does not fill\. Unless something else fills it, step <code>Report<\/code> finds no list there: it can wait for it without end, fail, or go on without it\.<\/li>/u);
+});
+
+test("a version opened later shows its notices, none where it has none, and says when nobody can tell them", () => {
+  const shown = (notices: DefinitionNoticesResponse["notices"]): string =>
+    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices } })).replaceAll("<!-- -->", "");
+  assert.match(shown([{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }]), /<strong>1 notice about this model<\/strong>[\s\S]*names the list <code>Results<\/code>/u);
+  assert.equal(shown([]), "");
+  assert.match(shown(null), /does not accept this version(?:'|&#x27;)s files now, so nobody can tell what of the model it ignores\./u);
 });
 
 test("an explicit start that was not followed after a loss is told so, and only then", () => {

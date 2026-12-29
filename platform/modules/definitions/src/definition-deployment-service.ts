@@ -307,6 +307,24 @@ export class DefinitionDeploymentService {
     return { files, elsewhere: files.length === 0 ? [] : await this.#repository.decisionsElsewhere(reference) };
   }
 
+  /**
+   * The notices about the model of a stored version, from its retained files, so a version tells them however long ago it
+   * was deployed; `null` for a version not stored. The answer's `notices` are `null` where the engine does not accept the
+   * files now, as after a stricter engine or a check that found no end.
+   */
+  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null }> | null> {
+    const definition = await this.#repository.get(reference);
+    if (definition === null) return null;
+    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
+    const { processId, semanticProfile, source } = definition;
+    const compilation = await this.#compiler.compileDefinition({
+      bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
+    });
+    if (compilation.status === DefinitionCompilationStatus.Rejected) return { notices: null };
+    const catalog = await this.#projectHumanTaskCatalog(bytes, processId, semanticProfile, source.sha256);
+    return { notices: [...compilation.notices.map(cloneNotice), ...formNotices(catalog.kind === "accepted" ? catalog.catalog : null)] };
+  }
+
   /** The exact deployed bytes of one DMN file of a version; `null` where the version has none of that name. */
   async getDecisionFile(reference: DefinitionReference, name: string): Promise<DefinitionResourceSelection | null> {
     const file = (await this.#repository.decisionFiles(reference)).find((stored) => stored.name === name);

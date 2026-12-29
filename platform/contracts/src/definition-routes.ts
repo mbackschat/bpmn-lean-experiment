@@ -26,6 +26,11 @@ export function definitionVersionPresentationPath(
   return `${definitionVersionPath(processId, version)}/presentation`;
 }
 
+/** Public endpoint returning what the engine accepted of one exact version and does not execute. */
+export function definitionNoticesPath(processId: string, version: number): string {
+  return `${definitionVersionPath(processId, version)}/notices`;
+}
+
 /**
  * Public endpoint of one start of one exact definition version, under the identity `startId` that its caller chose. It must
  * be unique among all starts that the engine's population ever got for this process and version number, and not only among

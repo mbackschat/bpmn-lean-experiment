@@ -4,12 +4,14 @@ import {
   decodeDefinitionDecisionFilesResponse,
   decodeDefinitionDeployResult,
   decodeDefinitionListResponse,
+  decodeDefinitionNoticesResponse,
   decodeResolvedBpmnDiagramPresentation,
   decodeDefinitionVersionListResponse,
   decodeLostDefinitionVersionsResponse,
   decodeProcessInstanceStartResult,
   decodePublicApiErrorResponse,
   definitionDecisionFilesPath,
+  definitionNoticesPath,
   definitionsCollectionPath,
   definitionVersionPresentationPath,
   definitionVersionStartPath,
@@ -29,6 +31,7 @@ import type {
   DefinitionDecisionFilesResponse,
   DefinitionDeployResult,
   DefinitionListResponse,
+  DefinitionNoticesResponse,
   DefinitionVersionListResponse,
   DeployedDefinitionVersion,
   LostDefinitionVersionsResponse,
@@ -205,6 +208,18 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("decision-files response does not match the requested definition version");
     }
     return files;
+  }
+
+  /** The notices about the model of `definition`, which must be the answer for that very version. */
+  async getNotices(definition: DeployedDefinitionVersion): Promise<DefinitionNoticesResponse> {
+    const { processId, version } = definition;
+    const response = await this.#fetch(this.#url(definitionNoticesPath(processId, version)), { headers: { accept: "application/json" } });
+    if (response.status !== 200) return await this.#throwApiError(response);
+    const told = decodeResponse(await readJson(response), decodeDefinitionNoticesResponse, "notices response");
+    if (told.processId !== processId || told.version !== version) {
+      throw new DefinitionProtocolError("notices response does not match the requested definition version");
+    }
+    return told;
   }
 
   async getPresentation(

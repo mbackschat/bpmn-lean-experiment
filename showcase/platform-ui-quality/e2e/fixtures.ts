@@ -187,6 +187,10 @@ async function fulfillPublicRequest(
   if (request.method() === "GET" && decisionFiles !== null) {
     return json(route, { processId: decodeURIComponent(decisionFiles[1]!), version: Number(decisionFiles[2]), files: [] });
   }
+  const notices = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/notices$/u.exec(path);
+  if (request.method() === "GET" && notices !== null) {
+    return json(route, { processId: decodeURIComponent(notices[1]!), version: Number(notices[2]), notices: [] });
+  }
   if (request.method() === "GET" && path.endsWith("/presentation")) {
     switch (options.presentation ?? FixturePresentationState.Generated) {
       case FixturePresentationState.Generated:
