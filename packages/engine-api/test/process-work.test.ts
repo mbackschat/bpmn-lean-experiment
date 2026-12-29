@@ -147,3 +147,59 @@ test("an open task carries its documentation as its description only under a pro
   assert.equal((await reviewDetail(await cibProfile()))["description"], "Review the claim.");
   assert.equal("description" in await reviewDetail(standardProfile), false);
 });
+
+/** `Order` calls `Check` of its own file and gives it `limit` as `amount`; both processes have a variable `amount`. */
+const calling = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions" targetNamespace="urn:calling">
+<bpmn:process id="Order" isExecutable="true" camunda:historyTimeToLive="P1D">
+  <bpmn:startEvent id="Start"/>
+  <bpmn:callActivity id="Call" calledElement="Check"><bpmn:extensionElements><camunda:in source="limit" target="amount"/></bpmn:extensionElements></bpmn:callActivity>
+  <bpmn:userTask id="Review" camunda:candidateGroups="reviewers"/>
+  <bpmn:endEvent id="End"/>
+  <bpmn:sequenceFlow id="f1" sourceRef="Start" targetRef="Call"/><bpmn:sequenceFlow id="f2" sourceRef="Call" targetRef="Review"/>
+  <bpmn:sequenceFlow id="f3" sourceRef="Review" targetRef="End"/>
+</bpmn:process>
+<bpmn:process id="Check" isExecutable="true" camunda:historyTimeToLive="P1D">
+  <bpmn:startEvent id="CheckStart"/>
+  <bpmn:userTask id="Confirm" camunda:candidateGroups="clerks"><bpmn:extensionElements><camunda:formData>
+    <camunda:formField id="amount" type="string"/></camunda:formData></bpmn:extensionElements></bpmn:userTask>
+  <bpmn:endEvent id="CheckEnd"/>
+  <bpmn:sequenceFlow id="g1" sourceRef="CheckStart" targetRef="Confirm"/><bpmn:sequenceFlow id="g2" sourceRef="Confirm" targetRef="CheckEnd"/>
+</bpmn:process></bpmn:definitions>`);
+
+test("a called process's task shows the variables of its own instance, never the caller's of the same name", async () => {
+  const host = testHost();
+  const text = (value: string) => ({ kind: "string", value }) as const;
+  const start = await startBpmnDefinitionVersion(await deployed({
+    host, bytes: calling, sourceId: "calling", expectedSha256: await sha256(calling), profile: await cibProfile(),
+    expectedProcessId: "Order", version: 1, processInstanceId: "work-instance", limits,
+    initialVariables: [{ name: "amount", value: text("the caller's") }, { name: "limit", value: text("the called process's") }],
+  }));
+  assert.equal(start.status, EngineDefinitionStartStatus.Started);
+  const at = { host, locator, hostingProcessInstanceId: "work-instance" };
+  const openTask = async () => {
+    const work = await observeOpenWork(at);
+    assert.ok(work.status === EngineOpenWorkStatus.Open);
+    const [task, ...others] = work.openUserTasks;
+    assert.ok(task !== undefined && others.length === 0);
+    return task;
+  };
+  const shown = async (task: Awaited<ReturnType<typeof openTask>>) => {
+    const detail = await readWorkDetail({ ...at, taskId: task.id, inputVariableNames: ["amount", "limit"] });
+    assert.ok(detail.status === EngineWorkDetailStatus.Found);
+    return detail.detail.inputVariables;
+  };
+
+  const confirm = await openTask();
+  assert.deepEqual([confirm.id.elementId, confirm.definition?.key], ["Confirm", "Check"]);
+  assert.notEqual(confirm.id.processInstanceId, "work-instance");
+  assert.deepEqual(await shown(confirm), [{ name: "amount", value: text("the called process's") }]);
+
+  const completed = await completeWork({ ...at, completion: {
+    commandId: "confirm", taskId: confirm.id, values: [{ name: "amount", value: text("confirmed") }] } }, Infinity);
+  assert.ok(completed.kind === "semantic" && completed.outcome === "committed");
+  const review = await openTask();
+  assert.deepEqual([review.id.elementId, review.definition], ["Review", null]);
+  assert.deepEqual(await shown(review),
+    [{ name: "amount", value: text("the caller's") }, { name: "limit", value: text("the called process's") }]);
+});

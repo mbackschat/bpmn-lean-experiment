@@ -83,7 +83,11 @@ export async function observeOpenWork(request: EngineOpenWorkRequest): Promise<E
   }
 }
 
-/** The task's detail and, in the requested order, those requested instance variables the instance has. */
+/**
+ * The task's detail and, in the requested order, those requested variables that the task's own process instance has at its
+ * top level: for a task of a called process the called instance, whose variables are not its caller's. A nearer variable
+ * of the same name, which completion then writes, is not shown.
+ */
 export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<EngineWorkDetailResult> {
   const taskId = requireOccurrence(request.taskId, "taskId");
   const names = request.inputVariableNames.map((name) => requireWireString(name, "inputVariableNames"));
@@ -93,7 +97,7 @@ export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<
       const task = observed.waits.userTasks.find((wait) => sameOccurrence(wait.id, taskId));
       if (task === undefined) return { status: EngineWorkDetailStatus.NotFound };
       try {
-        const variables = engineVariables(observed.state);
+        const variables = engineVariables(observed.state, task.definition === null ? null : task.id.processInstanceId);
         const inputVariables = names.flatMap((name) => variables.filter((binding) => binding.name === name));
         return { status: EngineWorkDetailStatus.Found, detail: { task, inputVariables } };
       } catch (error) {

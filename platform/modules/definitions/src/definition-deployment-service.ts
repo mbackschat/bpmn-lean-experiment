@@ -374,6 +374,12 @@ export class DefinitionDeploymentService {
         return { kind: "accepted", catalog: null };
       case "invalid":
         return catalogRejection(`Human Task catalog is invalid: ${projection.evidence}`);
+      case "formInOtherProcess":
+        return catalogRejection(
+          `User Task ${projection.elementId} of process ${projection.processId} has a structured form. ` +
+          `Structured forms work only in the deployed process, ${processId}, and not in another process of its file. ` +
+          "Remove that form to deploy the file.",
+        );
     }
   }
 }

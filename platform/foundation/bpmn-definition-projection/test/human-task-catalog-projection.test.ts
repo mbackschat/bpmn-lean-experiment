@@ -190,6 +190,23 @@ test("refuses a structured form whose submitted names differ from its OutputSet"
   }
 });
 
+test("names the User Task and its process where a form stands in another process of the file", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const task = sourceXml.match(/    <bpmn:userTask id="ReviewException"[\s\S]*?    <\/bpmn:userTask>/u)?.[0];
+  assert.ok(task);
+  const copy = task
+    .replaceAll(/ id="([^"]+)"/gu, ' id="$1Called"')
+    .replaceAll(/>([^<]+)<\/bpmn:(dataOutputRefs|sourceRef)>/gu, ">$1Called</bpmn:$2>")
+    .replaceAll(/<bpmn:(incoming|outgoing)>[^<]*<\/bpmn:\1>/gu, "");
+  const withProcess = (content: string) =>
+    sourceXml.replace("</bpmn:process>", `</bpmn:process>\n<bpmn:process id="CalledReview">${content}</bpmn:process>`);
+  const expected = { kind: "formInOtherProcess", processId: "CalledReview", elementId: "ReviewExceptionCalled" };
+
+  assert.deepEqual(await project(withProcess(copy)), expected);
+  assert.deepEqual(await project(withProcess(`<bpmn:subProcess id="Inner">${copy}</bpmn:subProcess>`)), expected);
+  assert.equal((await project(withProcess('<bpmn:userTask id="WithoutForm"/>'))).kind, "catalog");
+});
+
 test("finds no catalog in a source whose Conversation names its Message Flows (BPMN 2.0.2 messageFlowRef)", async () => {
   const sourceXml = await readFile(new URL("../../../../scenarios/message-key-correlation/process.bpmn", import.meta.url), "utf8");
   const result = await projectHumanTaskCatalog(sourceXml, {

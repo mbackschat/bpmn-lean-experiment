@@ -67,7 +67,9 @@ export type HumanTaskCatalogProjectionResult =
   | Readonly<{
       kind: "invalid";
       evidence: HumanTaskCatalogProjectionInvalidEvidence;
-    }>;
+    }>
+  /** A User Task of another process of the file has a form; the catalog describes the bound process's tasks alone. */
+  | Readonly<{ kind: "formInOtherProcess"; processId: string; elementId: string }>;
 
 /**
  * Projects the M6 Product 2 catalog from the same private parser graph used for DI.
@@ -132,7 +134,7 @@ export async function projectHumanTaskCatalog(
     allProjectForms.size !== recognizedProjectForms.size ||
     [...allProjectForms].some((form) => !recognizedProjectForms.has(form))
   ) {
-    return invalid(HumanTaskCatalogProjectionInvalidEvidence.RenderingPlacement);
+    return formInOtherProcess(definitions, process) ?? invalid(HumanTaskCatalogProjectionInvalidEvidence.RenderingPlacement);
   }
   if (tasks.length === 0) return Object.freeze({ kind: "absent" });
 
@@ -157,6 +159,31 @@ export async function projectHumanTaskCatalog(
   }
 }
 
+type FormInOtherProcess = Extract<HumanTaskCatalogProjectionResult, Readonly<{ kind: "formInOtherProcess" }>>;
+
+function formInOtherProcess(definitions: ModdleElement, selected: ModdleElement): FormInOtherProcess | null {
+  for (const other of definitions.rootElements ?? []) {
+    if (other.$type !== "bpmn:Process" || other === selected) continue;
+    const task = userTasksIn(other).find((userTask) => structuredForms(userTask).length > 0);
+    if (validIdentity(other.id) && validIdentity(task?.id)) {
+      return Object.freeze({ kind: "formInOtherProcess", processId: other.id, elementId: task.id });
+    }
+  }
+  return null;
+}
+
+function userTasksIn(container: ModdleElement): readonly ModdleElement[] {
+  return (container.flowElements ?? []).flatMap((element) =>
+    element.$type === "bpmn:UserTask" ? [element] : userTasksIn(element));
+}
+
+function structuredForms(userTask: ModdleElement) {
+  return (userTask.renderings ?? []).flatMap((rendering) =>
+    (rendering.extensionElements?.values ?? [])
+      .filter((value) => value.$type === "bpmnLean:StructuredForm")
+      .map((form) => ({ rendering, form })));
+}
+
 type UserTaskProjection =
   | Readonly<{ kind: "absent" }>
   | Readonly<{
@@ -172,15 +199,9 @@ function projectUserTask(
   if (!validIdentity(userTask.id)) {
     return invalid(HumanTaskCatalogProjectionInvalidEvidence.UserTaskIdentity);
   }
-  const renderings = userTask.renderings ?? [];
-  const carriers = renderings.flatMap((rendering) => {
-    const values = rendering.extensionElements?.values ?? [];
-    return values
-      .filter((value) => value.$type === "bpmnLean:StructuredForm")
-      .map((form) => ({ rendering, form }));
-  });
+  const carriers = structuredForms(userTask);
   if (carriers.length === 0) return Object.freeze({ kind: "absent" });
-  if (carriers.length !== 1 || renderings.length !== 1) {
+  if (carriers.length !== 1 || userTask.renderings?.length !== 1) {
     return invalid(HumanTaskCatalogProjectionInvalidEvidence.RenderingPlacement);
   }
 

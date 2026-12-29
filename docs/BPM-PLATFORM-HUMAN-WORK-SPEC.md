@@ -175,7 +175,7 @@ Claims are authorization state, not semantic User Task state. Product 2 never re
 
 ## Task detail and typed form
 
-Task detail is re-read from the engine through the stored locator and exact task occurrence. The legacy M3 arm carries the current task plus the one metadata-declared field and that Process variable's exact current state:
+Task detail is re-read from the engine through the stored locator and exact task occurrence. The variable is that of the process instance `task.id.processInstanceId` names: a task of a called process shows the called instance's value and never its caller's of the same name. It is the one at the instance's top level, also where a Sub-Process, a repetition or the task itself has one of the same name, which completion then writes. The legacy M3 arm carries the current task plus the one metadata-declared field and that Process variable's exact current state:
 
 ```ts
 type PublicFormValue =

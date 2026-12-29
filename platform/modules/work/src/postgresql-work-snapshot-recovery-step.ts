@@ -199,7 +199,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
           structuredTask: await readBoundHumanTaskDefinition(
             this.#options.catalogs,
             prepared.currentRegistration.instance,
-            task.id.elementId,
+            task.id,
           ),
         });
       }

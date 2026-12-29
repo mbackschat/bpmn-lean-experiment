@@ -44,7 +44,7 @@ const definition = {
 };
 
 const task = {
-  id: { processInstanceId: "expense-1", elementId: "ReviewExpense", activation: 1 },
+  id: { processInstanceId: "host-1", elementId: "ReviewExpense", activation: 1 },
   name: "Review expense",
   state: "active" as const,
   metadata: {
