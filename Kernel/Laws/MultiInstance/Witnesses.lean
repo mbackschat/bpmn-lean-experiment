@@ -343,7 +343,7 @@ theorem missing_output_unread :
   intro output member
   simp at member
   subst member
-  exact ⟨fun aggregates => by cases aggregates, fun value same => by cases same⟩
+  exact ⟨fun aggregates => (by cases aggregates), fun value same => (by cases same)⟩
 
 /-- A non-String output of a String List body breaks `OutputsFit`. -/
 theorem foreign_output_rejected :
