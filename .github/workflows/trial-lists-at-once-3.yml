@@ -1,0 +1,64 @@
+# Trial, never to land: whether an opened page is there with 500, 700 and 980 open instances, with and without the wish to read an opened instance first.
+name: Trial lists at once 3
+
+on:
+  push:
+    branches:
+      - trial/lists-at-once-3
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.pace }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      COMPOSE_FILE: compose.yaml:trial/statements.compose.yaml
+    strategy:
+      fail-fast: false
+      matrix:
+        # `without` neither writes a wish nor looks for one. The table stays, and the page asks as often as in the other job.
+        pace: [wishes, without]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set the ceiling of the lists to 1,000, and leave the wishes out of one job
+        run: |
+          sed -i 's/{ openInstances: 100, entries: 1_000 }/{ openInstances: 1_000, entries: 1_000 }/' platform/contracts/src/list-ceiling.ts
+          grep -q 'openInstances: 1_000' platform/contracts/src/list-ceiling.ts
+          grep -qx 'const listQuestionsAtOnce = 4;' platform/apps/recovery-worker/src/family-loops.ts
+          grep -q 'wishes: dependencies.readingWishes,' platform/apps/server/src/shared-composition.ts
+          grep -q ', listWished: async () => await source.listWished(sourceFamily)' platform/apps/recovery-worker/src/composition.ts
+          if [ "${{ matrix.pace }}" = without ]; then
+            sed -i '/      wishes: dependencies.readingWishes,/d' platform/apps/server/src/shared-composition.ts
+            sed -i 's/, listWished: async () => await source.listWished(sourceFamily)//' platform/apps/recovery-worker/src/composition.ts
+            if grep -q 'wishes: dependencies.readingWishes,' platform/apps/server/src/shared-composition.ts; then exit 1; fi
+            if grep -q 'source.listWished' platform/apps/recovery-worker/src/composition.ts; then exit 1; fi
+          fi
+          git diff
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Build and start the evaluation distribution as the README says
+        run: |
+          docker compose build
+          docker compose up --no-build --wait temporal
+          docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 604800
+          docker compose up --no-build --wait
+
+      - name: Measure
+        run: node trial/lists-at-once.ts ${{ matrix.pace }}
+
+      - name: Show what the services said last
+        if: always()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --no-log-prefix --tail 15 platform-recovery-worker
+          docker compose logs --no-color --tail 15 platform-api bpmn-worker
+          docker compose logs --no-color --no-log-prefix platform-recovery-worker 2>&1 | grep recoveryFailure | tail -20 || true
