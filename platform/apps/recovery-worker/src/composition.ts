@@ -225,6 +225,7 @@ function createDomainRecoveryLoops(
     bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
     sendingBefore,
     workerId: new TextEncoder().encode(config.workerId),
+    candidateLimit: config.candidateLimit,
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,
     itemDeadlineMs: config.itemDeadlineMs,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import {
   LeaseMutationResult,
@@ -366,6 +367,49 @@ test("a family's items never read reach the claims of its loop", async () => {
   assert.deepEqual(claims, [[family, { keys: [key], turn: true }]]);
 });
 
+test("each list asks about four instances at once and takes its whole round as one batch, and every other family keeps the settings", async () => {
+  const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
+  const options = loopOptions();
+  const paces = new Map<string, readonly number[]>();
+  for (const family of recoveryWorkerFamilies) {
+    const waiting = [...keys];
+    const [silent, broken] = [waiting[0]!, waiting[1]!];
+    let answered = 0;
+    let [underWay, most, answeredBesideTheSilent] = [0, 0, 0];
+    const loop = createRecoveryLoops({
+      ...options, batchSize: 10,
+      store: {
+        ...options.store,
+        claimCandidates: async () => waiting.splice(0, 1).map((itemKey) => ({
+          family, itemKey, leaseToken: "00000000-0000-4000-8000-000000000001", workerId: encoder.encode("worker"), leaseExpiresAtEpochMs: 1, attempt: 1,
+        })),
+        complete: async () => LeaseMutationResult.Applied,
+        retry: async () => LeaseMutationResult.Applied,
+      },
+      bindings: recoveryWorkerFamilies.map((each) => ({
+        ...binding(each), listCandidateKeys: async () => keys,
+        handle: async ({ itemKey }: { itemKey: Uint8Array }) => {
+          most = Math.max(most, underWay += 1);
+          const is = (key: Uint8Array) => Buffer.compare(itemKey, key) === 0;
+          await wait(is(silent) ? 200 : 1);
+          underWay -= 1;
+          if (is(silent)) answeredBesideTheSilent = answered;
+          if (is(broken)) throw new Error("no answer");
+          answered += 1;
+          return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+        },
+      })),
+    }).find((each) => each.family === family)!;
+    const controller = new AbortController();
+    await loop.runUntilAborted(controller.signal, async ({ claimed, completed, retried }) => {
+      controller.abort();
+      paces.set(family, [most, claimed, completed, retried, answeredBesideTheSilent]);
+    });
+  }
+  const lists: readonly string[] = [RecoveryWorkerFamily.OperateIncidentSnapshot, RecoveryWorkerFamily.WorkSnapshot];
+  assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, lists.includes(family) ? [4, 40, 39, 1, 38] : [1, 10, 9, 1, 0]]));
+});
+
 test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
   const lines: string[] = [];
   const text = "customer 4711 owes 12.50";
@@ -427,6 +471,7 @@ function loopOptions() {
       fail: async () => LeaseMutationResult.LeaseLost,
     },
     workerId: encoder.encode("worker"),
+    candidateLimit: 1_000,
     batchSize: 1,
     leaseDurationMs: 30_000,
     itemDeadlineMs: 10_000,
