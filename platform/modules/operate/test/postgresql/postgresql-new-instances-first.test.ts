@@ -17,6 +17,7 @@ import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
+import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { completedPage, firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
@@ -172,7 +173,7 @@ if (baseUrl === undefined) {
         });
       }
     };
-    for (let first = 3; first <= 100_001; first += 10_000) await copy("finished", "finished-", first, Math.min(first + 9_999, 100_001));
+    await seedInPortions({ first: 3, last: 100_001 }, async (first, last) => await copy("finished", "finished-", first, last));
     await copy("running-1", "running-", 100_002, 101_000);
     await runtime.query({
       text: `
