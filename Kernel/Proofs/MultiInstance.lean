@@ -42,8 +42,8 @@ open Kernel.Laws.MultiInstance (LoopOf IdsUnique Generated SnapshotFixed Owned B
 instances numbered in item order (`PMI-*`, `SMI-*`; the numbering of
 [Multi-Instance, entry and generation](../../docs/kernel/semantics/MULTI-INSTANCE-SEMANTICS-SPEC.md#entry-and-generation),
 whose offset holds only while no other body of the element begins instances in between). -/
-def Shaped (s : State) (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
-  (loop.mode = .sequential → SequentialSlots run) ∧ (loop.mode = .parallel → ParallelSlots run) ∧ OutputsFit run loop ∧
+def Shaped (outputs : MultiInstanceOutputs) (s : State) (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
+  (loop.mode = .sequential → SequentialSlots run) ∧ (loop.mode = .parallel → ParallelSlots run) ∧ OutputsFit outputs run loop ∧
     NumberedInOrder s run
 
 /-- A running body's instances are isolated: no active instance's scope occurrence lies within another's. -/
@@ -60,7 +60,7 @@ occurrence of the Activity in them (`Laws.MultiInstance.numbered_of_placed`; roo
 indexes agree with its instances (`Laws.State.Coherent`), which every well-formed state gives, as it gives `Apart`. -/
 structure RunFormed (program : Program) (s : State) (run : MultiInstanceRun) : Prop where
   owned : Owned s run
-  shaped : ∀ loop, LoopOf program run.element loop → Shaped s run loop
+  shaped : ∀ loop, LoopOf program run.element loop → Shaped program.options.multiInstanceOutputs s run loop
   apart : Apart s run
   bodyOwns : BodyOwns s run
   unowned : InstancesUnowned s run
@@ -120,7 +120,7 @@ unique. -/
 def RunsShaped (hooks : Hooks) : Prop :=
   ∀ (program : Program) (before after : State) (run : MultiInstanceRun) (loop : MultiInstance),
     IdsUnique program → Commits hooks program before after → run ∈ after.slots.multiInstances → LoopOf program run.element loop →
-    Shaped after run loop
+    Shaped program.options.multiInstanceOutputs after run loop
 
 /-- A body begun by the input has at least one slot; a body running before and after it keeps its snapshot, slot
 count and filled slots. -/

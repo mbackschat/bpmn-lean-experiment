@@ -8,7 +8,7 @@ Deploy exact BPMN bytes, list and inspect versioned definitions, retrieve source
 
 A version with a Timer start [starts instances by itself](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) unless its timer is held; the deployment chooses in the part `timerStart`, and its answer tells the state and who decided it.
 
-A successful deployment answers the engine's `notices` with the definition and stores none of them, so reading the definition later shows none.
+A successful deployment answers the engine's `notices` with the definition and stores none of them. `GET …/versions/{version}/notices` tells those about the model later, by compiling the version's retained files again, so versions deployed before a notice existed tell it too; it answers `null` for them where the engine does not accept the files now. What a deployment tells of the platform and its engine, such as a restored version, is told only then.
 
 Deployment can retain an explicitly selected source overlay alongside BPMN bytes. Exact-version starts and capability reconstruction reuse that retained selection; the [public-delivery contract](https://github.com/mbackschat/bpmn-lean-experiment/blob/404a39d7/docs/BUSINESS-PROCESS-PUBLIC-DELIVERY-PROPOSAL.md#public-deployment-contract) specifies the closed multipart transport and its identity requirements.
 

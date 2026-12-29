@@ -990,7 +990,8 @@ names its output data item (`MultiInstance.OutputsNamed`) and the slots fit the 
 theorem collectsWritten {program : Program} {loop : MultiInstance} {run : MultiInstanceRun} {name : String}
     {written : List (String × Value)} (writes : Laws.MultiInstance.WritesCollection program loop run written)
     (named : MultiInstance.OutputsNamed program loop) (collection : loop.outputCollection = some name)
-    (fits : Laws.MultiInstance.OutputsFit run loop) (value : Value) (present : (name, value) ∈ written) :
+    (fits : Laws.MultiInstance.OutputsFit program.options.multiInstanceOutputs run loop) (value : Value)
+    (present : (name, value) ∈ written) :
     ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) := by
   obtain ⟨aggregates, _, listed⟩ := writes name value present
   obtain ⟨outputs, lists, collects⟩ := listed (named aggregates (by rw [collection]; rfl)) fits

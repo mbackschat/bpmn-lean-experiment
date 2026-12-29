@@ -50,6 +50,13 @@ reads too). -/
 def itemName (ctx : Ctx) (loop : MultiInstance) : Option String :=
   loop.itemUnder ctx.program.options.multiInstanceBinding
 
+/-- The output data item each instance fills its slot with: the loop's own, and none under `MultiInstanceOutputs.none`,
+since CIB reads no `outputDataItem` (CIB-LIM-0001, `BpmnParse.java:1797-1890`). -/
+def slotItem (ctx : Ctx) (loop : MultiInstance) : Option String :=
+  match ctx.program.options.multiInstanceOutputs with
+  | .aggregates => loop.outputDataItem
+  | .none => none
+
 /-- The run of the body occurrence `body`, under its key. -/
 def runOf? (state : State) (body : OccurrenceId) : Option MultiInstanceRun :=
   state.slots.multiInstanceMap[body]?.map (·.asRun body)
@@ -328,12 +335,12 @@ def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstanc
     .ok (generate ctx loop items run priorities bound)
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
-Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the
+Strings only. A loop without an output data item to fill (`slotItem`) takes the empty OutputSet; what its completion writes are the
 instance's result locals (`Kernel.Feature.Work.effectCompletion`). `Kernel.Feature.Work` has checked a User Task's
 submission is exactly the output data item. -/
-def submitted (loop : MultiInstance) (run : MultiInstanceRun) (writes : List (String × Value)) :
+def submitted (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (writes : List (String × Value)) :
     Except Failure (Option Value) :=
-  match loop.outputDataItem, writes with
+  match slotItem ctx loop, writes with
   | none, _ => .ok none
   | some _, [(_, value)] =>
     if run.strings then
@@ -354,15 +361,15 @@ def finish (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (state : 
 def loopOf? (ctx : Ctx) (run : MultiInstanceRun) : Option MultiInstance :=
   ((ctx.program.element? run.element).bind (·.envelope?)).bind (·.multiInstance)
 
-/-- The names an instance's completion leaves as result locals: an effect's result values, unless the loop names an
-output data item. A Call's writes are its output mappings, which CIB performs on the instance execution
+/-- The names an instance's completion leaves as result locals: an effect's result values, unless each fills an
+output data item (`slotItem`). A Call's writes are its output mappings, which CIB performs on the instance execution
 (`CallableElementActivityBehavior.java:132-139`), not results: an item-named target writes the instance's item local,
 which the completion condition reads and the instance's end discards, as CIB's next `performInstance` or the body's
 end does (`SequentialMultiInstanceActivityBehavior.java:53`, `ParallelMultiInstanceActivityBehavior.java:96`). -/
 def resultNames (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (writes : List (String × Value)) :
     List String :=
   let mapped := ((ctx.program.element? run.element).bind (·.activity?)).any fun (_, payload) => payload.work.call?.isSome
-  if loop.outputDataItem.isNone && !mapped then writes.map (·.1) else []
+  if (slotItem ctx loop).isNone && !mapped then writes.map (·.1) else []
 
 /-- `Hooks.completeBody`: an idle body has nothing more to run. -/
 def completeBody (ctx : Ctx) (_ : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
@@ -465,7 +472,7 @@ passes it too (`countOrCheck`), so a completion the count rejects or refuses sta
 Interruption). -/
 def checkInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
     (writes : List (String × Value)) (results : List String) (state : State) : Except Failure (Option Value) := do
-  let output ← submitted loop run writes
+  let output ← submitted ctx loop run writes
   let shadows := results.any fun name => multiInstanceCounterNames.contains name || some name == itemName ctx loop
   let intact := holdsCounts ctx (state.ownVariables run.scope) (bodyCounts loop run.iterations.size run.completed) &&
     holdsCounts ctx (state.ownVariables scope) (instanceCounts index)

@@ -247,11 +247,12 @@ def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Ex
   | some _, [] => .error (.rejected "output-unavailable")
   | _, _ => .error (.rejected "undeclared-output")
 
-/-- The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the loop declares
-none and the submission installs variables (CIB-EXT-0005), where CIB's `TaskService.complete` sets the instance's
-submission through its task execution as for any task. -/
-def submittedItem (submission : SubmissionRule) (envelope : Envelope) : Option MultiInstance :=
-  envelope.multiInstance.filter fun loop => loop.outputDataItem.isSome || submission == .outputSet
+/-- The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the submission
+installs variables (CIB-EXT-0005) and the loop declares none or `MultiInstanceOutputs.none` reads none (CIB-LIM-0001).
+There CIB's `TaskService.complete` sets the instance's submission through its task execution as for any task. -/
+def submittedItem (options : ProfileOptions) (envelope : Envelope) : Option MultiInstance :=
+  envelope.multiInstance.filter fun loop => options.submission == .outputSet ||
+    (options.multiInstanceOutputs == .aggregates && loop.outputDataItem.isSome)
 
 /-- The frame an open item's outputs read (`Ctx.activityScope`): CIB evaluates an output parameter in the Activity's
 execution (`OutputParameter.java:47`). -/
@@ -274,8 +275,8 @@ value from the task's own local scope occurrence, as `TaskService.complete` sets
 reaches its nearest owner or the root. The write is its own signal ahead of the completion, so the outgoing conditions
 read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that write
 left them (`Ctx.outputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`Ctx.completionOutputs`), which for a task without
-outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
-(`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies at
+outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead where the
+profile reads one (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies at
 once through `write` (`Data.writeOutputs`), so the instance's completion offers it before the loop goes on
 (`Step.continueAfter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so
 the task's own locals are names it may submit (UTL-TASK-01; `Submission`). -/
@@ -284,11 +285,11 @@ def completeUserTask (write : Ctx → ScopeOccurrenceId → List (String × Valu
   admitValues ctx.program.options.bounds (values.map (·.2))
   if let some limit := ctx.program.options.scopeChainSubmissionBytes then
     Submission.check ctx state (state.ownScope item.id.occurrence item.scope) limit values
-  match submittedItem ctx.program.options.submission payload.envelope with
+  match submittedItem ctx.program.options payload.envelope with
   | some loop =>
     instanceOutput loop values
-    -- CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
-    -- (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
+    -- A submission that installs variables also reaches the name's nearest owner or the root (CIB-EXT-0005); the slot
+    -- keeps BPMN 2.0.2 §13.3.7.
     let installed ← if ctx.program.options.submission == .installsVariables then
         write ctx item.scope values { rule := .outward, source := state.occurrenceSource item.id.occurrence } state else .ok state
     .ok (installed.signal (.complete item.id.occurrence .outgoing (.values values) .own))

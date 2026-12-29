@@ -41,6 +41,7 @@ import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
 import type { KernelSource } from "./source.js";
+import { outputCollectionNotices } from "./output-collection.js";
 import { parseJuel } from "./juel.js";
 import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } from "./wire.js";
 import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
@@ -404,7 +405,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed)],
+    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed),
+      ...outputCollectionNotices(ctx.nodes, elements, flows, options)],
       refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };

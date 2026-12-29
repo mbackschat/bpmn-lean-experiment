@@ -46,7 +46,8 @@ theorem generate_framed {ctx : Ctx} {loop : MultiInstance} {items : Array Value}
     {base : MultiInstanceRun} (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances [])
     (framed : RunsFramed ctx.program state) (placed : RunPlaced state base)
-    (sequential : loop.mode = .sequential → SequentialSlots base) (fits : OutputsFit base loop)
+    (sequential : loop.mode = .sequential → SequentialSlots base)
+    (fits : OutputsFit ctx.program.options.multiInstanceOutputs base loop)
     (looped : LoopOf ctx.program base.element loop) :
     RunsFramed ctx.program (Feature.MultiInstance.generate ctx loop items base priorities state) := by
   have ops := Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program

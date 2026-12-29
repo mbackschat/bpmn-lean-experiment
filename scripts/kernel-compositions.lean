@@ -413,7 +413,7 @@ theorem registered_runsShaped {program : Program} (admitted : AdmissionRegistry.
     {before after : State} {run : MultiInstanceRun} {loop : MultiInstance}
     (commits : Proofs.MultiInstance.Commits Registry.hooks program before after)
     (member : run ∈ after.slots.multiInstances) (looped : Laws.MultiInstance.LoopOf program run.element loop) :
-    Proofs.MultiInstance.Shaped after run loop :=
+    Proofs.MultiInstance.Shaped program.options.multiInstanceOutputs after run loop :=
   Proofs.MultiInstance.registered_runsShaped program before after run loop
     (Laws.AdmissionRegistry.referencesPlaced_of_admit admitted).ids commits member looped
 

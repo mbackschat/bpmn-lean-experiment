@@ -19,6 +19,7 @@ import {
   MessageCorrelation,
   MessageNames,
   MultiInstanceCounters,
+  MultiInstanceOutputs,
   LocalValues,
   SubmissionRule,
   TechnicalFailure,
@@ -35,6 +36,7 @@ import {
   type Mapping,
   MappingDialect,
   type MultiInstance,
+  type ProfileOptions,
   type Program,
   type RuleWork,
   type CallerRef,
@@ -467,13 +469,14 @@ function instanceOutput(loop: MultiInstance, values: readonly Binding[]): Result
 }
 
 /**
- * The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the loop declares
- * none and the submission installs variables (CIB-EXT-0005), where CIB's `TaskService.complete` sets the instance's
- * submission through its task execution as for any task.
+ * The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the submission
+ * installs variables (CIB-EXT-0005) and the loop declares none or `MultiInstanceOutputs.None` reads none (CIB-LIM-0001).
+ * There CIB's `TaskService.complete` sets the instance's submission through its task execution as for any task.
  */
-function submittedItem(submission: SubmissionRule, envelope: Envelope): MultiInstance | null {
+function submittedItem(options: ProfileOptions, envelope: Envelope): MultiInstance | null {
   const loop = envelope.multiInstance;
-  return loop !== null && (loop.outputDataItem !== null || submission === SubmissionRule.OutputSet) ? loop : null;
+  return loop !== null && (options.submission === SubmissionRule.OutputSet ||
+    (options.multiInstanceOutputs === MultiInstanceOutputs.Aggregates && loop.outputDataItem !== null)) ? loop : null;
 }
 
 /**
@@ -497,8 +500,8 @@ function shadowsCounter(ctx: Ctx, envelope: Envelope, values: readonly Binding[]
  * reaches its nearest owner or the root. The write is its own signal ahead of the completion, so the outgoing conditions
  * read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that
  * write left them (`ctxOutputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`completionOutputs`), which for a task without
- * outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
- * (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies
+ * outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead where the
+ * profile reads one (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies
  * at once through `write` (`Data.writeOutputs`), so the instance's completion offers it before the loop goes on
  * (`continueAfter` in `step.ts`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so the
  * task's own locals are names it may submit (UTL-TASK-01; `user-task.ts`).
@@ -526,12 +529,12 @@ export function completeUserTask(
     const checked = Submission.check(ctx, state, ownScope(state, item.id.occurrence, item.scope), limit, values);
     if (!checked.ok) return failedWith(checked.failure);
   }
-  const loop = submittedItem(ctx.program.options.submission, payload.envelope);
+  const loop = submittedItem(ctx.program.options, payload.envelope);
   if (loop !== null) {
     const submitted = instanceOutput(loop, values);
     if (!submitted.ok) return failedWith(submitted.failure);
-    // CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
-    // (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
+    // A submission that installs variables also reaches the name's nearest owner or the root (CIB-EXT-0005); the slot
+    // keeps BPMN 2.0.2 §13.3.7.
     const installed = ctx.program.options.submission === SubmissionRule.InstallsVariables
       ? write(ctx, item.scope, values, { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) }, state)
       : committed(state);

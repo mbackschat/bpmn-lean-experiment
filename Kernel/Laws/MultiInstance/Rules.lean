@@ -310,11 +310,13 @@ def SequentialSlots (run : MultiInstanceRun) : Prop :=
 def ParallelSlots (run : MultiInstanceRun) : Prop :=
   ∀ slot ∈ run.instances, slot ≠ .waiting
 
-/-- A filled slot holds what its instance submitted (`SMI-ITERATE-01`, `PMI-COMPLETE-01`): an output whenever the loop
-names an output data item, and a String when the input collection is a String List, whose output collection holds
-Strings only (`MultiInstance.submitted`). -/
-def OutputsFit (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
-  ∀ output, Iteration.completed output ∈ run.instances → (loop.outputDataItem.isSome → output.isSome) ∧
+/-- A filled slot holds what its instance submitted (`SMI-ITERATE-01`, `PMI-COMPLETE-01`): an output whenever the
+profile aggregates and the loop names an output data item, which `MultiInstanceOutputs.none` never reads (CIB-LIM-0001),
+and a String when the input collection is a String List, whose output collection holds Strings only
+(`MultiInstance.submitted`). -/
+def OutputsFit (outputs : MultiInstanceOutputs) (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
+  ∀ output, Iteration.completed output ∈ run.instances →
+    (outputs = .aggregates → loop.outputDataItem.isSome → output.isSome) ∧
     ∀ value, output = some value → run.strings = true → ∃ text, value = .string text
 
 /-! ## Completion and output -/

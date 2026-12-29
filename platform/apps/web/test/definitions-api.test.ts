@@ -178,6 +178,19 @@ test("sends each DMN file as a part of its own, and reads a version's files only
   await assert.rejects(client.listDecisionFiles(definition), DefinitionProtocolError);
 });
 
+test("reads a version's notices only as that version's, and those nobody can tell as none told", async () => {
+  const { definition } = deployedResult(encoder.encode("<definitions/>"));
+  const requested: string[] = [];
+  let answered = { processId: definition.processId, version: definition.version as number, notices: [{ code: "c", element: "E", detail: "d" }] as unknown };
+  const client = new DefinitionApiClient("https://platform.test/", async (url) => { requested.push(String(url)); return jsonResponse(200, answered); });
+  assert.deepEqual(await client.getNotices(definition), answered);
+  assert.match(requested[0]!, /\/versions\/\d+\/notices$/u);
+  answered = { ...answered, notices: null };
+  assert.deepEqual(await client.getNotices(definition), answered);
+  answered = { ...answered, version: definition.version + 1 };
+  await assert.rejects(client.getNotices(definition), DefinitionProtocolError);
+});
+
 for (const [name, id] of [["bare LF", "literal\nID"], ["bare CR", "literal\rID"], ["paired CRLF", "literal\r\nID"]] as const) {
   test(`serialized deployment preserves an overlay ID containing ${name}`, async () => {
     const bytes = encoder.encode("<definitions>literal\r\nID</definitions>");

@@ -113,7 +113,7 @@ type AcceptedCompilation = Extract<
   { status: "accepted" }
 >;
 
-/** What the engine accepted but does not execute: answered once with the deployment and stored with no version. */
+/** What the engine accepted but does not execute: answered with the deployment, stored with no version and read again from its files. */
 export type DefinitionNotice = AcceptedCompilation["notices"][number];
 
 export type DefinitionSourceIdentity = DefinitionCompilationResult["source"];
