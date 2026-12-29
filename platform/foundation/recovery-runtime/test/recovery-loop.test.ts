@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
@@ -12,6 +13,7 @@ import {
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
   RecoveryLoop,
+  RecoveryRaceLostError,
 } from "../dist/index.js";
 import type {
   ClaimCandidatesInput,
@@ -272,6 +274,88 @@ test("a claim that fails ends the batch once the attempts under way are settled"
     },
   })).runOnce(), lost);
   assert.deepEqual([claims, settled], [2, 1]);
+});
+
+test("a list or a claim that fails stays in its family, which tries again ever later, and only a store that is none ends it", async () => {
+  const slow = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+  const gone = new Error("connect ECONNREFUSED");
+  for (const failing of ["listNeverRead", "listCandidateKeys", "claimCandidates"] as const) {
+    const controller = new AbortController();
+    const store = new FakeLeaseStore([lease(1)]);
+    const reported: unknown[] = [];
+    const runs: unknown[] = [];
+    const askedAt: number[] = [];
+    let storeIsGone = false;
+    const claim = store.claimCandidates.bind(store);
+    const times = 4;
+    const fails = async () => {
+      askedAt.push(performance.now());
+      if (askedAt.length !== times) throw slow;
+    };
+    store.claimCandidates = async (input) => {
+      if (failing === "claimCandidates") await fails();
+      return await claim(input);
+    };
+    await new RecoveryLoop(store, loopOptions({
+      batchSize: 1, pollingDelayMs: 1, retryDelayMs: 20,
+      listNeverRead: async () => { if (failing === "listNeverRead") await fails(); return [] as never; },
+      listCandidateKeys: async () => { if (failing === "listCandidateKeys") await fails(); return [Uint8Array.of(1)] as never; },
+      confirmStore: async () => { if (storeIsGone) throw gone; },
+      reportFailure: (error) => { reported.push(error); },
+    })).runUntilAborted(controller.signal, ({ completed, errors }, storeFailure, familyFailure) => {
+      runs.push([completed, errors, storeFailure?.error ?? null, familyFailure?.error ?? null]);
+      if (completed === 1) storeIsGone = true;
+      if (errors > 0) controller.abort();
+    });
+    assert.deepEqual(runs, [[0, 0, null, slow], [0, 0, null, slow], [0, 0, null, slow], [1, 0, null, null], [0, 1, gone, slow]], failing);
+    assert.deepEqual(reported, [slow, slow, slow, slow, gone], failing);
+    const pauses = askedAt.slice(1).map((at, index) => at - askedAt[index]!);
+    [19, 39, 79].forEach((least, index) => assert.ok(pauses[index]! >= least, `${failing}: pause ${String(index)} of ${String(pauses[index])} ms`));
+    assert.ok(pauses[3]! < 79, `${failing}: a list that came right is asked for as before`);
+  }
+});
+
+test("a family's pause stays far below the age at which its items count as too old, however long its list fails", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  // The loop imports the timer by its name, which follows the mocked one only so.
+  syncBuiltinESMExports();
+  context.after(() => {
+    context.mock.timers.reset();
+    syncBuiltinESMExports();
+  });
+  const controller = new AbortController();
+  const askedAt: number[] = [];
+  const running = new RecoveryLoop(new FakeLeaseStore([]), loopOptions({
+    pollingDelayMs: 250, retryDelayMs: 1_000,
+    listCandidateKeys: async () => { askedAt.push(Date.now()); throw new Error("canceling statement due to statement timeout"); },
+  })).runUntilAborted(controller.signal, () => undefined);
+  for (let turn = 0; askedAt.length < 8 && turn < 1_000; turn += 1) {
+    await new Promise((resolve) => { setImmediate(resolve); });
+    context.mock.timers.tick(100);
+  }
+  controller.abort();
+  await running;
+  const pauses = askedAt.slice(1).map((at, index) => Math.round((at - askedAt[index]!) / 1_000));
+  assert.deepEqual(pauses, [1, 2, 4, 5, 5, 5, 5]);
+});
+
+test("a family that settled items before a claim failed rests as after a first failure", async () => {
+  const controller = new AbortController();
+  const settledAt: number[] = [];
+  let claims = 0;
+  const store = new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4), lease(5), lease(6)]);
+  const claim = store.claimCandidates.bind(store);
+  store.claimCandidates = async (input) => {
+    claims += 1;
+    if (claims % 2 === 0) throw new Error("canceling statement due to statement timeout");
+    return await claim(input);
+  };
+  await new RecoveryLoop(store, loopOptions({
+    batchSize: 2, concurrency: 1, pollingDelayMs: 1, retryDelayMs: 20,
+    handle: async () => { settledAt.push(performance.now()); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+  })).runUntilAborted(controller.signal, () => { if (settledAt.length === 5) controller.abort(); });
+  const last = settledAt[4]! - settledAt[3]!;
+  assert.ok(last < 160, `the fourth pause of ${String(last)} ms did not grow to 160`);
 });
 
 test("an undecided item keeps its lease's count and waits longer after every attempt", async () => {
@@ -556,39 +640,39 @@ test("a reporter that throws changes nothing that becomes of an item", async () 
   assert.deepEqual(failing, await run(() => undefined));
 });
 
-test("a failed settlement is reported, and the first one of a batch reaches the observer beside its result", async () => {
+test("a write that fails belongs to its item, and the first failure of the store itself reaches the observer beside its result", async () => {
   const controller = new AbortController();
   const [first, second] = [new Error("connection lost"), new Error("connection refused")];
+  const refusedItem = new Error("the item's row is refused");
+  let confirmed = 0;
   const reported: unknown[] = [];
-  const observed: Array<Readonly<{ run: RecoveryLoopRun; settlementFailure: RecoveryCause }>> = [];
-  const loop = new RecoveryLoop(new FakeLeaseStore([lease(1), lease(2)]), loopOptions({
+  const observed: Array<Readonly<{ run: RecoveryLoopRun; storeFailure: RecoveryCause }>> = [];
+  const store = new FakeLeaseStore([lease(1), lease(2), lease(3)]);
+  const loop = new RecoveryLoop(store, loopOptions({
     reportFailure: (error) => { reported.push(error); },
-    handle: async ({ itemKey }) => ({
-      kind: RecoveryHandlerOutcomeKind.Complete,
-      apply: async () => { throw itemKey[0] === 1 ? first : second; },
-      cause: null,
-    }),
+    confirmStore: async () => { if ((confirmed += 1) > 1) throw confirmed === 2 ? first : second; },
+    handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => { throw refusedItem; }, cause: null }),
   }));
-  await loop.runUntilAborted(controller.signal, (run, settlementFailure) => {
-    observed.push({ run, settlementFailure });
+  await loop.runUntilAborted(controller.signal, (run, storeFailure) => {
+    observed.push({ run, storeFailure });
     controller.abort();
   });
-  assert.deepEqual(observed.map(({ run }) => run), [{ claimed: 2, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 2 }]);
-  assert.equal(observed[0]?.settlementFailure?.error, first);
-  assert.equal(reported.length, 2);
-  assert.equal(reported[0], first);
-  assert.equal(reported[1], second);
+  assert.deepEqual(observed.map(({ run }) => run), [{ claimed: 3, completed: 0, retried: 1, permanentlyFailed: 0, leaseLost: 0, errors: 2 }]);
+  assert.equal(observed[0]?.storeFailure?.error, first);
+  assert.deepEqual(reported, [refusedItem, refusedItem, first, refusedItem, second]);
 });
 
-test("a settlement that lost a wait for another transaction is reported once and only tried again, and any other failure of the database is not", async () => {
+test("an item whose write failed is given back while the store is one to work with, and a store that is not ends the loop's Worker", async () => {
   const refused = (code: string) => Object.assign(new Error(`refused with ${code}`), { code });
-  const attempt = async (kind: "complete" | "retry" | "undecided" | "fail", ...errors: readonly Error[]) => {
+  const another = new Error("another schema");
+  const attempt = async (kind: "complete" | "retry" | "undecided" | "fail", errors: readonly Error[], confirmStore = async () => undefined) => {
     const reported: unknown[] = [];
-    const store = new FakeLeaseStore([lease(1)]);
+    const store = new FakeLeaseStore([{ ...lease(1), attempt: 3 }]);
     store.outcomeErrors.push(...errors);
     const apply = async () => undefined;
     const run = await new RecoveryLoop(store, loopOptions({
       retryDelayMs: 7,
+      confirmStore,
       reportFailure: (error) => { reported.push(error); },
       handle: async () => {
         switch (kind) {
@@ -600,17 +684,24 @@ test("a settlement that lost a wait for another transaction is reported once and
       },
     })).runOnce();
     assert.equal(run.claimed, 1);
-    assert.deepEqual(reported, errors);
-    return [run.completed, run.permanentlyFailed, run.retried, run.errors, store.outcomeWrites];
+    return { counts: [run.completed, run.permanentlyFailed, run.retried, run.errors, store.outcomeWrites], delayMs: store.retryDelaysMs.at(-1), reported };
   };
-  for (const code of ["55P03", "40P01"]) {
+  const cut = new Error("Connection terminated unexpectedly");
+  const raceLost = new RecoveryRaceLostError("another writer came first");
+  for (const error of [raceLost, refused("55P03"), refused("40P01"), refused("25P03"), refused("57014"), refused("23505"), cut]) {
     for (const kind of ["complete", "retry", "undecided", "fail"] as const) {
-      assert.deepEqual(await attempt(kind, refused(code)), [0, 0, 1, 0, 2], `${kind} ${code}`);
+      const { counts, reported } = await attempt(kind, [error]);
+      assert.deepEqual([counts, reported], [[0, 0, 1, 0, 2], [error]], `${kind}: ${error.message}`);
     }
-    assert.deepEqual(await attempt("complete", refused(code), refused(code)), [0, 0, 1, 0, 2], "the lease is left to run out");
-    assert.deepEqual(await attempt("complete", refused(code), refused("57P01")), [0, 0, 0, 1, 2]);
+    const again = refused("57P01");
+    assert.deepEqual(await attempt("complete", [error, again]), { counts: [0, 0, 1, 0, 2], delayMs: error === raceLost || ("code" in error && ["55P03", "40P01"].includes(String(error.code))) ? 7 : 28, reported: [error, again] });
+    assert.deepEqual((await attempt("complete", [error, refused("55P03")])).counts, [0, 0, 1, 0, 2], "the lease is left to run out");
   }
-  for (const code of ["57014", "40001", "23505"]) assert.deepEqual(await attempt("complete", refused(code)), [0, 0, 0, 1, 1], code);
+  const { counts, reported } = await attempt("complete", [cut], async () => { throw another; });
+  assert.deepEqual([counts, reported], [[0, 0, 0, 1, 1], [cut, another]], "the item is not written again");
+  for (const lost of [refused("55P03"), raceLost]) {
+    assert.deepEqual((await attempt("complete", [lost], async () => { throw another; })).counts, [0, 0, 1, 0, 2], "it says nothing of the store");
+  }
 });
 
 test("reports every polling result before sleeping or starting another batch", async () => {

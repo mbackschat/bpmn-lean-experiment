@@ -49,11 +49,15 @@ No failure waits for this line. Standard error says at once why something failed
 
 | `event` | When | Fields |
 |---|---|---|
-| `recoveryFailure` | a step, or the write of its outcome, met an error; the item goes on as its outcome says | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
+| `recoveryFailure` | a step met an error, and the item goes on as its outcome says; or the write of its outcome, or the list of the family's items, failed and is tried again | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
 | `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
-| `recoveryWorkerFailure` | the worker ends, with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
+| `recoveryWorkerFailure` | [the worker ends](#when-the-worker-ends), with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
 
 The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line of its own and only counts as `retried` in the summary.
+
+### When the worker ends
+
+What fails stays where it fails, and the line above tells the cause. A failed write of one item leaves nothing of it stored, and the item is tried again after a pause that grows to five minutes. The pause stays short where another transaction only came first. A family that could not list or claim its items asks again after a pause of at most five seconds, so that its items are read soon after the fault is over. The worker ends only when the database refuses it: when it does not have the version and the schema epoch this worker is made for, or takes no lease, as when its disk is full, it can only be read or the worker lost its rights. It checks that after each such failure except a write that only came second. A database that is slow, away or cuts the connection is waited for, however long that lasts, and each new attempt uses a new connection; only the start needs a database that answers at once. A family whose list fails every time does not end it, and the items of that family stay as they are meanwhile. Beside the log, the health check shows it: with `PLATFORM_RECOVERY_WORKER_HEALTH_FILE` set, the worker keeps a file at that path that names each such family and since when it fails. The file is there once the start succeeded, and empty while every family can list and claim. A family stays in it until its next batch is over, which can take minutes after a long fault. Two workers must not share a path, or one hides what the other says. The [evaluation distribution](../../../compose.yaml) reads it, so `docker compose ps` calls the worker `unhealthy` after a minute of it, and `docker inspect` shows the family.
 
 ### Items given up for good
 

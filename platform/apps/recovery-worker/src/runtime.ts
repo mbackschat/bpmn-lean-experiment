@@ -21,6 +21,9 @@ export type RecoveryRunReporter = (
   report: RecoveryRunReport,
 ) => void | Promise<void>;
 
+/** Told after each batch whether the family could not list or claim its items. */
+export type FamilyNote = (family: RecoveryWorkerFamily, isFailing: boolean) => void;
+
 export type CloseableOwner = Readonly<{ close(): void | Promise<void> }>;
 
 export class RecoveryWorkerInfrastructureError extends Error {
@@ -40,6 +43,7 @@ export class RecoveryWorkerRuntime {
   readonly #engineOwner: CloseableOwner;
   readonly #postgresqlOwner: CloseableOwner;
   readonly #report: RecoveryRunReporter;
+  readonly #noteFamily: FamilyNote;
   readonly #controller = new AbortController();
   #runPromise: Promise<void> | null = null;
   #closePromise: Promise<void> | null = null;
@@ -49,11 +53,13 @@ export class RecoveryWorkerRuntime {
     engineOwner: CloseableOwner,
     postgresqlOwner: CloseableOwner,
     report: RecoveryRunReporter = createRecoveryRunSummary(),
+    noteFamily: FamilyNote = () => undefined,
   ) {
     this.#loops = snapshotLoops(loops);
     this.#engineOwner = engineOwner;
     this.#postgresqlOwner = postgresqlOwner;
     this.#report = report;
+    this.#noteFamily = noteFamily;
   }
 
   run(): Promise<void> {
@@ -73,10 +79,11 @@ export class RecoveryWorkerRuntime {
     let firstFailure: unknown;
     const running = this.#loops.map(async (loop) => {
       try {
-        await loop.runUntilAborted(this.#controller.signal, async (run, settlementFailure) => {
+        await loop.runUntilAborted(this.#controller.signal, async (run, storeFailure, familyFailure) => {
+          this.#noteFamily(loop.family, familyFailure !== null);
           await this.#report({ family: loop.family, run: { ...run } });
           if (run.errors > 0) {
-            throw new RecoveryWorkerInfrastructureError(loop.family, settlementFailure);
+            throw new RecoveryWorkerInfrastructureError(loop.family, storeFailure);
           }
         });
         if (!this.#controller.signal.aborted) {

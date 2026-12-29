@@ -5,7 +5,6 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import type {
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
@@ -22,17 +21,18 @@ import {
   noteHistoryRead,
   noteKnownToEngine,
   noteUnknownToEngine,
-  readStoredExecutionPublication,
-  sameCanonicalValue,
+  readStoredExecutionHead,
+  sameExecutionHead,
   sameRegistration,
   writeAppliedExecutionPublication,
   writeExecutionPublicationHeader,
 } from "./execution-publication-storage.js";
-import type { StoredExecutionPublication } from "./execution-publication-storage.js";
+import type { StoredExecutionHead } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
-import { settleStoredStepContribution } from "./postgresql-step-statistics.js";
+import { isOverForGood, settleExecutionContribution } from "./postgresql-step-statistics.js";
+import type { PreparedSteps } from "./postgresql-step-statistics.js";
 
 /** What the engine can no longer reach of an instance after the retained head, which `page` then follows. */
 export type PreparedExecutionGap = Readonly<{ throughRevision: number; early: boolean }>;
@@ -55,7 +55,8 @@ export async function applyPreparedExecutionPublicationPage(
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
   page: ExecutionPublicationPage,
-  gap: PreparedExecutionGap | null = null,
+  gap: PreparedExecutionGap | null,
+  steps: PreparedSteps,
 ): Promise<void> {
   const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedImage);
   const prior = expectedImage ?? createEmptyExecutionPublicationProjection(
@@ -68,7 +69,9 @@ export async function applyPreparedExecutionPublicationPage(
   else await noteHistoryRead(session, next);
   if (unknownToEngine) await noteKnownToEngine(session, next.identity.processInstanceId);
   // The reason of a stop, or an end without a new step, can arrive after the last occurrences, which nothing writes again then.
-  if (gap !== null || isOverForGood(prior) || isOverForGood(next)) await settleStoredStepContribution(session, expectedRegistration);
+  if (gap !== null || isOverForGood(prior) || isOverForGood(next)) {
+    await settleExecutionContribution(session, expectedRegistration, prior, next, steps);
+  }
 }
 
 async function databaseTime(session: PostgresqlSession): Promise<number> {
@@ -92,12 +95,13 @@ export async function applyPreparedExecutionPublicationMark(
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
   marked: ExecutionPublicationProjectionImage,
+  steps: PreparedSteps,
 ): Promise<void> {
   const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedImage);
   await writeExecutionPublicationHeader(session, marked);
   await noteHistoryRead(session, marked);
   if (unknownToEngine) await noteKnownToEngine(session, marked.identity.processInstanceId);
-  await settleStoredStepContribution(session, expectedRegistration);
+  await settleExecutionContribution(session, expectedRegistration, expectedImage, marked, steps);
 }
 
 /** Notes that the engine did not know the instance when it was asked for what follows the retained image. */
@@ -120,24 +124,19 @@ export async function applyPreparedKnownToEngine(
   await noteKnownToEngine(session, expectedRegistration.instance.processInstanceId);
 }
 
-/** Whether the instance can have a final contribution. That of a running one follows its occurrences alone. */
-function isOverForGood(image: ExecutionPublicationProjectionImage): boolean {
-  return isFinal(image) || image.status === ExecutionPublicationProjectionStatus.EndedOutside;
-}
-
-/** Locks the instance's projections and requires them to be what was prepared from. */
+/** Locks the instance's projections and requires them to be what was prepared from, without reading the history again. */
 async function requirePreparedExecution(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
-): Promise<StoredExecutionPublication> {
+): Promise<StoredExecutionHead> {
   const { processInstanceId } = expectedRegistration.instance;
   await lockProjectedInstance(session, processInstanceId);
-  const stored = await readStoredExecutionPublication(session, processInstanceId);
+  const stored = await readStoredExecutionHead(session, processInstanceId);
   if (
     stored === null ||
     !sameRegistration(stored.registration, expectedRegistration) ||
-    !sameCanonicalValue(stored.image, expectedImage)
+    !sameExecutionHead(stored.head, expectedImage)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }

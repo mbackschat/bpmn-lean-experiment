@@ -6,6 +6,7 @@ import { LeaseMutationResult } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   checkRecoveryWorkerReadiness,
+  confirmRecoveryWorkerStore,
 } from "../dist/readiness.js";
 import { reportRecoveryWorkerFailure } from "../dist/runtime.js";
 
@@ -72,6 +73,36 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
   }, LeaseMutationResult.LeaseLost);
   await assert.rejects(checkRecoveryWorkerReadiness(fixture.options), /readiness lease/u);
   assert.equal(fixture.engineCalls(), 0);
+});
+
+test("a store that PostgreSQL refuses is none to work with, and one that is slow, cut or away is one to wait for, though no start succeeds with it", async () => {
+  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 42 };
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+  await confirmRecoveryWorkerStore(readinessFixture(row).options);
+  await assert.rejects(confirmRecoveryWorkerStore(readinessFixture({ ...row, schema_epoch: 41 }).options), /contract/u);
+  const failing = (failure: Error) => {
+    const { options } = readinessFixture(row);
+    const fails = async () => { throw failure; };
+    return [
+      { ...options, runtime: { query: fails } as never },
+      { ...options, leaseStore: { ...options.leaseStore, claimCandidates: fails } as never },
+      { ...options, leaseStore: { ...options.leaseStore, complete: fails } as never },
+    ];
+  };
+  const refusals = ["53100", "25006", "42501", "28P01", "3D000", "42P01"].map(coded);
+  for (const refused of [...refusals, new AggregateError([coded("53100"), new Error("Query read timeout")], "both failed")]) {
+    for (const options of failing(refused)) await assert.rejects(confirmRecoveryWorkerStore(options), (error) => error === refused, refused.message);
+  }
+  const passing = [
+    ...["57014", "55P03", "25P03", "40P01", "57P01", "57P03", "53300", "08006", "ECONNREFUSED", "ECONNRESET", "EPIPE"].map(coded),
+    new Error("Query read timeout"), new Error("timeout exceeded when trying to connect"), new Error("Connection terminated unexpectedly"),
+  ];
+  for (const slow of passing) {
+    for (const options of failing(slow)) {
+      await confirmRecoveryWorkerStore(options);
+      await assert.rejects(checkRecoveryWorkerReadiness(options), (error) => error === slow, slow.message);
+    }
+  }
 });
 
 test("says that the engine refused the connection and which settings to look at, and shows nothing of the cause's text", async () => {

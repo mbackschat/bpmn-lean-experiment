@@ -1,6 +1,7 @@
 export {
   createPostgresqlRuntime,
   InvalidPostgresqlRuntimeOptionsError,
+  sqlStateOf,
 } from "./postgresql-runtime.js";
 export type {
   PostgresqlQuery,

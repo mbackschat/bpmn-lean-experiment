@@ -160,6 +160,8 @@ export type RecoveryLoopOptions = Readonly<{
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
   ) => Promise<RecoveryHandlerOutcome>;
+  /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
+  confirmStore?: () => Promise<void>;
   /**
    * Told each error the loop or a handler caught, before the item is settled, and a `RecoveryItemGivenUpError` once for each
    * item that is given up for good, after that is stored; the error behind it is then its cause and has no report of its
@@ -171,17 +173,22 @@ export type RecoveryLoopOptions = Readonly<{
 export type RecoveryLoopRun = Readonly<{
   claimed: number;
   completed: number;
-  /** Items that are taken again: after their delay, or after their lease where an attempt still wrote when its time was over. */
+  /** Items that are taken again, those whose write failed too: after their delay, or after their lease where nothing could be written of them. */
   retried: number;
   permanentlyFailed: number;
   leaseLost: number;
   errors: number;
 }>;
 
-/** `settlementFailure` is the first error behind `run.errors`. */
+/**
+ * `run.errors` counts how often something failed and the store then turned out to be none to work with (`confirmStore`), and
+ * `storeFailure` is the first error that told so. No family can go on then. `familyFailure` is the error of the family's list or
+ * of a claim, which ended the batch.
+ */
 export type RecoveryLoopObserver = (
   run: RecoveryLoopRun,
-  settlementFailure: RecoveryCause,
+  storeFailure: RecoveryCause,
+  familyFailure: RecoveryCause,
 ) => void | Promise<void>;
 
 /** An item that no Worker takes again. The same item has no second one, unless its stored failure is removed by hand. */
@@ -196,6 +203,12 @@ export class RecoveryItemGivenUpError extends Error {
     this.reason = reason;
   }
 }
+
+/**
+ * What an item's write throws where another writer changed the item's data since they were read. That is no fault: nothing was
+ * written, and the same work, done anew, may well succeed at once.
+ */
+export class RecoveryRaceLostError extends Error {}
 
 export class InvalidRecoveryInputError extends Error {
   readonly field: string;

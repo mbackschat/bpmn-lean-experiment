@@ -39,6 +39,12 @@ export type ExecutionPublicationProjectionImage = Readonly<{
   current: CurrentCommittedExecution | null;
 }>;
 
+/**
+ * An image without its history. In a store the head tells the history too: whoever adds a batch or a gap brings the head
+ * further in the same transaction, and nobody changes one that is stored.
+ */
+export type ExecutionPublicationHead = Omit<ExecutionPublicationProjectionImage, "batches" | "gaps">;
+
 export interface ExecutionPublicationRepository {
   /** Notes since when the engine does not know the instance; the next page takes that back. */
   noteUnknown(processInstanceId: string): Promise<void>;
