@@ -45,6 +45,16 @@ export const TimerStartSetter = {
 
 export type TimerStartSetter = typeof TimerStartSetter[keyof typeof TimerStartSetter];
 
+/** What the engine turned out to lack, as after Temporal was put back to an older state. Nothing starts by itself then until the process is deployed again. */
+export const TimerStartEngineLack = {
+  /** This version, which is the current one on the platform. */
+  Version: "version",
+  /** The version that took the place of this one. The engine still runs this one, whose timer is held for that. */
+  LaterVersion: "laterVersion",
+} as const;
+
+export type TimerStartEngineLack = typeof TimerStartEngineLack[keyof typeof TimerStartEngineLack];
+
 export const TimerStartNotMadeReason = {
   /** The engine refused the start; `refusal` is its code. */
   Refused: "refused",
@@ -109,7 +119,10 @@ export type PublicTimerStart = DeepReadonly<{
   revision: number;
   /** The engine has not confirmed the state yet, so a held timer may still start an instance and an active one may not. */
   pending: boolean;
-  /** `actorId` is told of `operator` and `fromVersion`, the version it was taken over from, of `inherited`; otherwise they are `null`. */
+  engineLacks: TimerStartEngineLack | null;
+  /** When the engine last told this timer; everything it is told of here is that old. `null` before the first time. */
+  readAt: string | null;
+  /** `actorId` is told of `operator`, but not in the answer to a deployment, and `fromVersion`, the version it was taken over from, of `inherited`; otherwise they are `null`. */
   setBy: { by: TimerStartSetter; actorId: string | null; fromVersion: number | null; at: string };
   /** The next date, of a held timer the first one it would keep if it were released now; `null` while none is known. */
   nextDueAt: string | null;
@@ -125,6 +138,7 @@ const handStates: readonly StartByHandState[] = Object.values(StartByHandState);
 const wishes: readonly TimerStartWish[] = Object.values(TimerStartWish);
 const states: readonly TimerStartState[] = Object.values(TimerStartState);
 const setters: readonly TimerStartSetter[] = Object.values(TimerStartSetter);
+const lacks: readonly TimerStartEngineLack[] = Object.values(TimerStartEngineLack);
 const reasons: readonly TimerStartNotMadeReason[] = Object.values(TimerStartNotMadeReason);
 
 export function decodeTimerStartWish(value: unknown, label: string): TimerStartWish {
@@ -134,13 +148,15 @@ export function decodeTimerStartWish(value: unknown, label: string): TimerStartW
 export function decodePublicTimerStart(value: unknown, label = "timer start"): PublicTimerStart {
   requireObject(value, label);
   requireExactKeys(value, label, [
-    "lastStart", "lastStartByHand", "nextDueAt", "notMade", "pending", "processId", "revision", "schedule", "setBy", "startEventId", "startingDueAt", "state", "version",
+    "engineLacks", "lastStart", "lastStartByHand", "nextDueAt", "notMade", "pending", "processId", "readAt", "revision", "schedule", "setBy", "startEventId", "startingDueAt", "state", "version",
   ]);
   const schedule = readOwn(value, "schedule");
   const nextDueAt = readOwn(value, "nextDueAt");
   const startingDueAt = readOwn(value, "startingDueAt");
   const lastStart = readOwn(value, "lastStart");
   const lastStartByHand = readOwn(value, "lastStartByHand");
+  const engineLacks = readOwn(value, "engineLacks");
+  const readAt = readOwn(value, "readAt");
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
     version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
@@ -149,6 +165,8 @@ export function decodePublicTimerStart(value: unknown, label = "timer start"): P
     state: requireOneOf(states, readOwn(value, "state"), `${label}.state`),
     revision: requirePositiveSafeInteger(readOwn(value, "revision"), `${label}.revision`),
     pending: requireBoolean(readOwn(value, "pending"), `${label}.pending`),
+    engineLacks: engineLacks === null ? null : requireOneOf(lacks, engineLacks, `${label}.engineLacks`),
+    readAt: readAt === null ? null : decodeCanonicalUtcInstant(readAt, `${label}.readAt`),
     setBy: decodeSetBy(readOwn(value, "setBy"), `${label}.setBy`),
     nextDueAt: nextDueAt === null ? null : decodeCanonicalUtcInstant(nextDueAt, `${label}.nextDueAt`),
     startingDueAt: startingDueAt === null ? null : decodeCanonicalUtcInstant(startingDueAt, `${label}.startingDueAt`),
@@ -249,7 +267,7 @@ function decodeSetBy(value: unknown, label: string): PublicTimerStart["setBy"] {
   requireExactKeys(value, label, ["actorId", "at", "by", "fromVersion"]);
   const by = requireOneOf(setters, readOwn(value, "by"), `${label}.by`);
   const actorId = readOwn(value, "actorId");
-  if ((actorId !== null) !== (by === TimerStartSetter.Operator)) throw new TypeError(`${label}.actorId contradicts who decided`);
+  if (actorId !== null && by !== TimerStartSetter.Operator) throw new TypeError(`${label}.actorId contradicts who decided`);
   const fromVersion = readOwn(value, "fromVersion");
   if ((fromVersion !== null) !== (by === TimerStartSetter.Inherited)) throw new TypeError(`${label}.fromVersion contradicts who decided`);
   return {

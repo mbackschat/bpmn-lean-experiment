@@ -24,16 +24,17 @@ async function repositories() {
 
 registerDefinitionTimerStartRepositoryContract("SQLite timers", repositories);
 
-test("of the timers that are due, the one read longest ago comes first, and one never read before all", async () => {
+test("of the timers that are due, the unconfirmed ones come first, and then the one read longest ago", async () => {
   const { definitions, timers, dispose } = await repositories();
+  const held = { state: "held", revision: 1, nextDueAt: null, startingDueAt: null, lastStart: null, notMade: [], stoppedBy: null } as const;
   try {
-    for (const [processId, readAtEpochMs] of [["A", 30], ["B", 10], ["C", null], ["D", 20]] as const) {
+    for (const [processId, readAtEpochMs] of [["A", 30], ["B", 10], ["C", null], ["D", 20], ["E", 40]] as const) {
       await definitions.recordEngineRegistration(await definitions.allocateNext({ ...timerMetadata(), processId }, null, []), { state: "registered" });
       const stored = (await timers.ofProcess(processId)).timers[0]!;
-      await timers.replace(stored, { ...stored, readAtEpochMs });
+      await timers.replace(stored, { ...stored, readAtEpochMs, ...(processId === "E" || processId === "C" ? {} : { confirmed: true, engine: held }) });
     }
-    assert.deepEqual(await timers.listDue(1_000_000, 100), ["C", "B", "D", "A"]);
-    assert.deepEqual(await timers.listDue(1_000_000, 2), ["C", "B"]);
+    assert.deepEqual(await timers.listDue(1_000_000, 100), ["C", "E", "B", "D", "A"]);
+    assert.deepEqual(await timers.listDue(1_000_000, 2), ["C", "E"]);
   } finally {
     await dispose();
   }

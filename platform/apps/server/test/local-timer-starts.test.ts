@@ -62,7 +62,7 @@ test("a round takes up no further process once ten seconds are over", async () =
   });
 });
 
-test("processes that fail are told, rest a minute and take no other's place", async () => {
+test("processes that fail are told and take no other's place", async () => {
   const failing = (processId: string): void => { if (Number(processId) < 100) throw new Error(processId); };
   await withRounds(150, failing, async ({ read, failures, pass }) => {
     assert.deepEqual([read.length, failures.length], [100, 100]);
@@ -70,9 +70,52 @@ test("processes that fail are told, rest a minute and take no other's place", as
     assert.deepEqual([read.length, read[100]], [150, "100"]);
     await pass(10_000);
     assert.equal(read.length, 150);
-    await pass(40_000);
-    assert.deepEqual([read.length, failures.length], [250, 200]);
   });
+});
+
+test("a process rests longer after each failure, five minutes at most, and once it succeeds it begins with a minute again", async () => {
+  let isBroken = true;
+  await withRounds(1, () => { if (isBroken) throw new Error("no answer"); }, async ({ read, pass, clock }) => {
+    const rests = async (count: number): Promise<number[]> => {
+      const minutes: number[] = [];
+      for (let triedMs = clock.nowMs, tries = read.length; minutes.length < count;) {
+        await pass(10_000);
+        if (read.length > tries) {
+          minutes.push(Math.round((clock.nowMs - triedMs) / 60_000));
+          [triedMs, tries] = [clock.nowMs, read.length];
+        }
+      }
+      return minutes;
+    };
+    assert.deepEqual(await rests(5), [1, 2, 4, 5, 5]);
+    isBroken = false;
+    await rests(1);
+    isBroken = true;
+    await rests(1);
+    assert.deepEqual(await rests(2), [1, 2]);
+  });
+});
+
+test("processes whose failure takes ten seconds each keep no other timer from its reading every five minutes", async () => {
+  for (const slow of [1, 4, 6, 12]) {
+    const healthyReadAt = new Map<string, number>();
+    let longestMs = 0;
+    const settle = (processId: string, clock: { nowMs: number }): void => {
+      if (Number(processId) < slow) {
+        clock.nowMs += 10_000;
+        throw new Error("no answer");
+      }
+      longestMs = Math.max(longestMs, clock.nowMs - (healthyReadAt.get(processId) ?? clock.nowMs));
+      healthyReadAt.set(processId, clock.nowMs);
+    };
+    await withRounds(slow + 5, settle, async ({ pass, clock }) => {
+      const beganMs = clock.nowMs;
+      while (clock.nowMs < beganMs + 3_600_000) await pass(10_000);
+      assert.equal(healthyReadAt.size, 5);
+      for (const atMs of healthyReadAt.values()) longestMs = Math.max(longestMs, clock.nowMs - atMs);
+      assert.ok(longestMs <= 330_000, `${slow} slow failures: ${longestMs}`);
+    });
+  }
 });
 
 test("closing begins no further process", async () => {

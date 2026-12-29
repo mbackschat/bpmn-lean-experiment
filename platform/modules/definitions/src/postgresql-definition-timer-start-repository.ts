@@ -17,6 +17,12 @@ const sqlTruth = (value: boolean): boolean => value;
 const runningVersionsSql =
   "SELECT process_id, MAX(version) AS version FROM bpmn_platform.definition_engine_registrations WHERE state = 'registered' GROUP BY process_id";
 
+/** The newest registered version of each process that has a Timer start, which is the running one or was replaced by one without. */
+const latestTimersSql = `
+  SELECT process_id, MAX(version) AS version FROM bpmn_platform.definition_timer_starts
+  JOIN bpmn_platform.definition_engine_registrations USING (process_id, version) WHERE state = 'registered' GROUP BY process_id
+`;
+
 /** Both notes of a selected row named timer (`definition-timer-start-sqlite-table.ts`). An instance's identifier is stored as its UTF-8 bytes. */
 const timerStartNotesSql = `
   (SELECT json_agg(json_build_object('reason', mark.reason, 'refusal', nullif(mark.refusal, ''), 'count', mark.count, 'actorId', mark.actor_id, 'atEpochMs', mark.at_epoch_ms))::text
@@ -97,8 +103,8 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
         SELECT timer.*, ${timerStartNotesSql} FROM bpmn_platform.definition_timer_starts AS timer
         LEFT JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
         LEFT JOIN (${runningVersionsSql}) AS running USING (process_id)
-        WHERE registration.state IS DISTINCT FROM 'refused' AND timer.version >= COALESCE(running.version, 0)
-        ORDER BY timer.needs_attention DESC, timer.process_id, timer.version LIMIT $1
+        WHERE registration.state IS DISTINCT FROM 'refused' AND (timer.version >= COALESCE(running.version, 0) OR timer.engine_lacks = 'laterVersion')
+        ORDER BY (timer.confirmed AND timer.engine_lacks IS NULL), timer.needs_attention DESC, timer.process_id, timer.version LIMIT $1
       `,
       values: [limit],
     });
@@ -113,11 +119,14 @@ export function dueTimerProcessesSql(nowSql: string): string {
     SELECT DISTINCT timer.process_id FROM bpmn_platform.definition_timer_starts AS timer
     JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
     JOIN (${runningVersionsSql}) AS running USING (process_id)
-    WHERE registration.state = 'registered' AND (timer.engine_state IS NULL OR timer.engine_state IN ('active', 'held'))
-      AND (timer.version < running.version OR NOT timer.confirmed OR timer.read_at_epoch_ms IS NULL OR timer.read_at_epoch_ms <= ${nowSql} - CASE
+    JOIN (${latestTimersSql}) AS latest USING (process_id)
+    WHERE registration.state = 'registered' AND (
+      timer.version < running.version AND (timer.engine_state IS NULL OR timer.engine_state IN ('active', 'held'))
+      OR timer.version = latest.version AND (NOT timer.confirmed OR timer.read_at_epoch_ms IS NULL OR timer.read_at_epoch_ms <= ${nowSql} - CASE
         WHEN timer.engine_state = 'active' AND timer.next_due_epoch_ms IS NULL THEN ${withoutDateMs}
         WHEN timer.engine_state = 'active' AND timer.next_due_epoch_ms <= ${nowSql} THEN ${afterDateMs}
         ELSE ${otherwiseMs} END)
+    )
   `;
 }
 

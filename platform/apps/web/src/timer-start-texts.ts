@@ -1,5 +1,5 @@
 /** What the pages say of a process's timer. They speak to somebody who knows the process and not the engine. */
-import { StartByHandState, TimerStartNotMadeReason, TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
+import { StartByHandState, TimerStartEngineLack, TimerStartNotMadeReason, TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartSchedule } from "@bpmn-lean/platform-contracts";
 
 export const pausedText = "Automatic starts are paused. Starts by hand are available.";
@@ -35,7 +35,16 @@ export function timerName({ processId, version }: Pick<PublicTimerStart, "proces
   return `${processId}, version ${version}`;
 }
 
-export function stateText({ state, pending }: Pick<PublicTimerStart, "state" | "pending">): string {
+export function stateText({ state, pending, engineLacks }: Pick<PublicTimerStart, "state" | "pending" | "engineLacks">): string {
+  switch (engineLacks) {
+    case TimerStartEngineLack.Version:
+      return "The engine has lost this version, as after it was put back to an older state. The version starts nothing by itself until the process is deployed again.";
+    case TimerStartEngineLack.LaterVersion:
+      return pending
+        ? "The engine has lost the later version of this process and runs this one again. It is told to hold the timer, but can still start an instance by itself."
+        : "Held, since the engine has lost the later version of this process. Nothing starts by itself until the process is deployed again.";
+    case null:
+  }
   switch (state) {
     case TimerStartState.Active:
       return pending
@@ -54,6 +63,15 @@ export function stateText({ state, pending }: Pick<PublicTimerStart, "state" | "
   }
 }
 
+/** The engine is asked at least every five minutes where nothing is wrong. */
+const oldReadingMs = 600_000;
+
+/** How old what is shown of a timer is, `null` while it is as fresh as readings are. */
+export function ageText({ readAt }: Pick<PublicTimerStart, "readAt">, nowMs: number, timeZone?: string): string | null {
+  return readAt === null || nowMs - Date.parse(readAt) < oldReadingMs ? null
+    : `As it was on ${zonedDate(readAt, timeZone)}. The engine has told nothing newer of this timer since, so it may be different now.`;
+}
+
 /** Who decided that the timer is active or held. */
 export function sourceText({ setBy: { by, actorId, fromVersion } }: Pick<PublicTimerStart, "setBy">): string {
   switch (by) {
@@ -64,7 +82,7 @@ export function sourceText({ setBy: { by, actorId, fromVersion } }: Pick<PublicT
     case TimerStartSetter.Deployment:
       return "Chosen at the deployment of this version";
     case TimerStartSetter.Operator:
-      return `Set by ${String(actorId)}`;
+      return `Set by ${actorId ?? "an operator"}`;
     case TimerStartSetter.Engine:
       return "Taken over from the engine, which had another state than this platform";
     case TimerStartSetter.Update:
@@ -88,8 +106,11 @@ export function scheduleText(schedule: TimerStartSchedule | null, timeZone?: str
   }
 }
 
+export const untilDeployedText = "None until the process is deployed again";
+
 /** The next date, of a held timer the one it would keep. */
-export function nextText({ state, nextDueAt, pending }: Pick<PublicTimerStart, "state" | "nextDueAt" | "pending">, timeZone?: string): string {
+export function nextText({ state, nextDueAt, pending, engineLacks }: Pick<PublicTimerStart, "state" | "nextDueAt" | "pending" | "engineLacks">, timeZone?: string): string {
+  if (engineLacks !== null) return untilDeployedText;
   switch (state) {
     case TimerStartState.Active:
       return nextDueAt === null ? pending ? "None before the engine has confirmed the timer" : "Not known yet" : zonedDate(nextDueAt, timeZone);

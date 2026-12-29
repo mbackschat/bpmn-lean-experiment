@@ -17,6 +17,7 @@ CREATE TABLE bpmn_platform.definition_timer_starts (
   engine_timer_json text,
   next_due_epoch_ms bigint,
   read_at_epoch_ms bigint,
+  engine_lacks text CHECK (engine_lacks IN ('version', 'laterVersion')),
   needs_attention boolean NOT NULL,
   writes bigint NOT NULL CHECK (writes BETWEEN 1 AND 9007199254740991),
   CHECK ((set_by_actor IS NOT NULL) = (set_by = 'operator')),

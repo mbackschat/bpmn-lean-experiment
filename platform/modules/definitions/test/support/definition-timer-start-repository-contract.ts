@@ -56,7 +56,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     assert.deepEqual(stored[1], {
       reference: { processId: "P", version: 3 }, startEventId: "TimerStart", schedule: { kind: "cycle", periodMs: 1_000, repetitions: 3 },
       wanted: "held", revision: 1, setBy: TimerStartSetter.Inherited, actorId: null, fromVersion: 1, setAtEpochMs: atEpochMs,
-      confirmed: false, beginsHeld: true, engine: null, readAtEpochMs: null, marks: [], startByHand: null, writes: 1,
+      confirmed: false, beginsHeld: true, engine: null, readAtEpochMs: null, engineLacks: null, marks: [], startByHand: null, writes: 1,
     });
   });
 
@@ -73,7 +73,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     await definitions.recordEngineRegistration(stored, { state: "registered" });
     const read = (await timers.ofProcess("P")).timers[0]!;
     const next: StoredTimerStart = {
-      ...read, confirmed: true, readAtEpochMs: atEpochMs + 1,
+      ...read, confirmed: true, readAtEpochMs: atEpochMs + 1, engineLacks: "version",
       engine: {
         state: TimerStartState.Stopped, revision: 7, nextDueAt: null, startingDueAt: "2027-01-01T00:00:00.000Z", stoppedBy: "test.stopped",
         lastStart: { dueAt: "2026-12-31T00:00:00.000Z", processInstanceId: "instance" },
@@ -125,7 +125,7 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     assert.deepEqual(await timers.change({ ...hold, reference: { processId: "Q", version: 1 } }), { kind: "notFound" });
   });
 
-  contract("the list tells the running and the waiting versions, first those with something that did not happen", async ({ definitions, timers }) => {
+  contract("the list tells the running and the waiting versions, first the unconfirmed ones and then those with something that did not happen", async ({ definitions, timers }) => {
     for (const processId of ["A", "B", "C"]) {
       for (let version = 1; version <= 2; version += 1) {
         const stored = await definitions.allocateNext(process(processId), null, [], 0, chosen(Active));
@@ -133,13 +133,17 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
       }
     }
     await definitions.allocateNext(process("A"), null, [], 0, chosen(Active));
-    const running = (await timers.ofProcess("B")).timers[1]!;
-    await timers.replace(running, { ...running, engine: { ...engineTimer(TimerStartState.Stopped, null), stoppedBy: "test.stopped" } });
-    assert.deepEqual(named(await timers.list(100)), ["B/2", "A/2", "A/3"]);
-    assert.deepEqual(named(await timers.list(1)), ["B/2"]);
+    const [replaced, running] = (await timers.ofProcess("B")).timers;
+    await timers.replace(running!, { ...running!, confirmed: true, engine: { ...engineTimer(TimerStartState.Stopped, null), stoppedBy: "test.stopped" } });
+    const first = (await timers.ofProcess("A")).timers[1]!;
+    await timers.replace(first, { ...first, confirmed: true, engine: engineTimer(TimerStartState.Active, null) });
+    assert.deepEqual(named(await timers.list(100)), ["A/3", "B/2", "A/2"]);
+    assert.deepEqual(named(await timers.list(1)), ["A/3"]);
+    await timers.replace(replaced!, { ...replaced!, confirmed: true, engine: engineTimer(TimerStartState.Held, null), engineLacks: "laterVersion" });
+    assert.deepEqual(named(await timers.list(100)), ["A/3", "B/1", "B/2", "A/2"], "the engine runs this one in the place of the later one");
   });
 
-  contract("a timer is due while it is not confirmed or replaced, soon after its date passed, and otherwise every five minutes", async ({ definitions, timers, due }) => {
+  contract("a timer is due while it is not confirmed or has a later one to end it, soon after its date passed, and otherwise every five minutes, also once it ended", async ({ definitions, timers, due }) => {
     const now = Date.now();
     const read = async (processId: string, engine: StoredTimerStart["engine"], agoMs: number, over: Partial<StoredTimerStart> = {}): Promise<void> => {
       const stored = (await timers.ofProcess(processId)).timers.at(-1)!;
@@ -158,8 +162,17 @@ export function registerDefinitionTimerStartRepositoryContract(label: string, cr
     await read("Sleeping", engineTimer(TimerStartState.Active, later), 60_000);
     await read("Old", engineTimer(TimerStartState.Active, later), 301_000);
     await read("Held", engineTimer(TimerStartState.Held, passed), 302_000, { wanted: Held });
-    await read("Ended", engineTimer(TimerStartState.Finished, null), 9_000_000);
+    await read("Ended", engineTimer(TimerStartState.Finished, null), 200_000);
     assert.deepEqual([...await due()].sort(), ["Fresh", "Held", "Looked", "New", "Old", "Passed"]);
+    await read("Ended", engineTimer(TimerStartState.Finished, null), 301_000);
+    assert.ok((await due()).includes("Ended"));
+    await definitions.recordEngineRegistration(await definitions.allocateNext(process("Ended"), null, [], 0, chosen(Active)), { state: "registered" });
+    await read("Ended", engineTimer(TimerStartState.Active, later), 0);
+    assert.ok(!(await due()).includes("Ended"), "of the timers that ended only the latest is read on");
+    const timerless = { ...process("Ended"), startCapabilities: { messageStarts: [], timerStarts: [] } };
+    await read("Ended", engineTimer(TimerStartState.Replaced, null), 301_000);
+    await definitions.recordEngineRegistration(await definitions.allocateNext(timerless, null, []), { state: "registered" });
+    assert.ok((await due()).includes("Ended"), "the running version has no Timer start");
     const next = await definitions.allocateNext(process("Sleeping"), null, [], 0, chosen(null));
     await definitions.recordEngineRegistration(next, { state: "registered" });
     await read("Sleeping", engineTimer(TimerStartState.Active, later), 0);

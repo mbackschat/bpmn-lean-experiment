@@ -18,7 +18,7 @@ const { TimerStarts } = await loadPanel();
 const at = "2026-12-29T02:00:00.000Z";
 const timer: PublicTimerStart = {
   processId: "Nightly", version: 4, startEventId: "S", schedule: null, state: "active", revision: 7, pending: false,
-  setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: at, lastStart: { dueAt: at, processInstanceId: "by-timer" },
+  engineLacks: null, readAt: new Date().toISOString(), setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: at, lastStart: { dueAt: at, processInstanceId: "by-timer" },
   lastStartByHand: { state: "requested", processInstanceId: "by-hand", actorId: "olga", at },
   notMade: [
     { reason: "skipped", refusal: null, count: 3, atLeast: false, firstDueAt: at, lastDueAt: at, done: { count: 3, actorId: "olga", at } },
@@ -48,6 +48,21 @@ test("a held timer can be released once the engine confirmed the hold, and an en
   assert.match(render([held]), /Automatic starts are paused\. Starts by hand are available\..*<button[^>]*aria-label="Release timer of Nightly, version 4"/su);
   assert.doesNotMatch(render([{ ...held, pending: true }]), /Release timer/u);
   assert.doesNotMatch(render([{ ...held, state: "finished" }]), /Release timer|Hold timer/u);
+});
+
+test("a timer whose version the engine lost can be held but not released, and one that stands in for it cannot be changed", () => {
+  assert.match(render([{ ...timer, engineLacks: "version", pending: true }]), /has lost this version.*Hold timer<\/button>/su);
+  const held = { ...timer, state: "held", startingDueAt: null, pending: false } as const;
+  for (const engineLacks of ["version", "laterVersion"] as const) {
+    const html = render([{ ...held, engineLacks }]);
+    assert.match(html, /None until the process is deployed again/u);
+    assert.doesNotMatch(html, /Release timer|Starts by hand are available/u);
+  }
+});
+
+test("a state that is older than readings are is told with its date", () => {
+  assert.doesNotMatch(render([timer]), /As it was on/u);
+  assert.match(render([{ ...timer, readAt: at }], false), /<strong>As it was on 29 December 2026, 02:00 UTC/u);
 });
 
 test("the page says when there is no timer, when there are more, and nothing of either before it has read them", () => {

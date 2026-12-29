@@ -3,7 +3,7 @@
  * state, and an answer can be lost. Where nobody can tell which state is the later one, the timer is held, since a timer held for too
  * long is seen on its page, but work it started cannot be taken back.
  */
-import { TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
+import { TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartNotMade } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
@@ -56,7 +56,7 @@ export function newTimerStart(
     reference, startEventId, schedule, wanted, revision: 1, setBy,
     fromVersion: before !== null && setBy === TimerStartSetter.Inherited ? before.version : null,
     actorId: null, setAtEpochMs: atEpochMs, confirmed: false, beginsHeld: wanted === TimerStartWish.Held,
-    engine: null, readAtEpochMs: null, marks: [], startByHand: null, writes: 1,
+    engine: null, readAtEpochMs: null, engineLacks: null, marks: [], startByHand: null, writes: 1,
   };
 }
 
@@ -67,8 +67,9 @@ export function changedTimers(
   const refuse = (outcome: TimerStartChangeOutcome) => ({ outcome, writes: [] });
   const { version } = change.reference;
   if (newest === null || version > newest) return refuse({ kind: "notFound" });
-  if (running !== null && version < running) return refuse({ kind: "superseded", version: newest });
   const timer = timers.find(({ reference }) => reference.version === version);
+  if (timer?.engineLacks === TimerStartEngineLack.LaterVersion) return refuse({ kind: "lost", isLater: true });
+  if (running !== null && version < running) return refuse({ kind: "superseded", version: newest });
   if (timer === undefined) return refuse({ kind: "notFound" });
   if (hasEnded(timer)) return refuse({ kind: "ended" });
   const isRepeat = timer.revision === change.revision + 1 && timer.wanted === change.state &&
@@ -80,6 +81,7 @@ export function changedTimers(
   }
   if (timer.revision !== change.revision) return refuse({ kind: "otherRevision" });
   if (change.state === TimerStartWish.Active && timer.wanted !== change.state && !timer.confirmed) {
+    if (timer.engineLacks !== null) return refuse({ kind: "lost", isLater: false });
     return refuse({ kind: "unconfirmed", isRegistered: version === running });
   }
   const changed = change.state === TimerStartWish.Active ? [timer] : timers.filter(({ reference }) => reference.version >= version);
@@ -103,25 +105,39 @@ function isForEngineToSay({ setBy, readAtEpochMs }: StoredTimerStart): boolean {
   return setBy === TimerStartSetter.Recovered && readAtEpochMs === null;
 }
 
-/** The timer after the engine's answer to `order`, or to a read, which `null` stands for. It throws where the engine does not have the version. */
+/** The timer after the engine's answer to `order`, or to a read, which `null` stands for. */
 export function answered(
-  timer: StoredTimerStart, order: DefinitionTimerOrder | null, answer: DefinitionTimerAnswer, nowEpochMs: number,
+  timer: StoredTimerStart, order: DefinitionTimerOrder | null, answer: DefinitionTimerAnswer, nowEpochMs: number, isSuperseded: boolean,
 ): StoredTimerStart {
-  const read = { ...timer, readAtEpochMs: nowEpochMs, beginsHeld: timer.beginsHeld || timer.engine !== null };
-  if (answer.kind !== "known" && answer.kind !== "conflict" && order?.state === TimerStartState.Replaced) {
+  const read = { ...timer, readAtEpochMs: nowEpochMs, engineLacks: null, beginsHeld: timer.beginsHeld || timer.engine !== null };
+  if (answer.kind !== "known" && answer.kind !== "conflict" && isSuperseded) {
     // One that never began, or that the engine lost with its version, needs no end.
     return { ...read, confirmed: true, engine: { ...(timer.engine ?? withoutDates), state: TimerStartState.Replaced, nextDueAt: null } };
   }
   switch (answer.kind) {
     case "rejected":
-      throw new DefinitionTimerRejectedError(timer.reference, answer.code);
+      return { ...timer, confirmed: false, engineLacks: TimerStartEngineLack.Version };
     case "missing":
-      return { ...read, confirmed: false, engine: null, marks: [] };
+      // Temporal forgets a timer some time after its end.
+      return hasEnded(timer) ? { ...read, confirmed: true } : { ...read, confirmed: false, engine: null, marks: [] };
     case "known":
       return order === null ? told(read, answer.timer, nowEpochMs) : standingOn(read, answer.timer);
     case "conflict":
       return told(read, answer.timer, nowEpochMs);
   }
+}
+
+/**
+ * The timer that an engine without the running version has of an earlier one, which it takes for the current one: it is held there, and
+ * what is wanted of it stays, since the next version may take that over.
+ */
+export function standingIn(timer: StoredTimerStart, answer: DefinitionTimerAnswer, nowEpochMs: number): StoredTimerStart {
+  if (answer.kind !== "known" && answer.kind !== "conflict") return answered(timer, null, answer, nowEpochMs, true);
+  const { state } = answer.timer;
+  return {
+    ...standingOn({ ...timer, readAtEpochMs: nowEpochMs, beginsHeld: true }, answer.timer),
+    confirmed: state !== TimerStartState.Active, engineLacks: isEnd(state) ? null : TimerStartEngineLack.LaterVersion,
+  };
 }
 
 /** The engine's timer where nobody ordered this state of it now. */
@@ -165,14 +181,14 @@ function adopts(timer: StoredTimerStart, engine: DefinitionTimer): boolean {
     : engine.revision > known && timer.confirmed;
 }
 
-/**
- * The timer of a new version whose `active` was taken over from the version `before`, once the engine told the timer of that one: held
- * where that one is held and these records do not know it, as after they were put back to a state from before the hold.
- */
-export function heldAsBefore(timer: StoredTimerStart, before: StoredTimerStart, answer: DefinitionTimerAnswer, nowEpochMs: number): StoredTimerStart {
-  return answer.kind === "known" && told(before, answer.timer, nowEpochMs).wanted === TimerStartWish.Held
-    ? wishing(timer, TimerStartWish.Held, TimerStartSetter.Engine, null, nowEpochMs)
-    : timer;
+/** Whether a timer is held as the engine tells it, also where these records do not know it, as after they were put back to a state from before the hold. */
+export function isHeldIn(engine: DefinitionTimer, timer: StoredTimerStart, nowEpochMs: number): boolean {
+  return told(timer, engine, nowEpochMs).wanted === TimerStartWish.Held;
+}
+
+/** The timer of a new version whose `active` was taken over from one that turned out to be held. */
+export function heldByEngine(timer: StoredTimerStart, nowEpochMs: number): StoredTimerStart {
+  return wishing(timer, TimerStartWish.Held, TimerStartSetter.Engine, null, nowEpochMs);
 }
 
 function wishing(timer: StoredTimerStart, wanted: TimerStartWish, setBy: TimerStartSetter, actorId: string | null, atEpochMs: number): StoredTimerStart {
@@ -211,16 +227,18 @@ export function needsNewAttention(read: StoredTimerStart, next: StoredTimerStart
 }
 
 export function toPublicTimerStart(timer: StoredTimerStart, nowEpochMs: number): PublicTimerStart {
-  const { reference, startEventId, schedule, engine, startByHand } = timer;
-  const isOver = hasEnded(timer);
+  const { reference, startEventId, schedule, engine, engineLacks, readAtEpochMs, startByHand } = timer;
+  const isTheEngines = hasEnded(timer) || engineLacks === TimerStartEngineLack.LaterVersion;
   const nextDueAt = engine?.nextDueAt ?? null;
   // The next date of a held timer was the next one when it was read.
   const hasPassed = nextDueAt !== null && engine?.state === TimerStartState.Held && Date.parse(nextDueAt) <= nowEpochMs;
   return {
     processId: reference.processId, version: reference.version, startEventId, schedule,
-    state: engine !== null && isOver ? engine.state : timer.wanted,
+    state: engine !== null && isTheEngines ? engine.state : timer.wanted,
     revision: timer.revision,
     pending: !timer.confirmed,
+    engineLacks,
+    readAt: readAtEpochMs === null ? null : new Date(readAtEpochMs).toISOString(),
     setBy: { by: timer.setBy, actorId: timer.actorId, fromVersion: timer.fromVersion, at: new Date(timer.setAtEpochMs).toISOString() },
     nextDueAt: hasPassed ? null : nextDueAt,
     startingDueAt: engine?.startingDueAt ?? null,
@@ -230,4 +248,9 @@ export function toPublicTimerStart(timer: StoredTimerStart, nowEpochMs: number):
     },
     notMade: notMade(timer),
   };
+}
+
+/** For whoever deploys a version and may be outside the operations group: nobody of that group is named. */
+export function withoutActors(timer: PublicTimerStart): PublicTimerStart {
+  return { ...timer, setBy: { ...timer.setBy, actorId: null }, lastStartByHand: null, notMade: timer.notMade.map((entry) => ({ ...entry, done: null })) };
 }

@@ -9,7 +9,7 @@ const at = "2026-12-29T02:00:00.000Z";
 const processId = "Process_Nightly_Regulatory_Reconciliation_Of_European_Payments";
 const active: PublicTimerStart = {
   processId, version: 4, startEventId: "S", schedule: { kind: "cycle", periodMs: 3_600_000, repetitions: null }, state: "active", revision: 7, pending: false,
-  setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: null,
+  engineLacks: null, readAt: new Date().toISOString(), setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: null,
   lastStart: { dueAt: at, processInstanceId: "timer-instance-eu-central-regulated-reconciliation-2026-12-29-000001" },
   lastStartByHand: { state: "requested", processInstanceId: "by-hand", actorId: "olga", at },
   notMade: [{ reason: "skipped", refusal: null, count: 3, atLeast: false, firstDueAt: at, lastDueAt: at, done: null }],

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { PublicTimerStart, PublicTimerStartNotMade } from "@bpmn-lean/platform-contracts";
 
 import {
-  byHandText, changeQuestion, changedText, doneText, nextText, notMadeText, passedDateText, pausedText, requestedText, scheduleText, sourceText, startBesideTimerText, stateText, zonedDate,
+  ageText, byHandText, changeQuestion, changedText, doneText, nextText, notMadeText, passedDateText, pausedText, requestedText, scheduleText, sourceText, startBesideTimerText, stateText, zonedDate,
 } from "../src/timer-start-texts.ts";
 
 const berlin = "Europe/Berlin";
@@ -13,7 +13,7 @@ const at = "2026-12-29T02:00:00.000Z";
 const later = "2026-12-29T23:30:00.000Z";
 const timer: PublicTimerStart = {
   processId: "Nightly", version: 4, startEventId: "S", schedule: { kind: "cycle", periodMs: 3_600_000, repetitions: null }, state: "active", revision: 1, pending: false,
-  setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: null, lastStart: null, lastStartByHand: null, notMade: [],
+  engineLacks: null, readAt: at, setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: null, lastStart: null, lastStartByHand: null, notMade: [],
 };
 const skipped: PublicTimerStartNotMade = { reason: "skipped", refusal: null, count: 3, atLeast: false, firstDueAt: at, lastDueAt: later, done: null };
 
@@ -24,15 +24,32 @@ test("a date is told in UTC and in the zone of the reader, with its day where th
 });
 
 test("a state that the engine has not confirmed is never told as if it held already", () => {
-  assert.equal(stateText({ state: "held", pending: false }), "Automatic starts are paused. Starts by hand are available.");
-  assert.match(stateText({ state: "held", pending: true }), /not confirmed it yet, so an instance can still start by itself\.$/u);
-  assert.match(stateText({ state: "active", pending: true }), /not confirmed it yet, so a start may not come\.$/u);
-  for (const state of ["finished", "replaced", "stopped"] as const) assert.notEqual(stateText({ state, pending: false }), pausedText);
+  assert.equal(stateText({ state: "held", pending: false, engineLacks: null }), "Automatic starts are paused. Starts by hand are available.");
+  assert.match(stateText({ state: "held", pending: true, engineLacks: null }), /not confirmed it yet, so an instance can still start by itself\.$/u);
+  assert.match(stateText({ state: "active", pending: true, engineLacks: null }), /not confirmed it yet, so a start may not come\.$/u);
+  for (const state of ["finished", "replaced", "stopped"] as const) assert.notEqual(stateText({ state, pending: false, engineLacks: null }), pausedText);
+});
+
+test("where the engine lost a version, nobody is told that a timer goes on or that a start by hand is available", () => {
+  for (const state of ["active", "held"] as const) for (const pending of [false, true]) {
+    assert.match(stateText({ state, pending, engineLacks: "version" }), /starts nothing by itself until the process is deployed again\.$/u);
+  }
+  assert.match(stateText({ state: "held", pending: false, engineLacks: "laterVersion" }), /^Held, .* Nothing starts by itself until the process is deployed again\.$/u);
+  assert.match(stateText({ state: "active", pending: true, engineLacks: "laterVersion" }), /can still start an instance by itself\.$/u);
+  assert.equal(nextText({ ...timer, engineLacks: "version" }), "None until the process is deployed again");
+});
+
+test("from ten minutes on the page says how old its state is", () => {
+  const readMs = Date.parse(at);
+  assert.equal(ageText(timer, readMs + 599_999), null);
+  assert.equal(ageText(timer, readMs + 600_000, "UTC"), "As it was on 29 December 2026, 02:00 UTC. The engine has told nothing newer of this timer since, so it may be different now.");
+  assert.equal(ageText({ readAt: null }, readMs), null);
 });
 
 test("the source of a state names the version or the person it came from", () => {
   assert.equal(sourceText(timer), "Inherited from version 3");
   assert.equal(sourceText({ setBy: { by: "operator", actorId: "olga", fromVersion: null, at } }), "Set by olga");
+  assert.equal(sourceText({ setBy: { by: "operator", actorId: null, fromVersion: null, at } }), "Set by an operator");
   const texts = (["default", "deployment", "engine", "update", "recovered"] as const).map((by) => sourceText({ setBy: { by, actorId: null, fromVersion: null, at } }));
   assert.equal(new Set(texts).size, 5);
 });

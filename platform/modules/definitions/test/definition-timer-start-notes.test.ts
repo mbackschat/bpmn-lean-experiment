@@ -4,7 +4,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 
 import {
-  FailureDiagnosis, TimerStartWish, decodeTimerStartDoneApiResponse, definitionVersionStartPath, definitionTimerStartDonePath, serializeDefinitionVersionStartCommand,
+  FailureDiagnosis, TimerStartWish, decodeTimerStartApiResponse, definitionVersionStartPath, definitionTimerStartDonePath, serializeDefinitionVersionStartCommand,
 } from "@bpmn-lean/platform-contracts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { DefinitionHttpRoutes, DefinitionTimerStartHttpRoutes } from "@bpmn-lean/platform-definitions";
@@ -91,7 +91,7 @@ test("the operations group marks dates as done, and is told when the counts are 
       method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" },
     }));
     assert.ok(response !== null);
-    return { status: response.status, answer: decodeTimerStartDoneApiResponse(await response.json()) };
+    return { status: response.status, answer: decodeTimerStartApiResponse(await response.json()) };
   };
   const done = { reason: "skipped", refusal: null, count: 3 };
   assert.equal((await send(done, null)).status, 403);

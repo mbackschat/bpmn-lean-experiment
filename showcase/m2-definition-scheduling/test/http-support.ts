@@ -8,9 +8,11 @@ import {
   decodeDefinitionScheduleListResponse,
   decodeDefinitionScheduleOccurrenceListResponse,
   decodePublicApiErrorResponse,
+  decodeTimerStartResponse,
   definitionScheduleOccurrencesPath,
   definitionSchedulePath,
   definitionSchedulesPath,
+  definitionTimerStartPath,
   definitionsCollectionPath,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -19,6 +21,7 @@ import type {
   DefinitionScheduleListResponse,
   DefinitionScheduleOccurrenceListResponse,
   DeployedDefinitionVersion,
+  PublicTimerStart,
 } from "@bpmn-lean/platform-contracts";
 
 const httpDeadlineMs = 5_000;
@@ -115,6 +118,18 @@ export async function listScheduleOccurrences(
     text: captured.text,
     value: decodeDefinitionScheduleOccurrenceListResponse(captured.json),
   };
+}
+
+export async function getTimerStart(
+  origin: string,
+  definition: DeployedDefinitionVersion,
+): Promise<PublicTimerStart> {
+  const captured = await requestJson(
+    new URL(definitionTimerStartPath(definition.processId, definition.version), origin),
+    { headers: { accept: "application/json" } },
+  );
+  requireStatus(captured, [200]);
+  return decodeTimerStartResponse(captured.json).timerStart;
 }
 
 export function getDefinitionSchedule(

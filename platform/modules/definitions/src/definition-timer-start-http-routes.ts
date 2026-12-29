@@ -1,6 +1,6 @@
 import {
-  PublicApiErrorCode, decodePostTimerStartDoneRequest, decodePutTimerStartRequest, decodeTimerStartChangeResponse, decodeTimerStartDoneResponse,
-  decodeTimerStartListResponse, matchDefinitionTimerStartDonePath, matchDefinitionTimerStartPath, matchTimerStartsPath, parseWireJson, reportInternalFailure,
+  PublicApiErrorCode, decodePostTimerStartDoneRequest, decodePutTimerStartRequest, decodeTimerStartChangeResponse, decodeTimerStartResponse,
+  decodeTimerStartListResponse, matchDefinitionTimerStartDonePath, definitionTimerStartPath, matchDefinitionTimerStartPath, matchTimerStartsPath, parseWireJson, reportInternalFailure,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter, PostTimerStartDoneRequest, PublicApiErrorResponse, PutTimerStartRequest, TimerStartApiErrorCodes } from "@bpmn-lean/platform-contracts";
 
@@ -10,7 +10,7 @@ import type { DefinitionTimerStartService } from "./definition-timer-start-servi
 import { HttpRequestFailure, readBoundedBody, requireEmptyRequestBody } from "./http-request.js";
 
 type DefinitionTimerStartHttpRoutesOptions = Readonly<{
-  timers: Pick<DefinitionTimerStartService, "change" | "list" | "markDone">;
+  timers: Pick<DefinitionTimerStartService, "change" | "get" | "list" | "markDone">;
   /** The operator who asks, `null` for somebody outside the operations group. */
   operator: () => Readonly<{ actorId: string }> | null;
   reportInternalFailure: InternalFailureReporter;
@@ -18,7 +18,7 @@ type DefinitionTimerStartHttpRoutesOptions = Readonly<{
 
 type Route = Readonly<{ kind: "list" }> | Readonly<{ kind: "timer" | "done"; reference: DefinitionReference }>;
 
-const methods = { list: "GET", timer: "PUT", done: "POST" } as const satisfies Record<Route["kind"], string>;
+const methods = { list: ["GET"], timer: ["GET", "PUT"], done: ["POST"] } as const satisfies Record<Route["kind"], readonly string[]>;
 
 const requestBodyLimit = 1_024;
 
@@ -35,15 +35,16 @@ export class DefinitionTimerStartHttpRoutes {
       return errorResponse(400, PublicApiErrorCode.InvalidRequest, "The timer request is invalid.");
     }
     if (route === null) return null;
-    const method = methods[route.kind];
-    if (request.method !== method) {
+    const allowed: readonly string[] = methods[route.kind];
+    if (!allowed.includes(request.method)) {
       const response = errorResponse(405, PublicApiErrorCode.MethodNotAllowed, "The HTTP method is not allowed for this timer route.");
-      response.headers.set("allow", method);
+      for (const method of allowed) response.headers.append("allow", method);
       return response;
     }
     try {
       const operator = this.options.operator();
       if (operator === null) return errorResponse(403, PublicApiErrorCode.Forbidden, "The timers are for the operations group only.");
+      if (route.kind === "timer" && request.method === "GET") return await this.#timer(route.reference, request);
       if (route.kind === "timer") return await this.#change(route.reference, await readChange(request), operator.actorId);
       if (route.kind === "done") return await this.#done(route.reference, await readDone(request), operator.actorId);
       await requireEmptyRequestBody(request, "The list of timers");
@@ -55,11 +56,17 @@ export class DefinitionTimerStartHttpRoutes {
     }
   }
 
+  async #timer(reference: DefinitionReference, request: Request): Promise<Response> {
+    await requireEmptyRequestBody(request, "The timer of a version");
+    const timerStart = await this.options.timers.get(reference);
+    return timerStart === null ? noTimer() : jsonResponse(200, decodeTimerStartResponse({ timerStart }));
+  }
+
   async #done(reference: DefinitionReference, done: PostTimerStartDoneRequest, actorId: string): Promise<Response> {
     const marked = await this.options.timers.markDone(reference, { ...done, actorId });
     switch (marked.kind) {
       case "marked":
-        return jsonResponse(200, decodeTimerStartDoneResponse({ timerStart: marked.timer }));
+        return jsonResponse(200, decodeTimerStartResponse({ timerStart: marked.timer }));
       case "notFound":
         return noTimer();
       case "otherCount":
@@ -76,8 +83,15 @@ export class DefinitionTimerStartHttpRoutes {
         return noTimer();
       case "superseded":
         return conflict(`Version ${reference.version} is no longer the current one. The timer to change is that of version ${changed.version}.`);
-      case "otherRevision":
-        return conflict("Somebody changed this timer meanwhile. Nothing was changed now.");
+      case "otherRevision": {
+        const response = conflict("Somebody changed this timer meanwhile. Nothing was changed now.");
+        response.headers.set("location", definitionTimerStartPath(reference.processId, reference.version));
+        return response;
+      }
+      case "lost":
+        return conflict(changed.isLater
+          ? "The engine has lost the later version of this process. Nothing starts by itself until the process is deployed again. Nothing was changed."
+          : "The engine has lost this version of the process, so its timer cannot be released. Nothing starts by itself until the process is deployed again.");
       case "ended":
         return conflict("This timer has ended and starts nothing more. Nothing was changed.");
       case "unconfirmed":

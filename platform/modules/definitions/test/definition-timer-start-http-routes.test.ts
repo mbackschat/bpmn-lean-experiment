@@ -3,7 +3,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 
 import {
-  decodeDefinitionDeployResult, decodeTimerStartChangeApiResponse, decodeTimerStartListApiResponse, definitionTimerStartPath, timerStartsPath,
+  decodeDefinitionDeployResult, decodeTimerStartApiResponse, decodeTimerStartChangeApiResponse, decodeTimerStartListApiResponse, definitionTimerStartPath, timerStartsPath,
 } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures, unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { DefinitionHttpRoutes, DefinitionTimerStartHttpRoutes } from "@bpmn-lean/platform-definitions";
@@ -68,9 +68,36 @@ test("a change that cannot be made says why and what to wait for", async (contex
   assert.match((await refusal(1, "held", 2))[1], /That of version 3|that of version 3/u);
 });
 
+test("the timer of one version is told with the revision a change must name, and a refusal for another one leads there", async (context) => {
+  const { platform, send } = await begin(context);
+  await platform.deploy(nightly("one"));
+  await platform.change(1, "held", 1);
+  const refused = await send("PUT", definitionTimerStartPath(processId, 1), { state: "active", revision: 1 });
+  assert.equal(refused.status, 409);
+  const response = await send("GET", refused.headers.get("location") ?? "");
+  const answer = decodeTimerStartApiResponse(await response.json());
+  assert.ok("timerStart" in answer);
+  assert.deepEqual([response.status, answer.timerStart.state, answer.timerStart.revision], [200, "held", 2]);
+  assert.equal((await send("PUT", definitionTimerStartPath(processId, 1), { state: "active", revision: answer.timerStart.revision })).status, 200);
+  assert.equal((await send("GET", definitionTimerStartPath(processId, 2))).status, 404);
+});
+
+test("the answer to a deployment names no operator", async (context) => {
+  const { engine, platform } = await begin(context);
+  await platform.deploy(nightly("one"));
+  const { source, semanticProfile, startCapabilities } = (await platform.definitions.listVersions(processId))[0]!;
+  const waiting = await platform.definitions.allocateNext({ processId, source, semanticProfile, startCapabilities, sourceOverlay: null }, null, [], 0, platform.service.ofNewVersion(null, null));
+  await platform.change(1, "held", 1);
+  engine.silent = true;
+  const told = await platform.service.followRegistration(waiting);
+  assert.deepEqual([told?.setBy.by, told?.setBy.actorId], ["operator", null]);
+  assert.equal((await platform.service.get(waiting))?.setBy.actorId, "olga");
+});
+
 test("others than the operations group are told nothing, and a request that is no change changes nothing", async (context) => {
   const outside = await begin(context, () => null);
   assert.equal((await outside.send("GET", timerStartsPath())).status, 403);
+  assert.equal((await outside.send("GET", definitionTimerStartPath(processId, 1))).status, 403);
   assert.equal((await outside.send("PUT", definitionTimerStartPath(processId, 1), { state: "held", revision: 1 })).status, 403);
   const { platform, routes, send } = await begin(context);
   await platform.deploy(nightly("one"));
@@ -81,7 +108,7 @@ test("others than the operations group are told nothing, and a request that is n
   assert.equal((await send("PUT", `${path}?force=1`, { state: "held", revision: 1 })).status, 400);
   assert.equal((await send("GET", `${timerStartsPath()}?all=1`)).status, 400);
   const method = await send("DELETE", path);
-  assert.deepEqual([method.status, method.headers.get("allow")], [405, "PUT"]);
+  assert.deepEqual([method.status, method.headers.get("allow")], [405, "GET, PUT"]);
   assert.equal((await routes.handle(new Request(`http://test${path}`, { method: "PUT", body: "held", headers: { "content-type": "text/plain" } })))?.status, 415);
   assert.equal(await routes.handle(new Request("http://test/api/v1/definitions")), null);
   assert.equal((await platform.timer(1)).revision, 1);
@@ -90,7 +117,7 @@ test("others than the operations group are told nothing, and a request that is n
 test("a failure is reported and answered without its reason", async () => {
   const { reports, reporter: reportInternalFailure } = recordingInternalFailures();
   const routes = new DefinitionTimerStartHttpRoutes({
-    timers: { list: async () => { throw new Error("secret"); }, change: async () => { throw new Error("secret"); }, markDone: async () => { throw new Error("secret"); } }, operator: () => ({ actorId: "olga" }), reportInternalFailure,
+    timers: { list: async () => { throw new Error("secret"); }, get: async () => { throw new Error("secret"); }, change: async () => { throw new Error("secret"); }, markDone: async () => { throw new Error("secret"); } }, operator: () => ({ actorId: "olga" }), reportInternalFailure,
   });
   const response = await routes.handle(new Request(`http://test${timerStartsPath()}`));
   assert.equal(response?.status, 500);

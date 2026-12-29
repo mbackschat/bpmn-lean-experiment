@@ -10,7 +10,7 @@ import { decodePublicTimerStart, decodeTimerStartReason, decodeTimerStartWish } 
 import type { PublicTimerStart, TimerStartNotMade, TimerStartWish } from "./timer-starts.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
-/** How many timers the list names at most, those with something that did not happen first. */
+/** How many timers the list names at most, those that nobody confirmed first, and then those with something that did not happen. */
 export const maximumListedTimerStarts = 100;
 
 export type TimerStartListResponse = DeepReadonly<{ timerStarts: PublicTimerStart[]; more: boolean }>;
@@ -24,7 +24,8 @@ export type TimerStartChangeResponse = DeepReadonly<{ timerStart: PublicTimerSta
 /** Somebody is done with the first `count` dates of one reason; what comes after stays open. */
 export type PostTimerStartDoneRequest = Pick<TimerStartNotMade, "reason" | "refusal" | "count">;
 
-export type TimerStartDoneResponse = DeepReadonly<{ timerStart: PublicTimerStart }>;
+/** Of a request for one version's timer, and of a mark on it. */
+export type TimerStartResponse = DeepReadonly<{ timerStart: PublicTimerStart }>;
 
 export const TimerStartApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
@@ -78,8 +79,8 @@ export function decodePostTimerStartDoneRequest(value: unknown): PostTimerStartD
   return { ...decodeTimerStartReason(value, label), count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`) };
 }
 
-export function decodeTimerStartDoneResponse(value: unknown): TimerStartDoneResponse {
-  const label = "timer done";
+export function decodeTimerStartResponse(value: unknown): TimerStartResponse {
+  const label = "timer answer";
   requireObject(value, label);
   requireExactKeys(value, label, ["timerStart"]);
   return { timerStart: decodePublicTimerStart(readOwn(value, "timerStart"), `${label}.timerStart`) };
@@ -126,8 +127,8 @@ export function decodeTimerStartChangeApiResponse(value: unknown): TimerStartCha
   return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodeTimerStartChangeResponse(value);
 }
 
-export function decodeTimerStartDoneApiResponse(value: unknown): TimerStartDoneResponse | PublicApiErrorResponse<typeof TimerStartApiErrorCodes[number]> {
-  return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodeTimerStartDoneResponse(value);
+export function decodeTimerStartApiResponse(value: unknown): TimerStartResponse | PublicApiErrorResponse<typeof TimerStartApiErrorCodes[number]> {
+  return isErrorBody(value) ? decodePublicApiErrorResponse(value, TimerStartApiErrorCodes) : decodeTimerStartResponse(value);
 }
 
 function isErrorBody(value: unknown): boolean {

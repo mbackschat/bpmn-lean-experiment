@@ -17,6 +17,7 @@ export const definitionTimerStartsTableSql = `
       engine_timer_json TEXT CHECK ((engine_timer_json IS NULL) = (engine_state IS NULL)),
       next_due_epoch_ms INTEGER,
       read_at_epoch_ms INTEGER,
+      engine_lacks TEXT CHECK (engine_lacks IN ('version', 'laterVersion')),
       needs_attention INTEGER NOT NULL CHECK (needs_attention IN (0, 1)),
       writes INTEGER NOT NULL CHECK (writes > 0),
       PRIMARY KEY (process_id, version),
@@ -62,6 +63,12 @@ export const timerStartNotesSql = `
 /** The newest version of each process that the engine registered. */
 export const runningVersionsSql =
   "SELECT process_id, MAX(version) AS version FROM definition_engine_registrations WHERE state = 'registered' GROUP BY process_id";
+
+/** The newest registered version of each process that has a Timer start, which is the running one or was replaced by one without. */
+export const latestTimersSql = `
+    SELECT process_id, MAX(version) AS version FROM definition_timer_starts JOIN definition_engine_registrations USING (process_id, version)
+    WHERE state = 'registered' GROUP BY process_id
+  `;
 
 /**
  * Gives every version stored before timers started instances by themselves a held timer, but those that a later registered one replaced:

@@ -1,4 +1,4 @@
-import type { StartByHandState, TimerStartNotMade, TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { StartByHandState, TimerStartEngineLack, TimerStartNotMade, TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionReference } from "./contracts.js";
@@ -47,6 +47,8 @@ export type StoredTimerStart = Readonly<{
   /** `null` while the engine is not known to have the timer. */
   engine: DefinitionTimer | null;
   readAtEpochMs: number | null;
+  /** Of `laterVersion` the wish of this one stands as it was, since only its timer in the engine is held. */
+  engineLacks: TimerStartEngineLack | null;
   /** Of the counts in `engine`: one per reason at most, and none once the engine's timer began anew and counts from its beginning. */
   marks: readonly TimerStartMark[];
   /** The last start by hand that is confirmed or can still be; `replace` does not write it. */
@@ -81,6 +83,8 @@ export type TimerStartChangeOutcome =
   | Readonly<{ kind: "superseded"; version: number }>
   | Readonly<{ kind: "otherRevision" }>
   | Readonly<{ kind: "ended" }>
+  /** The engine lacks this version, which cannot be released then, or the later one (`TimerStartEngineLack`). */
+  | Readonly<{ kind: "lost"; isLater: boolean }>
   /** A release waits until the engine confirmed the hold, which it cannot while the version is not registered. */
   | Readonly<{ kind: "unconfirmed"; isRegistered: boolean }>;
 
@@ -92,11 +96,18 @@ export interface DefinitionTimerStartRepository {
   replace(read: StoredTimerStart, next: StoredTimerStart): Promise<boolean>;
   /** Keeps who starts an instance by hand and when, before the engine is asked; the same instance is kept once. */
   recordStartByHand(start: StartByHand): Promise<void>;
-  /** The timers of the running and the waiting versions, first those with something that did not happen. */
+  /**
+   * The timers of the running and the waiting versions and those the engine runs in the place of one it lacks: first the ones that are
+   * not confirmed or lack something, then those with something that did not happen and nobody is done with.
+   */
   list(limit: number): Promise<readonly StoredTimerStart[]>;
 }
 
-/** The processes with a timer to order or to read (`timerReadIntervals`), those that waited longest first. */
+/**
+ * The processes with a timer to order or to read (`timerReadIntervals`), first those with one that is not confirmed and then those that
+ * waited longest. Of the timers that ended, the one of the running version is read on, or without one there the latest before it: an
+ * engine that was put back to an older state may run it again.
+ */
 export interface DueTimerProcesses {
   listDue(nowEpochMs: number, limit: number): Promise<readonly string[]>;
 }
@@ -108,7 +119,7 @@ export const timerReadIntervals = Object.freeze({
   /** It is active and has not found its next date yet. */
   withoutDateMs: 5_000,
   /**
-   * Every other one, held or not. Only a read shows that Temporal was put back to a state from before a hold, whose timer runs again
+   * Every other one, held or not, and one that ended while no later one took its place. Only a read shows that Temporal was put back to a state from before a hold, whose timer runs again
    * although the platform tells it as held.
    */
   otherwiseMs: 300_000,

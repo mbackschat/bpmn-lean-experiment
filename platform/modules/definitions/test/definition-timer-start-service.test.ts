@@ -21,7 +21,7 @@ test("a deployed version starts instances by its timer, and the answer to the de
   const answered = await platform.deploy(nightly("one"));
   assert.deepEqual(answered, {
     processId, version: 1, startEventId: "S", schedule: { kind: "cycle", periodMs: hourMs, repetitions: null }, state: "active", revision: 1, pending: false,
-    setBy: { by: "default", actorId: null, fromVersion: null, at: new Date(beganMs).toISOString() },
+    engineLacks: null, readAt: new Date(beganMs).toISOString(), setBy: { by: "default", actorId: null, fromVersion: null, at: new Date(beganMs).toISOString() },
     nextDueAt: null, startingDueAt: null, lastStart: null, lastStartByHand: null, notMade: [],
   });
   await engine.run();
@@ -221,7 +221,7 @@ test("an explicit choice asks nothing of the timer before", async (context) => {
   assert.deepEqual(engine.calls, [`active ${processId}/2@0`, `replaced ${processId}/1@1`]);
 });
 
-test("an engine put back to a state from before a hold is held again at the next reading", async (context) => {
+test("an engine put back to a state from before a hold of its only version is held again at the next reading", async (context) => {
   const { clock, installation, platform, engine } = await begin(context);
   const before = timerEngine(clock);
   await platform.deploy(nightly("one"));
@@ -269,10 +269,12 @@ test("a timer the engine lost begins anew held and then goes on, so that no pass
 
 const heldTimer = (revision: number) => ({ state: TimerStartState.Held, revision, nextDueAt: null, startingDueAt: null, lastStart: null, notMade: [], stoppedBy: null }) as const;
 
-/** Stores the version that the platform lost under its number again, as its deployment does. */
+/** Stores the version that the platform lost under its number again, as its deployment does; the engine has no timer of it where `engineWish` is `null`. */
 async function comesBack(context: TestContext, engineWish: TimerStartWish | null, choice: TimerStartWish | null) {
   const { clock, engine, installation, platform } = await begin(context);
+  engine.silent = engineWish === null;
   await platform.deploy(nightly("one"));
+  engine.silent = false;
   if (engineWish === Held) await platform.change(1, Held, 1);
   const metadata = (await platform.definitions.listVersions(processId))[0]!;
   const emptied = installation.open(`${installation.file}.emptied`, engine);
@@ -305,15 +307,14 @@ test("such a version is held where the deployment or an operator says so before 
 });
 
 test("such a version is held where the engine has no timer for it, and an operator can release it", async (context) => {
-  const { clock, engine, platform } = await begin(context);
-  await platform.deploy(nightly("one", ""));
-  const metadata = (await platform.definitions.listVersions(processId))[0]!;
-  await platform.definitions.allocateNext({
-    processId, source: metadata.source, semanticProfile: metadata.semanticProfile, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: null }] },
-    sourceOverlay: null,
-  }, null, [], 0, platform.service.ofNewVersion(Active, null, true));
-  assert.equal((await platform.timer(2)).state, "held");
-  await platform.deploy(nightly("three"), Held);
+  const { clock, engine, platform } = await comesBack(context, null, Active);
+  await platform.service.settle(processId);
+  const { state, pending, setBy, revision } = await platform.timer(1);
+  assert.deepEqual([state, pending, setBy.by], ["held", false, "recovered"]);
   clock.nowMs += 3 * hourMs;
   assert.equal(await engine.run(), 0);
+  assert.equal((await platform.change(1, Active, revision)).kind, "changed");
+  assert.equal(await engine.run(), 0, "the dates before the release are not made up");
+  clock.nowMs += hourMs;
+  assert.equal(await engine.run(), 1);
 });

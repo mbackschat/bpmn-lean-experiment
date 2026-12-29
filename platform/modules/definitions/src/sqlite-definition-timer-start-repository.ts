@@ -12,7 +12,7 @@ import type {
 import { changedTimers, heldTimerStart, newTimerStart } from "./definition-timer-start-rules.js";
 import type { TimerWishBefore } from "./definition-timer-start-rules.js";
 import { decodeTimerStart, timerStartSqlColumnNames, timerStartSqlColumns, timerStartSqlValues } from "./definition-timer-start-values.js";
-import { definitionTimerStartNotesTablesSql, definitionTimerStartsTableSql, runningVersionsSql, timerStartNotesSql } from "./definition-timer-start-sqlite-table.js";
+import { definitionTimerStartNotesTablesSql, definitionTimerStartsTableSql, latestTimersSql, runningVersionsSql, timerStartNotesSql } from "./definition-timer-start-sqlite-table.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -84,8 +84,8 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
       SELECT timer.*, CAST(timer.process_id AS BLOB) AS exact_process_id, ${timerStartNotesSql} FROM definition_timer_starts AS timer
       LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       LEFT JOIN (${runningVersionsSql}) AS running USING (process_id)
-      WHERE registration.state IS NOT 'refused' AND timer.version >= COALESCE(running.version, 0)
-      ORDER BY timer.needs_attention DESC, timer.process_id, timer.version LIMIT ?
+      WHERE registration.state IS NOT 'refused' AND (timer.version >= COALESCE(running.version, 0) OR timer.engine_lacks = 'laterVersion')
+      ORDER BY timer.confirmed AND timer.engine_lacks IS NULL, timer.needs_attention DESC, timer.process_id, timer.version LIMIT ?
     `).all(limit).map((row) => decodeTimerStart(row, exactProcessId(row)));
   }
 
@@ -95,12 +95,15 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
       SELECT CAST(timer.process_id AS BLOB) AS exact_process_id FROM definition_timer_starts AS timer
       JOIN definition_engine_registrations AS registration USING (process_id, version)
       JOIN (${runningVersionsSql}) AS running USING (process_id)
-      WHERE registration.state = 'registered' AND (timer.engine_state IS NULL OR timer.engine_state IN ('active', 'held'))
-        AND (timer.version < running.version OR NOT timer.confirmed OR timer.read_at_epoch_ms IS NULL OR timer.read_at_epoch_ms <= $now - CASE
+      JOIN (${latestTimersSql}) AS latest USING (process_id)
+      WHERE registration.state = 'registered' AND (
+        timer.version < running.version AND (timer.engine_state IS NULL OR timer.engine_state IN ('active', 'held'))
+        OR timer.version = latest.version AND (NOT timer.confirmed OR timer.read_at_epoch_ms IS NULL OR timer.read_at_epoch_ms <= $now - CASE
           WHEN timer.engine_state = 'active' AND timer.next_due_epoch_ms IS NULL THEN $withoutDate
           WHEN timer.engine_state = 'active' AND timer.next_due_epoch_ms <= $now THEN $afterDate
           ELSE $otherwise END)
-      GROUP BY timer.process_id ORDER BY MIN(COALESCE(timer.read_at_epoch_ms, 0)), timer.process_id LIMIT $limit
+      )
+      GROUP BY timer.process_id ORDER BY MIN(timer.confirmed), MIN(COALESCE(timer.read_at_epoch_ms, 0)), timer.process_id LIMIT $limit
     `).all({ $now: nowEpochMs, $withoutDate: withoutDateMs, $afterDate: afterDateMs, $otherwise: otherwiseMs, $limit: limit })
       .map(exactProcessId);
   }

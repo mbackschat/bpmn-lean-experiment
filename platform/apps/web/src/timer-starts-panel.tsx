@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
+import { TimerStartEngineLack, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartListResponse } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant, ConfirmationDialog, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { LatestRequest } from "./latest-request.ts";
 import {
-  byHandText, changeQuestion, changedText, doneText, nextText, notMadeText, requestedText, scheduleText, sourceText, startedText, stateText, timerName, zonedDate,
+  ageText, byHandText, changeQuestion, changedText, doneText, nextText, notMadeText, requestedText, scheduleText, sourceText, startedText, stateText, timerName, untilDeployedText, zonedDate,
 } from "./timer-start-texts.ts";
 import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
@@ -127,7 +127,7 @@ export function TimerStarts({ list, notice, busy, openInstance, onChange, onDone
           rows={timers}
         />
       )}
-      {list?.more === true ? <p role="status">There are more timers than these {timers.length}. Those with dates without an instance come first.</p> : null}
+      {list?.more === true ? <p role="status">There are more timers than these {timers.length}. Those that the engine has not confirmed come first, and then those with dates without an instance.</p> : null}
       <ConfirmationDialog
         cancelLabel={question?.cancel ?? ""}
         confirmLabel={question?.confirm ?? ""}
@@ -178,7 +178,16 @@ function timerColumns(
     cell: ({ processId, version }) => <><code>{processId}</code> version {version}</>,
   }, {
     id: "state", header: "State", responsiveLabel: "State", cardWidth: DataTableCardWidth.Full,
-    cell: (timer) => <div className={styles.cell}><span>{stateText(timer)}</span><span className={styles.source}>{sourceText(timer)}</span></div>,
+    cell: (timer) => {
+      const age = ageText(timer, Date.now());
+      return (
+        <div className={styles.cell}>
+          <span>{stateText(timer)}</span>
+          {age === null ? null : <strong>{age}</strong>}
+          {timer.engineLacks === TimerStartEngineLack.LaterVersion ? null : <span className={styles.source}>{sourceText(timer)}</span>}
+        </div>
+      );
+    },
   }, {
     id: "next", header: "Next start", responsiveLabel: "Next start", cardWidth: DataTableCardWidth.Full,
     cell: (timer) => nextText(timer),
@@ -199,6 +208,7 @@ function timerColumns(
   }, {
     id: "action", header: "Action", responsiveLabel: "Action",
     cell: (timer) => {
+      if (timer.engineLacks === TimerStartEngineLack.LaterVersion || timer.engineLacks !== null && timer.state !== TimerStartState.Active) return untilDeployedText;
       switch (timer.state) {
         case TimerStartState.Active:
           return <Button aria-label={`Hold timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { ask(timer, TimerStartWish.Held); }}>Hold timer</Button>;

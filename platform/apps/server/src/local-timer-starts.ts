@@ -1,3 +1,4 @@
+import { timerReadIntervals } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimerStartService, DueTimerProcesses } from "@bpmn-lean/platform-definitions";
 
 import type { CloseableResource } from "./runtime.js";
@@ -7,14 +8,19 @@ const pauseMs = 10_000;
 const roundMs = 10_000;
 
 /**
- * How many processes one round takes up, those whose timer was read longest ago first. A timer that nobody changes is thus read again
+ * How many processes one round takes up, those with an unconfirmed timer first and then those whose timer was read longest ago. A timer that nobody changes is thus read again
  * within the five minutes of `timerReadIntervals` for up to 1,500 of them, where the engine answers in a tenth of a second; for more,
- * the time between two readings grows with their number, and no timer is left out.
+ * the time between two readings grows with their number, and only one that failed may be left out.
  */
 const processesInOneRound = 100;
 
-/** How long a process rests whose timers could not be settled, so that a few the engine cannot answer for do not hold up the others. */
+/**
+ * How long a process rests whose timers could not be settled: this long after the first failure and twice as long after each further one,
+ * but no longer than a timer waits for its reading. A question that no Worker answers can take a whole round, so such a process also
+ * comes after all the others, however long they have waited.
+ */
 const restMs = 60_000;
+const longestRestMs = timerReadIntervals.otherwiseMs;
 
 type TimerRoundsOptions = Readonly<{
   timers: Pick<DefinitionTimerStartService, "settle">;
@@ -31,18 +37,21 @@ type TimerRoundsOptions = Readonly<{
 export function startTimerRounds({ timers, due, reportFailure, now = Date.now, wait = setTimeout }: TimerRoundsOptions): CloseableResource {
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const restingUntil = new Map<string, number>();
+  const failed = new Map<string, Readonly<{ restMs: number; untilMs: number }>>();
   const round = async (): Promise<void> => {
     const beganMs = now();
-    for (const [processId, untilMs] of restingUntil) if (untilMs <= beganMs) restingUntil.delete(processId);
-    const listed = await due.listDue(beganMs, processesInOneRound + restingUntil.size);
-    for (const processId of listed.filter((one) => !restingUntil.has(one)).slice(0, processesInOneRound)) {
+    const listed = await due.listDue(beganMs, processesInOneRound + failed.size);
+    const rested = listed.filter((processId) => (failed.get(processId)?.untilMs ?? Infinity) <= beganMs);
+    for (const processId of [...listed.filter((one) => !failed.has(one)), ...rested].slice(0, processesInOneRound)) {
       if (closed || now() >= beganMs + roundMs) return;
       try {
         await timers.settle(processId);
+        failed.delete(processId);
       } catch (error: unknown) {
         reportFailure(error);
-        restingUntil.set(processId, now() + restMs);
+        const before = failed.get(processId);
+        const nextMs = before === undefined ? restMs : Math.min(2 * before.restMs, longestRestMs);
+        failed.set(processId, { restMs: nextMs, untilMs: now() + nextMs });
       }
     }
   };

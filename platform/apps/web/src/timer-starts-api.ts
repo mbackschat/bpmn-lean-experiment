@@ -1,15 +1,15 @@
 import {
-  TimerStartApiErrorCodes, decodeTimerStartChangeApiResponse, decodeTimerStartDoneApiResponse, decodeTimerStartListApiResponse, definitionTimerStartDonePath,
+  TimerStartApiErrorCodes, decodeTimerStartChangeApiResponse, decodeTimerStartApiResponse, decodeTimerStartListApiResponse, definitionTimerStartDonePath,
   definitionTimerStartPath, parseWireJson, timerStartsPath,
 } from "@bpmn-lean/platform-contracts";
 import type {
-  PostTimerStartDoneRequest, PublicApiErrorResponse, PublicTimerStart, PutTimerStartRequest, TimerStartChangeResponse, TimerStartDoneResponse, TimerStartListResponse,
+  PostTimerStartDoneRequest, PublicApiErrorResponse, PublicTimerStart, PutTimerStartRequest, TimerStartChangeResponse, TimerStartResponse, TimerStartListResponse,
 } from "@bpmn-lean/platform-contracts";
 
 export type TimerStartsApi = Readonly<{
   list(): Promise<TimerStartListResponse>;
   change(timer: Pick<PublicTimerStart, "processId" | "version">, request: PutTimerStartRequest): Promise<TimerStartChangeResponse>;
-  done(timer: Pick<PublicTimerStart, "processId" | "version">, request: PostTimerStartDoneRequest): Promise<TimerStartDoneResponse>;
+  done(timer: Pick<PublicTimerStart, "processId" | "version">, request: PostTimerStartDoneRequest): Promise<TimerStartResponse>;
 }>;
 
 /** An answer that says that nothing was changed, and why; after any other failure the change may stand. */
@@ -50,8 +50,8 @@ export class TimerStartsApiClient implements TimerStartsApi {
     return await this.#ask("PUT", definitionTimerStartPath(processId, version), request, decodeTimerStartChangeApiResponse);
   }
 
-  async done({ processId, version }: Pick<PublicTimerStart, "processId" | "version">, request: PostTimerStartDoneRequest): Promise<TimerStartDoneResponse> {
-    return await this.#ask("POST", definitionTimerStartDonePath(processId, version), request, decodeTimerStartDoneApiResponse);
+  async done({ processId, version }: Pick<PublicTimerStart, "processId" | "version">, request: PostTimerStartDoneRequest): Promise<TimerStartResponse> {
+    return await this.#ask("POST", definitionTimerStartDonePath(processId, version), request, decodeTimerStartApiResponse);
   }
 
   async #ask<Answer extends object>(

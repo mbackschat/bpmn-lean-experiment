@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
-import { DefinitionTimerRejectedError } from "@bpmn-lean/platform-definitions";
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
@@ -41,7 +40,7 @@ function* rows(): Generator<StoredTimerStart> {
       if (wanted === TimerStartWish.Held && !beginsHeld) continue;
       yield {
         reference, startEventId: "S", schedule: null, wanted, revision: 1, setBy, actorId: null, fromVersion: null, setAtEpochMs: 0,
-        confirmed, beginsHeld, engine: known === null ? null : timerOf(known), readAtEpochMs, marks: [], startByHand: null, writes: 1,
+        confirmed, beginsHeld, engine: known === null ? null : timerOf(known), readAtEpochMs, engineLacks: null, marks: [], startByHand: null, writes: 1,
       };
     }
   }
@@ -55,11 +54,11 @@ function pass(row: StoredTimerStart, engineBefore: EngineSide, isSuperseded: boo
   do {
     const next = nextOrder(timer, isSuperseded);
     if (next === null || next === "read") {
-      timer = answered(timer, null, engine === null ? { kind: "missing" } : { kind: "known", timer: timerOf(engine) }, 2);
+      timer = answered(timer, null, engine === null ? { kind: "missing" } : { kind: "known", timer: timerOf(engine) }, 2, isSuperseded);
       orders.push("read");
     } else {
       const { engine: after, answer } = ordered(engine, next);
-      timer = answered(timer, next, answer, 2);
+      timer = answered(timer, next, answer, 2, isSuperseded);
       engine = after;
       orders.push(`${next.state}@${next.revision}`);
     }
@@ -70,8 +69,9 @@ function pass(row: StoredTimerStart, engineBefore: EngineSide, isSuperseded: boo
 test("wherever the records and the engine stand, a few orders bring both to one confirmed state", () => {
   let most = 0;
   for (const row of rows()) {
-    if (hasEnded(row)) continue;
     for (const engineBefore of sides) for (const isSuperseded of truths) {
+      // A timer that ended and that Temporal forgot is not begun anew.
+      if (hasEnded(row) && engineBefore === null) continue;
       const { timer, engine, orders } = pass(row, engineBefore, isSuperseded);
       const named = () => JSON.stringify({ row, engineBefore, isSuperseded, orders, timer, engine });
       most = Math.max(most, orders.length);
@@ -100,10 +100,15 @@ test("a hold that the engine was not told is never given up, and a timer the eng
   }
 });
 
-test("a version that the engine does not have needs no end of its timer; the timer of the running one stays unconfirmed", () => {
-  const [row] = rows();
-  assert.ok(row !== undefined);
+test("a version that the engine does not have needs no end of its timer; that of the running one is unconfirmed from then on, with its last reading", () => {
   const rejected = { kind: "rejected", code: "unknown" } as const;
-  assert.equal(answered(row, { state: TimerStartState.Replaced, revision: 0 }, rejected, 2).engine?.state, TimerStartState.Replaced);
-  assert.throws(() => answered(row, { state: TimerStartWish.Active, revision: 0 }, rejected, 2), DefinitionTimerRejectedError);
+  for (const row of rows()) {
+    assert.equal(answered(row, null, rejected, 2, true).engine?.state, TimerStartState.Replaced);
+    const { confirmed, engineLacks, engine, readAtEpochMs, wanted } = answered({ ...row, confirmed: true }, null, rejected, 2, false);
+    assert.deepEqual([confirmed, engineLacks, engine, readAtEpochMs, wanted], [false, "version", row.engine, row.readAtEpochMs, row.wanted]);
+  }
+});
+
+test("a timer that ended and that the engine forgot stays as it ended", () => {
+  for (const row of rows()) if (hasEnded(row)) assert.deepEqual(answered(row, null, { kind: "missing" }, 2, false).engine, row.engine);
 });
