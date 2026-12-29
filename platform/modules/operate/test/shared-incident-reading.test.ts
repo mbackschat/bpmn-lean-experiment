@@ -55,7 +55,7 @@ test("all who look at once or soon after share one reading, and none can change 
   const both = [["read"], ["silent"]];
   assert.deepEqual(await Promise.all([look(), look()]), [both, both]);
   const { value } = await reader.read();
-  Reflect.deleteProperty(value, "unread");
+  Reflect.set(value.unread!.instances![0]!, "hostingInstance", { processInstanceId: "changed" });
   assert.deepEqual(await look(), both);
   assert.equal(state.readings, 1);
 });
