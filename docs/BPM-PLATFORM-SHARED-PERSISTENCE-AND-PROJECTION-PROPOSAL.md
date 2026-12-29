@@ -199,9 +199,11 @@ Bpmn-Projection-Observed-After-Epoch-Ms: <non-negative safe integer>
 Bpmn-Projection-Max-Age-Ms: <positive safe integer>
 ```
 
-`observed-after` is the minimum database-clock completion time among all Product 1 observations needed for that result. An instance that the step metrics count as [not read yet](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) has no such observation and enters with the time of its registration, so the answer is never called newer than what is known of any instance. When no Product 1 observation contributes to a result, including a nonempty all-terminal population, it is the database time captured by the same result statement, and from the first registration that such a list [lacks](#instances-registered-after-a-list-was-read) on it is the time of that registration. For a population result, that one SQL statement also verifies that the completed projection generation covers every registration up to its target, that every included nonclosed registration is settled, that is read or [told as unread](#instances-a-snapshot-could-not-read), that each open registration above the target is told as not read yet, and that the other returned rows belong to that generation. The private population head is not returned. A success is legal only when the statement's database time minus `observed-after` is no greater than the configured maximum age.
+`observed-after` is the minimum database-clock completion time among all Product 1 observations needed for that result. An instance that the step metrics count as [not read yet](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) has no such observation and enters with the time of its registration, so the answer is never called newer than what is known of any instance. When no Product 1 observation contributes to a result, including a nonempty all-terminal population, it is the database time captured by the same result statement, and from the first registration that such a list [lacks](#instances-registered-after-a-list-was-read) on it is the time of that registration. For a population result, that one SQL statement also verifies that the completed projection generation covers every registration up to its target, that every included nonclosed registration is settled, that is read or [told as unread](#instances-a-snapshot-could-not-read), that each open registration above the target is told as not read yet, and that the other returned rows belong to that generation. The private population head is not returned. Except for the two lists below, a success is legal only when the statement's database time minus `observed-after` is no greater than the configured maximum age.
 
-If no complete generation exists, one required projection is unavailable or corrupt, or the age bound is exceeded, the endpoint retains its current fail-closed unavailable result. It may enqueue or raise the priority of background work, but the HTTP request never waits for or directly performs a population Query sweep.
+The Work list and the incident list are never all or nothing, as [PD6](REWRITE-2-PROPOSAL.md#operating-product-2-at-scale-t27t33-t36-t38-t40) demands. Above the maximum age they are answered with their age ([rule](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is)), before the first complete generation with what the one being built has read, and with damaged rows without the instances these belong to, which are told as unreadable. The two headers stay as they are, so a caller sees by them alone that the age is above the bound. Only where no generation exists at all, or rows are gone so that nobody could say what is missing, is such a list unavailable.
+
+For every other endpoint: if no complete generation exists, one required projection is unavailable or corrupt, or the age bound is exceeded, the endpoint retains its current fail-closed unavailable result. It may enqueue or raise the priority of background work, but the HTTP request never waits for or directly performs a population Query sweep.
 
 ### Instances somebody looks at
 
@@ -226,24 +228,25 @@ One instance that cannot be read fails neither the Work nor the incident list. I
 |---|---|---|
 | Its answer cannot be read | settled at once as `unreadable` | with the next generation |
 | It gives no answer, or does not know the instance | pending with the cause; settled once it has stayed so for more than 10 seconds, every other item is settled or has waited as long too, and the engine has answered for some instance of this generation | in every generation, less and less often, up to every 5 minutes; an answer changes the generation being built, or else the complete one |
-| It answers for no instance at all | pending; the generation does not complete | as above; the last complete list is served until its age bound |
+| It answers for no instance at all | pending; the generation does not complete | as above; the last complete list is served and says how old it is |
+| It may answer, but what is stored of the instance is damaged, or its result cannot be stored | pending as `unreadable` from the first attempt that settled nothing; settled like one without an answer | as above, so that it comes back by itself once the rows are repaired; the recovery log names the cause |
 
 The next generation takes over cause and time but starts the item as pending, because an earlier mark is no answer: an outage beside one damaged instance would otherwise mark every instance. A cause the engine told replaces silence, and silence replaces no cause. While the engine has answered nothing, a generation takes in the instances started since; its first answer fixes its population, so starts that come as fast as they are read cannot keep it open.
 
 ### Instances registered after a list was read
 
-A generation asks for the registrations up to its target, the population head at that time. An instance that is registered later, by a start, an accepted Message or a [taking up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up), is not in it. It does not take the list away: [PD6](REWRITE-2-PROPOSAL.md#operating-product-2-at-scale-t27t33-t36-t38-t40) demands of these projections that they are "never all-or-nothing snapshots", and an incomplete list is shown with a clear note.
+A generation asks for the registrations up to its target, the population head at that time. An instance that is registered later, by a start, an accepted Message or a [taking up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up), is not in it. It does not take the list away; the list says that it lacks the instance.
 
 | Registration above the target | In the list |
 |---|---|
-| open at the read | told as missing, with the cause `notReadYet` and the time the list is from; it counts toward the ceiling of open instances |
+| open at the read | told as missing, with the cause `notReadYet` and the time the list is from |
 | closed by now | not told, as every ended instance |
 
-The other conditions of a read stay. Every registration up to the target has its item or was counted as closed, and the age bound counts from the oldest observation, however many registrations came since. A generation that never completes therefore makes the list unavailable once the last complete one is too old. Starts that come faster than they are read leave the list readable, and its age moves on, as long as one generation is built within the age bound.
+The other conditions of a read stay. Every registration up to the target has its item or was counted as closed, and the age counts from the oldest observation, however many registrations came since. While a generation does not complete, the list is the last complete one and says from the age bound on how old it is. Before the first complete generation the list has what the one being built has read, and its other items are told as `notReadYet` too.
 
 A generation for which nobody had to be asked has no observation. It holds ended instances only, which stay ended, so it does not age by itself. The registration that is the first one it lacks notes its own time as the completion of that generation, and the age counts from there.
 
-A task or an incident that is not in a list which lacks somebody may belong to the missing instance, so looking for it is answered with 503 and not with 404. For a task and the cause `notReadYet` the answer says to try again in a moment. What the list holds can be claimed, released, completed and opened as ever. Local mode asks every open instance at each request, so it has no target, and nothing here concerns it.
+A task or an incident that is not in a list which lacks somebody may belong to the missing instance, so looking for it is answered with 503 and not with 404. The answer says to try again in a moment. What the list holds can be claimed, released, completed and opened as ever. Local mode has no generations, and nothing here concerns it.
 
 ### Generations that are kept
 
@@ -274,7 +277,7 @@ A generation has an item for each instance that was not known as closed when the
 
 A generation from before migration 0031 has an item for each closed instance too and a `closed_count` of 0, which meets the same conditions. Counting still reads an index entry for every registration, in a step and in a read, but writes nothing for the closed ones.
 
-The age budget is a correctness configuration, not a measured service level. Shared mode refuses to start without an explicit value. A later public contract may select a different freshness model, but an implementation may not silently omit the headers, return an older generation, or convert unavailability into stale success.
+The age budget is a correctness configuration, not a measured service level. Shared mode refuses to start without an explicit value. An implementation may not silently omit the headers, return an older generation, or convert unavailability into stale success: the two lists return an older one and say so, every other endpoint returns none.
 
 Work and incident snapshots are replaceable per-Process current images, while committed execution and occurrences are append-only suffix projections. Metrics aggregate only a complete exact-definition population: the stored sums of its finished instances and the retained projections of the others ([contract](#stored-sums-of-the-step-metrics)). Work claim and release remain local Product 2 compare-and-set operations after the exact current-task check. Completion and incident action still use content-bound commands against Product 1, so a Process change after a valid projection snapshot can produce the existing semantic rejection or conflict rather than a false commit.
 
