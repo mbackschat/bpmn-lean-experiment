@@ -16,7 +16,7 @@ import { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 import { decodePostgresqlWorkText } from "./postgresql-work-values.js";
 import { recoverCompletion } from "./work-completion-recovery.js";
 import type { WorkCompletionRecoveryRepository } from "./work-completion-recovery.js";
-import { WorkCompletionIntegrityError, WorkCompletionSubmission } from "./work-completion-submission.js";
+import { awaitsReleased, WorkCompletionIntegrityError, WorkCompletionSubmission } from "./work-completion-submission.js";
 import type { WorkCompletionGateway } from "./work-completion-submission.js";
 import { submissionOwnedMs, WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
 import type { WorkAuditEventFactory } from "./work-contracts.js";
@@ -82,18 +82,8 @@ export class PostgresqlWorkCompletionRecoveryStep {
   }
 
   async #awaitsReleased(repository: WorkCompletionRecoveryRepository, actionId: string): Promise<boolean> {
-    if (this.options.isReleased === undefined) return false;
     const action = await repository.getCompletionAction(actionId);
-    if (action === null) return false;
-    switch (action.state) {
-      case "reserved":
-      case "submitting":
-      case "indeterminate":
-        return await this.options.isReleased(action.binding.task.hostingProcessInstanceId);
-      case "committed":
-      case "rejected":
-        return false;
-    }
+    return action !== null && await awaitsReleased(action, this.options.isReleased);
   }
 }
 

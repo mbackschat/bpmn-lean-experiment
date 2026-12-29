@@ -142,6 +142,22 @@ for (const status of ["closed", "unknown", "unavailable", "unreadable", "throws"
   });
 }
 
+test("a start sends a completion of a released instance no more, and leaves it as it is", async () => {
+  await withPlatform(async ({ claim, reserve, start, audited, repository, released }) => {
+    await claim();
+    await reserve("complete-1");
+    released.add(task.hostingProcessInstanceId);
+    assert.equal((await start(committed)).requests.length, 0);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "reserved");
+    released.clear();
+    await start(lost);
+    released.add(task.hostingProcessInstanceId);
+    const before = audited().length;
+    assert.equal((await start(committed)).requests.length, 0);
+    assert.deepEqual([(await repository.getCompletionAction("complete-1"))?.state, audited().length], ["indeterminate", before]);
+  });
+});
+
 test("a completion never sent is sent only while its user still holds the claim", async () => {
   await withPlatform(async ({ claim, reserve, start, repository }) => {
     await claim();
@@ -294,6 +310,8 @@ async function withPlatform(
     databaseFile: string;
     repository: SqliteWorkRepository;
     reported: unknown[];
+    /** The instances that an operator released. */
+    released: Set<string>;
     claim(): Promise<void>;
     reserve(actionId: string, claimGeneration?: number, elementId?: string, hostingProcessInstanceId?: string): Promise<WorkCompletionBinding>;
     start(engine: Engine, answerWaitMs?: number): Promise<Readonly<{
@@ -311,6 +329,7 @@ async function withPlatform(
   const repository = new SqliteWorkRepository(databaseFile);
   const audit: WorkAuditEvent[] = [];
   const reported: unknown[] = [];
+  const released = new Set<string>();
   let events = 0;
   let reading: TaskReading = "notFound";
   let reads = 0;
@@ -320,6 +339,7 @@ async function withPlatform(
       databaseFile,
       repository,
       reported,
+      released,
       claim: async () => {
         assert.equal((await repository.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"))).kind, "claimed");
       },
@@ -345,6 +365,7 @@ async function withPlatform(
           details: { findVisibleTaskDetail: nobody },
           actors: { resolveActor: () => assert.fail("recovery resolves no actor") },
           reportFailure: () => undefined,
+          isReleased: async (processInstanceId) => released.has(processInstanceId),
           repository,
           gateway: {
             completeWork: async (request) => {

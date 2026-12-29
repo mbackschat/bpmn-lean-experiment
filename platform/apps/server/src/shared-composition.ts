@@ -319,7 +319,10 @@ function composeSharedPlatformServer(
     incidentActions,
     incidentAuditRepository,
   );
+  const releases = new PostgresqlInstanceReleaseRepository(database);
+  const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentMutations = new IncidentMutationService({
+    isReleased,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
     aggregation: new PostgresqlIncidentMutationAggregation({
       reader: incidentReader,
@@ -367,6 +370,7 @@ function composeSharedPlatformServer(
     details: workDetails,
     actors,
     repository: workRepository,
+    isReleased,
     gateway: engine.processWork,
     outbox: backgroundAuditDelivery,
     auditEvents: new AuditEventFactory({

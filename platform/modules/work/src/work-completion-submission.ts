@@ -84,6 +84,8 @@ export type WorkCompletionSubmissionOptions = Readonly<{
   gateway: WorkCompletionGateway;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   auditEvents: WorkAuditEventFactory;
+  /** Whether an operator released the instance: then nothing is sent to it any more. */
+  isReleased?: (processInstanceId: string) => Promise<boolean>;
   /** Told why the engine gave no answer, which the action records only as `indeterminate`. */
   reportFailure: FailureReport;
 }>;
@@ -92,6 +94,19 @@ export class WorkCompletionIntegrityError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "WorkCompletionIntegrityError";
+  }
+}
+
+/** Whether `action` waits for an answer of an instance that an operator released, so that it stays as it is and is sent no more. */
+export async function awaitsReleased(action: StoredWorkCompletionAction, isReleased: WorkCompletionSubmissionOptions["isReleased"]): Promise<boolean> {
+  switch (action.state) {
+    case "reserved":
+    case "submitting":
+    case "indeterminate":
+      return await isReleased?.(action.binding.task.hostingProcessInstanceId) ?? false;
+    case "committed":
+    case "rejected":
+      return false;
   }
 }
 
@@ -142,8 +157,9 @@ export class WorkCompletionSubmission {
     }
   }
 
-  /** Advances an action read from the store, at the address its own hosting registration names. */
+  /** Advances an action read from the store, at the address its own hosting registration names, unless its instance was released. */
   async advanceRetained(action: StoredWorkCompletionAction): Promise<WorkCompletionResult | null> {
+    if (await awaitsReleased(action, this.options.isReleased)) return indeterminateResult(action.binding);
     const { hostingProcessInstanceId } = action.binding.task;
     const registration = await this.options.repository.getProcessRegistration(hostingProcessInstanceId);
     if (registration === null) {
