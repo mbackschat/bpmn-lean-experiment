@@ -235,6 +235,21 @@ test("joins only an exact source-bound catalog and orders its Product 2 prioriti
   assert.deepEqual(unjoined.tasks[0]?.task, structuredOpenTask("high", 1));
 });
 
+test("gives a called process's task neither the form nor the priority of the caller's task of the same id", async () => {
+  const service = createService({
+    "host-a": { status: "open", openUserTasks: [structuredOpenTask("review", 1, "called-a"), structuredOpenTask("review", 1)] },
+  }, {
+    registrations: [registration("host-a")],
+    readHumanTaskCatalog: async () => humanTaskCatalog([humanTaskDefinition("review", 90)]),
+  });
+
+  const { tasks } = await service.observeSystemTasks();
+  assert.deepEqual(tasks.map(({ task, structuredTask }) => [task.id.processInstanceId, structuredTask?.taskDefinition.elementId]),
+    [["called-a", undefined], ["host-a", "review"]]);
+  assert.deepEqual((await service.listTasks()).tasks.map(({ task, catalogPresentation }) =>
+    [task.id.processInstanceId, catalogPresentation?.worklistPriority]), [["host-a", 90], ["called-a", undefined]]);
+});
+
 test("classifies every registration state without producing a partial snapshot", async () => {
   const cases = [
     {
@@ -493,9 +508,9 @@ function openTask(elementId: string, group: string, activation: number) {
   };
 }
 
-function structuredOpenTask(elementId: string, activation: number) {
+function structuredOpenTask(elementId: string, activation: number, processInstanceId = "host-a") {
   return {
-    id: { processInstanceId: "called-a", elementId, activation },
+    id: { processInstanceId, elementId, activation },
     name: elementId,
     state: "active" as const,
     metadata: {
