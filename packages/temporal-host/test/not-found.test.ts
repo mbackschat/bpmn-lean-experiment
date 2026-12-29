@@ -79,9 +79,9 @@ for (const [name, absent, ...closed] of decided) {
   test(`${name} takes a not-found for an answer only with the server's own word`, async () => {
     assert.deepEqual(await run(name, findingNothing(() => "absent")), absent, "absent");
     for (const answer of closed) assert.deepEqual(await run(name, findingNothing(() => "closed")), answer, "closed");
-    await assert.rejects(run(name, findingNothing(() => "unsaid")), undefined, "nobody but a proxy answers");
+    await assert.rejects(run(name, findingNothing(() => "unsaid")), Error, "nobody but a proxy answers");
     // Nobody describes a command's record: its history's first Event is asked for, whose not-found has the detail itself.
-    if (name !== "readCommandRecord") await assert.rejects(run(name, findingNothing(() => "open")), undefined, "it runs");
+    if (name !== "readCommandRecord") await assert.rejects(run(name, findingNothing(() => "open")), Error, "it runs");
   });
 }
 
@@ -90,8 +90,8 @@ test("a start is refused for a lost deployment only where the server says that n
   const [deployment, instance] = [deploymentWorkflowId(population, deploymentId), processInstanceWorkflowId(population, instanceId)];
   const started = (at: Readonly<Record<string, Stands>>) => run("startPopulation", findingNothing((workflowId) => at[workflowId] ?? assert.fail(workflowId)));
   assert.deepEqual(await started({ [deployment]: "absent", [instance]: "absent" }), { outcome: { kind: "deploymentLost" }, registration: null });
-  for (const stands of ["open", "closed", "unsaid"] as const) await assert.rejects(started({ [deployment]: stands, [instance]: "absent" }), undefined, `the deployment is ${stands}`);
-  for (const stands of ["open", "unsaid"] as const) await assert.rejects(started({ [deployment]: "absent", [instance]: stands }), undefined, `the instance is ${stands}`);
+  for (const stands of ["open", "closed", "unsaid"] as const) await assert.rejects(started({ [deployment]: stands, [instance]: "absent" }), Error, `the deployment is ${stands}`);
+  for (const stands of ["open", "unsaid"] as const) await assert.rejects(started({ [deployment]: "absent", [instance]: stands }), Error, `the instance is ${stands}`);
 });
 
 test("Signals of a closed chain count as owed only where the server says that no record settles them", async () => {
@@ -106,13 +106,13 @@ test("a date's order takes the population for gone only with the server's word, 
   const { population } = requests.askForTimerDate as { readonly population: string };
   const asked = (ingress: Stands) => run("askForTimerDate", findingNothing((workflowId) => workflowId === populationIngressWorkflowId(population) ? ingress : "absent"));
   assert.deepEqual(await asked("absent"), { kind: "gone", code: "host.population.absent" });
-  for (const stands of ["open", "unsaid"] as const) await assert.rejects(asked(stands), undefined, stands);
+  for (const stands of ["open", "unsaid"] as const) await assert.rejects(asked(stands), Error, stands);
 });
 
 test("a Timer driver and a firing count as missing only with the server's word", async () => {
   const name = { population: "p", deploymentId: 1, startEvent: "Start" };
   const timers = (stands: Stands) => new TimerClient(findingNothing(() => stands), "q", { scheduling: Scheduling.Durable, historyEventBudget: null });
-  const order = { state: TimerDriverState.Replaced, revision: 1 };
+  const order = { state: TimerDriverState.Replaced, revision: 1 } as const;
   assert.deepEqual([await timers("absent").order(name, order), await timers("absent").read(name)], [null, null]);
   await assert.rejects(timers("unsaid").order(name, order));
   await assert.rejects(timers("unsaid").read(name));
